@@ -59,6 +59,24 @@ No data is committed. Place scan inputs under `data/` locally (git-ignored) or
 pass explicit paths. See [`data/README.md`](data/README.md) for the expected
 layout.
 
+## How this differs from the legacy workbook
+
+The workbook took a **plain (unweighted) mean** of the ratio over gray-matter
+gated sub-voxels. This pipeline instead uses a **tissue-fraction weighted mean**
+(partial-volume aware) and leaves the `gm/(gm+wm)` gate **off by default** (still
+available via `--gm-gate`). The deterministic stages — grid reconciliation, the
+`mask_value` join, and the CRLB/tissue gating — match the workbook exactly; only
+the final combination step is redesigned.
+
+## Validation
+
+- **Deterministic cross-check** (in `tests/test_integration.py`): on the
+  reference scan the caudate selection reproduces the workbook's `Caud` tab
+  (`tissue% > 0.1` → mask values `{7, 8, 16, 17, 26}`), and the `mask_value`
+  join direction is confirmed (`mask 23 ↔ Col 16, Row 14`, putamen tissue 1.0).
+- **Unit tests** cover parsing (sci-notation / `999`), grid geometry on 9×9 and
+  11×9 grids, and the weighted-mean math on hand-computed cases.
+
 ## Tests
 
 ```bash
@@ -66,4 +84,4 @@ uv run pytest
 ```
 
 Integration tests that use a real scan are skipped unless the local data
-directory is present.
+directory is present (override the path with `MRSI_TEST_DATA=/path/to/scan`).
