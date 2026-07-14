@@ -1,0 +1,226 @@
+"""PySide6 GUI over the shared pipeline core.
+
+The UI holds no analysis logic: it collects inputs (data dir, scan id, metabolite
+set, gate thresholds), calls :func:`mrsi_pipeline.pipeline.run_pipeline`, and
+renders the resulting per-ROI table.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from PySide6.QtWidgets import (
+    QApplication,
+    QButtonGroup,
+    QCheckBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QRadioButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..io.config import Gates, PipelineConfig
+from ..pipeline import PipelineResult, run_pipeline
+from ..reporting.writer import write_results
+
+
+class MainWindow(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("MRSI Segmentation–LCModel Pipeline")
+        self.result: PipelineResult | None = None
+        self._build_ui()
+
+    # --- construction -----------------------------------------------------
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+
+        # Inputs
+        in_box = QGroupBox("Inputs")
+        in_form = QFormLayout(in_box)
+        self.data_dir_edit = QLineEdit()
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self._browse_data_dir)
+        dir_row = QHBoxLayout()
+        dir_row.addWidget(self.data_dir_edit)
+        dir_row.addWidget(browse)
+        dir_row_w = QWidget()
+        dir_row_w.setLayout(dir_row)
+        in_form.addRow("Data directory", dir_row_w)
+        self.scan_id_edit = QLineEdit()
+        in_form.addRow("Scan id", self.scan_id_edit)
+        root.addWidget(in_box)
+
+        # Metabolite set (radio buttons)
+        set_box = QGroupBox("Metabolite set")
+        set_layout = QHBoxLayout(set_box)
+        self.metab_group = QButtonGroup(self)
+        self.radio_core = QRadioButton("Core")
+        self.radio_alt = QRadioButton("Alt")
+        self.radio_all = QRadioButton("All")
+        self.radio_core.setChecked(True)
+        for rb in (self.radio_core, self.radio_alt, self.radio_all):
+            self.metab_group.addButton(rb)
+            set_layout.addWidget(rb)
+        self.alt_edit = QLineEdit()
+        self.alt_edit.setPlaceholderText("comma-separated (Alt only), e.g. Lac, NAA+NAAG")
+        set_layout.addWidget(self.alt_edit)
+        root.addWidget(set_box)
+
+        # Gates
+        gate_box = QGroupBox("Gates")
+        gate_form = QFormLayout(gate_box)
+        self.tissue_spin = self._spin(0.1, 0.0, 1.0, 0.05)
+        self.metab_crlb_spin = self._spin(30.0, 0.0, 999.0, 1.0)
+        self.denom_crlb_spin = self._spin(7.0, 0.0, 999.0, 1.0)
+        self.gm_gate_check = QCheckBox("Enable gm/(gm+wm) gate")
+        self.gm_min_spin = self._spin(0.5, 0.0, 1.0, 0.05)
+        gate_form.addRow("tissue% >", self.tissue_spin)
+        gate_form.addRow("metab %SD <", self.metab_crlb_spin)
+        gate_form.addRow("Cre+PCr %SD <", self.denom_crlb_spin)
+        gate_form.addRow(self.gm_gate_check)
+        gate_form.addRow("gm/(gm+wm) >", self.gm_min_spin)
+        root.addWidget(gate_box)
+
+        # Actions
+        actions = QHBoxLayout()
+        self.run_btn = QPushButton("Run")
+        self.run_btn.clicked.connect(self.run)
+        self.export_btn = QPushButton("Export…")
+        self.export_btn.clicked.connect(self._export)
+        self.export_btn.setEnabled(False)
+        self.status = QLabel("")
+        actions.addWidget(self.run_btn)
+        actions.addWidget(self.export_btn)
+        actions.addWidget(self.status, stretch=1)
+        root.addLayout(actions)
+
+        # Results table
+        self.table = QTableWidget(0, 0)
+        root.addWidget(self.table, stretch=1)
+
+        # Re-run automatically when selection/gates change after a first run.
+        for rb in (self.radio_core, self.radio_alt, self.radio_all):
+            rb.toggled.connect(self._maybe_rerun)
+        for spin in (self.tissue_spin, self.metab_crlb_spin, self.denom_crlb_spin, self.gm_min_spin):
+            spin.valueChanged.connect(self._maybe_rerun)
+        self.gm_gate_check.toggled.connect(self._maybe_rerun)
+
+    @staticmethod
+    def _spin(value, lo, hi, step) -> QDoubleSpinBox:
+        s = QDoubleSpinBox()
+        s.setRange(lo, hi)
+        s.setSingleStep(step)
+        s.setDecimals(3)
+        s.setValue(value)
+        return s
+
+    # --- input helpers ----------------------------------------------------
+
+    def selected_metabolite_set(self) -> str:
+        if self.radio_all.isChecked():
+            return "all"
+        if self.radio_alt.isChecked():
+            return "alt"
+        return "core"
+
+    def current_gates(self) -> Gates:
+        return Gates(
+            tissue_threshold=self.tissue_spin.value(),
+            metab_crlb_limit=self.metab_crlb_spin.value(),
+            denom_crlb_limit=self.denom_crlb_spin.value(),
+            gm_gate_enabled=self.gm_gate_check.isChecked(),
+            gm_min=self.gm_min_spin.value(),
+        )
+
+    def build_config(self) -> PipelineConfig:
+        alt = [m.strip() for m in self.alt_edit.text().split(",") if m.strip()]
+        return PipelineConfig.from_scan_dir(
+            self.data_dir_edit.text().strip(),
+            self.scan_id_edit.text().strip(),
+            metabolite_set=self.selected_metabolite_set(),
+            alt_metabolites=alt,
+            gates=self.current_gates(),
+        )
+
+    # --- actions ----------------------------------------------------------
+
+    def set_inputs(self, data_dir: str | Path, scan_id: str) -> None:
+        """Programmatic input setter (used by tests)."""
+        self.data_dir_edit.setText(str(data_dir))
+        self.scan_id_edit.setText(scan_id)
+
+    def run(self) -> None:
+        if not self.data_dir_edit.text().strip() or not self.scan_id_edit.text().strip():
+            self.status.setText("Set a data directory and scan id first.")
+            return
+        try:
+            self.result = run_pipeline(self.build_config())
+        except Exception as exc:  # surface errors without crashing the UI
+            self.result = None
+            self.export_btn.setEnabled(False)
+            self.status.setText(f"Error: {exc}")
+            if self.isVisible():
+                QMessageBox.warning(self, "Pipeline error", str(exc))
+            return
+        self._populate_table(self.result)
+        self.export_btn.setEnabled(True)
+        self.status.setText(
+            f"{len(self.result.metabolites)} metabolites × "
+            f"{len(self.result.segmentation.structures)} structures"
+        )
+
+    def _maybe_rerun(self) -> None:
+        if self.result is not None:
+            self.run()
+
+    def _populate_table(self, result: PipelineResult) -> None:
+        df = result.results
+        self.table.setColumnCount(len(df.columns))
+        self.table.setHorizontalHeaderLabels(list(df.columns))
+        self.table.setRowCount(len(df))
+        for r, (_, row) in enumerate(df.iterrows()):
+            for c, col in enumerate(df.columns):
+                val = row[col]
+                text = f"{val:.3f}" if isinstance(val, float) else str(val)
+                self.table.setItem(r, c, QTableWidgetItem(text))
+        self.table.resizeColumnsToContents()
+
+    def _browse_data_dir(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "Choose data directory")
+        if path:
+            self.data_dir_edit.setText(path)
+
+    def _export(self) -> None:
+        if self.result is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export results", "results.csv", "CSV (*.csv);;JSON (*.json)"
+        )
+        if path:
+            write_results(self.result.results, path)
+            self.status.setText(f"Wrote {path}")
+
+
+def main(argv: list[str] | None = None) -> int:  # pragma: no cover
+    app = QApplication(argv if argv is not None else sys.argv)
+    win = MainWindow()
+    win.resize(820, 640)
+    win.show()
+    return app.exec()
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

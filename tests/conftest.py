@@ -6,9 +6,13 @@ segmentation TXT files on disk (``tmp_path``) that exercise the same code paths.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
+
+# Qt tests must run headless.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 def _fmt(v: float | str) -> str:
@@ -58,3 +62,33 @@ def write_lcmodel_csv():
         return path
 
     return _write
+
+
+@pytest.fixture
+def synthetic_scan(tmp_path, write_lcmodel_csv, write_segmentation_txt):
+    """Write a tiny 2x2 single-structure scan and return (data_dir, scan_id).
+
+    Grid cols 12-13 x rows 12-13 -> mask 1..4 (columns inner loop). Putamen
+    tissue = [0.5, 0.2, 0.0, 0.9]; all fits pass the default gates.
+    """
+    scan = "s01"
+    metabs = ["NAA", "Gln", "Glu", "Glu+Gln", "Lac", "Cre+PCr"]
+
+    def cell(ratio):
+        return {m: (1.0, 5.0, ratio) for m in metabs}
+
+    subvoxels = [
+        (12, 12, cell(1.0)),
+        (13, 12, cell(2.0)),
+        (12, 13, cell(3.0)),
+        (13, 13, cell(4.0)),
+    ]
+    write_lcmodel_csv(tmp_path / f"{scan}_r_subcort_fixed.csv", subvoxels, metabs)
+    # Putamen carries the signal; the other structures exist but are empty, as a
+    # real scan always ships the full file set.
+    write_segmentation_txt(tmp_path / f"{scan}_percentages_put.txt", [0.5, 0.2, 0.0, 0.9])
+    for token in ("caud", "pal", "thal", "ins", "nacc"):
+        write_segmentation_txt(tmp_path / f"{scan}_percentages_{token}.txt", [0.0, 0.0, 0.0, 0.0])
+    write_segmentation_txt(tmp_path / f"{scan}_percentages_gm.txt", [0.8, 0.8, 0.8, 0.8])
+    write_segmentation_txt(tmp_path / f"{scan}_percentages_wm.txt", [0.2, 0.2, 0.2, 0.2])
+    return tmp_path, scan
