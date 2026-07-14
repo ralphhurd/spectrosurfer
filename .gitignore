@@ -1,0 +1,42 @@
+# --- Data stays external: nothing under data/ is versioned ---
+/data/*
+!/data/README.md
+
+# Raw MRI / spectroscopy data (never commit)
+*.dcm
+*.dicom
+*.7
+*.nii
+*.nii.gz
+*.zip
+*.xlsx
+*.xlsm
+
+# Sample tabular inputs / outputs
+*.csv
+*.tsv
+# ...but keep tiny CSV/TSV fixtures that live under tests/fixtures if ever added
+!tests/fixtures/**
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.uv/
+
+# --- Tooling ---
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# --- OS / editors ---
+.DS_Store
+.idea/
+.vscode/
