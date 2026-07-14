@@ -1,0 +1,96 @@
+"""Tests for gates, metabolite-set resolution, and weighted aggregation."""
+
+from __future__ import annotations
+
+import math
+
+import pandas as pd
+import pytest
+
+from mrsi_pipeline.analysis.aggregate import aggregate, weighted_stats
+from mrsi_pipeline.io.config import Gates, PipelineConfig
+from mrsi_pipeline.metabolites.table import resolve_metabolite_set
+from mrsi_pipeline.segmentation.structures import Segmentation
+
+
+def test_weighted_stats_hand_computed():
+    values = pd.Series([2.0, 1.0], index=[1, 4])
+    weights = pd.Series([0.5, 0.9], index=[1, 4])
+    mean, sd, n, coverage = weighted_stats(values, weights)
+    # mean = (0.5*2 + 0.9*1) / 1.4 = 1.9/1.4
+    assert mean == pytest.approx(1.9 / 1.4)
+    assert coverage == pytest.approx(1.4)
+    assert n == 2
+    # var = (0.5*(2-m)^2 + 0.9*(1-m)^2)/1.4
+    m = 1.9 / 1.4
+    var = (0.5 * (2 - m) ** 2 + 0.9 * (1 - m) ** 2) / 1.4
+    assert sd == pytest.approx(math.sqrt(var))
+
+
+def test_weighted_stats_single_and_empty():
+    mean, sd, n, cov = weighted_stats(pd.Series([3.0], index=[1]), pd.Series([0.4], index=[1]))
+    assert mean == pytest.approx(3.0) and math.isnan(sd) and n == 1
+    mean, sd, n, cov = weighted_stats(pd.Series([], dtype=float), pd.Series([], dtype=float))
+    assert math.isnan(mean) and n == 0 and cov == 0
+
+
+def _long(records):
+    return pd.DataFrame.from_records(
+        records, columns=["Col", "Row", "metabolite", "value", "sd", "ratio", "mask_value"]
+    )
+
+
+def test_aggregate_tissue_weighted_with_gating():
+    # 2x2 grid, mask 1..4 (columns inner loop). Structure includes mask 1,2,4.
+    tissue = pd.Series({1: 0.5, 2: 0.2, 3: 0.0, 4: 0.9})
+    tissue.index.name = "mask_value"
+    seg = Segmentation(structures={"putamen": tissue}, gm_fraction=None)
+
+    # NAA ratios; Cre+PCr provides the denominator CRLB (sd).
+    # mask 2's denominator fit is bad (999) -> excluded by quality gate.
+    long = _long(
+        [
+            (1, 1, "NAA", 0, 10, 2.0, 1),
+            (2, 1, "NAA", 0, 10, 4.0, 2),
+            (1, 2, "NAA", 0, 10, 9.0, 3),  # excluded by tissue (0.0)
+            (2, 2, "NAA", 0, 10, 1.0, 4),
+            (1, 1, "Cre+PCr", 0, 5, 1.0, 1),
+            (2, 1, "Cre+PCr", 0, 999, 1.0, 2),
+            (1, 2, "Cre+PCr", 0, 5, 1.0, 3),
+            (2, 2, "Cre+PCr", 0, 5, 1.0, 4),
+        ]
+    )
+    denom_sd = long[long.metabolite == "Cre+PCr"].set_index("mask_value")["sd"]
+
+    res = aggregate(long, seg, denom_sd, ["NAA"], Gates())
+    row = res.iloc[0]
+    assert row["structure"] == "putamen"
+    assert row["n_in_structure"] == 3  # tissue > 0.1 for mask 1,2,4
+    assert row["n_voxels"] == 2  # mask 2 dropped by denom CRLB gate
+    # weighted mean over mask 1 (w0.5,r2) and mask 4 (w0.9,r1)
+    assert row["weighted_mean"] == pytest.approx((0.5 * 2 + 0.9 * 1) / 1.4)
+    assert row["coverage"] == pytest.approx(1.4)
+
+
+def test_metabolite_set_resolution(tmp_path):
+    cfg = PipelineConfig(
+        csv_path=tmp_path / "x.csv",
+        structure_paths={},
+        metabolite_set="core",
+    )
+    available = ["NAA", "Gln", "Glu", "Glu+Gln", "Cre+PCr", "Lac"]
+    assert resolve_metabolite_set(available, cfg) == ["NAA", "Gln", "Glu", "Glu+Gln"]
+
+    cfg.metabolite_set = "all"
+    got = resolve_metabolite_set(available, cfg)
+    assert "Cre+PCr" not in got and "Lac" in got and len(got) == 5
+
+    cfg.metabolite_set = "alt"
+    cfg.alt_metabolites = ["Lac", "NAA"]
+    assert resolve_metabolite_set(available, cfg) == ["Lac", "NAA"]
+
+
+def test_metabolite_set_requires_denominator(tmp_path):
+    cfg = PipelineConfig(csv_path=tmp_path / "x.csv", structure_paths={})
+    with pytest.raises(ValueError, match="denominator"):
+        resolve_metabolite_set(["NAA", "Glu"], cfg)
