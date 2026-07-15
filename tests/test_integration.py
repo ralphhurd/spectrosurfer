@@ -16,7 +16,7 @@ from mrsi_pipeline.analysis.gates import in_structure
 from mrsi_pipeline.io.config import PipelineConfig
 from mrsi_pipeline.pipeline import run_pipeline
 
-DATA_DIR = Path(os.environ.get("MRSI_TEST_DATA", "/Users/ralphh/Desktop/testcsi53"))
+DATA_DIR = Path(os.environ.get("MRSI_TEST_DATA", "/Users/ralphh/Desktop/testcsi_test"))
 SCAN_ID = "testcsi53"
 
 pytestmark = pytest.mark.skipif(
