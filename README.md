@@ -39,6 +39,11 @@ Default gates (all configurable): `tissue% > 0.1`, metabolite `%SD < 30`,
 
 ## Install
 
+New to Python / setting up a fresh machine? See **[INSTALL.md](INSTALL.md)** for
+step-by-step instructions (no prior Python needed — `uv` installs it for you).
+
+For an already-set-up dev machine:
+
 ```bash
 uv sync --extra dev
 ```
