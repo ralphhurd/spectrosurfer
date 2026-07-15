@@ -1,5 +1,12 @@
 # Installation
 
+> **First-time collaborators — start here.** This is a **private** repository.
+> Before you can download the code you must (1) be added as a collaborator by the
+> owner, and (2) **accept the invitation** — check your email for a GitHub invite,
+> or go to https://github.com/ralphhurd/mrsi-lcmodel-pipeline while signed in and
+> click **Accept**. Until you accept, the repo page shows a 404 and downloads
+> fail. Not sure if you were added? Ask the owner (ralphhurd).
+
 You do **not** need Python installed already. This project uses
 [`uv`](https://docs.astral.sh/uv/), which downloads the correct Python version
 for you. On a fresh machine the whole setup is three steps: install `uv`, get the
