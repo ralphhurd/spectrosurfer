@@ -59,6 +59,9 @@ GUI:
 uv run python -m mrsi_pipeline.ui.app
 ```
 
+The GUI has **Load config…** / **Save config…** buttons that read and write the
+same TOML format as the CLI's `--config`, so settings move freely between the two.
+
 ## Data
 
 No data is committed. Place scan inputs under `data/` locally (git-ignored) or

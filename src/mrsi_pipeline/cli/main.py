@@ -4,55 +4,15 @@ from __future__ import annotations
 
 import argparse
 import sys
-import tomllib
 from pathlib import Path
 
 from ..io.config import STRUCTURE_FILE_TOKENS, Gates, PipelineConfig
+from ..io.config_file import load_config_file
 from ..pipeline import run_pipeline
 from ..qc.report import qc_frame, scan_summary
 from ..reporting.writer import results_to_string, write_results
 
-# TOML keys allowed at the top level and under [gates], mapped to argparse dests.
-_TOP_LEVEL_KEYS = {
-    "data_dir",
-    "scan_id",
-    "csv_suffix",
-    "metabolite_set",
-    "alt_metabolites",
-    "structures",
-    "out",
-    "qc",
-}
-_GATE_KEYS = {"tissue_threshold", "metab_crlb", "denom_crlb", "gm_gate", "gm_min"}
-
-
-def load_config_file(path: str | Path) -> dict:
-    """Load a TOML config into a dict of argparse-dest overrides.
-
-    Recognises the same names as the CLI flags (underscored), plus a ``[gates]``
-    table. Unknown keys raise, to catch typos early.
-    """
-    with open(path, "rb") as fh:
-        raw = tomllib.load(fh)
-
-    gates = raw.pop("gates", {}) or {}
-    unknown_top = set(raw) - _TOP_LEVEL_KEYS
-    if unknown_top:
-        raise SystemExit(f"error: unknown config keys: {sorted(unknown_top)}")
-    unknown_gate = set(gates) - _GATE_KEYS
-    if unknown_gate:
-        raise SystemExit(f"error: unknown [gates] keys: {sorted(unknown_gate)}")
-
-    overrides: dict = dict(raw)
-    overrides.update(gates)
-
-    bad = [s for s in overrides.get("structures", []) if s not in STRUCTURE_FILE_TOKENS]
-    if bad:
-        raise SystemExit(
-            f"error: unknown structures in config: {bad}; "
-            f"valid: {sorted(STRUCTURE_FILE_TOKENS)}"
-        )
-    return overrides
+__all__ = ["build_parser", "config_from_args", "load_config_file", "main"]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -134,7 +94,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.config:
         # Fold the file in as defaults, then reparse so explicit flags still win.
-        parser.set_defaults(**load_config_file(args.config))
+        try:
+            overrides = load_config_file(args.config)
+        except ValueError as exc:
+            parser.error(str(exc))
+        parser.set_defaults(**overrides)
         args = parser.parse_args(argv)
     config = config_from_args(args)
     result = run_pipeline(config)

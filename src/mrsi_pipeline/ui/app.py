@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..io.config import Gates, PipelineConfig
+from ..io.config_file import dump_config_toml, load_config_file
 from ..pipeline import PipelineResult, run_pipeline
 from ..reporting.writer import write_results
 
@@ -40,6 +41,7 @@ class MainWindow(QWidget):
         super().__init__()
         self.setWindowTitle("MRSI Segmentation–LCModel Pipeline")
         self.result: PipelineResult | None = None
+        self._suspend_rerun = False
         self._build_ui()
 
     # --- construction -----------------------------------------------------
@@ -103,9 +105,15 @@ class MainWindow(QWidget):
         self.export_btn = QPushButton("Export…")
         self.export_btn.clicked.connect(self._export)
         self.export_btn.setEnabled(False)
+        self.load_cfg_btn = QPushButton("Load config…")
+        self.load_cfg_btn.clicked.connect(self._load_config)
+        self.save_cfg_btn = QPushButton("Save config…")
+        self.save_cfg_btn.clicked.connect(self._save_config)
         self.status = QLabel("")
         actions.addWidget(self.run_btn)
         actions.addWidget(self.export_btn)
+        actions.addWidget(self.load_cfg_btn)
+        actions.addWidget(self.save_cfg_btn)
         actions.addWidget(self.status, stretch=1)
         root.addLayout(actions)
 
@@ -147,6 +155,56 @@ class MainWindow(QWidget):
             gm_min=self.gm_min_spin.value(),
         )
 
+    def current_config_dict(self) -> dict:
+        """Gather the current UI settings into config-file (flat) form."""
+        d: dict = {
+            "data_dir": self.data_dir_edit.text().strip(),
+            "scan_id": self.scan_id_edit.text().strip(),
+            "metabolite_set": self.selected_metabolite_set(),
+            "tissue_threshold": self.tissue_spin.value(),
+            "metab_crlb": self.metab_crlb_spin.value(),
+            "denom_crlb": self.denom_crlb_spin.value(),
+            "gm_gate": self.gm_gate_check.isChecked(),
+            "gm_min": self.gm_min_spin.value(),
+        }
+        alt = [m.strip() for m in self.alt_edit.text().split(",") if m.strip()]
+        if alt:
+            d["alt_metabolites"] = alt
+        return d
+
+    def apply_config_dict(self, d: dict) -> None:
+        """Populate the UI controls from a config-file (flat) dict.
+
+        Keys the GUI has no control for (e.g. structures, out) are ignored.
+        """
+        self._suspend_rerun = True
+        try:
+            if "data_dir" in d:
+                self.data_dir_edit.setText(str(d["data_dir"]))
+            if "scan_id" in d:
+                self.scan_id_edit.setText(str(d["scan_id"]))
+            radios = {
+                "core": self.radio_core,
+                "alt": self.radio_alt,
+                "all": self.radio_all,
+            }
+            if d.get("metabolite_set") in radios:
+                radios[d["metabolite_set"]].setChecked(True)
+            if "alt_metabolites" in d:
+                self.alt_edit.setText(", ".join(d["alt_metabolites"]))
+            for key, spin in (
+                ("tissue_threshold", self.tissue_spin),
+                ("metab_crlb", self.metab_crlb_spin),
+                ("denom_crlb", self.denom_crlb_spin),
+                ("gm_min", self.gm_min_spin),
+            ):
+                if key in d:
+                    spin.setValue(float(d[key]))
+            if "gm_gate" in d:
+                self.gm_gate_check.setChecked(bool(d["gm_gate"]))
+        finally:
+            self._suspend_rerun = False
+
     def build_config(self) -> PipelineConfig:
         alt = [m.strip() for m in self.alt_edit.text().split(",") if m.strip()]
         return PipelineConfig.from_scan_dir(
@@ -185,6 +243,8 @@ class MainWindow(QWidget):
         )
 
     def _maybe_rerun(self) -> None:
+        if self._suspend_rerun:
+            return
         if self.result is not None:
             self.run()
 
@@ -214,6 +274,36 @@ class MainWindow(QWidget):
         if path:
             write_results(self.result.results, path)
             self.status.setText(f"Wrote {path}")
+
+    def load_config(self, path: str | Path) -> None:
+        """Load a config file into the UI (used by the button and by tests)."""
+        self.apply_config_dict(load_config_file(path))
+        self.status.setText(f"Loaded {path}")
+
+    def save_config(self, path: str | Path) -> None:
+        """Write the current UI settings to a config file."""
+        Path(path).write_text(dump_config_toml(self.current_config_dict()))
+        self.status.setText(f"Saved {path}")
+
+    def _load_config(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Load config", "", "TOML (*.toml);;All files (*)"
+        )
+        if not path:
+            return
+        try:
+            self.load_config(path)
+        except (ValueError, OSError) as exc:
+            self.status.setText(f"Error: {exc}")
+            if self.isVisible():
+                QMessageBox.warning(self, "Invalid config", str(exc))
+
+    def _save_config(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save config", "config.toml", "TOML (*.toml)"
+        )
+        if path:
+            self.save_config(path)
 
 
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover

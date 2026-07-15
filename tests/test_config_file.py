@@ -38,11 +38,11 @@ def test_load_config_file_flattens_gates(tmp_path):
 def test_load_config_rejects_unknown_keys(tmp_path):
     cfg = tmp_path / "bad.toml"
     cfg.write_text('scan_id = "x"\nnonsense = 1\n')
-    with pytest.raises(SystemExit, match="unknown config keys"):
+    with pytest.raises(ValueError, match="unknown config keys"):
         load_config_file(cfg)
 
     cfg.write_text('scan_id = "x"\n[gates]\nwrong = 1\n')
-    with pytest.raises(SystemExit, match=r"unknown \[gates\] keys"):
+    with pytest.raises(ValueError, match=r"unknown \[gates\] keys"):
         load_config_file(cfg)
 
 
