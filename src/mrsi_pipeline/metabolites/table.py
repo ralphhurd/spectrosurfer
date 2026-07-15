@@ -26,9 +26,23 @@ def resolve_metabolite_set(available: list[str], config: PipelineConfig) -> list
     if config.metabolite_set == "core":
         wanted = list(CORE_METABOLITES)
     elif config.metabolite_set == "alt":
-        wanted = list(config.alt_metabolites)
-        if not wanted:
+        if not config.alt_metabolites:
             raise ValueError("metabolite_set='alt' but alt_metabolites is empty")
+        # Alt names are user-typed, so match case-insensitively and resolve to the
+        # CSV's canonical casing.
+        canonical = {}
+        for name in available:
+            canonical.setdefault(name.strip().casefold(), name)
+        wanted = []
+        missing = []
+        for requested in config.alt_metabolites:
+            match = canonical.get(requested.strip().casefold())
+            if match is None:
+                missing.append(requested)
+            else:
+                wanted.append(match)
+        if missing:
+            raise ValueError(f"requested metabolites not in CSV: {missing}")
     else:  # "all"
         wanted = [m for m in available if m != denom]
 

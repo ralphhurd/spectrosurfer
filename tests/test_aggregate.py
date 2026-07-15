@@ -90,6 +90,22 @@ def test_metabolite_set_resolution(tmp_path):
     assert resolve_metabolite_set(available, cfg) == ["Lac", "NAA"]
 
 
+def test_alt_metabolites_case_insensitive(tmp_path):
+    cfg = PipelineConfig(
+        csv_path=tmp_path / "x.csv",
+        structure_paths={},
+        metabolite_set="alt",
+        alt_metabolites=["glu+gln", "  naa ", "CRE+PCR", "Lac"],
+    )
+    available = ["NAA", "Glu", "Glu+Gln", "Cre+PCr", "Lac"]
+    # Resolves to the CSV's canonical casing; whitespace tolerated; denominator dropped.
+    assert resolve_metabolite_set(available, cfg) == ["Glu+Gln", "NAA", "Lac"]
+
+    cfg.alt_metabolites = ["nope", "naa"]
+    with pytest.raises(ValueError, match=r"not in CSV: \['nope'\]"):
+        resolve_metabolite_set(available, cfg)
+
+
 def test_metabolite_set_requires_denominator(tmp_path):
     cfg = PipelineConfig(csv_path=tmp_path / "x.csv", structure_paths={})
     with pytest.raises(ValueError, match="denominator"):

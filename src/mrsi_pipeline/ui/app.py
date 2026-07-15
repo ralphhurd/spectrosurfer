@@ -75,7 +75,9 @@ class MainWindow(QWidget):
             self.metab_group.addButton(rb)
             set_layout.addWidget(rb)
         self.alt_edit = QLineEdit()
-        self.alt_edit.setPlaceholderText("comma-separated (Alt only), e.g. Lac, NAA+NAAG")
+        self.alt_edit.setPlaceholderText(
+            "comma-separated, case-insensitive (Alt only), e.g. Lac, NAA+NAAG"
+        )
         set_layout.addWidget(self.alt_edit)
         root.addWidget(set_box)
 
