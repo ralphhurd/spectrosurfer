@@ -1,0 +1,33 @@
+# Example configuration for the MRSI segmentation–LCModel pipeline.
+#
+# Run with:   mrsi-pipeline --config config.example.toml
+# Any explicit command-line flag overrides the value here, e.g.
+#             mrsi-pipeline --config config.example.toml --scan-id othercase
+#
+# Data lives outside the repo (git-history-only archival), so point these at a
+# local copy of the scan files.
+
+data_dir = "/Users/ralphh/Desktop/testcsi53"
+scan_id  = "testcsi53"
+
+# Suffix appended to scan_id to find the LCModel CSV.
+csv_suffix = "_r_subcort_fixed.csv"
+
+# Metabolite set: "core" (NAA, Gln, Glu, Glu+Gln), "all", or "alt".
+metabolite_set = "core"
+# Used only when metabolite_set = "alt". Case-insensitive; whitespace tolerated.
+alt_metabolites = ["naa", "glu+gln"]
+
+# Optional: restrict to specific ROI structures (default: all six).
+# structures = ["putamen", "caudate"]
+
+# Optional output paths.
+# out = "results.csv"
+# qc  = "qc.csv"
+
+[gates]
+tissue_threshold = 0.1   # include sub-voxel when structure tissue% > this
+metab_crlb       = 30    # metabolite %SD must be below this
+denom_crlb       = 7     # Cre+PCr %SD must be below this
+gm_gate          = false # enable the gm/(gm+wm) gate (off in the weighted design)
+gm_min           = 0.5   # gm/(gm+wm) threshold when gm_gate = true

@@ -43,9 +43,15 @@ uv sync --extra dev
 CLI:
 
 ```bash
-uv run mrsi-pipeline --config config.toml
-# or point at a data directory directly (see --help)
+# Flag-driven:
+uv run mrsi-pipeline --data-dir /path/to/scan --scan-id testcsi53 --out results.csv
+
+# Or from a reusable TOML config (flags still override it):
+uv run mrsi-pipeline --config config.example.toml
+uv run mrsi-pipeline --config config.example.toml --scan-id othercase
 ```
+
+See [`config.example.toml`](config.example.toml) for all options (`--help` too).
 
 GUI:
 
