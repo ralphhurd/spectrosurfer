@@ -9,7 +9,7 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
-from .config import STRUCTURE_FILE_TOKENS
+from .config import RESERVED_TOKENS
 
 TOP_LEVEL_KEYS = {
     "data_dir",
@@ -45,10 +45,11 @@ def load_config_file(path: str | Path) -> dict:
     overrides: dict = dict(raw)
     overrides.update(gates)
 
-    bad = [s for s in overrides.get("structures", []) if s not in STRUCTURE_FILE_TOKENS]
-    if bad:
+    reserved = [s for s in overrides.get("structures", []) if s in RESERVED_TOKENS]
+    if reserved:
         raise ValueError(
-            f"unknown structures: {bad}; valid: {sorted(STRUCTURE_FILE_TOKENS)}"
+            f"reserved tokens cannot be ROI structures: {reserved} "
+            f"({sorted(RESERVED_TOKENS)} are tissue-class / union files)"
         )
     return overrides
 

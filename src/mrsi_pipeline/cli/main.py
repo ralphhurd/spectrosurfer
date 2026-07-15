@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from ..io.config import STRUCTURE_FILE_TOKENS, Gates, PipelineConfig
+from ..io.config import Gates, PipelineConfig
 from ..io.config_file import load_config_file
 from ..pipeline import run_pipeline
 from ..qc.report import qc_frame, scan_summary
@@ -50,9 +50,10 @@ def build_parser() -> argparse.ArgumentParser:
     sel.add_argument(
         "--structures",
         nargs="+",
-        choices=list(STRUCTURE_FILE_TOKENS),
         default=None,
-        help="Restrict to these ROI structures (default: all).",
+        metavar="TOKEN",
+        help="Restrict to these region tokens, e.g. put caud (default: all "
+        "discovered <scan>_percentages_<token>.txt files).",
     )
 
     g = p.add_argument_group("gates")

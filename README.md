@@ -1,8 +1,13 @@
 # MRSI Segmentation–LCModel Pipeline
 
 Joins per-structure tissue segmentation to LCModel metabolite fits and produces
-**per-ROI metabolite summaries** (putamen, caudate, globus pallidus, thalamus,
-insula, accumbens) for the CNI MRSI / AC-DC shim pilot.
+**per-ROI metabolite summaries** for the CNI MRSI / AC-DC shim pilot.
+
+Any anatomical region is supported: every `<scan>_percentages_<token>.txt` file
+in the data directory is discovered automatically and reported under its file
+token (`put`, `caud`, `pal`, `thal`, `ins`, `nacc`, or an arbitrary one like
+`newlocation`). The `gm`, `wm`, and `subcort` files are reserved (tissue classes
+/ union, used for gating and QC, not reported as ROIs).
 
 This replaces a hand-assembled Excel workbook with a tested, reproducible
 pipeline. Phase 2 (DICOM / T1 / phase-map visualization) is deferred.

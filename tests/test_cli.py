@@ -15,7 +15,7 @@ def test_cli_runs_and_writes(synthetic_scan, capsys):
         [
             "--data-dir", str(data_dir),
             "--scan-id", scan,
-            "--structures", "putamen",
+            "--structures", "put",
             "--out", str(out),
         ]
     )
@@ -30,4 +30,4 @@ def test_cli_runs_and_writes(synthetic_scan, capsys):
     assert naa["weighted_mean"] == pytest.approx(4.5 / 1.6)
     assert naa["n_in_structure"] == 3
 
-    assert "putamen" in capsys.readouterr().out
+    assert "put" in capsys.readouterr().out

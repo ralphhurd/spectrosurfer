@@ -18,22 +18,37 @@ DENOMINATOR = "Cre+PCr"
 #: the exact LCModel CSV column labels.
 CORE_METABOLITES = ["NAA", "Gln", "Glu", "Glu+Gln"]
 
-#: Canonical ROI structure name -> filename token used in
-#: ``<scan>_percentages_<token>.txt``.
-STRUCTURE_FILE_TOKENS = {
-    "putamen": "put",
-    "caudate": "caud",
-    "globus_pallidus": "pal",
-    "thalamus": "thal",
-    "insula": "ins",
-    "accumbens": "nacc",
-}
-
 #: Tissue-class segmentation files (used for gm/(gm+wm) and QC, not ROIs).
 GM_TOKEN = "gm"
 WM_TOKEN = "wm"
 #: Union-of-subcortical-structures file (QC only).
 SUBCORT_TOKEN = "subcort"
+
+#: Tokens that are never treated as ROIs during auto-discovery.
+RESERVED_TOKENS = frozenset({GM_TOKEN, WM_TOKEN, SUBCORT_TOKEN})
+
+#: Preferred display order for the commonly-used ROIs. Any other discovered
+#: region is appended alphabetically. Regions are labelled by their file token
+#: (``put``, ``caud``, ``newlocation``, ...) rather than a canonical name.
+KNOWN_ROI_ORDER = ["put", "caud", "pal", "thal", "ins", "nacc"]
+
+
+def discover_structure_tokens(data_dir: str | Path, scan_id: str) -> list[str]:
+    """Find every ``<scan_id>_percentages_<token>.txt`` ROI in ``data_dir``.
+
+    Returns the region tokens (excluding the reserved gm/wm/subcort files) with
+    the well-known ones first, then any others alphabetically.
+    """
+    data_dir = Path(data_dir)
+    prefix = f"{scan_id}_percentages_"
+    tokens = set()
+    for path in data_dir.glob(f"{prefix}*.txt"):
+        token = path.stem[len(prefix):]
+        if token and token not in RESERVED_TOKENS:
+            tokens.add(token)
+    known = [t for t in KNOWN_ROI_ORDER if t in tokens]
+    extra = sorted(tokens - set(KNOWN_ROI_ORDER))
+    return known + extra
 
 
 @dataclass
@@ -91,24 +106,33 @@ class PipelineConfig:
         structures: list[str] | None = None,
         **kwargs,
     ) -> "PipelineConfig":
-        """Build a config by discovering the standard files for ``scan_id``.
+        """Build a config from the files for ``scan_id`` in ``data_dir``.
 
-        Expects files named ``<scan_id>_percentages_<token>.txt`` and
-        ``<scan_id><csv_suffix>`` inside ``data_dir``.
+        Expects ``<scan_id><csv_suffix>`` and one or more
+        ``<scan_id>_percentages_<token>.txt`` files. If ``structures`` is not
+        given, every non-reserved region file is discovered automatically and
+        each ROI is labelled by its file token. gm/wm files are picked up when
+        present (for the optional gm/(gm+wm) gate).
         """
         data_dir = Path(data_dir)
-        structures = structures or list(STRUCTURE_FILE_TOKENS)
 
         def seg(token: str) -> Path:
             return data_dir / f"{scan_id}_percentages_{token}.txt"
 
-        structure_paths = {
-            name: seg(STRUCTURE_FILE_TOKENS[name]) for name in structures
-        }
+        if structures is None:
+            structures = discover_structure_tokens(data_dir, scan_id)
+            if not structures:
+                raise ValueError(
+                    f"no '{scan_id}_percentages_*.txt' region files found in {data_dir}"
+                )
+
+        structure_paths = {token: seg(token) for token in structures}
+        gm_path = seg(GM_TOKEN)
+        wm_path = seg(WM_TOKEN)
         return cls(
             csv_path=data_dir / f"{scan_id}{csv_suffix}",
             structure_paths=structure_paths,
-            gm_path=seg(GM_TOKEN),
-            wm_path=seg(WM_TOKEN),
+            gm_path=gm_path if gm_path.exists() else None,
+            wm_path=wm_path if wm_path.exists() else None,
             **kwargs,
         )

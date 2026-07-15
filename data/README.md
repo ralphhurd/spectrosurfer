@@ -11,17 +11,22 @@ Given a scan id `<sub>` (e.g. `testcsi53`):
 | File | Meaning |
 |------|---------|
 | `<sub>_r_subcort_fixed.csv` | LCModel fit table (one row per sub-voxel; metabolite value, `%SD`, `/Cre+PCr` triplets). Grid must be reconciled/consistent with the segmentation extent. |
-| `<sub>_percentages_gm.txt` | Gray-matter tissue fraction per `mask_value`. |
-| `<sub>_percentages_wm.txt` | White-matter tissue fraction per `mask_value`. |
-| `<sub>_percentages_put.txt` | Putamen tissue fraction per `mask_value`. |
-| `<sub>_percentages_caud.txt` | Caudate. |
-| `<sub>_percentages_pal.txt` | Globus pallidus. |
-| `<sub>_percentages_thal.txt` | Thalamus. |
-| `<sub>_percentages_ins.txt` | Insula. |
-| `<sub>_percentages_nacc.txt` | Accumbens. |
-| `<sub>_percentages_subcort.txt` | Union of subcortical structures (QC only). |
+| `<sub>_percentages_<token>.txt` | Tissue fraction per `mask_value` for region `<token>`. **Every** such file is auto-discovered and reported under its token. |
+
+**ROI regions** are any `<token>` you provide — the lab set is `put` (putamen),
+`caud` (caudate), `pal` (globus pallidus), `thal` (thalamus), `ins` (insula),
+`nacc` (accumbens), but an arbitrary `<sub>_percentages_newlocation.txt` is
+reported too, as `newlocation`.
+
+**Reserved tokens** are not reported as ROIs:
+
+| Token | Role |
+|-------|------|
+| `gm` / `wm` | Gray/white tissue fractions — used for the optional `gm/(gm+wm)` gate. |
+| `subcort` | Union of subcortical structures — QC only. |
 
 Each `.txt` file has a header line `mask_value tissue%` followed by one row per
 sub-voxel. The number of data rows must equal `n_rows * n_cols` of the CSV grid.
 
-The reference scan used during development lives at `~/Desktop/testcsi53`.
+To analyze a specific subset instead of all discovered regions, use
+`--structures put caud …` (CLI) or a `structures = [...]` list in the config.

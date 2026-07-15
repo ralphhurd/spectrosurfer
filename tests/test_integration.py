@@ -39,7 +39,7 @@ def test_mask_value_join_direction(result):
     # Columns are the inner loop: mask 23 <-> (Col 16, Row 14), putamen tissue 1.0.
     row = result.long[(result.long.mask_value == 23) & (result.long.metabolite == "NAA")].iloc[0]
     assert (int(row.Col), int(row.Row)) == (16, 14)
-    assert result.segmentation.structures["putamen"].loc[23] == pytest.approx(1.0)
+    assert result.segmentation.structures["put"].loc[23] == pytest.approx(1.0)
 
 
 def test_caudate_selection_matches_workbook(result):
@@ -47,7 +47,7 @@ def test_caudate_selection_matches_workbook(result):
     # {7, 8, 16, 17, 26}; mask 25 (tissue == 0.1) is excluded by the strict gate.
     from mrsi_pipeline.io.config import Gates
 
-    caud = result.segmentation.structures["caudate"]
+    caud = result.segmentation.structures["caud"]
     got = sorted(caud[in_structure(caud, Gates())].index.tolist())
     assert got == [7, 8, 16, 17, 26]
 

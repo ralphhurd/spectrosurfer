@@ -1,0 +1,63 @@
+"""Auto-discovery of arbitrary anatomical regions by file token."""
+
+from __future__ import annotations
+
+from mrsi_pipeline.io.config import PipelineConfig, discover_structure_tokens
+from mrsi_pipeline.pipeline import run_pipeline
+
+
+def _scan_with_regions(tmp_path, write_lcmodel_csv, write_segmentation_txt, tokens):
+    scan = "s01"
+    metabs = ["NAA", "Cre+PCr"]
+    subvoxels = [
+        (12, 12, {m: (1.0, 5.0, 1.0) for m in metabs}),
+        (13, 12, {m: (1.0, 5.0, 2.0) for m in metabs}),
+        (12, 13, {m: (1.0, 5.0, 3.0) for m in metabs}),
+        (13, 13, {m: (1.0, 5.0, 4.0) for m in metabs}),
+    ]
+    write_lcmodel_csv(tmp_path / f"{scan}_r_subcort_fixed.csv", subvoxels, metabs)
+    for token in tokens:
+        write_segmentation_txt(tmp_path / f"{scan}_percentages_{token}.txt", [0.5, 0.2, 0.0, 0.9])
+    return tmp_path, scan
+
+
+def test_discover_excludes_reserved_and_labels_by_token(
+    tmp_path, write_lcmodel_csv, write_segmentation_txt
+):
+    # An arbitrary region "newloc" alongside a known one and reserved files.
+    _scan_with_regions(
+        tmp_path, write_lcmodel_csv, write_segmentation_txt,
+        ["put", "newloc", "gm", "wm", "subcort"],
+    )
+    tokens = discover_structure_tokens(tmp_path, "s01")
+    # Known region first, arbitrary one after; gm/wm/subcort excluded.
+    assert tokens == ["put", "newloc"]
+
+
+def test_pipeline_reports_arbitrary_region(
+    tmp_path, write_lcmodel_csv, write_segmentation_txt
+):
+    _scan_with_regions(
+        tmp_path, write_lcmodel_csv, write_segmentation_txt, ["newlocation", "gm", "wm"]
+    )
+    cfg = PipelineConfig.from_scan_dir(tmp_path, "s01", metabolite_set="all")
+    result = run_pipeline(cfg)
+    assert set(result.results["structure"]) == {"newlocation"}
+    # NAA ratio present and finite for the discovered region.
+    row = result.results[result.results.metabolite == "NAA"].iloc[0]
+    assert row["structure"] == "newlocation"
+    assert row["n_in_structure"] == 3
+
+
+def test_from_scan_dir_errors_when_no_regions(tmp_path, write_lcmodel_csv):
+    write_lcmodel_csv(
+        tmp_path / "s01_r_subcort_fixed.csv",
+        [(12, 12, {"NAA": (1, 5, 1), "Cre+PCr": (1, 5, 1)})],
+        ["NAA", "Cre+PCr"],
+    )
+    try:
+        PipelineConfig.from_scan_dir(tmp_path, "s01")
+    except ValueError as exc:
+        assert "no 's01_percentages_" in str(exc)
+    else:  # pragma: no cover
+        raise AssertionError("expected ValueError for missing region files")

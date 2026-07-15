@@ -14,7 +14,7 @@ data_dir = "{data_dir}"
 scan_id = "{scan}"
 metabolite_set = "alt"
 alt_metabolites = ["naa", "glu+gln"]
-structures = ["putamen"]
+structures = ["put"]
 
 [gates]
 tissue_threshold = 0.2
@@ -56,7 +56,7 @@ def test_cli_runs_from_config(synthetic_scan, tmp_path):
     df = pd.read_csv(out)
     # alt set (naa, glu+gln) resolved case-insensitively, restricted to putamen.
     assert set(df["metabolite"]) == {"NAA", "Glu+Gln"}
-    assert set(df["structure"]) == {"putamen"}
+    assert set(df["structure"]) == {"put"}
 
 
 def test_flag_overrides_config(synthetic_scan, tmp_path):
