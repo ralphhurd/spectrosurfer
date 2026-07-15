@@ -1,0 +1,11 @@
+scan_id = "testcsi53"
+alt_metabolites = ["lac", "myo", "gpc"]
+data_dir = "/Users/ralphh/Desktop/testcsi53/"
+metabolite_set = "alt"
+
+[gates]
+tissue_threshold = 0.1
+gm_min = 0.5
+denom_crlb = 7.0
+gm_gate = true
+metab_crlb = 30.0

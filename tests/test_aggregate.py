@@ -69,7 +69,7 @@ def test_aggregate_tissue_weighted_with_gating():
     assert row["n_voxels"] == 2  # mask 2 dropped by denom CRLB gate
     # weighted mean over mask 1 (w0.5,r2) and mask 4 (w0.9,r1)
     assert row["weighted_mean"] == pytest.approx((0.5 * 2 + 0.9 * 1) / 1.4)
-    assert row["coverage"] == pytest.approx(1.4)
+    assert row["effective_voxels"] == pytest.approx(1.4)
 
 
 def test_metabolite_set_resolution(tmp_path):

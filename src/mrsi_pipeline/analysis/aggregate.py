@@ -27,26 +27,26 @@ RESULT_COLUMNS = [
     "weighted_mean",
     "weighted_sd",
     "n_voxels",
-    "coverage",
+    "effective_voxels",
     "n_in_structure",
 ]
 
 
 def weighted_stats(values: pd.Series, weights: pd.Series) -> tuple[float, float, int, float]:
-    """Return (weighted_mean, weighted_sd, n, coverage).
+    """Return (weighted_mean, weighted_sd, n, effective_voxels).
 
     ``weighted_sd`` is the population weighted SD; it is ``NaN`` when fewer than
     two sub-voxels contribute. ``mean`` is ``NaN`` when none do.
     """
     n = int(len(values))
-    coverage = float(weights.sum())
-    if n == 0 or coverage <= 0:
-        return math.nan, math.nan, n, coverage
-    mean = float((weights * values).sum() / coverage)
+    effective_voxels = float(weights.sum())
+    if n == 0 or effective_voxels <= 0:
+        return math.nan, math.nan, n, effective_voxels
+    mean = float((weights * values).sum() / effective_voxels)
     if n < 2:
-        return mean, math.nan, n, coverage
-    var = float((weights * (values - mean) ** 2).sum() / coverage)
-    return mean, math.sqrt(max(var, 0.0)), n, coverage
+        return mean, math.nan, n, effective_voxels
+    var = float((weights * (values - mean) ** 2).sum() / effective_voxels)
+    return mean, math.sqrt(max(var, 0.0)), n, effective_voxels
 
 
 def aggregate(
@@ -71,7 +71,7 @@ def aggregate(
             ratio = mf["ratio"]
             selected = members & quality.reindex(members.index, fill_value=False) & ratio.reindex(members.index).notna()
             idx = selected[selected].index
-            mean, sd, n, coverage = weighted_stats(
+            mean, sd, n, effective_voxels = weighted_stats(
                 ratio.reindex(idx), tissue.reindex(idx)
             )
             records.append(
@@ -81,7 +81,7 @@ def aggregate(
                     "weighted_mean": mean,
                     "weighted_sd": sd,
                     "n_voxels": n,
-                    "coverage": coverage,
+                    "effective_voxels": effective_voxels,
                     "n_in_structure": n_in_structure,
                 }
             )
