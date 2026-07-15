@@ -101,8 +101,12 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(str(exc))
         parser.set_defaults(**overrides)
         args = parser.parse_args(argv)
-    config = config_from_args(args)
-    result = run_pipeline(config)
+    try:
+        config = config_from_args(args)
+        result = run_pipeline(config)
+    except (ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
     summary = scan_summary(result)
     print(f"# {args.scan_id}: grid {summary['grid']} "

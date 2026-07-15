@@ -59,5 +59,16 @@ def test_from_scan_dir_errors_when_no_regions(tmp_path, write_lcmodel_csv):
         PipelineConfig.from_scan_dir(tmp_path, "s01")
     except ValueError as exc:
         assert "no 's01_percentages_" in str(exc)
+        # Error shows the absolute location searched, not a relative fragment.
+        assert str(tmp_path) in str(exc)
     else:  # pragma: no cover
         raise AssertionError("expected ValueError for missing region files")
+
+
+def test_from_scan_dir_expands_user_path(tmp_path, monkeypatch, write_lcmodel_csv, write_segmentation_txt):
+    # A "~"-based path is expanded relative to HOME.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _scan_with_regions(tmp_path, write_lcmodel_csv, write_segmentation_txt, ["put", "gm", "wm"])
+    cfg = PipelineConfig.from_scan_dir("~", "s01")
+    assert cfg.csv_path.is_absolute()
+    assert "put" in cfg.structure_paths

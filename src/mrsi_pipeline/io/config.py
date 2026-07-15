@@ -39,7 +39,7 @@ def discover_structure_tokens(data_dir: str | Path, scan_id: str) -> list[str]:
     Returns the region tokens (excluding the reserved gm/wm/subcort files) with
     the well-known ones first, then any others alphabetically.
     """
-    data_dir = Path(data_dir)
+    data_dir = Path(data_dir).expanduser()
     prefix = f"{scan_id}_percentages_"
     tokens = set()
     for path in data_dir.glob(f"{prefix}*.txt"):
@@ -85,12 +85,14 @@ class PipelineConfig:
     gates: Gates = field(default_factory=Gates)
 
     def __post_init__(self) -> None:
-        self.csv_path = Path(self.csv_path)
-        self.structure_paths = {k: Path(v) for k, v in self.structure_paths.items()}
+        self.csv_path = Path(self.csv_path).expanduser()
+        self.structure_paths = {
+            k: Path(v).expanduser() for k, v in self.structure_paths.items()
+        }
         if self.gm_path is not None:
-            self.gm_path = Path(self.gm_path)
+            self.gm_path = Path(self.gm_path).expanduser()
         if self.wm_path is not None:
-            self.wm_path = Path(self.wm_path)
+            self.wm_path = Path(self.wm_path).expanduser()
         if self.metabolite_set not in ("core", "alt", "all"):
             raise ValueError(
                 f"metabolite_set must be 'core', 'alt', or 'all'; got {self.metabolite_set!r}"
@@ -114,7 +116,7 @@ class PipelineConfig:
         each ROI is labelled by its file token. gm/wm files are picked up when
         present (for the optional gm/(gm+wm) gate).
         """
-        data_dir = Path(data_dir)
+        data_dir = Path(data_dir).expanduser()
 
         def seg(token: str) -> Path:
             return data_dir / f"{scan_id}_percentages_{token}.txt"
@@ -122,8 +124,11 @@ class PipelineConfig:
         if structures is None:
             structures = discover_structure_tokens(data_dir, scan_id)
             if not structures:
+                # Show the absolute location searched so a relative-path mistake
+                # (e.g. "testcsi_test" vs "~/Desktop/testcsi_test") is obvious.
                 raise ValueError(
-                    f"no '{scan_id}_percentages_*.txt' region files found in {data_dir}"
+                    f"no '{scan_id}_percentages_*.txt' region files found in "
+                    f"{data_dir.resolve()}"
                 )
 
         structure_paths = {token: seg(token) for token in structures}
