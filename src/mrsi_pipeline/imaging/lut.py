@@ -1,20 +1,20 @@
-"""16-color phase/field-map LUT (±219 Hz), matching the 'images' renderer.
+"""16-color phase/field-map LUT (±219 Hz), matching ImageJ's ``16_colors`` LUT.
 
-The palette is a 16-step diverging rainbow (black→purple→blue→cyan→green→yellow
-→orange→red→pink→white, low→high) approximating the proposal's Figure 2B color
-bar. Override ``PHASE_LUT_COLORS`` with exact RGBs if the site LUT is available.
+These are the exact 16 band colors from the ImageJ ``16_colors.lut`` used to
+render the proposal's Figure 2B (black→blues→cyan→green→yellow→orange→red→pink
+→white, low→high). Override ``PHASE_LUT_COLORS`` for a different site LUT.
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-#: 16 discrete colors, most-negative → most-positive Hz.
+#: 16 discrete colors (ImageJ 16_colors band values), most-negative → most-positive Hz.
 PHASE_LUT_COLORS = [
-    "#000000", "#3b0a6b", "#2a2a8c", "#1f4fbf",
-    "#1f8fd0", "#26c0c0", "#2fd07a", "#7ad63a",
-    "#c9e02a", "#f0d000", "#f0a000", "#e86010",
-    "#d62020", "#e05aa0", "#f5a8d8", "#ffffff",
+    "#000000", "#0101ab", "#0101e0", "#006eff",
+    "#01abfe", "#01e0fe", "#01fe01", "#beff00",
+    "#ffff00", "#ffe000", "#ff8d00", "#fa5e00",
+    "#f50000", "#f50087", "#deb4de", "#ffffff",
 ]
 
 DEFAULT_RANGE_HZ = 219.0
