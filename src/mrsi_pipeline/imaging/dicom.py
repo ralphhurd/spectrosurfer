@@ -35,8 +35,14 @@ def _iter_dicom_files(path: Path):
         yield f
 
 
-def load_dicom_series(path: str | Path) -> Volume:
-    """Read a directory of single-slice DICOMs into a :class:`Volume` (RAS+)."""
+def load_dicom_series(path: str | Path, dedup=None) -> Volume:
+    """Read a directory of single-slice DICOMs into a :class:`Volume` (RAS+).
+
+    Some series store multiple components at each slice position (e.g. a GE B0
+    field map + magnitude). Pass ``dedup`` — a function ``ds -> score`` — to pick
+    one component per position (the max score wins). Without it, duplicate
+    positions raise, since they would collapse the slice direction.
+    """
     import pydicom
 
     path = Path(path)
@@ -50,6 +56,22 @@ def load_dicom_series(path: str | Path) -> Volume:
             slices.append(ds)
     if len(slices) < 2:
         raise ValueError(f"{path}: need >=2 positioned DICOM slices, found {len(slices)}")
+
+    # Collapse multiple components sharing a slice position.
+    groups: dict[tuple, list] = {}
+    for ds in slices:
+        key = tuple(round(float(x), 2) for x in ds.ImagePositionPatient)
+        groups.setdefault(key, []).append(ds)
+    if any(len(v) > 1 for v in groups.values()):
+        if dedup is None:
+            raise ValueError(
+                f"{path}: multiple components per slice position "
+                "(e.g. field-map + magnitude); pass dedup= to select one "
+                "(see load_field_map)"
+            )
+        slices = [max(v, key=dedup) for v in groups.values()]
+    else:
+        slices = [v[0] for v in groups.values()]
 
     iop = np.array(slices[0].ImageOrientationPatient, float)
     row_cos, col_cos = iop[:3], iop[3:6]
@@ -77,3 +99,13 @@ def load_dicom_series(path: str | Path) -> Volume:
     aff = _LPS_TO_RAS @ aff  # LPS -> RAS
 
     return Volume(data=data, affine=aff)
+
+
+def load_field_map(path: str | Path) -> Volume:
+    """Load a GE B0 field map (Hz), selecting the signed component per position.
+
+    The field map has negative values; the co-located magnitude does not, so the
+    most-negative-minimum component is the field map.
+    """
+    return load_dicom_series(path, dedup=lambda ds: -float(ds.pixel_array.min()))
+

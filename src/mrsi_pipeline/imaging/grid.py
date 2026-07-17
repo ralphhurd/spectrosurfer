@@ -74,6 +74,16 @@ def press_polygon(geom: MRSIGeometry, plane: Plane) -> np.ndarray:
     return plane.world_to_pixel(geom.press_corners())
 
 
+def project_hull(plane: Plane, pts3d: np.ndarray) -> np.ndarray:
+    """Ordered in-plane convex-hull outline of projected 3D points (closed loop)."""
+    from scipy.spatial import ConvexHull
+
+    uv = plane.world_to_pixel(np.asarray(pts3d, float))
+    hull = ConvexHull(uv)
+    loop = uv[hull.vertices]
+    return np.vstack([loop, loop[:1]])
+
+
 def draw_polygons(ax, polys, closed: bool = True, lw: float = 1.0, **kw):
     """Convenience: plot a list of CellPolygon onto a matplotlib axis."""
     for p in polys:

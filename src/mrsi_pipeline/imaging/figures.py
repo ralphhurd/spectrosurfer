@@ -1,0 +1,140 @@
+"""Render Figure-2 panels A, B, D from a T1 volume, a phase map, and MRSI geometry.
+
+Everything is assembled with matplotlib. Grayscale window/level is configurable
+(robust auto default); the phase LUT range defaults to ±219 Hz.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from .dicom import Volume
+from .grid import draw_polygons, macro_polygons, press_polygon, project_hull, subvoxel_polygons
+from .lut import DEFAULT_RANGE_HZ, phase_cmap_norm
+from .pfile import MRSIGeometry
+from .reslice import Plane, axial_plane, sagittal_plane, sample_plane
+
+
+# --- window / level -------------------------------------------------------
+
+@dataclass
+class Window:
+    vmin: float
+    vmax: float
+
+
+def auto_window(data: np.ndarray, plo: float = 1.0, phi: float = 99.0) -> Window:
+    """Robust display window from in-brain (nonzero) percentiles."""
+    vals = data[np.isfinite(data)]
+    vals = vals[vals > 0]
+    if vals.size == 0:
+        return Window(0.0, 1.0)
+    lo, hi = np.percentile(vals, [plo, phi])
+    if hi <= lo:
+        hi = lo + 1.0
+    return Window(float(lo), float(hi))
+
+
+def resolve_window(
+    data: np.ndarray,
+    level: float | None = None,
+    window: float | None = None,
+    clip: tuple[float, float] | None = None,
+) -> Window:
+    """Turn user options into a Window. Precedence: level/window > clip percentiles > auto."""
+    if level is not None and window is not None:
+        return Window(level - window / 2, level + window / 2)
+    if clip is not None:
+        vals = data[np.isfinite(data)]
+        vals = vals[vals > 0]
+        lo, hi = np.percentile(vals, list(clip))
+        return Window(float(lo), float(hi))
+    return auto_window(data)
+
+
+# --- shared helpers -------------------------------------------------------
+
+def _show_gray(ax, plane: Plane, win: Window):
+    ax.imshow(plane.image, cmap="gray", extent=plane.extent, origin="lower",
+              vmin=win.vmin, vmax=win.vmax)
+    ax.set_aspect("equal")
+    ax.axis("off")
+
+
+def _oblique_plane(t1: Volume, geom: MRSIGeometry, fov: float, px: int) -> Plane:
+    return sample_plane(t1, geom.center, geom.row_dir, geom.col_dir, fov, fov, px, px)
+
+
+# --- Panel A: prescription on orthogonal sag + axial ----------------------
+
+def render_panel_A(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
+                   clip=None, fov: float = 200.0, px: int = 400):
+    import matplotlib.pyplot as plt
+
+    win = resolve_window(t1.data, level, window, clip)
+    sag = sagittal_plane(t1, geom.center, fov, px)
+    axi = axial_plane(t1, geom.center, fov, px)
+    fig, axes = plt.subplots(2, 1, figsize=(4, 8))
+    for ax, pl in zip(axes, (sag, axi)):
+        _show_gray(ax, pl, win)
+        hull = project_hull(pl, geom.press_corners_3d())
+        ax.plot(hull[:, 0], hull[:, 1], color="yellow", lw=1.8)
+    axes[0].set_title("A  prescription (ACPC)", fontsize=9)
+    fig.tight_layout()
+    return fig, {"sagittal": sag, "axial": axi, "window": win}
+
+
+# --- Panel B: HOS phase maps in 16-color LUT on orthogonal sag + axial -----
+
+def render_panel_B(t1: Volume, phase: Volume, geom: MRSIGeometry, *,
+                   phase_range: float = DEFAULT_RANGE_HZ, t1_window=None, t1_level=None,
+                   t1_clip=None, fov: float = 200.0, px: int = 400, zero_eps: float = 1e-3):
+    import matplotlib.pyplot as plt
+
+    win = resolve_window(t1.data, t1_level, t1_window, t1_clip)
+    cmap, norm = phase_cmap_norm(-phase_range, phase_range)
+
+    planes = {
+        "sagittal": (sagittal_plane(t1, geom.center, fov, px),
+                     sagittal_plane(phase, geom.center, fov, px)),
+        "axial": (axial_plane(t1, geom.center, fov, px),
+                  axial_plane(phase, geom.center, fov, px)),
+    }
+    fig, axes = plt.subplots(2, 1, figsize=(4.4, 8))
+    im = None
+    for ax, key in zip(axes, ("sagittal", "axial")):
+        t1p, php = planes[key]
+        _show_gray(ax, t1p, win)
+        masked = np.ma.masked_where(np.abs(php.image) < zero_eps, php.image)
+        im = ax.imshow(masked, cmap=cmap, norm=norm, extent=php.extent,
+                       origin="lower", alpha=0.85)
+        box = project_hull(t1p, geom.press_corners_3d())
+        ax.plot(box[:, 0], box[:, 1], color="white", lw=1.2)
+    axes[0].set_title("B  HOS phase map (Hz)", fontsize=9)
+    fig.colorbar(im, ax=axes, fraction=0.046, pad=0.03, label="Hz")
+    return fig, {**{k: v[1] for k, v in planes.items()}, "t1_window": win,
+                 "phase_range": phase_range}
+
+
+# --- Panel D: color-coded grid over oblique T1 ----------------------------
+
+def render_panel_D(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
+                   clip=None, fov: float = 100.0, px: int = 400,
+                   show_subvoxels: bool = True):
+    import matplotlib.pyplot as plt
+
+    win = resolve_window(t1.data, level, window, clip)
+    pl = _oblique_plane(t1, geom, fov, px)
+    fig, ax = plt.subplots(figsize=(6, 6))
+    _show_gray(ax, pl, win)
+    if show_subvoxels:
+        draw_polygons(ax, subvoxel_polygons(geom, pl, 9), lw=0.4, alpha=0.6)
+    draw_polygons(ax, macro_polygons(geom, pl, 9, 3), lw=1.8)
+    press = press_polygon(geom, pl)
+    press = np.vstack([press, press[:1]])
+    ax.plot(press[:, 0], press[:, 1], color="yellow", lw=2.0)
+    ax.set_title("D  analyzed voxel grid", fontsize=9)
+    fig.tight_layout()
+    return fig, {"oblique": pl, "window": win}

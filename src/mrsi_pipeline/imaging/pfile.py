@@ -106,6 +106,14 @@ class MRSIGeometry:
         rng = range(start, start + n)
         return [(ix, iy) for iy in rng for ix in rng]
 
+    def press_corners_3d(self) -> np.ndarray:
+        """8 RAS corners of the full PRESS box (for orthogonal localizer views)."""
+        hr, hc, hn = self.press_size / 2.0
+        return np.array([
+            self.press_center + a * hr * self.row_dir + b * hc * self.col_dir + c * hn * self.normal
+            for a in (-1, 1) for b in (-1, 1) for c in (-1, 1)
+        ])
+
     def press_corners(self) -> np.ndarray:
         """4 RAS corners of the PRESS box rectangle in the center plane."""
         hr = self.press_size[0] / 2.0
