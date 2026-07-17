@@ -21,6 +21,7 @@ imaging = [
     "nibabel>=5.1",
     "spec2nii>=0.8",
     "tifffile>=2024.1",
+    "roifile>=2024.1",
     "matplotlib>=3.7",
 ]
 

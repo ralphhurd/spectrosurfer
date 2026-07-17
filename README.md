@@ -72,6 +72,30 @@ uv run python -m mrsi_pipeline.ui.app
 The GUI has **Load config…** / **Save config…** buttons that read and write the
 same TOML format as the CLI's `--config`, so settings move freely between the two.
 
+## Figure panels (imaging, optional)
+
+Reproduces panels **A/B/D** of the AC/DC proposal Figure 2 from raw inputs — the
+isotropic T1 (DICOM), one HOS B0 phase map (DICOM), and the GE P-file. All MRSI
+geometry (oblique plane, voxel grid, PRESS box) is derived from the P-file header.
+
+```bash
+uv sync --extra imaging
+uv run mrsi-figures \
+  --pfile /path/to/Pxxxxx.7 \
+  --t1    /path/to/T1_dicom_dir \
+  --phase /path/to/hos_b0map_dicom_dir \
+  --out-dir figures/ \
+  --export-editable
+```
+
+Writes `panelA.png` (prescription on sag+axial T1), `panelB.png` (16-color phase
+map ±219 Hz on sag+axial), `panelD.png` (color-coded voxel grid on the oblique
+T1), and `phase_stats.csv` (per macro/sub voxel B0 stats in Hz). Grayscale
+window/level is configurable (`--t1-window/--t1-level` or `--t1-clip LO HI`).
+With `--export-editable` it also writes, under `figures/editable/`, 16-bit TIFF
+T1 planes, 32-bit-float (Hz) phase planes, and an ImageJ `RoiSet.zip` + JSON of
+the grid/PRESS overlays — so you can window and re-LUT in ImageJ/Fiji.
+
 ## Data
 
 No data is committed. Place scan inputs under `data/` locally (git-ignored) or

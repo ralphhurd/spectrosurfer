@@ -1,0 +1,114 @@
+"""Phase stats + editable exports (synthetic) and a gated CLI integration run."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("scipy")
+pytest.importorskip("tifffile")
+pytest.importorskip("roifile")
+
+from mrsi_pipeline.imaging.dicom import Volume
+from mrsi_pipeline.imaging.grid import CellPolygon
+from mrsi_pipeline.imaging.phase_stats import phase_stats
+from mrsi_pipeline.imaging.pfile import MRSIGeometry
+from mrsi_pipeline.imaging.reslice import Plane
+
+
+def _geom(zerofill=32, fov=160.0):
+    return MRSIGeometry(
+        center=np.zeros(3), row_dir=np.array([1.0, 0, 0]), col_dir=np.array([0, 1.0, 0]),
+        normal=np.array([0, 0, 1.0]), fov=(fov, fov), slice_thickness=10.0,
+        matrix=(16, 16), zerofill=zerofill, press_center=np.zeros(3),
+        press_size=np.array([45.0, 50.0, 10.0]), psd="probe", revision=30.0,
+    )
+
+
+def _linear_phase_volume(slope_hz_per_mm=0.5, half=90, spacing=1.0):
+    n = int(2 * half / spacing) + 1
+    xs = (np.arange(n) - n // 2) * spacing
+    data = np.broadcast_to(slope_hz_per_mm * xs[:, None, None], (n, n, n)).astype(np.float32).copy()
+    aff = np.diag([spacing, spacing, spacing, 1.0])
+    aff[:3, 3] = [-half, -half, -half]
+    return Volume(data=data, affine=aff)
+
+
+def test_phase_stats_counts_and_gradient():
+    g = _geom()
+    vol = _linear_phase_volume(slope_hz_per_mm=0.5)
+    df = phase_stats(g, vol, include_subvoxels=True)
+    assert (df.level == "macro").sum() == 9
+    assert (df.level == "sub").sum() == 81
+    macro = df[df.level == "macro"]
+    # phase = 0.5 * R, so mean_hz should track the R coordinate.
+    assert np.corrcoef(macro.R, macro.mean_hz)[0, 1] > 0.999
+    assert macro.mean_hz.max() == pytest.approx(0.5 * macro.R.max(), abs=0.5)
+
+
+def test_phase_stats_macro_only():
+    df = phase_stats(_geom(), _linear_phase_volume(), include_subvoxels=False)
+    assert set(df.level) == {"macro"} and len(df) == 9
+
+
+def _plane():
+    return Plane(image=np.zeros((100, 100), np.float32), center=np.zeros(3),
+                 u_dir=np.array([1.0, 0, 0]), v_dir=np.array([0, 1.0, 0]),
+                 fov_u=50.0, fov_v=50.0)
+
+
+def test_export_roundtrip(tmp_path):
+    import roifile
+    import tifffile
+
+    from mrsi_pipeline.imaging.export import save_plane_tiff, save_polygons_json, save_rois
+
+    pl = _plane()
+    pl.image[40:60, 40:60] = 1000.0
+    t = save_plane_tiff(pl, tmp_path / "t1.tif", "t1")
+    assert tifffile.imread(t).dtype == np.uint16
+    ph = save_plane_tiff(pl, tmp_path / "ph.tif", "phase")
+    assert tifffile.imread(ph).dtype == np.float32
+
+    polys = [
+        CellPolygon("a", np.array([[-10, -10], [10, -10], [10, 10], [-10, 10]], float), "cyan"),
+        CellPolygon("b", np.array([[0, 0], [5, 0], [5, 5], [0, 5]], float), "red"),
+    ]
+    z = save_rois(polys, pl, tmp_path / "RoiSet.zip")
+    rois = roifile.roiread(str(z))
+    assert [r.name for r in rois] == ["a", "b"]
+    j = save_polygons_json(polys, pl, tmp_path / "polys.json")
+    import json
+
+    assert len(json.loads(j.read_text())) == 2
+
+
+# --- gated CLI integration on the real data ------------------------------
+
+IMG = Path(os.environ.get("MRSI_TEST_IMAGES", "/Users/ralphh/Desktop/testcsi53_images"))
+PFILE = Path(
+    os.environ.get("MRSI_TEST_PFILE", "/Users/ralphh/Desktop/testcsi53/32599_5_1_pfile.7/P88064.7")
+)
+
+
+@pytest.mark.skipif(
+    not (PFILE.exists() and (IMG / "32599_2_1.dicom").exists() and (IMG / "32599_3_1.dicom").exists()),
+    reason="reference imaging data not present",
+)
+def test_cli_end_to_end(tmp_path):
+    from mrsi_pipeline.imaging.cli import main
+
+    rc = main([
+        "--pfile", str(PFILE),
+        "--t1", str(IMG / "32599_2_1.dicom"),
+        "--phase", str(IMG / "32599_3_1.dicom"),
+        "--out-dir", str(tmp_path),
+        "--export-editable",
+    ])
+    assert rc == 0
+    for name in ["panelA.png", "panelB.png", "panelD.png", "phase_stats.csv"]:
+        assert (tmp_path / name).exists()
+    assert (tmp_path / "editable" / "D_grid_RoiSet.zip").exists()
