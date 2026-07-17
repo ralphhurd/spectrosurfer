@@ -317,12 +317,18 @@ class AppWindow(QWidget):
         from .imaging_tab import ImagingTab
 
         layout = QVBoxLayout(self)
-        tabs = QTabWidget()
+        self.tabs = QTabWidget()
         self.segmentation = MainWindow()
         self.imaging = ImagingTab()
-        tabs.addTab(self.segmentation, "Segmentation")
-        tabs.addTab(self.imaging, "Figure 2 (imaging)")
-        layout.addWidget(tabs)
+        self.tabs.addTab(self.segmentation, "Segmentation")
+        self.tabs.addTab(self.imaging, "Figure 2 (imaging)")
+        layout.addWidget(self.tabs)
+        # Default the imaging data directory from the segmentation tab when opened.
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+
+    def _on_tab_changed(self, index: int) -> None:
+        if self.tabs.widget(index) is self.imaging:
+            self.imaging.set_default_dir(self.segmentation.data_dir_edit.text().strip())
 
 
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover

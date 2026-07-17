@@ -57,10 +57,11 @@ def resolve_window(
 # --- shared helpers -------------------------------------------------------
 
 def _show_gray(ax, plane: Plane, win: Window):
-    ax.imshow(plane.image, cmap="gray", extent=plane.extent, origin="lower",
-              vmin=win.vmin, vmax=win.vmax)
+    im = ax.imshow(plane.image, cmap="gray", extent=plane.extent, origin="lower",
+                   vmin=win.vmin, vmax=win.vmax)
     ax.set_aspect("equal")
     ax.axis("off")
+    return im
 
 
 def _oblique_plane(t1: Volume, geom: MRSIGeometry, fov: float, px: int) -> Plane:
@@ -77,13 +78,14 @@ def render_panel_A(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
     sag = sagittal_plane(t1, geom.center, fov, px)
     axi = axial_plane(t1, geom.center, fov, px)
     fig, axes = plt.subplots(1, 2, figsize=(8, 4.4), layout="constrained")
+    grays = []
     for ax, pl in zip(axes, (sag, axi)):
-        _show_gray(ax, pl, win)
+        grays.append(_show_gray(ax, pl, win))
         hull = project_hull(pl, geom.press_corners_3d())
         ax.plot(hull[:, 0], hull[:, 1], color="yellow", lw=1.8)
     axes[0].set_title("A  prescription (ACPC) — sagittal", fontsize=9)
     axes[1].set_title("axial", fontsize=9)
-    return fig, {"sagittal": sag, "axial": axi, "window": win}
+    return fig, {"sagittal": sag, "axial": axi, "window": win, "gray": grays}
 
 
 # --- Panel B: HOS phase maps in 16-color LUT on orthogonal sag + axial -----
@@ -111,8 +113,9 @@ def render_panel_B(t1: Volume, phase: Volume, geom: MRSIGeometry, *,
 
     fig, axes = plt.subplots(1, 2, figsize=(8.6, 4.6), layout="constrained")
     im = None
+    grays = []
     for ax, key in zip(axes, ("sagittal", "axial")):
-        _show_gray(ax, t1pl[key], win)
+        grays.append(_show_gray(ax, t1pl[key], win))
         php = phpl[key]
         bad = np.abs(php.image) < zero_eps
         if mag_thr is not None:
@@ -124,7 +127,8 @@ def render_panel_B(t1: Volume, phase: Volume, geom: MRSIGeometry, *,
     axes[0].set_title("B  HOS phase map (Hz) — sagittal", fontsize=9)
     axes[1].set_title("axial", fontsize=9)
     fig.colorbar(im, ax=axes, fraction=0.046, pad=0.02, label="Hz")
-    return fig, {**{k: phpl[k] for k in phpl}, "t1_window": win, "phase_range": phase_range}
+    return fig, {**{k: phpl[k] for k in phpl}, "t1_window": win,
+                 "phase_range": phase_range, "gray": grays}
 
 
 # --- Panel D: color-coded grid over oblique T1 ----------------------------
@@ -137,7 +141,7 @@ def render_panel_D(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
     win = resolve_window(t1.data, level, window, clip)
     pl = _oblique_plane(t1, geom, fov, px)
     fig, ax = plt.subplots(figsize=(6.5, 6.5), layout="constrained")
-    _show_gray(ax, pl, win)
+    gray = _show_gray(ax, pl, win)
     if show_subvoxels:
         draw_polygons(ax, subvoxel_polygons(geom, pl, 9), lw=0.4, alpha=0.6)
     draw_polygons(ax, macro_polygons(geom, pl, 9, 3), lw=1.8)
@@ -145,4 +149,4 @@ def render_panel_D(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
     press = np.vstack([press, press[:1]])
     ax.plot(press[:, 0], press[:, 1], color="yellow", lw=2.0)
     ax.set_title("D  analyzed voxel grid", fontsize=9)
-    return fig, {"oblique": pl, "window": win}
+    return fig, {"oblique": pl, "window": win, "gray": [gray]}

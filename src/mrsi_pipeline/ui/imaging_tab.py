@@ -1,14 +1,14 @@
 """GUI tab: AC/DC Figure-2 panels (A/B/D) from a T1, a phase map, and a P-file.
 
-Inputs are discovered from a data directory + exam number (e.g. 32599). Heavy
+Inputs are discovered from a data directory + exam number (e.g. 32599). Window/
+level is adjusted live (updates the displayed images without re-rendering). Heavy
 imaging dependencies are imported lazily so the tab degrades gracefully when the
 optional ``imaging`` extra is not installed.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -21,6 +21,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
+    QSlider,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -46,6 +48,9 @@ class ImagingTab(QWidget):
         self._geom = None
         self._exam = None
         self._show_subvoxels = True
+        self._gray_images: list = []
+        self._canvases: list = []
+        self._auto_wl = (300.0, 600.0)
         if not _imaging_available():
             lay = QVBoxLayout(self)
             lay.addWidget(QLabel(
@@ -53,6 +58,7 @@ class ImagingTab(QWidget):
                 "Install it to render Figure-2 panels:\n"
                 "    uv sync --extra imaging"
             ))
+            self.dir_edit = None
             return
         self._build_ui()
 
@@ -61,9 +67,31 @@ class ImagingTab(QWidget):
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
 
-        # Inputs: data dir + exam number -> discovery
-        in_box = QGroupBox("Inputs (data directory + exam number)")
-        form = QFormLayout(in_box)
+        top = QHBoxLayout()
+        top.addWidget(self._inputs_box(), stretch=1)
+        top.addWidget(self._options_box(), stretch=1)
+        root.addLayout(top)
+
+        root.addWidget(self._window_level_box())
+
+        actions = QHBoxLayout()
+        self.render_btn = QPushButton("Render A/B/D")
+        self.render_btn.clicked.connect(self.render)
+        self.export_btn = QPushButton("Export…")
+        self.export_btn.clicked.connect(self._export)
+        self.export_btn.setEnabled(False)
+        self.status = QLabel("")
+        actions.addWidget(self.render_btn)
+        actions.addWidget(self.export_btn)
+        actions.addWidget(self.status, stretch=1)
+        root.addLayout(actions)
+
+        self.fig_tabs = QTabWidget()
+        root.addWidget(self.fig_tabs, stretch=1)
+
+    def _inputs_box(self) -> QGroupBox:
+        box = QGroupBox("Inputs (data directory + exam number)")
+        form = QFormLayout(box)
         self.dir_edit = QLineEdit()
         browse = QPushButton("Browse…")
         browse.clicked.connect(self._browse_dir)
@@ -85,50 +113,45 @@ class ImagingTab(QWidget):
         form.addRow(self.pfile_label)
         self.phase_combo = QComboBox()
         form.addRow("Phase series", self.phase_combo)
-        root.addWidget(in_box)
+        return box
 
-        # Options
-        opt_box = QGroupBox("Options")
-        of = QFormLayout(opt_box)
-        self.auto_wl = QCheckBox("Auto window/level")
-        self.auto_wl.setChecked(True)
-        self.auto_wl.toggled.connect(self._toggle_wl)
-        self.level_spin = self._spin(300, 0, 65535, 10)
-        self.window_spin = self._spin(600, 1, 65535, 10)
-        self.level_spin.setEnabled(False)
-        self.window_spin.setEnabled(False)
+    def _options_box(self) -> QGroupBox:
+        box = QGroupBox("Render options")
+        of = QFormLayout(box)
         self.mask_spin = self._spin(0.08, 0.0, 1.0, 0.01)
         self.phase_range_spin = self._spin(219, 1, 1000, 1)
         self.fov_obl_spin = self._spin(100, 20, 300, 5)
         self.fov_ort_spin = self._spin(200, 50, 400, 5)
         self.subvox_check = QCheckBox("Show 81 sub-voxel outlines in D")
         self.subvox_check.setChecked(True)
-        of.addRow(self.auto_wl)
-        of.addRow("T1 level", self.level_spin)
-        of.addRow("T1 window", self.window_spin)
         of.addRow("Brain-mask fraction", self.mask_spin)
         of.addRow("Phase range ±Hz", self.phase_range_spin)
         of.addRow("Oblique FOV (mm)", self.fov_obl_spin)
         of.addRow("Orthogonal FOV (mm)", self.fov_ort_spin)
         of.addRow(self.subvox_check)
-        root.addWidget(opt_box)
+        return box
 
-        # Actions
-        actions = QHBoxLayout()
-        self.render_btn = QPushButton("Render A/B/D")
-        self.render_btn.clicked.connect(self.render)
-        self.export_btn = QPushButton("Export…")
-        self.export_btn.clicked.connect(self._export)
-        self.export_btn.setEnabled(False)
-        self.status = QLabel("")
-        actions.addWidget(self.render_btn)
-        actions.addWidget(self.export_btn)
-        actions.addWidget(self.status, stretch=1)
-        root.addLayout(actions)
-
-        # Figure display (sub-tabs A/B/D)
-        self.fig_tabs = QTabWidget()
-        root.addWidget(self.fig_tabs, stretch=1)
+    def _window_level_box(self) -> QGroupBox:
+        box = QGroupBox("Display window / level (live)")
+        h = QHBoxLayout(box)
+        self.level_slider = QSlider(Qt.Horizontal)
+        self.window_slider = QSlider(Qt.Horizontal)
+        for s in (self.level_slider, self.window_slider):
+            s.setRange(0, 2000)
+            s.valueChanged.connect(self._apply_window)
+        self.level_val = QLabel("—")
+        self.window_val = QLabel("—")
+        auto = QPushButton("Auto")
+        auto.clicked.connect(self._reset_window)
+        h.addWidget(QLabel("Level"))
+        h.addWidget(self.level_slider, stretch=2)
+        h.addWidget(self.level_val)
+        h.addSpacing(12)
+        h.addWidget(QLabel("Window"))
+        h.addWidget(self.window_slider, stretch=2)
+        h.addWidget(self.window_val)
+        h.addWidget(auto)
+        return box
 
     @staticmethod
     def _spin(value, lo, hi, step) -> QDoubleSpinBox:
@@ -139,14 +162,15 @@ class ImagingTab(QWidget):
         s.setValue(value)
         return s
 
-    def _toggle_wl(self, auto: bool) -> None:
-        self.level_spin.setEnabled(not auto)
-        self.window_spin.setEnabled(not auto)
-
     def _browse_dir(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Choose exam data directory")
         if d:
             self.dir_edit.setText(d)
+
+    def set_default_dir(self, path: str) -> None:
+        """Prefill the data directory (e.g. from the Segmentation tab) if empty."""
+        if getattr(self, "dir_edit", None) is not None and not self.dir_edit.text().strip():
+            self.dir_edit.setText(path)
 
     # --- discovery / render ----------------------------------------------
 
@@ -174,11 +198,10 @@ class ImagingTab(QWidget):
     def current_options(self):
         from ..imaging.render import RenderOptions
 
+        # Window/level is applied live after render, so the initial render uses auto.
         return RenderOptions(
             fov_oblique=self.fov_obl_spin.value(),
             fov_ortho=self.fov_ort_spin.value(),
-            t1_level=None if self.auto_wl.isChecked() else self.level_spin.value(),
-            t1_window=None if self.auto_wl.isChecked() else self.window_spin.value(),
             phase_range=self.phase_range_spin.value(),
             mask_frac=self.mask_spin.value(),
             show_subvoxels=self.subvox_check.isChecked(),
@@ -217,18 +240,66 @@ class ImagingTab(QWidget):
 
         self._result, self._geom = result, geom
         self._show_subvoxels = opts.show_subvoxels
+        self._t1max = float(t1.data.max())
+        self._collect_gray_images(result)
+        self._init_window_sliders(result)
         self._display(result)
         self.export_btn.setEnabled(True)
         self.status.setText("Rendered A, D" + (", B + phase stats" if result.figB else " (no phase map)"))
+
+    def _collect_gray_images(self, result):
+        self._gray_images = list(result.infoA.get("gray", []))
+        if result.infoB is not None:
+            self._gray_images += list(result.infoB.get("gray", []))
+        self._gray_images += list(result.infoD.get("gray", []))
+
+    def _init_window_sliders(self, result):
+        win = result.infoA["window"]
+        level = (win.vmin + win.vmax) / 2.0
+        window = max(1.0, win.vmax - win.vmin)
+        self._auto_wl = (level, window)
+        hi = max(int(self._t1max), int(win.vmax) + 1, 1)
+        for s in (self.level_slider, self.window_slider):
+            s.blockSignals(True)
+        self.level_slider.setRange(0, hi)
+        self.window_slider.setRange(1, 2 * hi)
+        self.level_slider.setValue(int(level))
+        self.window_slider.setValue(int(window))
+        for s in (self.level_slider, self.window_slider):
+            s.blockSignals(False)
+        self._update_wl_labels()
+
+    def _apply_window(self):
+        if not self._gray_images:
+            return
+        level = self.level_slider.value()
+        window = max(1, self.window_slider.value())
+        vmin, vmax = level - window / 2, level + window / 2
+        for im in self._gray_images:
+            im.set_clim(vmin, vmax)
+        for c in self._canvases:
+            c.draw_idle()
+        self._update_wl_labels()
+
+    def _reset_window(self):
+        level, window = self._auto_wl
+        self.level_slider.setValue(int(level))
+        self.window_slider.setValue(int(window))  # triggers _apply_window
+
+    def _update_wl_labels(self):
+        self.level_val.setText(str(int(self.level_slider.value())))
+        self.window_val.setText(str(int(self.window_slider.value())))
+
+    # --- display ----------------------------------------------------------
 
     def _display(self, result):
         from matplotlib.backends.backend_qtagg import (
             FigureCanvasQTAgg,
             NavigationToolbar2QT,
         )
-        from PySide6.QtWidgets import QSizePolicy
 
         self.fig_tabs.clear()
+        self._canvases = []
         panels = [("A", result.figA), ("D", result.figD)]
         if result.figB is not None:
             panels.insert(1, ("B", result.figB))
@@ -240,6 +311,7 @@ class ImagingTab(QWidget):
             canvas.setMinimumSize(480, 360)
             lay.addWidget(NavigationToolbar2QT(canvas, page))
             lay.addWidget(canvas, stretch=1)
+            self._canvases.append(canvas)
             self.fig_tabs.addTab(page, f"Panel {name}")
         if result.stats is not None:
             self.fig_tabs.addTab(self._stats_table(result.stats), "Phase stats")
@@ -253,12 +325,9 @@ class ImagingTab(QWidget):
             for c, col in enumerate(cols):
                 v = row[col]
                 text = f"{v:.2f}" if isinstance(v, float) else str(v)
-                item = QTableWidgetItem(text)
-                table.setItem(r, c, item)
+                table.setItem(r, c, QTableWidgetItem(text))
         table.resizeColumnsToContents()
         table.setSortingEnabled(True)
-        from PySide6.QtCore import Qt
-
         table.sortByColumn(0, Qt.AscendingOrder)  # macro rows first
         return table
 
