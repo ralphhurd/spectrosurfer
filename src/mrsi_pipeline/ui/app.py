@@ -306,10 +306,29 @@ class MainWindow(QWidget):
             self.save_config(path)
 
 
+class AppWindow(QWidget):
+    """Top-level window: Segmentation analysis + Figure-2 imaging tabs."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("MRSI Segmentation–LCModel Pipeline")
+        from PySide6.QtWidgets import QTabWidget
+
+        from .imaging_tab import ImagingTab
+
+        layout = QVBoxLayout(self)
+        tabs = QTabWidget()
+        self.segmentation = MainWindow()
+        self.imaging = ImagingTab()
+        tabs.addTab(self.segmentation, "Segmentation")
+        tabs.addTab(self.imaging, "Figure 2 (imaging)")
+        layout.addWidget(tabs)
+
+
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover
     app = QApplication(argv if argv is not None else sys.argv)
-    win = MainWindow()
-    win.resize(820, 640)
+    win = AppWindow()
+    win.resize(900, 760)
     win.show()
     return app.exec()
 

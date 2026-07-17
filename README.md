@@ -69,8 +69,14 @@ GUI:
 uv run python -m mrsi_pipeline.ui.app
 ```
 
-The GUI has **Load config…** / **Save config…** buttons that read and write the
-same TOML format as the CLI's `--config`, so settings move freely between the two.
+The GUI has two tabs:
+- **Segmentation** — the per-ROI metabolite analysis, with **Load config…** /
+  **Save config…** buttons that read/write the same TOML format as the CLI's
+  `--config`, so settings move freely between the two.
+- **Figure 2 (imaging)** — enter a data directory + **exam number** (e.g. `32599`)
+  and it discovers the T1, phase-map, and P-file subdirectories, renders panels
+  A/B/D with adjustable window/level and brain-mask fraction, and exports PNGs +
+  phase stats + ImageJ overlays. Requires the `imaging` extra.
 
 ## Figure panels (imaging, optional)
 

@@ -16,8 +16,10 @@ def build_parser() -> argparse.ArgumentParser:
         prog="mrsi-figures",
         description="Render Figure-2 panels A/B/D and per-voxel phase stats.",
     )
-    p.add_argument("--pfile", required=True, type=Path, help="GE P-file (geometry).")
-    p.add_argument("--t1", required=True, type=Path, help="T1 DICOM series directory.")
+    p.add_argument("--data-dir", type=Path, help="Exam directory to auto-discover inputs in.")
+    p.add_argument("--exam", help="Exam number (e.g. 32599) used to find subdirectories.")
+    p.add_argument("--pfile", type=Path, help="GE P-file (geometry). Overrides discovery.")
+    p.add_argument("--t1", type=Path, help="T1 DICOM series directory. Overrides discovery.")
     p.add_argument("--phase", type=Path, help="HOS phase-map DICOM series (for B + stats).")
     p.add_argument("--out-dir", required=True, type=Path)
 
@@ -41,76 +43,55 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _resolve_inputs(args):
+    """Return (pfile, t1_dir, phase_dir) from explicit paths or exam discovery."""
+    if args.data_dir and args.exam:
+        from .discover import discover_exam_inputs
+        ex = discover_exam_inputs(args.data_dir, args.exam)
+        pfile = args.pfile or ex.pfile
+        t1 = args.t1 or ex.t1
+        phase = args.phase or ex.phase
+        if not (pfile and t1):
+            raise SystemExit(
+                f"error: could not find inputs for exam {args.exam} in {args.data_dir} "
+                f"(missing {ex.missing()}); pass --pfile/--t1/--phase explicitly"
+            )
+        return pfile, t1, phase
+    if not (args.pfile and args.t1):
+        raise SystemExit("error: give --data-dir + --exam, or --pfile + --t1 (+ --phase)")
+    return args.pfile, args.t1, args.phase
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     import matplotlib
     matplotlib.use("Agg")
 
     from .dicom import load_b0map, load_dicom_series
-    from .export import save_plane_tiff, save_polygons_json, save_rois
-    from .figures import render_panel_A, render_panel_B, render_panel_D
-    from .grid import CellPolygon, macro_polygons, press_polygon, subvoxel_polygons
     from .pfile import read_mrsi_geometry
-    from .phase_stats import phase_stats
+    from .render import RenderOptions, generate_figures, save_all
 
-    out = args.out_dir
-    out.mkdir(parents=True, exist_ok=True)
-    edit = out / "editable"
-
-    geom = read_mrsi_geometry(args.pfile)
-    t1 = load_dicom_series(args.t1)
-    phase, magnitude = load_b0map(args.phase) if args.phase else (None, None)
+    pfile, t1_dir, phase_dir = _resolve_inputs(args)
+    geom = read_mrsi_geometry(pfile)
+    t1 = load_dicom_series(t1_dir)
+    phase, magnitude = load_b0map(phase_dir) if phase_dir else (None, None)
     if args.mask_frac <= 0:
         magnitude = None
-    wl = dict(window=args.t1_window, level=args.t1_level,
-              clip=tuple(args.t1_clip) if args.t1_clip else None)
 
-    # Panel A
-    figA, infoA = render_panel_A(t1, geom, fov=args.fov_ortho, px=args.px, **wl)
-    figA.savefig(out / "panelA.png", dpi=150, bbox_inches="tight")
-    print(f"wrote {out/'panelA.png'}", file=sys.stderr)
-
-    # Panel D
-    figD, infoD = render_panel_D(t1, geom, fov=args.fov_oblique, px=args.px,
-                                 show_subvoxels=not args.no_subvoxels, **wl)
-    figD.savefig(out / "panelD.png", dpi=150, bbox_inches="tight")
-    print(f"wrote {out/'panelD.png'}", file=sys.stderr)
-
-    # Panel B + phase stats (need the phase map)
-    infoB = None
-    if phase is not None:
-        figB, infoB = render_panel_B(t1, phase, geom, magnitude=magnitude,
-                                     mask_frac=args.mask_frac, phase_range=args.phase_range,
-                                     fov=args.fov_ortho, px=args.px,
-                                     t1_window=args.t1_window, t1_level=args.t1_level,
-                                     t1_clip=tuple(args.t1_clip) if args.t1_clip else None)
-        figB.savefig(out / "panelB.png", dpi=150, bbox_inches="tight")
-        stats = phase_stats(geom, phase, include_subvoxels=not args.no_subvoxels,
-                            magnitude=magnitude, mask_frac=args.mask_frac)
-        stats.to_csv(out / "phase_stats.csv", index=False)
-        print(f"wrote {out/'panelB.png'} and {out/'phase_stats.csv'}", file=sys.stderr)
-    else:
-        print("no --phase given: skipping panel B and phase_stats.csv", file=sys.stderr)
-
-    if args.export_editable:
-        edit.mkdir(parents=True, exist_ok=True)
-        obl = infoD["oblique"]
-        save_plane_tiff(obl, edit / "D_oblique_t1.tif", "t1")
-        d_polys = macro_polygons(geom, obl, 9, 3)
-        if not args.no_subvoxels:
-            d_polys = subvoxel_polygons(geom, obl, 9) + d_polys
-        pc = press_polygon(geom, obl)
-        d_polys.append(CellPolygon(label="press", uv=pc, color="yellow"))
-        save_rois(d_polys, obl, edit / "D_grid_RoiSet.zip")
-        save_polygons_json(d_polys, obl, edit / "D_grid.json")
-
-        save_plane_tiff(infoA["sagittal"], edit / "A_sagittal_t1.tif", "t1")
-        save_plane_tiff(infoA["axial"], edit / "A_axial_t1.tif", "t1")
-        if infoB is not None:
-            save_plane_tiff(infoB["sagittal"], edit / "B_sagittal_phase.tif", "phase")
-            save_plane_tiff(infoB["axial"], edit / "B_axial_phase.tif", "phase")
-        print(f"wrote editable exports to {edit}", file=sys.stderr)
-
+    opts = RenderOptions(
+        fov_oblique=args.fov_oblique, fov_ortho=args.fov_ortho, px=args.px,
+        t1_window=args.t1_window, t1_level=args.t1_level,
+        t1_clip=tuple(args.t1_clip) if args.t1_clip else None,
+        phase_range=args.phase_range, mask_frac=args.mask_frac,
+        show_subvoxels=not args.no_subvoxels,
+    )
+    result = generate_figures(geom, t1, phase, magnitude, opts)
+    written = save_all(result, args.out_dir, geom, export_editable=args.export_editable,
+                       show_subvoxels=not args.no_subvoxels)
+    for p in written:
+        print(f"wrote {p}", file=sys.stderr)
+    if phase is None:
+        print("no phase map: skipped panel B and phase_stats.csv", file=sys.stderr)
     return 0
 
 
