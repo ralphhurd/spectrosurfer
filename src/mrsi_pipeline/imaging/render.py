@@ -69,11 +69,11 @@ def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
     out.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
 
-    result.figA.savefig(out / "panelA.png", dpi=dpi, bbox_inches="tight")
-    result.figD.savefig(out / "panelD.png", dpi=dpi, bbox_inches="tight")
+    result.figA.savefig(out / "panelA.png", dpi=dpi)
+    result.figD.savefig(out / "panelD.png", dpi=dpi)
     written += [out / "panelA.png", out / "panelD.png"]
     if result.figB is not None:
-        result.figB.savefig(out / "panelB.png", dpi=dpi, bbox_inches="tight")
+        result.figB.savefig(out / "panelB.png", dpi=dpi)
         written.append(out / "panelB.png")
     if result.stats is not None:
         result.stats.to_csv(out / "phase_stats.csv", index=False)

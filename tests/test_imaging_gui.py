@@ -50,6 +50,7 @@ def test_imaging_tab_render(qtbot):
 
     tab.render()
     assert tab._result is not None
-    assert tab.fig_tabs.count() == 3  # A, B, D
+    assert tab.fig_tabs.count() == 4  # A, B, D, Phase stats
+    assert tab.fig_tabs.tabText(3) == "Phase stats"
     assert tab.export_btn.isEnabled()
     assert tab._result.stats is not None and len(tab._result.stats) > 0

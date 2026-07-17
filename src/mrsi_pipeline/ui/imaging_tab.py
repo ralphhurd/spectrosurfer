@@ -21,6 +21,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -224,6 +226,7 @@ class ImagingTab(QWidget):
             FigureCanvasQTAgg,
             NavigationToolbar2QT,
         )
+        from PySide6.QtWidgets import QSizePolicy
 
         self.fig_tabs.clear()
         panels = [("A", result.figA), ("D", result.figD)]
@@ -233,9 +236,31 @@ class ImagingTab(QWidget):
             page = QWidget()
             lay = QVBoxLayout(page)
             canvas = FigureCanvasQTAgg(fig)
+            canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            canvas.setMinimumSize(480, 360)
             lay.addWidget(NavigationToolbar2QT(canvas, page))
-            lay.addWidget(canvas)
+            lay.addWidget(canvas, stretch=1)
             self.fig_tabs.addTab(page, f"Panel {name}")
+        if result.stats is not None:
+            self.fig_tabs.addTab(self._stats_table(result.stats), "Phase stats")
+
+    @staticmethod
+    def _stats_table(df) -> QTableWidget:
+        cols = list(df.columns)
+        table = QTableWidget(len(df), len(cols))
+        table.setHorizontalHeaderLabels(cols)
+        for r, (_, row) in enumerate(df.iterrows()):
+            for c, col in enumerate(cols):
+                v = row[col]
+                text = f"{v:.2f}" if isinstance(v, float) else str(v)
+                item = QTableWidgetItem(text)
+                table.setItem(r, c, item)
+        table.resizeColumnsToContents()
+        table.setSortingEnabled(True)
+        from PySide6.QtCore import Qt
+
+        table.sortByColumn(0, Qt.AscendingOrder)  # macro rows first
+        return table
 
     def _export(self):
         if self._result is None:
