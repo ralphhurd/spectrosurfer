@@ -64,8 +64,20 @@ def _show_gray(ax, plane: Plane, win: Window):
     return im
 
 
+def _orientation_markers(ax) -> None:
+    """Radiological RAS edge labels for the resliced oblique panel D."""
+    common = dict(transform=ax.transAxes, color="white", fontsize=9, fontweight="bold",
+                  bbox=dict(facecolor="black", alpha=0.4, pad=1, edgecolor="none"))
+    ax.text(0.5, 0.985, "A/S", ha="center", va="top", **common)
+    ax.text(0.5, 0.015, "P/I", ha="center", va="bottom", **common)
+    ax.text(0.015, 0.5, "R", ha="left", va="center", **common)
+    ax.text(0.985, 0.5, "L", ha="right", va="center", **common)
+
+
 def _oblique_plane(t1: Volume, geom: MRSIGeometry, fov: float, px: int) -> Plane:
-    return sample_plane(t1, geom.center, geom.row_dir, geom.col_dir, fov, fov, px, px)
+    # Radiological RAS layout: horizontal = row_dir (screen-left = R, right = L);
+    # vertical = -col_dir so anterior/superior is at the top of the display.
+    return sample_plane(t1, geom.center, geom.row_dir, -geom.col_dir, fov, fov, px, px)
 
 
 # --- Panel A: prescription on orthogonal sag + axial ----------------------
@@ -83,8 +95,8 @@ def render_panel_A(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
         grays.append(_show_gray(ax, pl, win))
         hull = project_hull(pl, geom.press_corners_3d())
         ax.plot(hull[:, 0], hull[:, 1], color="yellow", lw=1.8)
-    axes[0].set_title("A  prescription (ACPC) — sagittal", fontsize=9)
-    axes[1].set_title("axial", fontsize=9)
+    axes[0].set_title("sagittal", fontsize=10)
+    axes[1].set_title("axial", fontsize=10)
     return fig, {"sagittal": sag, "axial": axi, "window": win, "gray": grays}
 
 
@@ -150,6 +162,7 @@ def render_panel_D(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
         cu, cv = m.uv[:, 0].mean(), m.uv[:, 1].mean()
         ax.text(cu, cv, m.label, color=m.color, fontsize=8, fontweight="bold",
                 ha="center", va="center")
+    _orientation_markers(ax)
     press = press_polygon(geom, pl)
     press = np.vstack([press, press[:1]])
     ax.plot(press[:, 0], press[:, 1], color="yellow", lw=2.0)
