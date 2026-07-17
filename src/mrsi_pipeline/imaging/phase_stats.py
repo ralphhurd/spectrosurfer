@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from .dicom import Volume
+from .labels import macro_position_label
 from .pfile import MRSIGeometry
 
 
@@ -93,7 +94,7 @@ def phase_stats(geom: MRSIGeometry, phase: Volume, n: int = 9, block: int = 3,
             ]
             c = np.mean(centers, axis=0)
             vals = sample(c, (vx * block, vy * block, thick))
-            rows.append(_stats_row(f"macro{mj * per + mi + 1}", "macro", c, vals))
+            rows.append(_stats_row(macro_position_label(mi, mj, per), "3x3", c, vals))
 
     if include_subvoxels:
         for ix, iy in idx:

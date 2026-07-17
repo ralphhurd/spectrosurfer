@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .labels import macro_position_label
 from .pfile import MRSIGeometry
 from .reslice import Plane
 
@@ -65,7 +66,8 @@ def macro_polygons(geom: MRSIGeometry, plane: Plane, n: int = 9, block: int = 3)
             c01 = geom.cell_corners(ix0, iy0 + block - 1)[3]
             uv = plane.world_to_pixel(np.array([c00, c10, c11, c01]))
             k = mj * per + mi
-            out.append(CellPolygon(label=f"macro{k + 1}", uv=uv, color=MACRO_COLORS[k % len(MACRO_COLORS)]))
+            out.append(CellPolygon(label=macro_position_label(mi, mj, per), uv=uv,
+                                   color=MACRO_COLORS[k % len(MACRO_COLORS)]))
     return out
 
 

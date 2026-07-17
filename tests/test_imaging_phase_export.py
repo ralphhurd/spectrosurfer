@@ -41,9 +41,10 @@ def test_phase_stats_counts_and_gradient():
     g = _geom()
     vol = _linear_phase_volume(slope_hz_per_mm=0.5)
     df = phase_stats(g, vol, include_subvoxels=True)
-    assert (df.level == "macro").sum() == 9
+    macro = df[df.level == "3x3"]
+    assert len(macro) == 9
     assert (df.level == "sub").sum() == 81
-    macro = df[df.level == "macro"]
+    assert set(macro.label) == {"UL", "UC", "UR", "CL", "CC", "CR", "BL", "BC", "BR"}
     # phase = 0.5 * R, so mean_hz should track the R coordinate.
     assert np.corrcoef(macro.R, macro.mean_hz)[0, 1] > 0.999
     assert macro.mean_hz.max() == pytest.approx(0.5 * macro.R.max(), abs=0.5)
@@ -51,7 +52,7 @@ def test_phase_stats_counts_and_gradient():
 
 def test_phase_stats_macro_only():
     df = phase_stats(_geom(), _linear_phase_volume(), include_subvoxels=False)
-    assert set(df.level) == {"macro"} and len(df) == 9
+    assert set(df.level) == {"3x3"} and len(df) == 9
 
 
 def _plane():

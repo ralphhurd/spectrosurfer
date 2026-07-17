@@ -144,7 +144,12 @@ def render_panel_D(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
     gray = _show_gray(ax, pl, win)
     if show_subvoxels:
         draw_polygons(ax, subvoxel_polygons(geom, pl, 9), lw=0.4, alpha=0.6)
-    draw_polygons(ax, macro_polygons(geom, pl, 9, 3), lw=1.8)
+    macros = macro_polygons(geom, pl, 9, 3)
+    draw_polygons(ax, macros, lw=1.8)
+    for m in macros:  # relative-position label (UL, UC, ...) at each macro-voxel
+        cu, cv = m.uv[:, 0].mean(), m.uv[:, 1].mean()
+        ax.text(cu, cv, m.label, color=m.color, fontsize=8, fontweight="bold",
+                ha="center", va="center")
     press = press_polygon(geom, pl)
     press = np.vstack([press, press[:1]])
     ax.plot(press[:, 0], press[:, 1], color="yellow", lw=2.0)
