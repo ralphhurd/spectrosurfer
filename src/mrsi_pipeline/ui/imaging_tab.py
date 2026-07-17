@@ -338,6 +338,8 @@ class ImagingTab(QWidget):
             NavigationToolbar2QT,
         )
 
+        prev = (self.fig_tabs.tabText(self.fig_tabs.currentIndex())
+                if self.fig_tabs.count() else None)
         self.fig_tabs.clear()
         self._canvases = []
         panels = [("A", result.figA), ("D", result.figD)]
@@ -355,6 +357,12 @@ class ImagingTab(QWidget):
             self.fig_tabs.addTab(page, f"Panel {name}")
         if result.stats is not None:
             self.fig_tabs.addTab(self._stats_table(result.stats), "Phase stats")
+        # Stay on the panel the user was viewing across a re-render.
+        if prev:
+            for i in range(self.fig_tabs.count()):
+                if self.fig_tabs.tabText(i) == prev:
+                    self.fig_tabs.setCurrentIndex(i)
+                    break
 
     @staticmethod
     def _stats_table(df) -> QTableWidget:
