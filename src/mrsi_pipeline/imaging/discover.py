@@ -8,8 +8,23 @@ classified by their DICOM ``SeriesDescription``.
 
 from __future__ import annotations
 
+import re
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+
+
+def detect_exam(data_dir: str | Path) -> str | None:
+    """Infer the exam number from ``<exam>_*.dicom`` / ``<exam>_*pfile.7`` subdirs."""
+    data_dir = Path(data_dir).expanduser()
+    if not data_dir.is_dir():
+        return None
+    counts: Counter = Counter()
+    for d in list(data_dir.glob("*.dicom")) + list(data_dir.glob("*pfile.7")):
+        m = re.match(r"(\d+)_", d.name)
+        if m:
+            counts[m.group(1)] += 1
+    return counts.most_common(1)[0][0] if counts else None
 
 
 @dataclass

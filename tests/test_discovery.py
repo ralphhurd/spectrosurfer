@@ -2,8 +2,27 @@
 
 from __future__ import annotations
 
-from mrsi_pipeline.io.config import PipelineConfig, discover_structure_tokens
+from mrsi_pipeline.io.config import PipelineConfig, detect_scan_id, discover_structure_tokens
 from mrsi_pipeline.pipeline import run_pipeline
+
+
+def test_detect_scan_id_and_exam(tmp_path):
+    from mrsi_pipeline.imaging.discover import detect_exam
+
+    (tmp_path / "testcsi25_r_subcort.csv").write_text("Col , Row\n")
+    (tmp_path / "25364_2_1.dicom").mkdir()
+    (tmp_path / "25364_4_1_pfile.7").mkdir()
+    assert detect_scan_id(tmp_path) == "testcsi25"
+    assert detect_exam(tmp_path) == "25364"
+
+
+def test_detect_scan_id_fallbacks(tmp_path):
+    (tmp_path / "sub7_percentages_put.txt").write_text("mask_value tissue%\n1 0.5\n")
+    assert detect_scan_id(tmp_path) == "sub7"
+    (tmp_path / "sub7_percentages_put.txt").unlink()
+    (tmp_path / "sub7_thal_subvoxel_value_selection.txt").write_text("mask_value tissue%\n1 0.5\n")
+    assert detect_scan_id(tmp_path) == "sub7"
+    assert detect_scan_id(tmp_path / "nope") is None
 
 
 def _scan_with_regions(tmp_path, write_lcmodel_csv, write_segmentation_txt, tokens):

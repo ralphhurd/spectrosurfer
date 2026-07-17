@@ -159,21 +159,22 @@ def render_panel_B(t1: Volume, phase: Volume, geom: MRSIGeometry, *,
 
 def render_panel_D(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
                    clip=None, fov: float = 100.0, px: int = 400,
-                   show_subvoxels: bool = True):
+                   show_subvoxels: bool = True, show_macro: bool = True):
     import matplotlib.pyplot as plt
 
     win = resolve_window(t1.data, level, window, clip)
     pl = _oblique_plane(t1, geom, fov, px)
     fig, ax = plt.subplots(figsize=(6.5, 6.5), layout="constrained")
     gray = _show_gray(ax, pl, win)
-    if show_subvoxels:  # full analyzed grid (e.g. 9x9 or 9x11)
+    if show_subvoxels:  # native full analyzed grid (e.g. 9x9 or 9x11)
         draw_polygons(ax, subvoxel_polygons(geom, pl), lw=0.4, alpha=0.6)
-    macros = macro_polygons(geom, pl, 9, 3)  # central 3x3 macro (9 elements)
-    draw_polygons(ax, macros, lw=1.8)
-    for m in macros:  # relative-position label (UL, UC, ...) at each macro-voxel
-        cu, cv = m.uv[:, 0].mean(), m.uv[:, 1].mean()
-        ax.text(cu, cv, m.label, color=m.color, fontsize=8, fontweight="bold",
-                ha="center", va="center")
+    if show_macro:  # central 3x3 color-coded macro (9 elements)
+        macros = macro_polygons(geom, pl, 9, 3)
+        draw_polygons(ax, macros, lw=1.8)
+        for m in macros:  # relative-position label (UL, UC, ...)
+            cu, cv = m.uv[:, 0].mean(), m.uv[:, 1].mean()
+            ax.text(cu, cv, m.label, color=m.color, fontsize=8, fontweight="bold",
+                    ha="center", va="center")
     _orientation_markers(ax, geom)
     press = press_polygon(geom, pl)
     press = np.vstack([press, press[:1]])

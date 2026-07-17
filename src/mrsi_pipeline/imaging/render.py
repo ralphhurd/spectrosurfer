@@ -22,6 +22,7 @@ class RenderOptions:
     phase_range: float = 219.0
     mask_frac: float = 0.08
     show_subvoxels: bool = True
+    show_macro: bool = True
 
 
 @dataclass
@@ -44,7 +45,8 @@ def generate_figures(geom: MRSIGeometry, t1: Volume, phase: Volume | None = None
 
     figA, infoA = render_panel_A(t1, geom, fov=opts.fov_ortho, px=opts.px, **wl)
     figD, infoD = render_panel_D(t1, geom, fov=opts.fov_oblique, px=opts.px,
-                                 show_subvoxels=opts.show_subvoxels, **wl)
+                                 show_subvoxels=opts.show_subvoxels,
+                                 show_macro=opts.show_macro, **wl)
     res = FigureResult(figA=figA, infoA=infoA, figD=figD, infoD=infoD)
 
     if phase is not None:

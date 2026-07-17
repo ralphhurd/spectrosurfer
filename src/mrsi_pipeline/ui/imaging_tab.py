@@ -51,6 +51,8 @@ class ImagingTab(QWidget):
         self._gray_images: list = []
         self._canvases: list = []
         self._auto_wl = (300.0, 600.0)
+        self._vol_key = None
+        self._vols = None  # cached (geom, t1, phase, magnitude)
         if not _imaging_available():
             lay = QVBoxLayout(self)
             lay.addWidget(QLabel(
@@ -122,13 +124,19 @@ class ImagingTab(QWidget):
         self.phase_range_spin = self._spin(219, 1, 1000, 1)
         self.fov_obl_spin = self._spin(100, 20, 300, 5)
         self.fov_ort_spin = self._spin(200, 50, 400, 5)
-        self.subvox_check = QCheckBox("Show 81 sub-voxel outlines in D")
+        self.subvox_check = QCheckBox("Show voxel grid outlines in D")
         self.subvox_check.setChecked(True)
+        self.macro_check = QCheckBox("Show color-coded 3×3 boxes in D")
+        self.macro_check.setChecked(True)
         of.addRow("Brain-mask fraction", self.mask_spin)
         of.addRow("Phase range ±Hz", self.phase_range_spin)
         of.addRow("Oblique FOV (mm)", self.fov_obl_spin)
         of.addRow("Orthogonal FOV (mm)", self.fov_ort_spin)
         of.addRow(self.subvox_check)
+        of.addRow(self.macro_check)
+        # Display toggles re-render fast from cached volumes.
+        self.subvox_check.toggled.connect(self._on_display_toggle)
+        self.macro_check.toggled.connect(self._on_display_toggle)
         return box
 
     def _window_level_box(self) -> QGroupBox:
@@ -170,7 +178,22 @@ class ImagingTab(QWidget):
     def set_default_dir(self, path: str) -> None:
         """Prefill the data directory (e.g. from the Segmentation tab) if empty."""
         if getattr(self, "dir_edit", None) is not None and not self.dir_edit.text().strip():
+            self.set_data_dir(path)
+
+    def set_data_dir(self, path: str) -> None:
+        """Set the data directory and auto-fill the exam number from its contents."""
+        if getattr(self, "dir_edit", None) is None:
+            return
+        if self.dir_edit.text() != path:
             self.dir_edit.setText(path)
+        from pathlib import Path
+
+        if Path(path).expanduser().is_dir():
+            from ..imaging.discover import detect_exam
+
+            exam = detect_exam(path)
+            if exam:
+                self.exam_edit.setText(exam)
 
     # --- discovery / render ----------------------------------------------
 
@@ -205,32 +228,47 @@ class ImagingTab(QWidget):
             phase_range=self.phase_range_spin.value(),
             mask_frac=self.mask_spin.value(),
             show_subvoxels=self.subvox_check.isChecked(),
+            show_macro=self.macro_check.isChecked(),
         )
+
+    def _on_display_toggle(self):
+        """Re-render (fast, from cached volumes) when a display-only toggle changes."""
+        if self._result is not None:
+            self.render()
 
     def render(self):
         ex = self._exam or self.discover()
         if ex is None or not (ex.pfile and ex.t1):
             self.status.setText("Discover valid inputs first.")
             return
-        self.status.setText("Rendering… (loading DICOM/P-file)")
+        opts = self.current_options()
+        phase_path = self.phase_combo.currentData() or ex.phase
+        key = (str(ex.pfile), str(ex.t1), str(phase_path), opts.mask_frac > 0)
+        new_load = key != self._vol_key
+
         self.render_btn.setEnabled(False)
         try:
-            from ..imaging.dicom import load_b0map, load_dicom_series
-            from ..imaging.pfile import read_mrsi_geometry
             from ..imaging.render import generate_figures
 
-            self.repaint()
-            geom = read_mrsi_geometry(ex.pfile)
-            t1 = load_dicom_series(ex.t1)
-            phase_path = self.phase_combo.currentData() or ex.phase
-            opts = self.current_options()
-            phase = magnitude = None
-            if phase_path:
-                phase, magnitude = load_b0map(phase_path)
-                if opts.mask_frac <= 0:
-                    magnitude = None
+            if new_load:
+                self.status.setText("Rendering… (loading DICOM/P-file)")
+                self.repaint()
+                from ..imaging.dicom import load_b0map, load_dicom_series
+                from ..imaging.pfile import read_mrsi_geometry
+
+                geom = read_mrsi_geometry(ex.pfile)
+                t1 = load_dicom_series(ex.t1)
+                phase = magnitude = None
+                if phase_path:
+                    phase, magnitude = load_b0map(phase_path)
+                    if opts.mask_frac <= 0:
+                        magnitude = None
+                self._vol_key, self._vols = key, (geom, t1, phase, magnitude)
+                self._t1max = float(t1.data.max())
+            geom, t1, phase, magnitude = self._vols
             result = generate_figures(geom, t1, phase, magnitude, opts)
         except Exception as exc:
+            self._vol_key = None
             self.status.setText(f"Error: {exc}")
             if self.isVisible():
                 QMessageBox.warning(self, "Render error", str(exc))
@@ -240,10 +278,12 @@ class ImagingTab(QWidget):
 
         self._result, self._geom = result, geom
         self._show_subvoxels = opts.show_subvoxels
-        self._t1max = float(t1.data.max())
         self._collect_gray_images(result)
-        self._init_window_sliders(result)
         self._display(result)
+        if new_load:
+            self._init_window_sliders(result)  # reset window/level for a new study
+        else:
+            self._apply_window()  # preserve the user's window/level across toggles
         self.export_btn.setEnabled(True)
         self.status.setText("Rendered A, D" + (", B + phase stats" if result.figB else " (no phase map)"))
 

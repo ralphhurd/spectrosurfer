@@ -323,12 +323,48 @@ class AppWindow(QWidget):
         self.tabs.addTab(self.segmentation, "Segmentation")
         self.tabs.addTab(self.imaging, "Figure 2 (imaging)")
         layout.addWidget(self.tabs)
-        # Default the imaging data directory from the segmentation tab when opened.
-        self.tabs.currentChanged.connect(self._on_tab_changed)
 
-    def _on_tab_changed(self, index: int) -> None:
-        if self.tabs.widget(index) is self.imaging:
-            self.imaging.set_default_dir(self.segmentation.data_dir_edit.text().strip())
+        # Both tabs share one study directory; keep them in sync and auto-fill the
+        # scan id (segmentation) and exam number (imaging) from the chosen folder.
+        self._syncing = False
+        self.segmentation.data_dir_edit.textChanged.connect(
+            lambda t: self._sync_dir(t, source="seg")
+        )
+        if getattr(self.imaging, "dir_edit", None) is not None:
+            self.imaging.dir_edit.textChanged.connect(
+                lambda t: self._sync_dir(t, source="img")
+            )
+
+    def _sync_dir(self, text: str, source: str) -> None:
+        if self._syncing:
+            return
+        self._syncing = True
+        try:
+            img_edit = getattr(self.imaging, "dir_edit", None)
+            if source == "seg" and img_edit is not None and img_edit.text() != text:
+                img_edit.setText(text)
+            elif source == "img" and self.segmentation.data_dir_edit.text() != text:
+                self.segmentation.data_dir_edit.setText(text)
+            self._autofill_ids(text)
+        finally:
+            self._syncing = False
+
+    def _autofill_ids(self, path: str) -> None:
+        from pathlib import Path
+
+        if not Path(path).expanduser().is_dir():
+            return
+        from ..io.config import detect_scan_id
+
+        scan_id = detect_scan_id(path)
+        if scan_id:
+            self.segmentation.scan_id_edit.setText(scan_id)
+        if getattr(self.imaging, "exam_edit", None) is not None:
+            from ..imaging.discover import detect_exam
+
+            exam = detect_exam(path)
+            if exam:
+                self.imaging.exam_edit.setText(exam)
 
 
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover

@@ -43,6 +43,24 @@ REDUCED_SUFFIX = "_subvoxel_value_selection.txt"
 KNOWN_ROI_ORDER = ["put", "caud", "pal", "thal", "ins", "nacc"]
 
 
+def detect_scan_id(data_dir: str | Path) -> str | None:
+    """Infer the segmentation scan id from the files in a study directory.
+
+    Looks for ``<scan>_r_subcort*.csv``, then ``<scan>_percentages_*.txt``, then
+    ``<scan>_<token>_subvoxel_value_selection.txt``.
+    """
+    data_dir = Path(data_dir).expanduser()
+    if not data_dir.is_dir():
+        return None
+    for f in sorted(data_dir.glob("*_r_subcort*.csv")):
+        return f.name.split("_r_subcort")[0]
+    for f in sorted(data_dir.glob("*_percentages_*.txt")):
+        return f.name.split("_percentages_")[0]
+    for f in sorted(data_dir.glob("*_subvoxel_value_selection.txt")):
+        return f.name.replace("_subvoxel_value_selection.txt", "").rsplit("_", 1)[0]
+    return None
+
+
 def discover_structure_tokens(data_dir: str | Path, scan_id: str) -> list[str]:
     """Find every ROI region for ``scan_id`` in ``data_dir``.
 
