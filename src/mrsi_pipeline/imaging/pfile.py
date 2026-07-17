@@ -77,32 +77,37 @@ class MRSIGeometry:
         """In-plane recon voxel size (mm) = FOV / zero-filled matrix."""
         return (self.fov[0] / self.zerofill, self.fov[1] / self.zerofill)
 
-    def _plane_origin(self) -> np.ndarray:
-        """Top-left corner of the FOV in the center plane (RAS)."""
-        return (
-            self.center
-            - self.row_dir * self.fov[0] / 2.0
-            - self.col_dir * self.fov[1] / 2.0
-        )
+    @property
+    def center_index(self) -> int:
+        """The 1-based grid index whose cell center sits at the MRSI center.
+
+        The recon grid is centered on cell ``(center_index, center_index)`` =
+        ``zerofill // 2`` (e.g. 16 for a 32×32 grid), matching the acquisition's
+        DC/isocenter convention.
+        """
+        return self.zerofill // 2
 
     def cell_center(self, ix: int, iy: int) -> np.ndarray:
-        """RAS center of recon grid cell ``(ix, iy)``, 1-based on the zerofill grid."""
+        """RAS center of recon grid cell ``(ix, iy)``, 1-based, centered on cell (16,16)."""
         vx, vy = self.voxel_size
+        ci = self.center_index
         return (
-            self._plane_origin()
-            + self.row_dir * (ix - 0.5) * vx
-            + self.col_dir * (iy - 0.5) * vy
+            self.center
+            + self.row_dir * (ix - ci) * vx
+            + self.col_dir * (iy - ci) * vy
         )
 
     def cell_corners(self, ix: int, iy: int) -> np.ndarray:
         """4 RAS corners (closed loop not included) of recon cell ``(ix, iy)``."""
         vx, vy = self.voxel_size
-        o = self._plane_origin() + self.row_dir * (ix - 1) * vx + self.col_dir * (iy - 1) * vy
-        return np.array([o, o + self.row_dir * vx, o + self.row_dir * vx + self.col_dir * vy, o + self.col_dir * vy])
+        c = self.cell_center(ix, iy)
+        hr = self.row_dir * vx / 2.0
+        hc = self.col_dir * vy / 2.0
+        return np.array([c - hr - hc, c + hr - hc, c + hr + hc, c - hr + hc])
 
     def analyzed_indices(self, n: int = 9) -> list[tuple[int, int]]:
-        """1-based ``(ix, iy)`` of the central ``n×n`` analyzed cells in the zerofill grid."""
-        start = (self.zerofill - n) // 2 + 1  # 32,9 -> 12 ; matches CSV Col/Row 12..20
+        """1-based ``(ix, iy)`` of the central ``n×n`` analyzed cells, centered on cell (16,16)."""
+        start = self.center_index - n // 2  # 16 - 4 = 12 ; matches CSV Col/Row 12..20
         rng = range(start, start + n)
         return [(ix, iy) for iy in rng for ix in rng]
 

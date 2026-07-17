@@ -59,6 +59,12 @@ def test_analyzed_grid_matches_csv_indices(geom):
     idx = geom.analyzed_indices(9)
     assert len(idx) == 81
     assert idx[0] == (12, 12) and idx[-1] == (20, 20)  # == testcsi53 CSV Col/Row
+    assert geom.center_index == 16
+
+
+def test_grid_centered_on_cell_16_16(geom):
+    # The center cell (16,16) sits exactly at the MRSI/PRESS center.
+    assert np.allclose(geom.cell_center(16, 16), geom.center, atol=1e-6)
 
 
 def test_cell_and_press_corners_in_plane(geom):

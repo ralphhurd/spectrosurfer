@@ -43,25 +43,8 @@ def load_dicom_series(path: str | Path, dedup=None) -> Volume:
     one component per position (the max score wins). Without it, duplicate
     positions raise, since they would collapse the slice direction.
     """
-    import pydicom
-
     path = Path(path)
-    slices = []
-    for f in _iter_dicom_files(path):
-        try:
-            ds = pydicom.dcmread(f, force=True)
-        except Exception:
-            continue
-        if hasattr(ds, "ImagePositionPatient") and hasattr(ds, "PixelData"):
-            slices.append(ds)
-    if len(slices) < 2:
-        raise ValueError(f"{path}: need >=2 positioned DICOM slices, found {len(slices)}")
-
-    # Collapse multiple components sharing a slice position.
-    groups: dict[tuple, list] = {}
-    for ds in slices:
-        key = tuple(round(float(x), 2) for x in ds.ImagePositionPatient)
-        groups.setdefault(key, []).append(ds)
+    groups = _read_grouped(path)
     if any(len(v) > 1 for v in groups.values()):
         if dedup is None:
             raise ValueError(
@@ -72,11 +55,35 @@ def load_dicom_series(path: str | Path, dedup=None) -> Volume:
         slices = [max(v, key=dedup) for v in groups.values()]
     else:
         slices = [v[0] for v in groups.values()]
+    return _build_volume(slices)
 
+
+def _read_grouped(path: Path) -> dict:
+    """Read positioned DICOMs and group them by (rounded) slice position."""
+    import pydicom
+
+    slices = []
+    for f in _iter_dicom_files(path):
+        try:
+            ds = pydicom.dcmread(f, force=True)
+        except Exception:
+            continue
+        if hasattr(ds, "ImagePositionPatient") and hasattr(ds, "PixelData"):
+            slices.append(ds)
+    if len(slices) < 2:
+        raise ValueError(f"{path}: need >=2 positioned DICOM slices, found {len(slices)}")
+    groups: dict[tuple, list] = {}
+    for ds in slices:
+        key = tuple(round(float(x), 2) for x in ds.ImagePositionPatient)
+        groups.setdefault(key, []).append(ds)
+    return groups
+
+
+def _build_volume(slices: list) -> Volume:
     iop = np.array(slices[0].ImageOrientationPatient, float)
     row_cos, col_cos = iop[:3], iop[3:6]
     normal = np.cross(row_cos, col_cos)
-    slices.sort(key=lambda d: float(np.dot(np.array(d.ImagePositionPatient, float), normal)))
+    slices = sorted(slices, key=lambda d: float(np.dot(np.array(d.ImagePositionPatient, float), normal)))
 
     ipp0 = np.array(slices[0].ImagePositionPatient, float)
     slice_vec = np.array(slices[1].ImagePositionPatient, float) - ipp0
@@ -97,15 +104,25 @@ def load_dicom_series(path: str | Path, dedup=None) -> Volume:
     aff[:3, 2] = slice_vec  # per slice index k (direction + spacing)
     aff[:3, 3] = ipp0
     aff = _LPS_TO_RAS @ aff  # LPS -> RAS
-
     return Volume(data=data, affine=aff)
 
 
 def load_field_map(path: str | Path) -> Volume:
-    """Load a GE B0 field map (Hz), selecting the signed component per position.
-
-    The field map has negative values; the co-located magnitude does not, so the
-    most-negative-minimum component is the field map.
-    """
+    """Load a GE B0 field map (Hz), selecting the signed component per position."""
     return load_dicom_series(path, dedup=lambda ds: -float(ds.pixel_array.min()))
+
+
+def load_b0map(path: str | Path) -> tuple[Volume, Volume | None]:
+    """Load (field map in Hz, magnitude) from a GE HOS b0map series.
+
+    Where two components share each slice position, the signed one is the field
+    map and the all-positive one is the magnitude (used to mask out-of-brain
+    voxels). Returns ``(field, None)`` if the series has no magnitude component.
+    """
+    groups = _read_grouped(Path(path))
+    if all(len(v) == 1 for v in groups.values()):
+        return _build_volume([v[0] for v in groups.values()]), None
+    field = _build_volume([min(v, key=lambda ds: float(ds.pixel_array.min())) for v in groups.values()])
+    magnitude = _build_volume([max(v, key=lambda ds: float(ds.pixel_array.min())) for v in groups.values()])
+    return field, magnitude
 

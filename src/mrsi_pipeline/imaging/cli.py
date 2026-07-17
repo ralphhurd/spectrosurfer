@@ -31,6 +31,9 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--t1-clip", type=float, nargs=2, metavar=("LO", "HI"),
                    help="Percentiles for the T1 window, e.g. 1 99.")
     p.add_argument("--phase-range", type=float, default=219.0, help="±Hz for the LUT.")
+    p.add_argument("--mask-frac", type=float, default=0.08,
+                   help="Brain-mask threshold as a fraction of the magnitude's 95th "
+                   "percentile (masks out-of-brain phase). 0 disables.")
 
     p.add_argument("--no-subvoxels", action="store_true", help="Hide the 81 sub-voxel outlines in D.")
     p.add_argument("--export-editable", action="store_true",
@@ -43,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     import matplotlib
     matplotlib.use("Agg")
 
-    from .dicom import load_dicom_series, load_field_map
+    from .dicom import load_b0map, load_dicom_series
     from .export import save_plane_tiff, save_polygons_json, save_rois
     from .figures import render_panel_A, render_panel_B, render_panel_D
     from .grid import CellPolygon, macro_polygons, press_polygon, subvoxel_polygons
@@ -56,7 +59,9 @@ def main(argv: list[str] | None = None) -> int:
 
     geom = read_mrsi_geometry(args.pfile)
     t1 = load_dicom_series(args.t1)
-    phase = load_field_map(args.phase) if args.phase else None
+    phase, magnitude = load_b0map(args.phase) if args.phase else (None, None)
+    if args.mask_frac <= 0:
+        magnitude = None
     wl = dict(window=args.t1_window, level=args.t1_level,
               clip=tuple(args.t1_clip) if args.t1_clip else None)
 
@@ -74,12 +79,14 @@ def main(argv: list[str] | None = None) -> int:
     # Panel B + phase stats (need the phase map)
     infoB = None
     if phase is not None:
-        figB, infoB = render_panel_B(t1, phase, geom, phase_range=args.phase_range,
+        figB, infoB = render_panel_B(t1, phase, geom, magnitude=magnitude,
+                                     mask_frac=args.mask_frac, phase_range=args.phase_range,
                                      fov=args.fov_ortho, px=args.px,
                                      t1_window=args.t1_window, t1_level=args.t1_level,
                                      t1_clip=tuple(args.t1_clip) if args.t1_clip else None)
         figB.savefig(out / "panelB.png", dpi=150, bbox_inches="tight")
-        stats = phase_stats(geom, phase, include_subvoxels=not args.no_subvoxels)
+        stats = phase_stats(geom, phase, include_subvoxels=not args.no_subvoxels,
+                            magnitude=magnitude, mask_frac=args.mask_frac)
         stats.to_csv(out / "phase_stats.csv", index=False)
         print(f"wrote {out/'panelB.png'} and {out/'phase_stats.csv'}", file=sys.stderr)
     else:

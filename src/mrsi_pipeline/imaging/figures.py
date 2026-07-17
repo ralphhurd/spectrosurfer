@@ -89,33 +89,41 @@ def render_panel_A(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
 # --- Panel B: HOS phase maps in 16-color LUT on orthogonal sag + axial -----
 
 def render_panel_B(t1: Volume, phase: Volume, geom: MRSIGeometry, *,
+                   magnitude: Volume | None = None, mask_frac: float = 0.08,
                    phase_range: float = DEFAULT_RANGE_HZ, t1_window=None, t1_level=None,
                    t1_clip=None, fov: float = 200.0, px: int = 400, zero_eps: float = 1e-3):
     import matplotlib.pyplot as plt
 
     win = resolve_window(t1.data, t1_level, t1_window, t1_clip)
     cmap, norm = phase_cmap_norm(-phase_range, phase_range)
+    mag_thr = None
+    if magnitude is not None:
+        pos = magnitude.data[magnitude.data > 0]
+        if pos.size:
+            mag_thr = mask_frac * float(np.percentile(pos, 95))
 
-    planes = {
-        "sagittal": (sagittal_plane(t1, geom.center, fov, px),
-                     sagittal_plane(phase, geom.center, fov, px)),
-        "axial": (axial_plane(t1, geom.center, fov, px),
-                  axial_plane(phase, geom.center, fov, px)),
-    }
+    def plane_for(vol):
+        return {"sagittal": sagittal_plane(vol, geom.center, fov, px),
+                "axial": axial_plane(vol, geom.center, fov, px)}
+
+    t1pl, phpl = plane_for(t1), plane_for(phase)
+    magpl = plane_for(magnitude) if magnitude is not None else None
+
     fig, axes = plt.subplots(2, 1, figsize=(4.4, 8))
     im = None
     for ax, key in zip(axes, ("sagittal", "axial")):
-        t1p, php = planes[key]
-        _show_gray(ax, t1p, win)
-        masked = np.ma.masked_where(np.abs(php.image) < zero_eps, php.image)
-        im = ax.imshow(masked, cmap=cmap, norm=norm, extent=php.extent,
-                       origin="lower", alpha=0.85)
-        box = project_hull(t1p, geom.press_corners_3d())
+        _show_gray(ax, t1pl[key], win)
+        php = phpl[key]
+        bad = np.abs(php.image) < zero_eps
+        if mag_thr is not None:
+            bad = bad | (magpl[key].image < mag_thr)  # outside brain -> transparent
+        im = ax.imshow(np.ma.masked_where(bad, php.image), cmap=cmap, norm=norm,
+                       extent=php.extent, origin="lower", alpha=0.85)
+        box = project_hull(t1pl[key], geom.press_corners_3d())
         ax.plot(box[:, 0], box[:, 1], color="white", lw=1.2)
     axes[0].set_title("B  HOS phase map (Hz)", fontsize=9)
     fig.colorbar(im, ax=axes, fraction=0.046, pad=0.03, label="Hz")
-    return fig, {**{k: v[1] for k, v in planes.items()}, "t1_window": win,
-                 "phase_range": phase_range}
+    return fig, {**{k: phpl[k] for k in phpl}, "t1_window": win, "phase_range": phase_range}
 
 
 # --- Panel D: color-coded grid over oblique T1 ----------------------------

@@ -10,8 +10,13 @@ from .pfile import MRSIGeometry
 
 
 def _sample_box(phase: Volume, center, row_dir, col_dir, normal, size,
-                nsamp=(5, 5, 3)) -> np.ndarray:
-    """Trilinearly sample the phase volume on a grid filling one voxel box (Hz)."""
+                nsamp=(5, 5, 3), magnitude: Volume | None = None,
+                mag_thr: float | None = None) -> np.ndarray:
+    """Trilinearly sample the phase volume on a grid filling one voxel box (Hz).
+
+    If ``magnitude``/``mag_thr`` are given, samples where the magnitude is below
+    the threshold (out of brain) are dropped.
+    """
     from scipy.ndimage import map_coordinates
 
     hs = np.asarray(size, float) / 2.0
@@ -29,7 +34,14 @@ def _sample_box(phase: Volume, center, row_dir, col_dir, normal, size,
     vals = map_coordinates(
         phase.data, [ijk[:, 0], ijk[:, 1], ijk[:, 2]], order=1, mode="constant", cval=np.nan
     )
-    return vals[np.isfinite(vals)]
+    keep = np.isfinite(vals)
+    if magnitude is not None and mag_thr is not None:
+        mijk = magnitude.world_to_voxel(pts)
+        mvals = map_coordinates(
+            magnitude.data, [mijk[:, 0], mijk[:, 1], mijk[:, 2]], order=1, mode="constant", cval=0.0
+        )
+        keep = keep & (mvals >= mag_thr)
+    return vals[keep]
 
 
 def _stats_row(label: str, level: str, center, vals: np.ndarray) -> dict:
@@ -49,10 +61,24 @@ def _stats_row(label: str, level: str, center, vals: np.ndarray) -> dict:
 
 
 def phase_stats(geom: MRSIGeometry, phase: Volume, n: int = 9, block: int = 3,
-                include_subvoxels: bool = True) -> pd.DataFrame:
-    """Field-map Hz stats per analyzed voxel, at macro (3×3) and sub-voxel levels."""
+                include_subvoxels: bool = True, magnitude: Volume | None = None,
+                mask_frac: float = 0.08) -> pd.DataFrame:
+    """Field-map Hz stats per analyzed voxel, at macro (3×3) and sub-voxel levels.
+
+    ``magnitude`` (with ``mask_frac``) restricts stats to in-brain samples.
+    """
     vx, vy = geom.voxel_size
     thick = geom.slice_thickness
+    mag_thr = None
+    if magnitude is not None:
+        pos = magnitude.data[magnitude.data > 0]
+        if pos.size:
+            mag_thr = mask_frac * float(np.percentile(pos, 95))
+
+    def sample(c, size):
+        return _sample_box(phase, c, geom.row_dir, geom.col_dir, geom.normal, size,
+                           magnitude=magnitude, mag_thr=mag_thr)
+
     rows: list[dict] = []
 
     # macro-voxels (averaged 3×3 blocks)
@@ -66,15 +92,13 @@ def phase_stats(geom: MRSIGeometry, phase: Volume, n: int = 9, block: int = 3,
                 for dy in range(block) for dx in range(block)
             ]
             c = np.mean(centers, axis=0)
-            vals = _sample_box(phase, c, geom.row_dir, geom.col_dir, geom.normal,
-                               (vx * block, vy * block, thick))
+            vals = sample(c, (vx * block, vy * block, thick))
             rows.append(_stats_row(f"macro{mj * per + mi + 1}", "macro", c, vals))
 
     if include_subvoxels:
         for ix, iy in idx:
             c = geom.cell_center(ix, iy)
-            vals = _sample_box(phase, c, geom.row_dir, geom.col_dir, geom.normal,
-                               (vx, vy, thick))
+            vals = sample(c, (vx, vy, thick))
             rows.append(_stats_row(f"{ix},{iy}", "sub", c, vals))
 
     return pd.DataFrame(rows)
