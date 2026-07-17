@@ -1,0 +1,101 @@
+# Figure-2 Imaging — Quick Guide
+
+Rendering panels **A, B, D** (and per-voxel phase statistics) from a single study
+directory, in the GUI or from the CLI.
+
+> This is the text version. A fully illustrated manual with screenshots and
+> rendered panels can be generated locally; it is kept out of the repository
+> because it embeds brain images.
+
+## Overview
+
+The application has two tabs: **Segmentation** (per-ROI metabolite analysis) and
+**Figure 2 (imaging)**. This guide covers the imaging tab, which reproduces
+Figure 2 of the AC/DC proposal from one study folder.
+
+For a chosen study directory the tool auto-discovers three inputs — the **T1**
+(`<exam>_*.dicom`, "T1w …"), the **HOS phase map** (`<exam>_*.dicom`, "GE
+HOSpatch"), and the **P-file** (`<exam>_*pfile.7/P*.7`) — and produces:
+
+- **Panel A** — sagittal and axial T1 localizers with the PRESS prescription box.
+- **Panel B** — the higher-order-shim (HOS) B0 phase map in the 16-color LUT
+  (±219 Hz), brain-masked, on sagittal and axial T1.
+- **Panel D** — the analyzed voxel grid over the anatomical T1 slice, with a
+  central 3×3 color-coded macro grid (labelled `UL … BR`) and RAS orientation
+  markers.
+- **Phase stats** — a sortable table of per-voxel field-map statistics (Hz), also
+  exported to `phase_stats.csv`.
+
+All MRSI geometry (plane, FOV, grid size, PRESS box, oblique angle) comes from the
+P-file header, so oblique and orthogonal acquisitions are handled automatically.
+
+## Launching the GUI
+
+```bash
+uv sync --extra imaging          # once, to install the imaging dependencies
+uv run python -m mrsi_pipeline.ui.app
+```
+
+Click the **Figure 2 (imaging)** tab.
+
+## Selecting a study
+
+1. Click **Browse…** (or type a path) and choose the study folder. The **Exam
+   number** (imaging) and the Segmentation tab's **Scan id** auto-fill from the
+   folder's contents, and the two tabs share the directory.
+2. Click **Discover inputs** to confirm the detected T1, P-file, and phase series.
+   If a study has more than one HOS map, pick one from **Phase series** (default =
+   highest series number = final focal shim).
+3. Click **Render A/B/D**. Panels appear as sub-tabs (A, B, D, Phase stats).
+
+### Example 1 — ACPC-plane data (`~/Desktop/testcsi_test`)
+
+Exam **32599** / scan id **testcsi53**. An **ACPC-oblique** acquisition:
+
+- Panel D is a **reformatted** oblique slice; orientation markers read
+  **A/S** (top) · **P/I** (bottom) · **R** (left) · **L** (right).
+- Grid is **9×9**; the central 3×3 macro voxels are color-coded `UL … BR`.
+
+### Example 2 — Legacy data (`~/Desktop/testcsi_legacy`)
+
+Exam **25364** / scan id **testcsi25**. A 140-FOV **orthogonal-axial** acquisition:
+
+- No oblique reslice is needed; markers read **A** (top) · **P** (bottom) ·
+  **R** (left) · **L** (right).
+- Grid is **9×11** (AP indices 11–21 vs. 12–20 for the square case). The central
+  3×3 macro is still color-coded.
+
+The grid size is derived per axis as `round(PRESS_size / voxel)` to the nearest
+odd number — 9×9 for the 5 mm ACPC case, 9×11 for the 4.375 mm 140-FOV case.
+
+## Controls
+
+| Control | Effect |
+|---|---|
+| **Window / Level** sliders | Live grayscale adjustment on all panels; **Auto** restores the default. |
+| **Show voxel grid outlines in D** | Toggle the native full grid (9×9 or 9×11). |
+| **Show color-coded 3×3 boxes in D** | Toggle the 9 macro boxes + labels independently. Toggling re-renders quickly and stays on the current panel. |
+| **Brain-mask fraction** | Threshold (fraction of the magnitude's 95th percentile) hiding out-of-brain phase in Panel B. `0` disables. |
+| **Phase range ±Hz** | LUT range for Panel B (default 219). |
+| **Oblique / Orthogonal FOV** | Display fields of view (mm) for D and A/B. |
+| **Export…** | Writes `panelA/B/D.png`, `phase_stats.csv`, and ImageJ-editable 16-bit/float TIFFs plus a grid `RoiSet.zip`. |
+
+## Command line
+
+The same panels can be produced headlessly:
+
+```bash
+uv run mrsi-figures --data-dir ~/Desktop/testcsi_test --exam 32599 \
+    --out-dir out/ --export-editable
+```
+
+Use `--pfile/--t1/--phase` to point at inputs explicitly instead of discovery,
+`--phase-range`, `--mask-frac`, `--t1-level/--t1-window`, and `--no-subvoxels`
+to adjust; see `uv run mrsi-figures --help`.
+
+## Phase statistics
+
+`phase_stats.csv` (and the **Phase stats** tab) report per-voxel B0 field-map
+statistics in Hz — `mean_hz, sd_hz, min_hz, max_hz, median_hz, n_samples` — for
+the 9 macro voxels (`level = 3x3`, labels `UL … BR`) and every sub-voxel
+(`level = sub`, labels `col,row`), with each voxel's RAS center (`R, A, S`).

@@ -76,7 +76,8 @@ The GUI has two tabs:
 - **Figure 2 (imaging)** — enter a data directory + **exam number** (e.g. `32599`)
   and it discovers the T1, phase-map, and P-file subdirectories, renders panels
   A/B/D with adjustable window/level and brain-mask fraction, and exports PNGs +
-  phase stats + ImageJ overlays. Requires the `imaging` extra.
+  phase stats + ImageJ overlays. Requires the `imaging` extra. See
+  [docs/figure2_imaging.md](docs/figure2_imaging.md) for a step-by-step guide.
 
 ## Figure panels (imaging, optional)
 
