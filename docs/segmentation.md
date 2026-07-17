@@ -1,0 +1,110 @@
+# Segmentation Analysis — Quick Guide
+
+Per-ROI, tissue-weighted metabolite summaries from a segmentation + LCModel study,
+in the GUI (**Segmentation** tab) or from the CLI.
+
+## What it does
+
+For each anatomical region it joins the per-sub-voxel tissue fractions to the
+LCModel fit table on a canonical `mask_value` grid, applies quality gates, and
+reports a **tissue-fraction-weighted mean and SD of the `metab/(Cre+PCr)` ratio**
+per region.
+
+Inputs in the study directory (all auto-discovered):
+
+- **LCModel CSV** — identified by its `Col , Row , …` header, so the filename does
+  not matter (`<scan>_r_subcort.csv`, the legacy `_fixed` variant, or anything
+  else). CSVs this program writes are ignored.
+- **Region tissue files** — either the full `<scan>_percentages_<region>.txt`
+  (preferred) or the reduced `<scan>_<region>_subvoxel_value_selection.txt`
+  fallback (sparse; absent sub-voxels are treated as 0 and filled to the grid).
+- `gm` / `wm` fractions (for the optional gm gate) and `subcort` (QC) are
+  **reserved** and never reported as ROIs. Every other region — including novel
+  ones — is discovered and reported under its file token.
+
+## Running in the GUI
+
+```bash
+uv run python -m mrsi_pipeline.ui.app        # Segmentation tab is the default
+```
+
+1. **Data directory / Scan id** — pick the study folder; the **Scan id** fills in
+   automatically from the folder's files (shared with the imaging tab).
+2. Choose a **metabolite set** and **gate** thresholds (below).
+3. **Run** to populate the per-ROI results table; **Export…** to write CSV/JSON.
+4. **Load config… / Save config…** read and write a TOML file with the same
+   settings the CLI's `--config` uses, so choices move between GUI and CLI.
+
+## Choices
+
+### Metabolite set
+
+| Option | Metabolites reported (ratio to Cre+PCr) |
+|---|---|
+| **Core** | `NAA`, `Gln`, `Glu`, `Glu+Gln` (matches the workbook's Overview tabs). |
+| **Alt** | A custom, comma-separated list you type. Names are **case-insensitive** and match the CSV's columns (e.g. `naa, glu+gln`, `Lac`, `NAA+NAAG`). |
+| **All** | Every metabolite present in the CSV (except the `Cre+PCr` denominator). |
+
+The denominator is always `Cre+PCr`; it is required and not reported against
+itself.
+
+### Gates
+
+A sub-voxel contributes to a region only if it passes all enabled gates. Defaults
+are carried from the lab workbook; all are adjustable.
+
+| Control (GUI label) | Default | Meaning |
+|---|---|---|
+| **tissue% >** | `0.1` | Include the sub-voxel if its structure tissue fraction exceeds this (its fraction is also the aggregation weight). |
+| **metab %SD <** | `30` | Metabolite CRLB limit. The LCModel `999` "undefined fit" sentinel fails this automatically. |
+| **Cre+PCr %SD <** | `7` | CRLB limit on the denominator fit. |
+| **Enable gm/(gm+wm) gate** | off | Optional gray-matter restriction (partial-volume handling is already covered by tissue-fraction weighting, so this is off by default). |
+| **gm/(gm+wm) >** | `0.5` | Threshold used only when the gm gate is enabled. |
+
+All comparisons are strict (`>` / `<`), so a value exactly on a threshold is
+excluded.
+
+## Reading the results table
+
+One row per (region, metabolite):
+
+| Column | Meaning |
+|---|---|
+| `structure` | Region token (`put`, `caud`, …, or a novel one). |
+| `metabolite` | Metabolite name. |
+| `weighted_mean` | Tissue-fraction-weighted mean of `metab/(Cre+PCr)`. |
+| `weighted_sd` | Tissue-fraction-weighted SD (`NaN` if fewer than 2 sub-voxels pass). |
+| `n_voxels` | Number of sub-voxels that passed the gates. |
+| `effective_voxels` | Σ of tissue weights — the effective number of fully-occupied sub-voxels (≤ `n_voxels`). |
+| `n_in_structure` | Sub-voxels with tissue% above the threshold (before quality gating). |
+
+`n_in_structure − n_voxels` is how many in-structure sub-voxels the CRLB/gm gates
+dropped. `NaN` weighted_mean means every candidate sub-voxel was gated out.
+
+## Command line
+
+```bash
+uv run mrsi-pipeline --data-dir ~/Desktop/testcsi_test --scan-id testcsi53 \
+    --metabolite-set core --out results.csv --qc qc.csv
+```
+
+Useful flags: `--metabolite-set core|alt|all`, `--alt-metabolites naa glu+gln`,
+`--structures put caud …`, `--tissue-threshold`, `--metab-crlb`, `--denom-crlb`,
+`--gm-gate`/`--gm-min`, and `--config file.toml` (flags override the file). See
+`uv run mrsi-pipeline --help`.
+
+Example `config.toml`:
+
+```toml
+data_dir = "/Users/ralphh/Desktop/testcsi_test"
+scan_id  = "testcsi53"
+metabolite_set = "core"
+
+[gates]
+tissue_threshold = 0.1
+metab_crlb = 30
+denom_crlb = 7
+```
+
+See also [`figure2_imaging.md`](figure2_imaging.md) for the imaging (Figure 2)
+tab, and [`../data/README.md`](../data/README.md) for the expected input files.
