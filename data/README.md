@@ -10,7 +10,7 @@ Given a scan id `<sub>` (e.g. `testcsi53`):
 
 | File | Meaning |
 |------|---------|
-| `<sub>_r_subcort_fixed.csv` | LCModel fit table (one row per sub-voxel; metabolite value, `%SD`, `/Cre+PCr` triplets). Grid must be reconciled/consistent with the segmentation extent. A plain `<sub>_r_subcort.csv` is used automatically if the `_fixed` one is absent. |
+| `<sub>_r_subcort.csv` | LCModel fit table (one row per sub-voxel; metabolite value, `%SD`, `/Cre+PCr` triplets). Grid must be reconciled/consistent with the segmentation extent. (`<sub>_r_subcort_fixed.csv` was a one-off for `testcsi53`; it's still picked up automatically if present.) |
 | `<sub>_percentages_<token>.txt` | **Preferred.** Tissue fraction per `mask_value` for region `<token>`, one row per sub-voxel (contiguous `1..N`). |
 | `<sub>_<token>_subvoxel_value_selection.txt` | **Fallback**, used when the `_percentages_` file for that region is unavailable. Reduced/sparse: lists only the non-zero sub-voxels; absent `mask_value`s are treated as tissue 0 and filled against the grid. |
 

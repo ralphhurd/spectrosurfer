@@ -15,7 +15,7 @@ def _scan_with_regions(tmp_path, write_lcmodel_csv, write_segmentation_txt, toke
         (12, 13, {m: (1.0, 5.0, 3.0) for m in metabs}),
         (13, 13, {m: (1.0, 5.0, 4.0) for m in metabs}),
     ]
-    write_lcmodel_csv(tmp_path / f"{scan}_r_subcort_fixed.csv", subvoxels, metabs)
+    write_lcmodel_csv(tmp_path / f"{scan}_r_subcort.csv", subvoxels, metabs)
     for token in tokens:
         write_segmentation_txt(tmp_path / f"{scan}_percentages_{token}.txt", [0.5, 0.2, 0.0, 0.9])
     return tmp_path, scan
@@ -51,7 +51,7 @@ def test_pipeline_reports_arbitrary_region(
 
 def test_from_scan_dir_errors_when_no_regions(tmp_path, write_lcmodel_csv):
     write_lcmodel_csv(
-        tmp_path / "s01_r_subcort_fixed.csv",
+        tmp_path / "s01_r_subcort.csv",
         [(12, 12, {"NAA": (1, 5, 1), "Cre+PCr": (1, 5, 1)})],
         ["NAA", "Cre+PCr"],
     )

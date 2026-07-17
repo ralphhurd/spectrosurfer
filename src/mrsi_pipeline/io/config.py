@@ -27,6 +27,11 @@ SUBCORT_TOKEN = "subcort"
 #: Tokens that are never treated as ROIs during auto-discovery.
 RESERVED_TOKENS = frozenset({GM_TOKEN, WM_TOKEN, SUBCORT_TOKEN})
 
+#: Normal LCModel CSV name: ``<scan>_r_subcort.csv``.
+DEFAULT_CSV_SUFFIX = "_r_subcort.csv"
+#: One-off name used only for testcsi53; still accepted as a fallback.
+LEGACY_CSV_SUFFIX = "_r_subcort_fixed.csv"
+
 #: Filename suffix of the reduced (non-zero sub-voxels only) selection files,
 #: used as a fallback when a full ``_percentages_<token>.txt`` is unavailable:
 #: ``<scan>_<token>_subvoxel_value_selection.txt``.
@@ -84,11 +89,15 @@ def resolve_structure_path(data_dir: Path, scan_id: str, token: str) -> Path:
 
 
 def resolve_csv_path(data_dir: Path, scan_id: str, csv_suffix: str) -> Path:
-    """Locate the LCModel CSV, tolerating the ``_fixed`` / plain naming variants."""
+    """Locate the LCModel CSV.
+
+    ``<scan>_r_subcort.csv`` is the normal name; ``_r_subcort_fixed.csv`` was a
+    one-off (testcsi53) and is still accepted as a fallback.
+    """
     exact = data_dir / f"{scan_id}{csv_suffix}"
     if exact.exists():
         return exact
-    for suffix in ("_r_subcort_fixed.csv", "_r_subcort.csv"):
+    for suffix in (DEFAULT_CSV_SUFFIX, LEGACY_CSV_SUFFIX):
         candidate = data_dir / f"{scan_id}{suffix}"
         if candidate.exists():
             return candidate
@@ -156,7 +165,7 @@ class PipelineConfig:
         data_dir: str | Path,
         scan_id: str,
         *,
-        csv_suffix: str = "_r_subcort_fixed.csv",
+        csv_suffix: str = DEFAULT_CSV_SUFFIX,
         structures: list[str] | None = None,
         **kwargs,
     ) -> "PipelineConfig":

@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from ..io.config import Gates, PipelineConfig
+from ..io.config import DEFAULT_CSV_SUFFIX, Gates, PipelineConfig
 from ..io.config_file import load_config_file
 from ..pipeline import run_pipeline
 from ..qc.report import qc_frame, scan_summary
@@ -31,8 +31,10 @@ def build_parser() -> argparse.ArgumentParser:
     src.add_argument("--scan-id", help="Scan id prefix, e.g. 'testcsi53'.")
     src.add_argument(
         "--csv-suffix",
-        default="_r_subcort_fixed.csv",
-        help="Suffix appended to scan-id for the LCModel CSV.",
+        default=DEFAULT_CSV_SUFFIX,
+        help="Suffix appended to scan-id for the LCModel CSV "
+        f"(default: {DEFAULT_CSV_SUFFIX}; the legacy _r_subcort_fixed.csv is "
+        "picked up automatically if that's what's present).",
     )
 
     sel = p.add_argument_group("selection")

@@ -83,7 +83,7 @@ def synthetic_scan(tmp_path, write_lcmodel_csv, write_segmentation_txt):
         (12, 13, cell(3.0)),
         (13, 13, cell(4.0)),
     ]
-    write_lcmodel_csv(tmp_path / f"{scan}_r_subcort_fixed.csv", subvoxels, metabs)
+    write_lcmodel_csv(tmp_path / f"{scan}_r_subcort.csv", subvoxels, metabs)
     # Putamen carries the signal; the other structures exist but are empty, as a
     # real scan always ships the full file set.
     write_segmentation_txt(tmp_path / f"{scan}_percentages_put.txt", [0.5, 0.2, 0.0, 0.9])

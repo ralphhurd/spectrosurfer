@@ -13,14 +13,15 @@ from pathlib import Path
 import pytest
 
 from mrsi_pipeline.analysis.gates import in_structure
-from mrsi_pipeline.io.config import PipelineConfig
+from mrsi_pipeline.io.config import DEFAULT_CSV_SUFFIX, PipelineConfig, resolve_csv_path
 from mrsi_pipeline.pipeline import run_pipeline
 
 DATA_DIR = Path(os.environ.get("MRSI_TEST_DATA", "/Users/ralphh/Desktop/testcsi_test"))
 SCAN_ID = "testcsi53"
 
+# Accept either the normal _r_subcort.csv or the legacy _fixed name.
 pytestmark = pytest.mark.skipif(
-    not (DATA_DIR / f"{SCAN_ID}_r_subcort_fixed.csv").exists(),
+    not resolve_csv_path(DATA_DIR, SCAN_ID, DEFAULT_CSV_SUFFIX).exists(),
     reason=f"reference scan not found under {DATA_DIR}",
 )
 

@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from mrsi_pipeline.io.config import (
+    DEFAULT_CSV_SUFFIX,
+    LEGACY_CSV_SUFFIX,
     PipelineConfig,
     discover_structure_tokens,
     resolve_csv_path,
@@ -31,7 +33,7 @@ def _grid_csv(tmp_path, write_lcmodel_csv, scan="s01"):
         (12, 13, {m: (1.0, 5.0, 3.0) for m in metabs}),
         (13, 13, {m: (1.0, 5.0, 4.0) for m in metabs}),
     ]
-    return write_lcmodel_csv(tmp_path / f"{scan}_r_subcort_fixed.csv", subvoxels, metabs)
+    return write_lcmodel_csv(tmp_path / f"{scan}_r_subcort.csv", subvoxels, metabs)
 
 
 def test_discovery_finds_reduced_only_regions(tmp_path, write_segmentation_txt):
@@ -81,8 +83,16 @@ def test_reduced_beyond_grid_errors(tmp_path, write_lcmodel_csv, write_segmentat
         run_pipeline(PipelineConfig.from_scan_dir(tmp_path, "s01"))
 
 
-def test_resolve_csv_falls_back_to_unfixed(tmp_path):
+def test_resolve_csv_prefers_plain_name(tmp_path):
     plain = tmp_path / "s01_r_subcort.csv"
     plain.write_text("x")
-    # Default suffix points at the _fixed name, which is absent here.
-    assert resolve_csv_path(tmp_path, "s01", "_r_subcort_fixed.csv") == plain
+    assert resolve_csv_path(tmp_path, "s01", DEFAULT_CSV_SUFFIX) == plain
+    # A request for the legacy suffix still finds the plain file.
+    assert resolve_csv_path(tmp_path, "s01", LEGACY_CSV_SUFFIX) == plain
+
+
+def test_resolve_csv_accepts_legacy_fixed_name(tmp_path):
+    # testcsi53 was a one-off "_fixed" export; the default suffix still finds it.
+    legacy = tmp_path / "s01_r_subcort_fixed.csv"
+    legacy.write_text("x")
+    assert resolve_csv_path(tmp_path, "s01", DEFAULT_CSV_SUFFIX) == legacy

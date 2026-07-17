@@ -10,8 +10,10 @@
 data_dir = "/Users/ralphh/Desktop/testcsi_test"
 scan_id  = "testcsi53"
 
-# Suffix appended to scan_id to find the LCModel CSV.
-csv_suffix = "_r_subcort_fixed.csv"
+# Suffix appended to scan_id to find the LCModel CSV. Usually omit this — the
+# default "_r_subcort.csv" is found automatically (as is the legacy
+# "_r_subcort_fixed.csv" if that's what a scan has).
+# csv_suffix = "_r_subcort.csv"
 
 # Metabolite set: "core" (NAA, Gln, Glu, Glu+Gln), "all", or "alt".
 metabolite_set = "core"
