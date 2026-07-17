@@ -86,7 +86,7 @@ def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
         save_plane_tiff(obl, edit / "D_oblique_t1.tif", "t1")
         d_polys = macro_polygons(geom, obl, 9, 3)
         if show_subvoxels:
-            d_polys = subvoxel_polygons(geom, obl, 9) + d_polys
+            d_polys = subvoxel_polygons(geom, obl) + d_polys
         pc = press_polygon(geom, obl)
         d_polys.append(CellPolygon(label="press", uv=pc, color="yellow"))
         save_rois(d_polys, obl, edit / "D_grid_RoiSet.zip")

@@ -64,14 +64,26 @@ def _show_gray(ax, plane: Plane, win: Window):
     return im
 
 
-def _orientation_markers(ax) -> None:
-    """Radiological RAS edge labels for the resliced oblique panel D."""
+def _anat_label(vec, thr: float = 0.2) -> str:
+    """Anatomical label for a RAS direction (e.g. 'A', 'A/S', 'L'), major axes first."""
+    axes = [("R", "L", vec[0]), ("A", "P", vec[1]), ("S", "I", vec[2])]
+    parts = [pos if c > 0 else neg
+             for pos, neg, c in sorted(axes, key=lambda t: -abs(t[2])) if abs(c) >= thr]
+    return "/".join(parts) if parts else "?"
+
+
+def _orientation_markers(ax, geom: MRSIGeometry) -> None:
+    """Radiological RAS edge labels for panel D, derived from the plane axes.
+
+    Horizontal = row_dir (screen-left = R, right = L); vertical = -col_dir (top).
+    Orthogonal-axial → A/P; ACPC-oblique → A/S over P/I.
+    """
     common = dict(transform=ax.transAxes, color="white", fontsize=9, fontweight="bold",
                   bbox=dict(facecolor="black", alpha=0.4, pad=1, edgecolor="none"))
-    ax.text(0.5, 0.985, "A/S", ha="center", va="top", **common)
-    ax.text(0.5, 0.015, "P/I", ha="center", va="bottom", **common)
-    ax.text(0.015, 0.5, "R", ha="left", va="center", **common)
-    ax.text(0.985, 0.5, "L", ha="right", va="center", **common)
+    ax.text(0.5, 0.985, _anat_label(-geom.col_dir), ha="center", va="top", **common)
+    ax.text(0.5, 0.015, _anat_label(geom.col_dir), ha="center", va="bottom", **common)
+    ax.text(0.015, 0.5, _anat_label(-geom.row_dir), ha="left", va="center", **common)
+    ax.text(0.985, 0.5, _anat_label(geom.row_dir), ha="right", va="center", **common)
 
 
 def _oblique_plane(t1: Volume, geom: MRSIGeometry, fov: float, px: int) -> Plane:
@@ -154,15 +166,15 @@ def render_panel_D(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
     pl = _oblique_plane(t1, geom, fov, px)
     fig, ax = plt.subplots(figsize=(6.5, 6.5), layout="constrained")
     gray = _show_gray(ax, pl, win)
-    if show_subvoxels:
-        draw_polygons(ax, subvoxel_polygons(geom, pl, 9), lw=0.4, alpha=0.6)
-    macros = macro_polygons(geom, pl, 9, 3)
+    if show_subvoxels:  # full analyzed grid (e.g. 9x9 or 9x11)
+        draw_polygons(ax, subvoxel_polygons(geom, pl), lw=0.4, alpha=0.6)
+    macros = macro_polygons(geom, pl, 9, 3)  # central 3x3 macro (9 elements)
     draw_polygons(ax, macros, lw=1.8)
     for m in macros:  # relative-position label (UL, UC, ...) at each macro-voxel
         cu, cv = m.uv[:, 0].mean(), m.uv[:, 1].mean()
         ax.text(cu, cv, m.label, color=m.color, fontsize=8, fontweight="bold",
                 ha="center", va="center")
-    _orientation_markers(ax)
+    _orientation_markers(ax, geom)
     press = press_polygon(geom, pl)
     press = np.vstack([press, press[:1]])
     ax.plot(press[:, 0], press[:, 1], color="yellow", lw=2.0)

@@ -105,11 +105,35 @@ class MRSIGeometry:
         hc = self.col_dir * vy / 2.0
         return np.array([c - hr - hc, c + hr - hc, c + hr + hc, c - hr + hc])
 
-    def analyzed_indices(self, n: int = 9) -> list[tuple[int, int]]:
-        """1-based ``(ix, iy)`` of the central ``n×n`` analyzed cells, centered on cell (16,16)."""
-        start = self.center_index - n // 2  # 16 - 4 = 12 ; matches CSV Col/Row 12..20
-        rng = range(start, start + n)
-        return [(ix, iy) for iy in rng for ix in rng]
+    def analyzed_shape(self) -> tuple[int, int]:
+        """Analyzed grid size ``(n_cols_RL, n_rows_AP)`` from PRESS box ÷ voxel.
+
+        The count in each in-plane direction is ``press_size / voxel`` rounded to
+        the nearest **odd** integer (so the grid is symmetric about cell 16).
+        Reproduces 9×9 for the 5 mm ACPC case and 9×11 for the 4.375 mm 140-FOV case.
+        """
+        def odd(x: float) -> int:
+            n = int(round(x))
+            return n if n % 2 else n - 1
+        vx, vy = self.voxel_size
+        return odd(self.press_size[0] / vx), odd(self.press_size[1] / vy)
+
+    def analyzed_indices(self, n_cols: int | None = None, n_rows: int | None = None
+                         ) -> list[tuple[int, int]]:
+        """1-based ``(ix, iy)`` of the analyzed cells, centered on cell (16,16).
+
+        Defaults to :meth:`analyzed_shape`. ``n_cols`` is the RL (column) count,
+        ``n_rows`` the AP (row) count; e.g. 9×9 → 12..20 both, 9×11 → RL 12..20,
+        AP 11..21.
+        """
+        if n_cols is None:
+            n_cols, n_rows = self.analyzed_shape()
+        if n_rows is None:
+            n_rows = n_cols
+        ci = self.center_index
+        xs = range(ci - n_cols // 2, ci - n_cols // 2 + n_cols)
+        ys = range(ci - n_rows // 2, ci - n_rows // 2 + n_rows)
+        return [(ix, iy) for iy in ys for ix in xs]
 
     def press_corners_3d(self) -> np.ndarray:
         """8 RAS corners of the full PRESS box (for orthogonal localizer views)."""

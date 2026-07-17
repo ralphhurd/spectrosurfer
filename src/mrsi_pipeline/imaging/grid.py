@@ -33,10 +33,10 @@ def _closed(uv: np.ndarray) -> np.ndarray:
     return np.vstack([uv, uv[:1]])
 
 
-def subvoxel_polygons(geom: MRSIGeometry, plane: Plane, n: int = 9):
-    """Thin outlines for the ``n×n`` analyzed sub-voxels, projected into ``plane``."""
+def subvoxel_polygons(geom: MRSIGeometry, plane: Plane, n_cols=None, n_rows=None):
+    """Thin outlines for the analyzed sub-voxels (default full grid), into ``plane``."""
     out = []
-    for ix, iy in geom.analyzed_indices(n):
+    for ix, iy in geom.analyzed_indices(n_cols, n_rows):
         uv = plane.world_to_pixel(geom.cell_corners(ix, iy))
         out.append(CellPolygon(label=f"{ix},{iy}", uv=uv, color="cyan"))
     return out

@@ -61,11 +61,14 @@ def _stats_row(label: str, level: str, center, vals: np.ndarray) -> dict:
     }
 
 
-def phase_stats(geom: MRSIGeometry, phase: Volume, n: int = 9, block: int = 3,
+def phase_stats(geom: MRSIGeometry, phase: Volume, macro_n: int = 9, block: int = 3,
                 include_subvoxels: bool = True, magnitude: Volume | None = None,
-                mask_frac: float = 0.08) -> pd.DataFrame:
+                mask_frac: float = 0.08, n_cols: int | None = None,
+                n_rows: int | None = None) -> pd.DataFrame:
     """Field-map Hz stats per analyzed voxel, at macro (3×3) and sub-voxel levels.
 
+    Sub-voxels cover the full analyzed grid (default :meth:`analyzed_shape`, e.g.
+    9×9 or 9×11); the macro rows are the central ``macro_n×macro_n`` 3×3 blocks.
     ``magnitude`` (with ``mask_frac``) restricts stats to in-brain samples.
     """
     vx, vy = geom.voxel_size
@@ -82,10 +85,10 @@ def phase_stats(geom: MRSIGeometry, phase: Volume, n: int = 9, block: int = 3,
 
     rows: list[dict] = []
 
-    # macro-voxels (averaged 3×3 blocks)
-    idx = geom.analyzed_indices(n)
-    sx, sy = idx[0]
-    per = n // block
+    # macro-voxels (central macro_n x macro_n grouped into 3x3 averaged blocks)
+    macro_idx = geom.analyzed_indices(macro_n, macro_n)
+    sx, sy = macro_idx[0]
+    per = macro_n // block
     for mj in range(per):
         for mi in range(per):
             centers = [
@@ -96,8 +99,8 @@ def phase_stats(geom: MRSIGeometry, phase: Volume, n: int = 9, block: int = 3,
             vals = sample(c, (vx * block, vy * block, thick))
             rows.append(_stats_row(macro_position_label(mi, mj, per), "3x3", c, vals))
 
-    if include_subvoxels:
-        for ix, iy in idx:
+    if include_subvoxels:  # full analyzed grid (e.g. 9x9 or 9x11)
+        for ix, iy in geom.analyzed_indices(n_cols, n_rows):
             c = geom.cell_center(ix, iy)
             vals = sample(c, (vx, vy, thick))
             rows.append(_stats_row(f"{ix},{iy}", "sub", c, vals))

@@ -55,6 +55,34 @@ def test_phase_stats_macro_only():
     assert set(df.level) == {"3x3"} and len(df) == 9
 
 
+def test_analyzed_shape_odd_rounding():
+    # 5 mm voxel (160/32) -> 9x9; 4.375 mm voxel (140/32) -> 9x11.
+    assert _geom(fov=160).analyzed_shape() == (9, 9)
+    g = _geom(fov=140)
+    assert g.analyzed_shape() == (9, 11)
+    idx = g.analyzed_indices()
+    assert idx[0] == (12, 11) and idx[-1] == (20, 21) and len(idx) == 99
+
+
+def test_phase_stats_nonsquare_grid():
+    g = _geom(fov=140)  # 9x11
+    df = phase_stats(g, _linear_phase_volume(), include_subvoxels=True)
+    assert (df.level == "3x3").sum() == 9  # macro stays central 9x9
+    assert (df.level == "sub").sum() == 99  # sub-voxels cover the full 9x11
+    ap = [int(lbl.split(",")[1]) for lbl in df[df.level == "sub"].label]
+    assert min(ap) == 11 and max(ap) == 21
+
+
+def test_anat_label():
+    from mrsi_pipeline.imaging.figures import _anat_label
+
+    assert _anat_label([0, 1, 0]) == "A"
+    assert _anat_label([0, -1, 0]) == "P"
+    assert _anat_label([-1, 0, 0]) == "L"
+    assert _anat_label([1, 0, 0]) == "R"
+    assert _anat_label([0, 0.972, 0.234]) == "A/S"  # ACPC-oblique vertical
+
+
 def _plane():
     return Plane(image=np.zeros((100, 100), np.float32), center=np.zeros(3),
                  u_dir=np.array([1.0, 0, 0]), v_dir=np.array([0, 1.0, 0]),
