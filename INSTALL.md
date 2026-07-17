@@ -117,3 +117,8 @@ If you downloaded a ZIP, download the newer ZIP and re-run `uv sync`.
 - **Nothing appears / data errors** — make sure the folder contains
   `<scan_id>_r_subcort_fixed.csv` and one or more
   `<scan_id>_percentages_<region>.txt` files (see [`data/README.md`](data/README.md)).
+
+
+
+
+

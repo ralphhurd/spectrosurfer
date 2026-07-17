@@ -29,9 +29,9 @@ def run_pipeline(config: PipelineConfig) -> PipelineResult:
     grid = derive_grid(table.coords)
     long = attach_mask_values(table.long, grid)
 
-    segmentation = load_segmentation(config)
-    for name, series in segmentation.structures.items():
-        validate_segmentation_extent(grid, len(series), name)
+    # Region files are normalized against the grid here: full _percentages_ files
+    # must span it exactly; reduced selection files are zero-filled to it.
+    segmentation = load_segmentation(config, n_subvoxels=grid.n_subvoxels)
     if segmentation.gm_fraction is not None:
         validate_segmentation_extent(grid, len(segmentation.gm_fraction), "gm/(gm+wm)")
 

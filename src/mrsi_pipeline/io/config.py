@@ -27,6 +27,11 @@ SUBCORT_TOKEN = "subcort"
 #: Tokens that are never treated as ROIs during auto-discovery.
 RESERVED_TOKENS = frozenset({GM_TOKEN, WM_TOKEN, SUBCORT_TOKEN})
 
+#: Filename suffix of the reduced (non-zero sub-voxels only) selection files,
+#: used as a fallback when a full ``_percentages_<token>.txt`` is unavailable:
+#: ``<scan>_<token>_subvoxel_value_selection.txt``.
+REDUCED_SUFFIX = "_subvoxel_value_selection.txt"
+
 #: Preferred display order for the commonly-used ROIs. Any other discovered
 #: region is appended alphabetically. Regions are labelled by their file token
 #: (``put``, ``caud``, ``newlocation``, ...) rather than a canonical name.
@@ -34,21 +39,68 @@ KNOWN_ROI_ORDER = ["put", "caud", "pal", "thal", "ins", "nacc"]
 
 
 def discover_structure_tokens(data_dir: str | Path, scan_id: str) -> list[str]:
-    """Find every ``<scan_id>_percentages_<token>.txt`` ROI in ``data_dir``.
+    """Find every ROI region for ``scan_id`` in ``data_dir``.
 
-    Returns the region tokens (excluding the reserved gm/wm/subcort files) with
-    the well-known ones first, then any others alphabetically.
+    Regions are discovered from **both** layouts — a full
+    ``<scan_id>_percentages_<token>.txt`` or a reduced
+    ``<scan_id>_<token>_subvoxel_value_selection.txt`` — so a region that only
+    ever got reduced is still reported. Reserved gm/wm/subcort files are skipped.
+    Well-known regions come first, then any others alphabetically.
     """
     data_dir = Path(data_dir).expanduser()
-    prefix = f"{scan_id}_percentages_"
     tokens = set()
+
+    prefix = f"{scan_id}_percentages_"
     for path in data_dir.glob(f"{prefix}*.txt"):
         token = path.stem[len(prefix):]
-        if token and token not in RESERVED_TOKENS:
+        if token:
             tokens.add(token)
+
+    reduced_stem = REDUCED_SUFFIX[: -len(".txt")]  # "_subvoxel_value_selection"
+    for path in data_dir.glob(f"{scan_id}_*{REDUCED_SUFFIX}"):
+        token = path.stem[len(f"{scan_id}_"): -len(reduced_stem)]
+        if token:
+            tokens.add(token)
+
+    tokens -= RESERVED_TOKENS
     known = [t for t in KNOWN_ROI_ORDER if t in tokens]
     extra = sorted(tokens - set(KNOWN_ROI_ORDER))
     return known + extra
+
+
+def resolve_structure_path(data_dir: Path, scan_id: str, token: str) -> Path:
+    """Path to a region's segmentation file.
+
+    Prefers the full ``<scan_id>_percentages_<token>.txt``; falls back to the
+    reduced ``<scan_id>_<token>_subvoxel_value_selection.txt`` when the full file
+    is unavailable. Returns the full-file path if neither exists, so the caller
+    reports a missing-file error against the expected name.
+    """
+    full = data_dir / f"{scan_id}_percentages_{token}.txt"
+    if full.exists():
+        return full
+    reduced = data_dir / f"{scan_id}_{token}{REDUCED_SUFFIX}"
+    return reduced if reduced.exists() else full
+
+
+def resolve_csv_path(data_dir: Path, scan_id: str, csv_suffix: str) -> Path:
+    """Locate the LCModel CSV, tolerating the ``_fixed`` / plain naming variants."""
+    exact = data_dir / f"{scan_id}{csv_suffix}"
+    if exact.exists():
+        return exact
+    for suffix in ("_r_subcort_fixed.csv", "_r_subcort.csv"):
+        candidate = data_dir / f"{scan_id}{suffix}"
+        if candidate.exists():
+            return candidate
+    matches = sorted(data_dir.glob(f"{scan_id}*.csv"))
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise ValueError(
+            f"multiple candidate CSVs for {scan_id} in {data_dir}: "
+            f"{[m.name for m in matches]}; pass --csv-suffix to choose"
+        )
+    return exact  # nothing found; let the caller fail on the expected name
 
 
 @dataclass
@@ -131,11 +183,14 @@ class PipelineConfig:
                     f"{data_dir.resolve()}"
                 )
 
-        structure_paths = {token: seg(token) for token in structures}
+        structure_paths = {
+            token: resolve_structure_path(data_dir, scan_id, token)
+            for token in structures
+        }
         gm_path = seg(GM_TOKEN)
         wm_path = seg(WM_TOKEN)
         return cls(
-            csv_path=data_dir / f"{scan_id}{csv_suffix}",
+            csv_path=resolve_csv_path(data_dir, scan_id, csv_suffix),
             structure_paths=structure_paths,
             gm_path=gm_path if gm_path.exists() else None,
             wm_path=wm_path if wm_path.exists() else None,

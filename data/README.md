@@ -10,8 +10,12 @@ Given a scan id `<sub>` (e.g. `testcsi53`):
 
 | File | Meaning |
 |------|---------|
-| `<sub>_r_subcort_fixed.csv` | LCModel fit table (one row per sub-voxel; metabolite value, `%SD`, `/Cre+PCr` triplets). Grid must be reconciled/consistent with the segmentation extent. |
-| `<sub>_percentages_<token>.txt` | Tissue fraction per `mask_value` for region `<token>`. **Every** such file is auto-discovered and reported under its token. |
+| `<sub>_r_subcort_fixed.csv` | LCModel fit table (one row per sub-voxel; metabolite value, `%SD`, `/Cre+PCr` triplets). Grid must be reconciled/consistent with the segmentation extent. A plain `<sub>_r_subcort.csv` is used automatically if the `_fixed` one is absent. |
+| `<sub>_percentages_<token>.txt` | **Preferred.** Tissue fraction per `mask_value` for region `<token>`, one row per sub-voxel (contiguous `1..N`). |
+| `<sub>_<token>_subvoxel_value_selection.txt` | **Fallback**, used when the `_percentages_` file for that region is unavailable. Reduced/sparse: lists only the non-zero sub-voxels; absent `mask_value`s are treated as tissue 0 and filled against the grid. |
+
+Every region found under **either** layout is auto-discovered and reported under
+its token, so a region that only ever got reduced still appears.
 
 **ROI regions** are any `<token>` you provide — the lab set is `put` (putamen),
 `caud` (caudate), `pal` (globus pallidus), `thal` (thalamus), `ins` (insula),
