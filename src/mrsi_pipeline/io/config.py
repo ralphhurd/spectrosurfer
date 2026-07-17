@@ -88,28 +88,53 @@ def resolve_structure_path(data_dir: Path, scan_id: str, token: str) -> Path:
     return reduced if reduced.exists() else full
 
 
-def resolve_csv_path(data_dir: Path, scan_id: str, csv_suffix: str) -> Path:
-    """Locate the LCModel CSV.
+def looks_like_lcmodel_csv(path: Path) -> bool:
+    """True if ``path``'s header is an LCModel export (``Col , Row , ...``).
 
-    ``<scan>_r_subcort.csv`` is the normal name; ``_r_subcort_fixed.csv`` was a
-    one-off (testcsi53) and is still accepted as a fallback.
+    This is what distinguishes the input fit table from any CSV this program
+    writes into the same directory (results/QC tables start with ``structure``).
+    """
+    try:
+        with open(path, newline="") as fh:
+            header = fh.readline()
+    except OSError:
+        return False
+    cells = [c.strip().lower() for c in header.split(",")[:2]]
+    return len(cells) >= 2 and cells[0] == "col" and cells[1] == "row"
+
+
+def resolve_csv_path(data_dir: Path, scan_id: str, csv_suffix: str) -> Path:
+    """Locate the LCModel CSV in ``data_dir``.
+
+    The file may be named anything: it is identified by its ``Col , Row``
+    header, so CSVs written by this program (results/QC) are ignored. An exact
+    ``<scan_id><csv_suffix>`` match still wins if present.
     """
     exact = data_dir / f"{scan_id}{csv_suffix}"
     if exact.exists():
         return exact
-    for suffix in (DEFAULT_CSV_SUFFIX, LEGACY_CSV_SUFFIX):
-        candidate = data_dir / f"{scan_id}{suffix}"
-        if candidate.exists():
-            return candidate
-    matches = sorted(data_dir.glob(f"{scan_id}*.csv"))
-    if len(matches) == 1:
-        return matches[0]
-    if len(matches) > 1:
+
+    candidates = sorted(p for p in data_dir.glob("*.csv") if looks_like_lcmodel_csv(p))
+    if len(candidates) == 1:
+        return candidates[0]
+    if not candidates:
         raise ValueError(
-            f"multiple candidate CSVs for {scan_id} in {data_dir}: "
-            f"{[m.name for m in matches]}; pass --csv-suffix to choose"
+            f"no LCModel CSV found in {data_dir} (expected a .csv whose header "
+            f"starts with 'Col , Row')"
         )
-    return exact  # nothing found; let the caller fail on the expected name
+
+    # More than one: fall back to the conventional names, then a scan_id prefix.
+    for suffix in (csv_suffix, DEFAULT_CSV_SUFFIX, LEGACY_CSV_SUFFIX):
+        preferred = data_dir / f"{scan_id}{suffix}"
+        if preferred in candidates:
+            return preferred
+    by_scan = [p for p in candidates if p.name.startswith(scan_id)]
+    if len(by_scan) == 1:
+        return by_scan[0]
+    raise ValueError(
+        f"multiple LCModel CSVs in {data_dir}: {[p.name for p in candidates]}; "
+        f"pass --csv-suffix to choose"
+    )
 
 
 @dataclass

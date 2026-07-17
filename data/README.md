@@ -10,7 +10,7 @@ Given a scan id `<sub>` (e.g. `testcsi53`):
 
 | File | Meaning |
 |------|---------|
-| `<sub>_r_subcort.csv` | LCModel fit table (one row per sub-voxel; metabolite value, `%SD`, `/Cre+PCr` triplets). Grid must be reconciled/consistent with the segmentation extent. (`<sub>_r_subcort_fixed.csv` was a one-off for `testcsi53`; it's still picked up automatically if present.) |
+| *(any name)* `.csv` | LCModel fit table (one row per sub-voxel; metabolite value, `%SD`, `/Cre+PCr` triplets). Grid must be reconciled/consistent with the segmentation extent. **The name doesn't matter** — the file is identified by its `Col , Row , ...` header, so it's found even if it's named `<sub>_r_subcort.csv`, the legacy `<sub>_r_subcort_fixed.csv`, or anything else. Result/QC CSVs written by this program are ignored. Use `--csv-suffix` only to disambiguate if a folder somehow holds more than one LCModel export. |
 | `<sub>_percentages_<token>.txt` | **Preferred.** Tissue fraction per `mask_value` for region `<token>`, one row per sub-voxel (contiguous `1..N`). |
 | `<sub>_<token>_subvoxel_value_selection.txt` | **Fallback**, used when the `_percentages_` file for that region is unavailable. Reduced/sparse: lists only the non-zero sub-voxels; absent `mask_value`s are treated as tissue 0 and filled against the grid. |
 

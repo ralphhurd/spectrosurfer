@@ -83,9 +83,13 @@ def test_reduced_beyond_grid_errors(tmp_path, write_lcmodel_csv, write_segmentat
         run_pipeline(PipelineConfig.from_scan_dir(tmp_path, "s01"))
 
 
+LC_HEADER = "Col , Row , NAA, NAA %SD, NAA/Cre+PCr\n12,12,1.0,5,1.0\n"
+RESULTS_HEADER = "structure,metabolite,weighted_mean\nput,NAA,0.95\n"
+
+
 def test_resolve_csv_prefers_plain_name(tmp_path):
     plain = tmp_path / "s01_r_subcort.csv"
-    plain.write_text("x")
+    plain.write_text(LC_HEADER)
     assert resolve_csv_path(tmp_path, "s01", DEFAULT_CSV_SUFFIX) == plain
     # A request for the legacy suffix still finds the plain file.
     assert resolve_csv_path(tmp_path, "s01", LEGACY_CSV_SUFFIX) == plain
@@ -94,5 +98,35 @@ def test_resolve_csv_prefers_plain_name(tmp_path):
 def test_resolve_csv_accepts_legacy_fixed_name(tmp_path):
     # testcsi53 was a one-off "_fixed" export; the default suffix still finds it.
     legacy = tmp_path / "s01_r_subcort_fixed.csv"
-    legacy.write_text("x")
+    legacy.write_text(LC_HEADER)
     assert resolve_csv_path(tmp_path, "s01", DEFAULT_CSV_SUFFIX) == legacy
+
+
+def test_resolve_csv_accepts_any_name(tmp_path):
+    # The CSV may be named anything; it's identified by its Col , Row header.
+    odd = tmp_path / "whatever_export_v2.csv"
+    odd.write_text(LC_HEADER)
+    assert resolve_csv_path(tmp_path, "s01", DEFAULT_CSV_SUFFIX) == odd
+
+
+def test_resolve_csv_ignores_program_written_csvs(tmp_path):
+    lc = tmp_path / "scan_export.csv"
+    lc.write_text(LC_HEADER)
+    # Outputs this program writes into the same folder must not be mistaken
+    # for the input fit table.
+    (tmp_path / "results.csv").write_text(RESULTS_HEADER)
+    (tmp_path / "qc.csv").write_text(RESULTS_HEADER)
+    assert resolve_csv_path(tmp_path, "s01", DEFAULT_CSV_SUFFIX) == lc
+
+
+def test_resolve_csv_errors_when_none(tmp_path):
+    (tmp_path / "results.csv").write_text(RESULTS_HEADER)
+    with pytest.raises(ValueError, match="no LCModel CSV found"):
+        resolve_csv_path(tmp_path, "s01", DEFAULT_CSV_SUFFIX)
+
+
+def test_resolve_csv_errors_when_ambiguous(tmp_path):
+    (tmp_path / "one.csv").write_text(LC_HEADER)
+    (tmp_path / "two.csv").write_text(LC_HEADER)
+    with pytest.raises(ValueError, match="multiple LCModel CSVs"):
+        resolve_csv_path(tmp_path, "s01", DEFAULT_CSV_SUFFIX)
