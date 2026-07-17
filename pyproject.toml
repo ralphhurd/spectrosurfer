@@ -15,9 +15,18 @@ dev = [
     "pytest>=8.0",
     "pytest-qt>=4.4",
 ]
+# Phase 2 (imaging / Figure 2 panels): heavy deps kept out of the core install.
+imaging = [
+    "pydicom>=2.4",
+    "nibabel>=5.1",
+    "spec2nii>=0.8",
+    "tifffile>=2024.1",
+    "matplotlib>=3.7",
+]
 
 [project.scripts]
 mrsi-pipeline = "mrsi_pipeline.cli.main:main"
+mrsi-figures = "mrsi_pipeline.imaging.cli:main"
 
 [build-system]
 requires = ["hatchling"]
