@@ -124,6 +124,9 @@ class ImagingTab(QWidget):
         self.phase_range_spin = self._spin(219, 1, 1000, 1)
         self.fov_obl_spin = self._spin(100, 20, 300, 5)
         self.fov_ort_spin = self._spin(200, 50, 400, 5)
+        self.ab_plane_combo = QComboBox()
+        self.ab_plane_combo.addItem("Axial (native)", "axial")
+        self.ab_plane_combo.addItem("MRSI oblique plane", "oblique")
         self.subvox_check = QCheckBox("Show voxel grid outlines in D")
         self.subvox_check.setChecked(True)
         self.macro_check = QCheckBox("Show color-coded 3×3 boxes in D")
@@ -132,11 +135,13 @@ class ImagingTab(QWidget):
         of.addRow("Phase range ±Hz", self.phase_range_spin)
         of.addRow("Oblique FOV (mm)", self.fov_obl_spin)
         of.addRow("Orthogonal FOV (mm)", self.fov_ort_spin)
+        of.addRow("A/B second view", self.ab_plane_combo)
         of.addRow(self.subvox_check)
         of.addRow(self.macro_check)
         # Display toggles re-render fast from cached volumes.
         self.subvox_check.toggled.connect(self._on_display_toggle)
         self.macro_check.toggled.connect(self._on_display_toggle)
+        self.ab_plane_combo.currentIndexChanged.connect(self._on_display_toggle)
         return box
 
     def _window_level_box(self) -> QGroupBox:
@@ -229,6 +234,7 @@ class ImagingTab(QWidget):
             mask_frac=self.mask_spin.value(),
             show_subvoxels=self.subvox_check.isChecked(),
             show_macro=self.macro_check.isChecked(),
+            ab_plane=self.ab_plane_combo.currentData() or "axial",
         )
 
     def _on_display_toggle(self):

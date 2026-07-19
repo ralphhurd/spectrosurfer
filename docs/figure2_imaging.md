@@ -78,6 +78,7 @@ odd number — 9×9 for the 5 mm ACPC case, 9×11 for the 4.375 mm 140-FOV case.
 | **Brain-mask fraction** | Threshold (fraction of the magnitude's 95th percentile) hiding out-of-brain phase in Panel B. `0` disables. |
 | **Phase range ±Hz** | LUT range for Panel B (default 219). |
 | **Oblique / Orthogonal FOV** | Display fields of view (mm) for D and A/B. |
+| **A/B second view** | Show the second view of panels A and B as the native **axial** (default) or the **MRSI oblique plane**. The T1 is 1 mm isotropic so its oblique reformat is essentially lossless; the phase map is 2.19 mm in-plane × 3.29 mm slice, so an oblique cut is interpolated (mild at typical ACPC tilts of ~13°). For an orthogonal-axial study the two options are the same plane. |
 | **Export…** | Writes `panelA/B/D.png`, `phase_stats.csv`, and ImageJ-editable 16-bit/float TIFFs plus a grid `RoiSet.zip`. |
 
 ## Command line
@@ -99,3 +100,14 @@ to adjust; see `uv run mrsi-figures --help`.
 statistics in Hz — `mean_hz, sd_hz, min_hz, max_hz, median_hz, n_samples` — for
 the 9 macro voxels (`level = 3x3`, labels `UL … BR`) and every sub-voxel
 (`level = sub`, labels `col,row`), with each voxel's RAS center (`R, A, S`).
+
+Each voxel is sampled over its **full 3-D volume** — the in-plane extent *and*
+the complete slice thickness from the P-file (e.g. 10 mm) — not just a plane.
+Samples sit at sub-interval midpoints (strictly inside the voxel, never on its
+faces) at a fixed density of ~1 mm in-plane and ~2 mm through-plane, so a 5×5×10 mm
+sub-voxel yields 125 samples and a 15×15×10 mm macro voxel 1125. `n_samples`
+reports how many survived the brain mask.
+
+Orientation labels on the panels are derived from each plane's own axes, so they
+follow whichever view is displayed (axial → A/P, sagittal → S/I and A/P,
+ACPC-oblique → A/S over P/I, with R/L left-right in radiological convention).

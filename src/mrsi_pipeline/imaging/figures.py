@@ -72,18 +72,19 @@ def _anat_label(vec, thr: float = 0.2) -> str:
     return "/".join(parts) if parts else "?"
 
 
-def _orientation_markers(ax, geom: MRSIGeometry) -> None:
-    """Radiological RAS edge labels for panel D, derived from the plane axes.
+def _orientation_markers(ax, plane: Plane) -> None:
+    """Radiological RAS edge labels derived from a plane's own axes.
 
-    Horizontal = row_dir (screen-left = R, right = L); vertical = -col_dir (top).
-    Orthogonal-axial → A/P; ACPC-oblique → A/S over P/I.
+    Images are drawn with ``origin='lower'``, so screen-up is ``+v_dir`` and
+    screen-right is ``+u_dir``. Labels therefore adapt to whichever plane is
+    shown: axial → A/P, sagittal → S/I and A/P, ACPC-oblique → A/S over P/I.
     """
     common = dict(transform=ax.transAxes, color="white", fontsize=9, fontweight="bold",
                   bbox=dict(facecolor="black", alpha=0.4, pad=1, edgecolor="none"))
-    ax.text(0.5, 0.985, _anat_label(-geom.col_dir), ha="center", va="top", **common)
-    ax.text(0.5, 0.015, _anat_label(geom.col_dir), ha="center", va="bottom", **common)
-    ax.text(0.015, 0.5, _anat_label(-geom.row_dir), ha="left", va="center", **common)
-    ax.text(0.985, 0.5, _anat_label(geom.row_dir), ha="right", va="center", **common)
+    ax.text(0.5, 0.985, _anat_label(plane.v_dir), ha="center", va="top", **common)
+    ax.text(0.5, 0.015, _anat_label(-plane.v_dir), ha="center", va="bottom", **common)
+    ax.text(0.015, 0.5, _anat_label(-plane.u_dir), ha="left", va="center", **common)
+    ax.text(0.985, 0.5, _anat_label(plane.u_dir), ha="right", va="center", **common)
 
 
 def _oblique_plane(t1: Volume, geom: MRSIGeometry, fov: float, px: int) -> Plane:
@@ -92,24 +93,38 @@ def _oblique_plane(t1: Volume, geom: MRSIGeometry, fov: float, px: int) -> Plane
     return sample_plane(t1, geom.center, geom.row_dir, -geom.col_dir, fov, fov, px, px)
 
 
-# --- Panel A: prescription on orthogonal sag + axial ----------------------
+# --- Panel A: prescription on sagittal + (axial | MRSI oblique) ------------
+
+def second_plane(vol: Volume, geom: MRSIGeometry, kind: str, fov: float, px: int) -> Plane:
+    """The lower/right view of panels A and B: native axial, or the MRSI oblique plane."""
+    if kind == "oblique":
+        return _oblique_plane(vol, geom, fov, px)
+    return axial_plane(vol, geom.center, fov, px)
+
+
+def _second_title(kind: str) -> str:
+    return "MRSI oblique" if kind == "oblique" else "axial"
+
 
 def render_panel_A(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
-                   clip=None, fov: float = 200.0, px: int = 400):
+                   clip=None, fov: float = 200.0, px: int = 400,
+                   ab_plane: str = "axial"):
     import matplotlib.pyplot as plt
 
     win = resolve_window(t1.data, level, window, clip)
     sag = sagittal_plane(t1, geom.center, fov, px)
-    axi = axial_plane(t1, geom.center, fov, px)
+    second = second_plane(t1, geom, ab_plane, fov, px)
     fig, axes = plt.subplots(1, 2, figsize=(8, 4.4), layout="constrained")
     grays = []
-    for ax, pl in zip(axes, (sag, axi)):
+    for ax, pl in zip(axes, (sag, second)):
         grays.append(_show_gray(ax, pl, win))
         hull = project_hull(pl, geom.press_corners_3d())
         ax.plot(hull[:, 0], hull[:, 1], color="yellow", lw=1.8)
+        _orientation_markers(ax, pl)
     axes[0].set_title("sagittal", fontsize=10)
-    axes[1].set_title("axial", fontsize=10)
-    return fig, {"sagittal": sag, "axial": axi, "window": win, "gray": grays}
+    axes[1].set_title(_second_title(ab_plane), fontsize=10)
+    return fig, {"sagittal": sag, "second": second, "second_kind": ab_plane,
+                 "window": win, "gray": grays}
 
 
 # --- Panel B: HOS phase maps in 16-color LUT on orthogonal sag + axial -----
@@ -117,7 +132,8 @@ def render_panel_A(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
 def render_panel_B(t1: Volume, phase: Volume, geom: MRSIGeometry, *,
                    magnitude: Volume | None = None, mask_frac: float = 0.08,
                    phase_range: float = DEFAULT_RANGE_HZ, t1_window=None, t1_level=None,
-                   t1_clip=None, fov: float = 200.0, px: int = 400, zero_eps: float = 1e-3):
+                   t1_clip=None, fov: float = 200.0, px: int = 400, zero_eps: float = 1e-3,
+                   ab_plane: str = "axial"):
     import matplotlib.pyplot as plt
 
     win = resolve_window(t1.data, t1_level, t1_window, t1_clip)
@@ -130,7 +146,7 @@ def render_panel_B(t1: Volume, phase: Volume, geom: MRSIGeometry, *,
 
     def plane_for(vol):
         return {"sagittal": sagittal_plane(vol, geom.center, fov, px),
-                "axial": axial_plane(vol, geom.center, fov, px)}
+                "second": second_plane(vol, geom, ab_plane, fov, px)}
 
     t1pl, phpl = plane_for(t1), plane_for(phase)
     magpl = plane_for(magnitude) if magnitude is not None else None
@@ -138,7 +154,7 @@ def render_panel_B(t1: Volume, phase: Volume, geom: MRSIGeometry, *,
     fig, axes = plt.subplots(1, 2, figsize=(8.6, 4.6), layout="constrained")
     im = None
     grays = []
-    for ax, key in zip(axes, ("sagittal", "axial")):
+    for ax, key in zip(axes, ("sagittal", "second")):
         grays.append(_show_gray(ax, t1pl[key], win))
         php = phpl[key]
         bad = np.abs(php.image) < zero_eps
@@ -148,10 +164,12 @@ def render_panel_B(t1: Volume, phase: Volume, geom: MRSIGeometry, *,
                        extent=php.extent, origin="lower", alpha=0.85)
         box = project_hull(t1pl[key], geom.press_corners_3d())
         ax.plot(box[:, 0], box[:, 1], color="white", lw=1.2)
+        _orientation_markers(ax, t1pl[key])
     axes[0].set_title("B  HOS phase map (Hz) — sagittal", fontsize=9)
-    axes[1].set_title("axial", fontsize=9)
+    axes[1].set_title(_second_title(ab_plane), fontsize=9)
     fig.colorbar(im, ax=axes, fraction=0.046, pad=0.02, label="Hz")
-    return fig, {**{k: phpl[k] for k in phpl}, "t1_window": win,
+    return fig, {"sagittal": phpl["sagittal"], "second": phpl["second"],
+                 "second_kind": ab_plane, "t1_window": win,
                  "phase_range": phase_range, "gray": grays}
 
 
@@ -175,7 +193,7 @@ def render_panel_D(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
             cu, cv = m.uv[:, 0].mean(), m.uv[:, 1].mean()
             ax.text(cu, cv, m.label, color=m.color, fontsize=8, fontweight="bold",
                     ha="center", va="center")
-    _orientation_markers(ax, geom)
+    _orientation_markers(ax, pl)
     press = press_polygon(geom, pl)
     press = np.vstack([press, press[:1]])
     ax.plot(press[:, 0], press[:, 1], color="yellow", lw=2.0)

@@ -23,6 +23,9 @@ class RenderOptions:
     mask_frac: float = 0.08
     show_subvoxels: bool = True
     show_macro: bool = True
+    #: Second view in panels A/B: "axial" (native) or "oblique" (the MRSI plane).
+    ab_plane: str = "axial"
+    show_macro: bool = True
 
 
 @dataclass
@@ -43,7 +46,8 @@ def generate_figures(geom: MRSIGeometry, t1: Volume, phase: Volume | None = None
     opts = opts or RenderOptions()
     wl = dict(window=opts.t1_window, level=opts.t1_level, clip=opts.t1_clip)
 
-    figA, infoA = render_panel_A(t1, geom, fov=opts.fov_ortho, px=opts.px, **wl)
+    figA, infoA = render_panel_A(t1, geom, fov=opts.fov_ortho, px=opts.px,
+                                 ab_plane=opts.ab_plane, **wl)
     figD, infoD = render_panel_D(t1, geom, fov=opts.fov_oblique, px=opts.px,
                                  show_subvoxels=opts.show_subvoxels,
                                  show_macro=opts.show_macro, **wl)
@@ -54,6 +58,7 @@ def generate_figures(geom: MRSIGeometry, t1: Volume, phase: Volume | None = None
             t1, phase, geom, magnitude=magnitude, mask_frac=opts.mask_frac,
             phase_range=opts.phase_range, fov=opts.fov_ortho, px=opts.px,
             t1_window=opts.t1_window, t1_level=opts.t1_level, t1_clip=opts.t1_clip,
+            ab_plane=opts.ab_plane,
         )
         res.stats = phase_stats(geom, phase, include_subvoxels=opts.show_subvoxels,
                                 magnitude=magnitude, mask_frac=opts.mask_frac)
@@ -93,10 +98,11 @@ def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
         d_polys.append(CellPolygon(label="press", uv=pc, color="yellow"))
         save_rois(d_polys, obl, edit / "D_grid_RoiSet.zip")
         save_polygons_json(d_polys, obl, edit / "D_grid.json")
+        kind = result.infoA.get("second_kind", "axial")
         save_plane_tiff(result.infoA["sagittal"], edit / "A_sagittal_t1.tif", "t1")
-        save_plane_tiff(result.infoA["axial"], edit / "A_axial_t1.tif", "t1")
+        save_plane_tiff(result.infoA["second"], edit / f"A_{kind}_t1.tif", "t1")
         if result.infoB is not None:
             save_plane_tiff(result.infoB["sagittal"], edit / "B_sagittal_phase.tif", "phase")
-            save_plane_tiff(result.infoB["axial"], edit / "B_axial_phase.tif", "phase")
+            save_plane_tiff(result.infoB["second"], edit / f"B_{kind}_phase.tif", "phase")
         written.append(edit)
     return written

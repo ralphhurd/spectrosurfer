@@ -10,10 +10,34 @@ from .labels import macro_position_label
 from .pfile import MRSIGeometry
 
 
+#: Target sample spacing (mm) along (row, col, normal) when filling a voxel box.
+SAMPLE_SPACING_MM = (1.0, 1.0, 2.0)
+
+
+def _axis_offsets(half: float, n: int) -> np.ndarray:
+    """``n`` sample offsets at sub-interval midpoints, strictly inside ±half.
+
+    Midpoints (rather than ``linspace``) keep every sample within the voxel
+    instead of placing the end samples exactly on its faces.
+    """
+    step = 2.0 * half / n
+    return -half + (np.arange(n) + 0.5) * step
+
+
+def _grid_counts(size, spacing=SAMPLE_SPACING_MM) -> tuple[int, int, int]:
+    """Sample counts giving roughly ``spacing`` mm density across a box."""
+    return tuple(max(3, int(round(s / sp))) for s, sp in zip(size, spacing))
+
+
 def _sample_box(phase: Volume, center, row_dir, col_dir, normal, size,
-                nsamp=(5, 5, 3), magnitude: Volume | None = None,
+                nsamp=None, magnitude: Volume | None = None,
                 mag_thr: float | None = None) -> np.ndarray:
-    """Trilinearly sample the phase volume on a grid filling one voxel box (Hz).
+    """Trilinearly sample the phase volume through a full voxel box (Hz).
+
+    The box spans the voxel's in-plane extent and the full slice thickness, so
+    statistics reflect the whole excited volume. Sample counts default to a fixed
+    density (see :data:`SAMPLE_SPACING_MM`), so larger macro-voxels are sampled
+    proportionally more finely rather than at a fixed 5×5×3.
 
     If ``magnitude``/``mag_thr`` are given, samples where the magnitude is below
     the threshold (out of brain) are dropped.
@@ -21,9 +45,10 @@ def _sample_box(phase: Volume, center, row_dir, col_dir, normal, size,
     from scipy.ndimage import map_coordinates
 
     hs = np.asarray(size, float) / 2.0
-    us = np.linspace(-hs[0], hs[0], nsamp[0])
-    vs = np.linspace(-hs[1], hs[1], nsamp[1])
-    ws = np.linspace(-hs[2], hs[2], nsamp[2])
+    nsamp = nsamp or _grid_counts(size)
+    us = _axis_offsets(hs[0], nsamp[0])
+    vs = _axis_offsets(hs[1], nsamp[1])
+    ws = _axis_offsets(hs[2], nsamp[2])
     U, V, W = np.meshgrid(us, vs, ws, indexing="ij")
     pts = (
         np.asarray(center, float)[None, :]
