@@ -79,7 +79,7 @@ odd number — 9×9 for the 5 mm ACPC case, 9×11 for the 4.375 mm 140-FOV case.
 | **Phase range ±Hz** | LUT range for Panel B (default 219). |
 | **Oblique / Orthogonal FOV** | Display fields of view (mm) for D and A/B. |
 | **A/B second view** | Show the second view of panels A and B as the prescribed **MRSI plane** (default) or the native **axial**. For an ACPC study the MRSI plane is oblique: the T1 is 1 mm isotropic so its reformat is essentially lossless, while the phase map (2.19 mm in-plane × 3.29 mm slice) is interpolated — mild at typical tilts of ~13°. For an orthogonal (e.g. legacy axial) study the MRSI plane *is* the axial plane, so both options are identical. |
-| **Export…** | Writes `<exam>_panelA/B/D.png`, `<exam>_phase_stats.csv`, and ImageJ-editable 16-bit/float TIFFs plus a grid `RoiSet.zip` — all prefixed with the exam number. |
+| **Export…** | Writes everything into an `<exam>_figures/` subdirectory of the folder you pick, with the ImageJ-editable rasters/ROIs in `editable/` inside it (see below). |
 
 ## Command line
 
@@ -93,6 +93,32 @@ uv run mrsi-figures --data-dir ~/Desktop/testcsi_test --exam 32599 \
 Use `--pfile/--t1/--phase` to point at inputs explicitly instead of discovery,
 `--phase-range`, `--mask-frac`, `--t1-level/--t1-window`, and `--no-subvoxels`
 to adjust; see `uv run mrsi-figures --help`.
+
+## Export layout
+
+Exports are grouped per study and every file carries the exam prefix:
+
+```
+<chosen folder>/
+└── 32599_figures/
+    ├── 32599_panelA.png
+    ├── 32599_panelB.png
+    ├── 32599_panelD.png
+    ├── 32599_phase_stats.csv
+    └── editable/
+        ├── 32599_A_sagittal_t1.tif     16-bit T1
+        ├── 32599_A_mrsi_t1.tif
+        ├── 32599_B_sagittal_phase.tif  32-bit float, Hz
+        ├── 32599_B_mrsi_phase.tif
+        ├── 32599_D_mrsi_t1.tif
+        ├── 32599_D_grid_RoiSet.zip     ImageJ ROI set (grid + PRESS box)
+        └── 32599_D_grid.json           same polygons as JSON
+```
+
+The second-view files are tagged `_mrsi_` or `_axial_` to match the **A/B second
+view** setting. If no exam number is known the folder is simply `figures/` and the
+prefix is omitted. The Segmentation tab's **Export…** defaults to
+`<scan_id>_results.csv`.
 
 ## Phase statistics
 

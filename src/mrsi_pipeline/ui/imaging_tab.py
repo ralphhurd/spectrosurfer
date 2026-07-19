@@ -396,4 +396,5 @@ class ImagingTab(QWidget):
         exam = self._exam.exam if self._exam else self.exam_edit.text().strip()
         written = save_all(self._result, d, self._geom, export_editable=True,
                            show_subvoxels=self._show_subvoxels, exam=exam)
-        self.status.setText(f"Exported {len(written)} items to {d}")
+        target = written[0].parent if written else d
+        self.status.setText(f"Exported {len(written)} items to {target}")

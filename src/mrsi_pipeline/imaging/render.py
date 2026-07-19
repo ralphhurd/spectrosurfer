@@ -70,12 +70,19 @@ def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
              dpi: int = 150, exam: str | None = None) -> list[Path]:
     """Write the panel PNGs, phase-stats CSV, and (optionally) editable exports.
 
-    ``exam`` prefixes every written filename (e.g. ``32599_panelA.png``).
+    Everything goes into an output subdirectory of ``out_dir`` (``<exam>_figures``,
+    or ``figures`` when no exam is known), with the ImageJ-editable rasters/ROIs in
+    an ``editable`` subdirectory of that::
+
+        out_dir/32599_figures/32599_panelA.png
+        out_dir/32599_figures/editable/32599_D_mrsi_t1.tif
+
+    ``exam`` also prefixes every written filename.
     """
     from .export import save_plane_tiff, save_polygons_json, save_rois
     from .grid import CellPolygon, macro_polygons, press_polygon, subvoxel_polygons
 
-    out = Path(out_dir)
+    out = Path(out_dir) / (f"{exam}_figures" if exam else "figures")
     out.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     pre = f"{exam}_" if exam else ""  # e.g. "32599_panelA.png"
@@ -94,7 +101,7 @@ def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
         edit = out / "editable"
         edit.mkdir(parents=True, exist_ok=True)
         obl = result.infoD["oblique"]
-        save_plane_tiff(obl, edit / f"{pre}D_oblique_t1.tif", "t1")
+        save_plane_tiff(obl, edit / f"{pre}D_mrsi_t1.tif", "t1")
         d_polys = macro_polygons(geom, obl, 9, 3)
         if show_subvoxels:
             d_polys = subvoxel_polygons(geom, obl) + d_polys
@@ -102,11 +109,14 @@ def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
         d_polys.append(CellPolygon(label="press", uv=pc, color="yellow"))
         save_rois(d_polys, obl, edit / f"{pre}D_grid_RoiSet.zip")
         save_polygons_json(d_polys, obl, edit / f"{pre}D_grid.json")
+        # Name the second view "mrsi" rather than "oblique" — the prescribed plane
+        # is not tilted for orthogonal acquisitions.
         kind = result.infoA.get("second_kind", "axial")
+        tag = "mrsi" if kind == "oblique" else kind
         save_plane_tiff(result.infoA["sagittal"], edit / f"{pre}A_sagittal_t1.tif", "t1")
-        save_plane_tiff(result.infoA["second"], edit / f"{pre}A_{kind}_t1.tif", "t1")
+        save_plane_tiff(result.infoA["second"], edit / f"{pre}A_{tag}_t1.tif", "t1")
         if result.infoB is not None:
             save_plane_tiff(result.infoB["sagittal"], edit / f"{pre}B_sagittal_phase.tif", "phase")
-            save_plane_tiff(result.infoB["second"], edit / f"{pre}B_{kind}_phase.tif", "phase")
+            save_plane_tiff(result.infoB["second"], edit / f"{pre}B_{tag}_phase.tif", "phase")
         written.append(edit)
     return written
