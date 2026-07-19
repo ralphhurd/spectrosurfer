@@ -103,7 +103,9 @@ def second_plane(vol: Volume, geom: MRSIGeometry, kind: str, fov: float, px: int
 
 
 def _second_title(kind: str) -> str:
-    return "MRSI oblique" if kind == "oblique" else "axial"
+    # "MRSI plane" rather than "oblique" — the prescribed plane is not tilted for
+    # orthogonal (e.g. legacy axial) acquisitions.
+    return "MRSI plane" if kind == "oblique" else "axial"
 
 
 def render_panel_A(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,

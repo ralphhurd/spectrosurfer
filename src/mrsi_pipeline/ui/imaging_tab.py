@@ -125,7 +125,7 @@ class ImagingTab(QWidget):
         self.fov_obl_spin = self._spin(100, 20, 300, 5)
         self.fov_ort_spin = self._spin(200, 50, 400, 5)
         self.ab_plane_combo = QComboBox()
-        self.ab_plane_combo.addItem("MRSI oblique plane", "oblique")  # default
+        self.ab_plane_combo.addItem("MRSI plane", "oblique")  # default
         self.ab_plane_combo.addItem("Axial (native)", "axial")
         self.subvox_check = QCheckBox("Show voxel grid outlines in D")
         self.subvox_check.setChecked(True)

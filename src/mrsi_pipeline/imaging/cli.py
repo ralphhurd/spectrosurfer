@@ -38,7 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
                    "percentile (masks out-of-brain phase). 0 disables.")
 
     p.add_argument("--ab-plane", choices=["oblique", "axial"], default="oblique",
-                   help="Second view in panels A/B: the MRSI oblique plane (default) "
+                   help="Second view in panels A/B: the prescribed MRSI plane (default) "
                    "or the native axial.")
     p.add_argument("--no-subvoxels", action="store_true", help="Hide the 81 sub-voxel outlines in D.")
     p.add_argument("--export-editable", action="store_true",
