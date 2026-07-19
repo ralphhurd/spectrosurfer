@@ -63,6 +63,26 @@ def test_gui_config_save_load_roundtrip(qtbot, tmp_path):
     assert win2.result is None
 
 
+def test_metabolite_label_for_export_name(qtbot, synthetic_scan):
+    data_dir, scan = synthetic_scan
+    win = MainWindow()
+    qtbot.addWidget(win)
+    win.set_inputs(data_dir, scan)
+
+    win.run()
+    assert win.metabolite_label() == "core"
+
+    win.radio_all.setChecked(True)
+    win.run()
+    assert win.metabolite_label() == "all"
+
+    # Alt uses the resolved (canonical-case) metabolite names.
+    win.radio_alt.setChecked(True)
+    win.alt_edit.setText("naa, glu+gln")
+    win.run()
+    assert win.metabolite_label() == "NAA-Glu+Gln"
+
+
 def test_gui_load_invalid_config(qtbot, tmp_path):
     bad = tmp_path / "bad.toml"
     bad.write_text("bogus_key = 1\n")

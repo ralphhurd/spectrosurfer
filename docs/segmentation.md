@@ -31,8 +31,12 @@ uv run python -m mrsi_pipeline.ui.app        # Segmentation tab is the default
 1. **Data directory / Scan id** — pick the study folder; the **Scan id** fills in
    automatically from the folder's files (shared with the imaging tab).
 2. Choose a **metabolite set** and **gate** thresholds (below).
-3. **Run** to populate the per-ROI results table; **Export…** to write CSV/JSON
-   (the filename defaults to `<scan_id>_results.csv`).
+3. **Run** to populate the per-ROI results table; **Export…** to write CSV/JSON.
+   The filename defaults to `<scan_id>_<metabolites>_results.csv` — e.g.
+   `testcsi25_core_results.csv`, `testcsi25_all_results.csv`, or for an Alt set the
+   resolved names, `testcsi25_NAA-Glu+Gln_results.csv`. If the Figure-2 tab has
+   already exported, the dialog opens in that same `<exam>_figures/` folder so a
+   study's results and figures stay together.
 4. **Load config… / Save config…** read and write a TOML file with the same
    settings the CLI's `--config` uses, so choices move between GUI and CLI.
 

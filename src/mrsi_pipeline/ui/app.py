@@ -265,13 +265,30 @@ class MainWindow(QWidget):
         if path:
             self.data_dir_edit.setText(path)
 
+    def metabolite_label(self) -> str:
+        """Short filename tag for the exported metabolites (e.g. 'core', 'NAA-Glu+Gln')."""
+        chosen = self.selected_metabolite_set()
+        if chosen == "alt":
+            names = list(self.result.metabolites) if self.result is not None else [
+                m.strip() for m in self.alt_edit.text().split(",") if m.strip()
+            ]
+            if names:
+                return "-".join(n.replace("/", "_") for n in names)[:60]
+        return chosen
+
     def _export(self) -> None:
         if self.result is None:
             return
         scan_id = self.scan_id_edit.text().strip()
-        default_name = f"{scan_id}_results.csv" if scan_id else "results.csv"
+        parts = [p for p in (scan_id, self.metabolite_label(), "results") if p]
+        default_name = "_".join(parts) + ".csv"
+        # Default to the folder the Figure-2 tab last exported into, so a study's
+        # results and figures land together.
+        getter = getattr(self, "default_export_dir_getter", None)
+        base = getter() if callable(getter) else None
+        start = str(Path(base) / default_name) if base else default_name
         path, _ = QFileDialog.getSaveFileName(
-            self, "Export results", default_name, "CSV (*.csv);;JSON (*.json)"
+            self, "Export results", start, "CSV (*.csv);;JSON (*.json)"
         )
         if path:
             write_results(self.result.results, path)
@@ -325,6 +342,10 @@ class AppWindow(QWidget):
         self.tabs.addTab(self.segmentation, "Segmentation")
         self.tabs.addTab(self.imaging, "Figure 2 (imaging)")
         layout.addWidget(self.tabs)
+
+        # Segmentation exports default into the folder the imaging tab last wrote
+        # to, so a study's results and figures end up together.
+        self.segmentation.default_export_dir_getter = lambda: self.imaging.last_export_dir
 
         # Both tabs share one study directory; keep them in sync and auto-fill the
         # scan id (segmentation) and exam number (imaging) from the chosen folder.

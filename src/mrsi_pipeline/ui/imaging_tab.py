@@ -50,6 +50,8 @@ class ImagingTab(QWidget):
         self._show_subvoxels = True
         self._gray_images: list = []
         self._canvases: list = []
+        #: Folder the last export was written into (shared with the Segmentation tab).
+        self.last_export_dir: str | None = None
         self._auto_wl = (300.0, 600.0)
         self._vol_key = None
         self._vols = None  # cached (geom, t1, phase, magnitude)
@@ -397,4 +399,5 @@ class ImagingTab(QWidget):
         written = save_all(self._result, d, self._geom, export_editable=True,
                            show_subvoxels=self._show_subvoxels, exam=exam)
         target = written[0].parent if written else d
+        self.last_export_dir = str(target)
         self.status.setText(f"Exported {len(written)} items to {target}")
