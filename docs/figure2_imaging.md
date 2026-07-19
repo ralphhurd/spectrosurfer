@@ -78,8 +78,8 @@ odd number — 9×9 for the 5 mm ACPC case, 9×11 for the 4.375 mm 140-FOV case.
 | **Brain-mask fraction** | Threshold (fraction of the magnitude's 95th percentile) hiding out-of-brain phase in Panel B. `0` disables. |
 | **Phase range ±Hz** | LUT range for Panel B (default 219). |
 | **Oblique / Orthogonal FOV** | Display fields of view (mm) for D and A/B. |
-| **A/B second view** | Show the second view of panels A and B as the native **axial** (default) or the **MRSI oblique plane**. The T1 is 1 mm isotropic so its oblique reformat is essentially lossless; the phase map is 2.19 mm in-plane × 3.29 mm slice, so an oblique cut is interpolated (mild at typical ACPC tilts of ~13°). For an orthogonal-axial study the two options are the same plane. |
-| **Export…** | Writes `panelA/B/D.png`, `phase_stats.csv`, and ImageJ-editable 16-bit/float TIFFs plus a grid `RoiSet.zip`. |
+| **A/B second view** | Show the second view of panels A and B as the **MRSI oblique plane** (default) or the native **axial**. The T1 is 1 mm isotropic so its oblique reformat is essentially lossless; the phase map is 2.19 mm in-plane × 3.29 mm slice, so an oblique cut is interpolated (mild at typical ACPC tilts of ~13°). For an orthogonal-axial study the two options are the same plane. |
+| **Export…** | Writes `<exam>_panelA/B/D.png`, `<exam>_phase_stats.csv`, and ImageJ-editable 16-bit/float TIFFs plus a grid `RoiSet.zip` — all prefixed with the exam number. |
 
 ## Command line
 

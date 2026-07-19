@@ -37,8 +37,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Brain-mask threshold as a fraction of the magnitude's 95th "
                    "percentile (masks out-of-brain phase). 0 disables.")
 
-    p.add_argument("--ab-plane", choices=["axial", "oblique"], default="axial",
-                   help="Second view in panels A/B: native axial, or the MRSI oblique plane.")
+    p.add_argument("--ab-plane", choices=["oblique", "axial"], default="oblique",
+                   help="Second view in panels A/B: the MRSI oblique plane (default) "
+                   "or the native axial.")
     p.add_argument("--no-subvoxels", action="store_true", help="Hide the 81 sub-voxel outlines in D.")
     p.add_argument("--export-editable", action="store_true",
                    help="Also write TIFF planes + ImageJ RoiSet.zip + JSON overlays.")
@@ -89,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     result = generate_figures(geom, t1, phase, magnitude, opts)
     written = save_all(result, args.out_dir, geom, export_editable=args.export_editable,
-                       show_subvoxels=not args.no_subvoxels)
+                       show_subvoxels=not args.no_subvoxels, exam=args.exam)
     for p in written:
         print(f"wrote {p}", file=sys.stderr)
     if phase is None:

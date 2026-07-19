@@ -23,8 +23,8 @@ class RenderOptions:
     mask_frac: float = 0.08
     show_subvoxels: bool = True
     show_macro: bool = True
-    #: Second view in panels A/B: "axial" (native) or "oblique" (the MRSI plane).
-    ab_plane: str = "axial"
+    #: Second view in panels A/B: "oblique" (the MRSI plane, default) or "axial".
+    ab_plane: str = "oblique"
     show_macro: bool = True
 
 
@@ -67,42 +67,46 @@ def generate_figures(geom: MRSIGeometry, t1: Volume, phase: Volume | None = None
 
 def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
              export_editable: bool = False, show_subvoxels: bool = True,
-             dpi: int = 150) -> list[Path]:
-    """Write the panel PNGs, phase-stats CSV, and (optionally) editable exports."""
+             dpi: int = 150, exam: str | None = None) -> list[Path]:
+    """Write the panel PNGs, phase-stats CSV, and (optionally) editable exports.
+
+    ``exam`` prefixes every written filename (e.g. ``32599_panelA.png``).
+    """
     from .export import save_plane_tiff, save_polygons_json, save_rois
     from .grid import CellPolygon, macro_polygons, press_polygon, subvoxel_polygons
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
+    pre = f"{exam}_" if exam else ""  # e.g. "32599_panelA.png"
 
-    result.figA.savefig(out / "panelA.png", dpi=dpi)
-    result.figD.savefig(out / "panelD.png", dpi=dpi)
-    written += [out / "panelA.png", out / "panelD.png"]
+    result.figA.savefig(out / f"{pre}panelA.png", dpi=dpi)
+    result.figD.savefig(out / f"{pre}panelD.png", dpi=dpi)
+    written += [out / f"{pre}panelA.png", out / f"{pre}panelD.png"]
     if result.figB is not None:
-        result.figB.savefig(out / "panelB.png", dpi=dpi)
-        written.append(out / "panelB.png")
+        result.figB.savefig(out / f"{pre}panelB.png", dpi=dpi)
+        written.append(out / f"{pre}panelB.png")
     if result.stats is not None:
-        result.stats.to_csv(out / "phase_stats.csv", index=False)
-        written.append(out / "phase_stats.csv")
+        result.stats.to_csv(out / f"{pre}phase_stats.csv", index=False)
+        written.append(out / f"{pre}phase_stats.csv")
 
     if export_editable:
         edit = out / "editable"
         edit.mkdir(parents=True, exist_ok=True)
         obl = result.infoD["oblique"]
-        save_plane_tiff(obl, edit / "D_oblique_t1.tif", "t1")
+        save_plane_tiff(obl, edit / f"{pre}D_oblique_t1.tif", "t1")
         d_polys = macro_polygons(geom, obl, 9, 3)
         if show_subvoxels:
             d_polys = subvoxel_polygons(geom, obl) + d_polys
         pc = press_polygon(geom, obl)
         d_polys.append(CellPolygon(label="press", uv=pc, color="yellow"))
-        save_rois(d_polys, obl, edit / "D_grid_RoiSet.zip")
-        save_polygons_json(d_polys, obl, edit / "D_grid.json")
+        save_rois(d_polys, obl, edit / f"{pre}D_grid_RoiSet.zip")
+        save_polygons_json(d_polys, obl, edit / f"{pre}D_grid.json")
         kind = result.infoA.get("second_kind", "axial")
-        save_plane_tiff(result.infoA["sagittal"], edit / "A_sagittal_t1.tif", "t1")
-        save_plane_tiff(result.infoA["second"], edit / f"A_{kind}_t1.tif", "t1")
+        save_plane_tiff(result.infoA["sagittal"], edit / f"{pre}A_sagittal_t1.tif", "t1")
+        save_plane_tiff(result.infoA["second"], edit / f"{pre}A_{kind}_t1.tif", "t1")
         if result.infoB is not None:
-            save_plane_tiff(result.infoB["sagittal"], edit / "B_sagittal_phase.tif", "phase")
-            save_plane_tiff(result.infoB["second"], edit / f"B_{kind}_phase.tif", "phase")
+            save_plane_tiff(result.infoB["sagittal"], edit / f"{pre}B_sagittal_phase.tif", "phase")
+            save_plane_tiff(result.infoB["second"], edit / f"{pre}B_{kind}_phase.tif", "phase")
         written.append(edit)
     return written

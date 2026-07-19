@@ -268,8 +268,10 @@ class MainWindow(QWidget):
     def _export(self) -> None:
         if self.result is None:
             return
+        scan_id = self.scan_id_edit.text().strip()
+        default_name = f"{scan_id}_results.csv" if scan_id else "results.csv"
         path, _ = QFileDialog.getSaveFileName(
-            self, "Export results", "results.csv", "CSV (*.csv);;JSON (*.json)"
+            self, "Export results", default_name, "CSV (*.csv);;JSON (*.json)"
         )
         if path:
             write_results(self.result.results, path)
