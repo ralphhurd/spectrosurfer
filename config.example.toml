@@ -7,7 +7,7 @@
 # Data lives outside the repo (git-history-only archival), so point these at a
 # local copy of the scan files.
 
-data_dir = "/Users/ralphh/Desktop/testcsi_test"
+data_dir = "/Users/ralphh/Desktop/mrsi_data/testcsi_test"
 scan_id  = "testcsi53"
 
 # Suffix appended to scan_id to find the LCModel CSV. Usually omit this — the

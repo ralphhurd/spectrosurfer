@@ -16,7 +16,7 @@ from mrsi_pipeline.analysis.gates import in_structure
 from mrsi_pipeline.io.config import DEFAULT_CSV_SUFFIX, PipelineConfig, resolve_csv_path
 from mrsi_pipeline.pipeline import run_pipeline
 
-DATA_DIR = Path(os.environ.get("MRSI_TEST_DATA", "/Users/ralphh/Desktop/testcsi_test"))
+DATA_DIR = Path(os.environ.get("MRSI_TEST_DATA", "/Users/ralphh/Desktop/mrsi_data/testcsi_test"))
 SCAN_ID = "testcsi53"
 
 # Accept either the normal _r_subcort.csv or the legacy _fixed name.
