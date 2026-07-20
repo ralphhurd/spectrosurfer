@@ -60,31 +60,65 @@ Python or use `sudo`.
 
 ## 2. Get the code
 
-The repository is private, so the server needs read access. Pick one:
+Scanner/recon hosts frequently have **no `git` and no `gh`**, and often no route to
+github.com. Copying from your laptop sidesteps all of that and is the recommended
+route.
 
-**A. GitHub CLI device flow** (no key management; works over SSH)
+> Before assuming a tool is missing, remember the PATH lesson from step 1:
+> `ls -l /usr/bin/git /usr/local/bin/git /opt/*/bin/git`
+
+### A. Copy from your laptop (recommended — no git, no gh, no GitHub access)
+
+Run these **on your laptop**, not on the server:
+
 ```bash
-gh auth login          # choose GitHub.com → HTTPS → "Login with a web browser",
-                       # then paste the one-time code into a browser anywhere
+rsync -av --exclude '.git' --exclude '.venv' --exclude '*_figures' \
+      ~/Desktop/mrsi-lcmodel-pipeline/ user@server:~/mrsi-lcmodel-pipeline/
+```
+
+If the server has no `rsync`, send a tarball over `scp` instead:
+
+```bash
+cd ~/Desktop
+tar czf /tmp/mrsi.tgz --exclude .git --exclude .venv --exclude '*_figures' \
+    mrsi-lcmodel-pipeline
+scp /tmp/mrsi.tgz user@server:~/
+ssh user@server 'tar xzf ~/mrsi.tgz'
+```
+
+To update later, re-run the same command — `rsync` only sends what changed.
+
+### B. Clone from GitHub (only if the server has `git` *and* reaches github.com)
+
+The repository is private, so the server needs read access:
+
+```bash
+# GitHub CLI device flow — paste the one-time code into a browser anywhere
+gh auth login
 git clone https://github.com/ralphhurd/mrsi-lcmodel-pipeline.git
 ```
 
-**B. Deploy key** (best for an unattended box — read-only, repo-scoped)
+or with a read-only deploy key:
+
 ```bash
 ssh-keygen -t ed25519 -C "server-deploy" -f ~/.ssh/mrsi_deploy
 cat ~/.ssh/mrsi_deploy.pub      # add in GitHub → repo → Settings → Deploy keys
 git clone git@github.com:ralphhurd/mrsi-lcmodel-pipeline.git
 ```
-(Add a matching `Host github.com / IdentityFile ~/.ssh/mrsi_deploy` block to
+
+(Add a matching `Host github.com` / `IdentityFile ~/.ssh/mrsi_deploy` block to
 `~/.ssh/config` if the server has other keys.)
 
-**C. No git at all** — copy a snapshot from your laptop:
+## 3. Install dependencies
+
+`uv` needs to reach the network to fetch Python and the packages. Test that first —
+locked-down hosts often cannot:
+
 ```bash
-rsync -av --exclude .venv --exclude '*_figures' \
-      ~/Desktop/mrsi-lcmodel-pipeline/ user@server:~/mrsi-lcmodel-pipeline/
+uv python install 3.12          # fails fast if there is no route out
 ```
 
-## 3. Install dependencies
+**If it succeeds:**
 
 ```bash
 cd mrsi-lcmodel-pipeline
@@ -93,6 +127,30 @@ uv sync --extra imaging          # analysis + figures, no GUI
 
 Add `--extra dev` if you want to run the test suite. Do **not** add `--extra gui`
 on a headless box — that pulls in PySide6 (~200 MB of Qt) which the CLIs never use.
+
+**If the server has no internet**, build a wheelhouse on your laptop and copy it
+over. On the laptop (matching the server's platform — see the note below):
+
+```bash
+cd ~/Desktop/mrsi-lcmodel-pipeline
+uv pip compile pyproject.toml --extra imaging -o /tmp/requirements.txt
+uv pip download -r /tmp/requirements.txt -d /tmp/wheelhouse
+rsync -av /tmp/wheelhouse/ /tmp/requirements.txt user@server:~/wheelhouse/
+```
+
+On the server (with a Python 3.11+ already present, e.g. `uv python install` done
+earlier or a system python3):
+
+```bash
+cd ~/mrsi-lcmodel-pipeline
+uv venv
+uv pip install --no-index --find-links ~/wheelhouse -r ~/wheelhouse/requirements.txt
+uv pip install --no-index --find-links ~/wheelhouse --no-deps .
+```
+
+> Wheels are platform-specific. Download them **on a machine matching the server**
+> (Linux x86-64), or pass `--python-platform x86_64-manylinux2014` /
+> `--python-version 3.12` to `uv pip download` from macOS.
 
 ## 4. Copy the study data
 
@@ -172,6 +230,9 @@ from the other.
 own interpreter; just make sure the machine can reach the network, or pre-seed with
 `uv python install 3.12`.
 
-**No network on the server.** Build a wheel elsewhere (`uv build`) and copy it over,
-or `uv pip install --offline` from a populated cache; the analysis itself needs no
-network.
+**`git: Command not found` / `gh: Command not found`.** Common on locked-down
+scanner hosts — use the copy-from-laptop route in step 2A; neither tool is needed.
+Check they are not merely off-PATH first (`ls -l /usr/bin/git`).
+
+**No network on the server.** Use the wheelhouse recipe in step 3. Once installed,
+the analysis itself never needs the network.
