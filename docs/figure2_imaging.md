@@ -48,7 +48,7 @@ Click the **Figure 2 (imaging)** tab.
    highest series number = final focal shim).
 3. Click **Render A/B/D**. Panels appear as sub-tabs (A, B, D, Phase stats).
 
-### Example 1 — ACPC-plane data (`~/Desktop/testcsi_test`)
+### Example 1 — ACPC-plane data (`~/Desktop/mrsi_data/testcsi_test`)
 
 Exam **32599** / scan id **testcsi53**. An **ACPC-oblique** acquisition:
 
@@ -56,7 +56,7 @@ Exam **32599** / scan id **testcsi53**. An **ACPC-oblique** acquisition:
   **A/S** (top) · **P/I** (bottom) · **R** (left) · **L** (right).
 - Grid is **9×9**; the central 3×3 macro voxels are color-coded `UL … BR`.
 
-### Example 2 — Legacy data (`~/Desktop/testcsi_legacy`)
+### Example 2 — Legacy data (`~/Desktop/mrsi_data/testcsi_legacy`)
 
 Exam **25364** / scan id **testcsi25**. A 140-FOV **orthogonal-axial** acquisition:
 
@@ -86,7 +86,7 @@ odd number — 9×9 for the 5 mm ACPC case, 9×11 for the 4.375 mm 140-FOV case.
 The same panels can be produced headlessly:
 
 ```bash
-uv run mrsi-figures --data-dir ~/Desktop/testcsi_test --exam 32599 \
+uv run mrsi-figures --data-dir ~/Desktop/mrsi_data/testcsi_test --exam 32599 \
     --out-dir out/ --export-editable
 ```
 
@@ -99,7 +99,7 @@ subdirectories when omitted, and each study writes its own `<exam>_figures/`
 folder, so batching is a plain loop:
 
 ```bash
-for d in ~/data/*/ ; do uv run mrsi-figures --data-dir "$d" --out-dir ~/out || true ; done
+for d in ~/mrsi_data/*/ ; do uv run mrsi-figures --data-dir "$d" --out-dir ~/out || true ; done
 ```
 
 ## Export layout

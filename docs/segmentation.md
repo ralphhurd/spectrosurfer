@@ -89,7 +89,7 @@ dropped. `NaN` weighted_mean means every candidate sub-voxel was gated out.
 ## Command line
 
 ```bash
-uv run mrsi-pipeline --data-dir ~/Desktop/testcsi_test --scan-id testcsi53 \
+uv run mrsi-pipeline --data-dir ~/Desktop/mrsi_data/testcsi_test --scan-id testcsi53 \
     --metabolite-set core --out results.csv --qc qc.csv
 ```
 
@@ -104,13 +104,13 @@ omitted. With `--out-dir` the results are auto-named
 plain loop over study folders:
 
 ```bash
-for d in ~/data/*/ ; do uv run mrsi-pipeline --data-dir "$d" --out-dir ~/out || true ; done
+for d in ~/mrsi_data/*/ ; do uv run mrsi-pipeline --data-dir "$d" --out-dir ~/out || true ; done
 ```
 
 Example `config.toml`:
 
 ```toml
-data_dir = "/Users/ralphh/Desktop/testcsi_test"
+data_dir = "/Users/ralphh/Desktop/mrsi_data/testcsi_test"
 scan_id  = "testcsi53"
 metabolite_set = "core"
 

@@ -163,7 +163,7 @@ uv pip install --no-index --find-links ~/wheelhouse --no-deps .
 Data is never in the repo. Send study folders over:
 
 ```bash
-rsync -av ~/Desktop/testcsi_test/ user@server:~/data/testcsi_test/
+rsync -av ~/Desktop/mrsi_data/testcsi_test/ user@server:~/mrsi_data/testcsi_test/
 ```
 
 ## 5. Run
@@ -177,11 +177,11 @@ cd ~/mrsi-lcmodel-pipeline
 mkdir -p ~/out
 
 # Per-ROI metabolite summaries
-uv run mrsi-pipeline --data-dir ~/data/testcsi_test --scan-id testcsi53 \
+uv run mrsi-pipeline --data-dir ~/mrsi_data/testcsi_test --scan-id testcsi53 \
     --out ~/out/testcsi53_core_results.csv --qc ~/out/testcsi53_qc.csv
 
 # Figure-2 panels + phase statistics
-uv run mrsi-figures --data-dir ~/data/testcsi_test --exam 32599 \
+uv run mrsi-figures --data-dir ~/mrsi_data/testcsi_test --exam 32599 \
     --out-dir ~/out --export-editable
 ```
 
@@ -197,7 +197,7 @@ bookkeeping. Point them at one folder per study:
 **bash / zsh:**
 
 ```bash
-for d in ~/data/*/ ; do
+for d in ~/mrsi_data/*/ ; do
   echo "=== $(basename "$d") ==="
   uv run mrsi-pipeline --data-dir "$d" --out-dir ~/out || true
   uv run mrsi-figures  --data-dir "$d" --out-dir ~/out || true
@@ -209,7 +209,7 @@ done
 **tcsh / csh** (the login shell on many scanner/recon hosts — no `bash` needed):
 
 ```csh
-foreach d ( ~/data/* )
+foreach d ( ~/mrsi_data/* )
   echo "=== $d:t ==="
   uv run mrsi-pipeline --data-dir $d --out-dir ~/out
   uv run mrsi-figures  --data-dir $d --out-dir ~/out
