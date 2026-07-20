@@ -155,6 +155,24 @@ Copy server results back to your laptop with:
 rsync -av user@server:~/out/ ~/Desktop/server_out/
 ```
 
+### Batching several studies
+
+Omit `--scan-id` / `--exam` and they are inferred from each folder; `--out-dir`
+auto-names every output. So a whole batch is just:
+
+```bash
+for d in ~/data/*/ ; do
+  echo "=== $(basename "$d") ==="
+  uv run mrsi-pipeline --data-dir "$d" --out-dir ~/out || true
+  uv run mrsi-figures  --data-dir "$d" --out-dir ~/out || true
+done
+```
+
+Each study self-names, so nothing collides —
+`testcsi53_core_results.csv` + `32599_figures/`,
+`testcsi25_core_results.csv` + `25364_figures/`, and so on. `|| true` keeps one
+bad study from aborting the run.
+
 ---
 
 ## Updating to the latest version

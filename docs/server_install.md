@@ -189,14 +189,30 @@ Figures are rendered with matplotlib's `Agg` backend, so no display is required.
 
 ### Batch over several studies
 
-This loop is **bash syntax** — run `bash` first if your login shell is csh/tcsh:
+Both commands infer the study identifiers from the folder — `--scan-id` from the
+segmentation filenames, `--exam` from the `<exam>_*.dicom` / `*pfile.7`
+subdirectories — and `--out-dir` auto-names each output, so a batch loop needs no
+bookkeeping. Point them at one folder per study:
 
 ```bash
 for d in ~/data/*/ ; do
-  exam=$(basename "$d" | grep -oE '[0-9]{4,}') || continue
-  uv run mrsi-figures --data-dir "$d" --exam "$exam" --out-dir ~/out || true
+  echo "=== $(basename "$d") ==="
+  uv run mrsi-pipeline --data-dir "$d" --out-dir ~/out || true
+  uv run mrsi-figures  --data-dir "$d" --out-dir ~/out || true
 done
 ```
+
+This loop is **bash syntax** — run `bash` first if your login shell is csh/tcsh.
+`|| true` keeps one unusable study from aborting the run. Results are self-naming,
+so nothing collides:
+
+```
+~/out/testcsi53_core_results.csv   ~/out/32599_figures/…
+~/out/testcsi25_core_results.csv   ~/out/25364_figures/…
+```
+
+Pass `--scan-id` / `--exam` explicitly if a folder holds something unusual, and add
+`--metabolite-set all` (etc.) to apply the same settings across the batch.
 
 ## 6. Verify
 

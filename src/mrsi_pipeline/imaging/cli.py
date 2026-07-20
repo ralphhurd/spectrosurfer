@@ -17,7 +17,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="Render Figure-2 panels A/B/D and per-voxel phase stats.",
     )
     p.add_argument("--data-dir", type=Path, help="Exam directory to auto-discover inputs in.")
-    p.add_argument("--exam", help="Exam number (e.g. 32599) used to find subdirectories.")
+    p.add_argument("--exam", help="Exam number (e.g. 32599) used to find subdirectories. "
+                   "Auto-detected from --data-dir when omitted.")
     p.add_argument("--pfile", type=Path, help="GE P-file (geometry). Overrides discovery.")
     p.add_argument("--t1", type=Path, help="T1 DICOM series directory. Overrides discovery.")
     p.add_argument("--phase", type=Path, help="HOS phase-map DICOM series (for B + stats).")
@@ -47,7 +48,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _resolve_inputs(args):
-    """Return (pfile, t1_dir, phase_dir) from explicit paths or exam discovery."""
+    """Return (pfile, t1_dir, phase_dir) from explicit paths or exam discovery.
+
+    ``--exam`` is auto-detected from ``--data-dir`` when omitted, so a batch loop
+    can just point at each study folder.
+    """
+    if args.data_dir and not args.exam:
+        from .discover import detect_exam
+        args.exam = detect_exam(args.data_dir)
+        if not args.exam:
+            raise SystemExit(
+                f"error: could not detect an exam number in {args.data_dir}; pass --exam"
+            )
     if args.data_dir and args.exam:
         from .discover import discover_exam_inputs
         ex = discover_exam_inputs(args.data_dir, args.exam)

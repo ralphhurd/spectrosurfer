@@ -98,6 +98,15 @@ Useful flags: `--metabolite-set core|alt|all`, `--alt-metabolites naa glu+gln`,
 `--gm-gate`/`--gm-min`, and `--config file.toml` (flags override the file). See
 `uv run mrsi-pipeline --help`.
 
+`--scan-id` is optional — it is detected from the files in `--data-dir` when
+omitted. With `--out-dir` the results are auto-named
+`<scan_id>_<metabolites>_results.csv` (plus `_qc.csv`), which makes batching a
+plain loop over study folders:
+
+```bash
+for d in ~/data/*/ ; do uv run mrsi-pipeline --data-dir "$d" --out-dir ~/out || true ; done
+```
+
 Example `config.toml`:
 
 ```toml

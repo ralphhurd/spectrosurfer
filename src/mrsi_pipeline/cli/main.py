@@ -28,7 +28,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     src = p.add_argument_group("inputs")
     src.add_argument("--data-dir", type=Path, help="Directory holding the scan files.")
-    src.add_argument("--scan-id", help="Scan id prefix, e.g. 'testcsi53'.")
+    src.add_argument("--scan-id", help="Scan id prefix, e.g. 'testcsi53'. "
+                     "Auto-detected from --data-dir when omitted.")
     src.add_argument(
         "--csv-suffix",
         default=DEFAULT_CSV_SUFFIX,
@@ -68,12 +69,38 @@ def build_parser() -> argparse.ArgumentParser:
     out = p.add_argument_group("output")
     out.add_argument("--out", type=Path, help="Write results to this .csv or .json.")
     out.add_argument("--qc", type=Path, help="Write the QC table to this .csv.")
+    out.add_argument("--out-dir", type=Path,
+                     help="Write auto-named results into this directory: "
+                     "<scan_id>_<metabolites>_results.csv (+ _qc.csv). Handy for "
+                     "batching; --out/--qc override it.")
     return p
 
 
+def resolve_scan_id(args: argparse.Namespace) -> str | None:
+    """The given --scan-id, else one detected from the data directory."""
+    if args.scan_id:
+        return args.scan_id
+    if args.data_dir:
+        from ..io.config import detect_scan_id
+        return detect_scan_id(args.data_dir)
+    return None
+
+
+def metabolite_label(args: argparse.Namespace, metabolites: list[str]) -> str:
+    """Filename tag for the exported metabolites ('core', 'all', or the alt names)."""
+    if args.metabolite_set == "alt" and metabolites:
+        return "-".join(m.replace("/", "_") for m in metabolites)[:60]
+    return args.metabolite_set
+
+
 def config_from_args(args: argparse.Namespace) -> PipelineConfig:
-    if not (args.data_dir and args.scan_id):
-        raise SystemExit("error: --data-dir and --scan-id are required")
+    if not args.data_dir:
+        raise SystemExit("error: --data-dir is required")
+    args.scan_id = resolve_scan_id(args)
+    if not args.scan_id:
+        raise SystemExit(
+            f"error: could not detect a scan id in {args.data_dir}; pass --scan-id"
+        )
     gates = Gates(
         tissue_threshold=args.tissue_threshold,
         metab_crlb_limit=args.metab_crlb,
@@ -117,12 +144,20 @@ def main(argv: list[str] | None = None) -> int:
           f"{summary['n_metabolites']} metabolites", file=sys.stderr)
     print(results_to_string(result.results))
 
-    if args.out:
-        write_results(result.results, args.out)
-        print(f"wrote {args.out}", file=sys.stderr)
-    if args.qc:
-        qc_frame(result).to_csv(args.qc, index=False)
-        print(f"wrote {args.qc}", file=sys.stderr)
+    # --out-dir auto-names per study, so a batch loop needs no bookkeeping.
+    out_path, qc_path = args.out, args.qc
+    if args.out_dir:
+        args.out_dir.mkdir(parents=True, exist_ok=True)
+        stem = f"{args.scan_id}_{metabolite_label(args, result.metabolites)}"
+        out_path = out_path or args.out_dir / f"{stem}_results.csv"
+        qc_path = qc_path or args.out_dir / f"{stem}_qc.csv"
+
+    if out_path:
+        write_results(result.results, out_path)
+        print(f"wrote {out_path}", file=sys.stderr)
+    if qc_path:
+        qc_frame(result).to_csv(qc_path, index=False)
+        print(f"wrote {qc_path}", file=sys.stderr)
     return 0
 
 

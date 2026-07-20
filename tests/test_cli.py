@@ -31,3 +31,22 @@ def test_cli_runs_and_writes(synthetic_scan, capsys):
     assert naa["n_in_structure"] == 3
 
     assert "put" in capsys.readouterr().out
+
+
+def test_cli_autodetects_scan_id_and_auto_names_output(synthetic_scan, tmp_path):
+    """Batch-friendly: no --scan-id, --out-dir auto-names per study."""
+    data_dir, scan = synthetic_scan
+    out_dir = tmp_path / "batch"
+    rc = main(["--data-dir", str(data_dir), "--out-dir", str(out_dir)])
+    assert rc == 0
+
+    results = out_dir / f"{scan}_core_results.csv"
+    qc = out_dir / f"{scan}_core_qc.csv"
+    assert results.exists() and qc.exists()
+    assert set(pd.read_csv(results)["metabolite"]) == {"NAA", "Gln", "Glu", "Glu+Gln"}
+
+
+def test_cli_errors_when_scan_id_undetectable(tmp_path):
+    # Empty directory: nothing to infer a scan id from -> clear usage error.
+    with pytest.raises(SystemExit, match="scan id"):
+        main(["--data-dir", str(tmp_path), "--out-dir", str(tmp_path / "o")])

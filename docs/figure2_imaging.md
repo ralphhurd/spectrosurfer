@@ -94,6 +94,14 @@ Use `--pfile/--t1/--phase` to point at inputs explicitly instead of discovery,
 `--phase-range`, `--mask-frac`, `--t1-level/--t1-window`, and `--no-subvoxels`
 to adjust; see `uv run mrsi-figures --help`.
 
+`--exam` is optional — it is detected from the `<exam>_*.dicom` / `*pfile.7`
+subdirectories when omitted, and each study writes its own `<exam>_figures/`
+folder, so batching is a plain loop:
+
+```bash
+for d in ~/data/*/ ; do uv run mrsi-figures --data-dir "$d" --out-dir ~/out || true ; done
+```
+
 ## Export layout
 
 Exports are grouped per study and every file carries the exam prefix:
