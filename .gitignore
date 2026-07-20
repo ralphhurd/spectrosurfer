@@ -2,6 +2,14 @@
 /data/*
 !/data/README.md
 
+# Rendered figure/QC output (contains subject images) — never commit
+*_figures/
+figures/
+*.tif
+*.tiff
+*.png
+!docs/**/*.png
+
 # Raw MRI / spectroscopy data (never commit)
 *.dcm
 *.dicom

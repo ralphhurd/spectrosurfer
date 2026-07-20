@@ -93,10 +93,10 @@ def _oblique_plane(t1: Volume, geom: MRSIGeometry, fov: float, px: int) -> Plane
     return sample_plane(t1, geom.center, geom.row_dir, -geom.col_dir, fov, fov, px, px)
 
 
-# --- Panel A: prescription on sagittal + (axial | MRSI oblique) ------------
+# --- Panel A: prescription on sagittal + (axial | MRSI plane) --------------
 
 def second_plane(vol: Volume, geom: MRSIGeometry, kind: str, fov: float, px: int) -> Plane:
-    """The lower/right view of panels A and B: native axial, or the MRSI oblique plane."""
+    """The second view of panels A and B: the native axial, or the MRSI (prescribed) plane."""
     if kind == "oblique":
         return _oblique_plane(vol, geom, fov, px)
     return axial_plane(vol, geom.center, fov, px)
