@@ -240,6 +240,36 @@ uv run pytest -q
 Unit tests run anywhere; the integration tests skip automatically unless the
 reference scan is present (point them at one with `MRSI_TEST_DATA=/path/to/scan`).
 
+## Updating the server after code changes
+
+The code is a copy, so pushing to GitHub does **not** change the server. Re-run the
+same rsync **from your laptop** — it only sends what changed:
+
+```bash
+rsync -av --exclude '.git' --exclude '.venv' --exclude '__pycache__' \
+      --exclude '*_figures' \
+      ~/Desktop/mrsi-lcmodel-pipeline/ user@server:~/mrsi-lcmodel-pipeline/
+```
+
+Then on the server, only run `uv sync` **if dependencies changed** (i.e.
+`pyproject.toml` / `uv.lock` were edited) — pure code edits need nothing further.
+The `.venv` is excluded, so the server environment is never clobbered by your
+laptop's.
+
+Confirm you have the version you expect, e.g.:
+
+```bash
+cd ~/mrsi-lcmodel-pipeline
+uv run mrsi-pipeline --help | grep -- --out-dir     # a recent flag
+```
+
+> Symptom of a stale copy: the CLI rejects a flag it should accept
+> (`unrecognized arguments: --out-dir`) or `mrsi-figures` demands `--exam` even
+> though the exam is discoverable. Re-rsync to fix.
+
+(If you cloned from GitHub instead of copying, update with `git pull` from inside
+`~/mrsi-lcmodel-pipeline`, then the same conditional `uv sync`.)
+
 ## Running the GUI remotely (optional)
 
 The GUI is not needed for any analysis, but if you want it:
