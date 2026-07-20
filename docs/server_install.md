@@ -72,9 +72,15 @@ route.
 Run these **on your laptop**, not on the server:
 
 ```bash
-rsync -av --exclude '.git' --exclude '.venv' --exclude '*_figures' \
+rsync -av --exclude '.git' --exclude '.venv' --exclude '__pycache__' \
+      --exclude '*_figures' \
       ~/Desktop/mrsi-lcmodel-pipeline/ user@server:~/mrsi-lcmodel-pipeline/
 ```
+
+> **Never copy `.venv`.** It holds platform-specific binaries and absolute paths;
+> a macOS venv on Linux fails with `Exec format error (os error 8)`. Only
+> `pyproject.toml` + `uv.lock` matter — `uv sync` rebuilds the environment on the
+> server. If one slipped through, `rm -rf .venv` and re-run `uv sync`.
 
 If the server has no `rsync`, send a tarball over `scp` instead:
 
@@ -229,6 +235,11 @@ from the other.
 **`uv run` says the project needs a newer Python.** That is fine — `uv` fetches its
 own interpreter; just make sure the machine can reach the network, or pre-seed with
 `uv python install 3.12`.
+
+**`Failed to query Python interpreter … Exec format error (os error 8)`.** A `.venv`
+from another platform (usually your laptop) was copied in. Remove it and rebuild:
+`rm -rf .venv && uv sync --extra imaging`. Add `--exclude '.venv'` to the rsync so
+it does not come back.
 
 **`git: Command not found` / `gh: Command not found`.** Common on locked-down
 scanner hosts — use the copy-from-laptop route in step 2A; neither tool is needed.
