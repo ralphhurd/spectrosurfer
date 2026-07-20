@@ -91,6 +91,72 @@ uv run mrsi-pipeline --help
 
 ---
 
+## 5. Worked command-line example
+
+Both analyses for one study, start to finish. The only differences between
+desktop and server are the paths and the shell.
+
+Two things to remember either way:
+
+- Run from **inside the project folder** — `uv run` looks for `pyproject.toml` in
+  the current directory or a parent.
+- **Create the output folder first.** `mrsi-figures` makes its own, but
+  `mrsi-pipeline --out` will not create a missing parent directory.
+
+### Desktop (macOS / Linux, bash or zsh)
+
+```bash
+cd ~/Desktop/mrsi-lcmodel-pipeline
+mkdir -p ~/Desktop/out
+
+# per-ROI metabolite summaries
+uv run mrsi-pipeline --data-dir ~/Desktop/testcsi_test --scan-id testcsi53 \
+    --out ~/Desktop/out/testcsi53_core_results.csv \
+    --qc  ~/Desktop/out/testcsi53_qc.csv
+
+# Figure-2 panels + phase statistics
+uv run mrsi-figures --data-dir ~/Desktop/testcsi_test --exam 32599 \
+    --out-dir ~/Desktop/out --export-editable
+```
+
+### Headless server (Linux, tcsh — as on a scanner/recon host)
+
+```csh
+set path = ( $HOME/.local/bin $path )     # only if not yet in ~/.tcshrc
+cd ~/mrsi-lcmodel-pipeline
+mkdir -p ~/out
+
+uv run mrsi-pipeline --data-dir ~/testcsi_test --scan-id testcsi53 \
+    --out ~/out/testcsi53_core_results.csv \
+    --qc  ~/out/testcsi53_qc.csv
+
+uv run mrsi-figures --data-dir ~/testcsi_test --exam 32599 \
+    --out-dir ~/out --export-editable
+```
+
+No display is needed — figures render with matplotlib's `Agg` backend. See
+[docs/server_install.md](docs/server_install.md) for the full server setup.
+
+### What you get
+
+```
+out/
+├── testcsi53_core_results.csv     per-ROI weighted metabolite ratios
+├── testcsi53_qc.csv               voxels kept vs dropped per ROI
+└── 32599_figures/
+    ├── 32599_panelA.png  32599_panelB.png  32599_panelD.png
+    ├── 32599_phase_stats.csv
+    └── editable/                  16-bit/float TIFFs + ImageJ RoiSet.zip
+```
+
+Copy server results back to your laptop with:
+
+```bash
+rsync -av user@server:~/out/ ~/Desktop/server_out/
+```
+
+---
+
 ## Updating to the latest version
 
 If you cloned with git:

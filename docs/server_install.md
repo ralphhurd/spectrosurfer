@@ -168,7 +168,14 @@ rsync -av ~/Desktop/testcsi_test/ user@server:~/data/testcsi_test/
 
 ## 5. Run
 
+Run from **inside the project folder** (`uv run` needs `pyproject.toml` in the
+current directory or a parent), and create the output folder first — `mrsi-figures`
+makes its own, but `mrsi-pipeline --out` will not create a missing parent:
+
 ```bash
+cd ~/mrsi-lcmodel-pipeline
+mkdir -p ~/out
+
 # Per-ROI metabolite summaries
 uv run mrsi-pipeline --data-dir ~/data/testcsi_test --scan-id testcsi53 \
     --out ~/out/testcsi53_core_results.csv --qc ~/out/testcsi53_qc.csv
