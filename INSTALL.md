@@ -63,10 +63,10 @@ cd mrsi-lcmodel-pipeline
 
 From inside the project folder:
 ```bash
-uv sync
+uv sync --extra gui --extra imaging
 ```
-This automatically fetches a suitable Python (3.11+) and installs everything the
-app needs (it may take a minute the first time). No separate Python install
+This automatically fetches a suitable Python (3.11+) and installs the app, its
+desktop GUI (`gui`) and the imaging features (`imaging`) (it may take a minute the first time). No separate Python install
 required.
 
 ---

@@ -41,11 +41,12 @@ Default gates (all configurable): `tissue% > 0.1`, metabolite `%SD < 30`,
 
 New to Python / setting up a fresh machine? See **[INSTALL.md](INSTALL.md)** for
 step-by-step instructions (no prior Python needed — `uv` installs it for you).
+For a headless Linux server, see **[docs/server_install.md](docs/server_install.md)**.
 
 For an already-set-up dev machine:
 
 ```bash
-uv sync --extra dev
+uv sync --extra gui --extra imaging --extra dev
 ```
 
 ## Run
@@ -96,13 +97,16 @@ uv run mrsi-figures \
   --export-editable
 ```
 
-Writes `panelA.png` (prescription on sag+axial T1), `panelB.png` (16-color phase
-map ±219 Hz on sag+axial), `panelD.png` (color-coded voxel grid on the oblique
-T1), and `phase_stats.csv` (per macro/sub voxel B0 stats in Hz). Grayscale
-window/level is configurable (`--t1-window/--t1-level` or `--t1-clip LO HI`).
-With `--export-editable` it also writes, under `figures/editable/`, 16-bit TIFF
-T1 planes, 32-bit-float (Hz) phase planes, and an ImageJ `RoiSet.zip` + JSON of
-the grid/PRESS overlays — so you can window and re-LUT in ImageJ/Fiji.
+Everything lands in an `<exam>_figures/` subdirectory of `--out-dir`, with each
+file exam-prefixed: `panelA.png` (prescription on sagittal + the MRSI plane),
+`panelB.png` (16-color phase map ±219 Hz, brain-masked), `panelD.png`
+(color-coded voxel grid on the MRSI plane), and `phase_stats.csv` (per macro/sub
+voxel B0 stats in Hz). The second view of A/B is the prescribed MRSI plane by
+default (`--ab-plane axial` for the native axial). Grayscale window/level is
+configurable (`--t1-window/--t1-level` or `--t1-clip LO HI`). With
+`--export-editable` an `editable/` subdirectory adds 16-bit TIFF T1 planes,
+32-bit-float (Hz) phase planes, and an ImageJ `RoiSet.zip` + JSON of the
+grid/PRESS overlays — so you can window and re-LUT in ImageJ/Fiji.
 
 ## Data
 

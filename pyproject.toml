@@ -4,10 +4,10 @@ version = "0.1.0"
 description = "Join tissue segmentation to LCModel metabolite fits into per-ROI metabolite summaries for MRSI."
 readme = "README.md"
 requires-python = ">=3.11"
+# Core stays headless-friendly: the CLIs need no GUI toolkit.
 dependencies = [
     "numpy>=1.24",
     "pandas>=2.0",
-    "PySide6>=6.6",
 ]
 
 [project.optional-dependencies]
@@ -15,11 +15,15 @@ dev = [
     "pytest>=8.0",
     "pytest-qt>=4.4",
 ]
+# Desktop GUI. Not needed on a headless server (the CLIs are Qt-free).
+gui = [
+    "PySide6>=6.6",
+]
 # Phase 2 (imaging / Figure 2 panels): heavy deps kept out of the core install.
 imaging = [
     "pydicom>=2.4",
-    "nibabel>=5.1",
     "spec2nii>=0.8",
+    "scipy>=1.10",
     "tifffile>=2024.1",
     "roifile>=2024.1",
     "matplotlib>=3.7",

@@ -540,7 +540,6 @@ dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pandas" },
-    { name = "pyside6" },
 ]
 
 [package.optional-dependencies]
@@ -548,11 +547,15 @@ dev = [
     { name = "pytest" },
     { name = "pytest-qt" },
 ]
+gui = [
+    { name = "pyside6" },
+]
 imaging = [
     { name = "matplotlib" },
-    { name = "nibabel" },
     { name = "pydicom" },
     { name = "roifile" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "spec2nii" },
     { name = "tifffile", version = "2026.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "tifffile", version = "2026.7.14", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -561,18 +564,18 @@ imaging = [
 [package.metadata]
 requires-dist = [
     { name = "matplotlib", marker = "extra == 'imaging'", specifier = ">=3.7" },
-    { name = "nibabel", marker = "extra == 'imaging'", specifier = ">=5.1" },
     { name = "numpy", specifier = ">=1.24" },
     { name = "pandas", specifier = ">=2.0" },
     { name = "pydicom", marker = "extra == 'imaging'", specifier = ">=2.4" },
-    { name = "pyside6", specifier = ">=6.6" },
+    { name = "pyside6", marker = "extra == 'gui'", specifier = ">=6.6" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pytest-qt", marker = "extra == 'dev'", specifier = ">=4.4" },
     { name = "roifile", marker = "extra == 'imaging'", specifier = ">=2024.1" },
+    { name = "scipy", marker = "extra == 'imaging'", specifier = ">=1.10" },
     { name = "spec2nii", marker = "extra == 'imaging'", specifier = ">=0.8" },
     { name = "tifffile", marker = "extra == 'imaging'", specifier = ">=2024.1" },
 ]
-provides-extras = ["dev", "imaging"]
+provides-extras = ["dev", "gui", "imaging"]
 
 [[package]]
 name = "nibabel"

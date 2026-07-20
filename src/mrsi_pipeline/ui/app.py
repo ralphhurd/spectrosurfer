@@ -10,6 +10,15 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+try:
+    import PySide6  # noqa: F401
+except ImportError as exc:  # pragma: no cover - depends on install extras
+    raise ImportError(
+        "The GUI needs the 'gui' extra (PySide6), which is not installed.\n"
+        "Install it with:  uv sync --extra gui --extra imaging\n"
+        "The command-line tools (mrsi-pipeline, mrsi-figures) work without it."
+    ) from exc
+
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
