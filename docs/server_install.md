@@ -7,9 +7,53 @@ no X11, and no system Python. Everything runs from `uv`.
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
-exec $SHELL -l          # pick up the new PATH
+```
+
+It installs to `~/.local/bin`. Verify with the **absolute path** first — this
+separates "did it install?" from "is it on my PATH?":
+
+```bash
+~/.local/bin/uv --version
+```
+
+### Put `~/.local/bin` on your PATH
+
+The installer only appends its PATH line to bash/zsh/fish startup files. If your
+login shell is **csh/tcsh** (common on scanner/recon hosts) it writes nothing you
+will ever source, and `uv` stays "command not found".
+
+> **Don't use `exec $SHELL -l` to reload.** `$SHELL` is your *login* shell from
+> `/etc/passwd` — it does not change when you type `bash`, so that command drops
+> you back into the login shell and undoes the bash session you were in.
+
+Check what you are actually running:
+
+```bash
+echo $SHELL      # login shell
+ps -p $$         # the shell running right now
+```
+
+**bash / zsh / sh** — this session, then persist in `~/.bashrc` (or `~/.zshrc`):
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+**csh / tcsh** — this session, then persist in `~/.cshrc` (or `~/.tcshrc`):
+
+```csh
+set path = ( $HOME/.local/bin $path )
+```
+
+Re-source the file (`source ~/.bashrc` / `source ~/.cshrc`) or log out and back
+in, then confirm:
+
+```bash
 uv --version
 ```
+
+If you would rather work in bash throughout, add the `export PATH=…` line to
+`~/.bashrc` and start each session with `bash -l`.
 
 `uv` downloads a suitable Python (3.11+) itself, so you do **not** need to install
 Python or use `sudo`.
@@ -74,6 +118,8 @@ Figures are rendered with matplotlib's `Agg` backend, so no display is required.
 
 ### Batch over several studies
 
+This loop is **bash syntax** — run `bash` first if your login shell is csh/tcsh:
+
 ```bash
 for d in ~/data/*/ ; do
   exam=$(basename "$d" | grep -oE '[0-9]{4,}') || continue
@@ -108,3 +154,24 @@ PNG/CSV output back with `rsync`.
 
 If the `gui` extra is missing, importing the GUI raises a message telling you the
 command to install it — the CLIs are unaffected.
+
+## Troubleshooting
+
+**`uv: Command not found` right after installing.** `~/.local/bin` is not on your
+PATH — see step 1. Confirm the binary exists with `ls -l ~/.local/bin/uv`, then add
+the directory using the line for your shell. Remember `exec $SHELL -l` re-runs your
+*login* shell, so it will not pick up a bash-only PATH edit.
+
+**`uv: Command not found` again after logging back in.** The PATH line went into a
+file your shell does not read. bash login shells read `~/.bash_profile` (falling
+back to `~/.profile`) and interactive ones read `~/.bashrc`; tcsh reads `~/.tcshrc`
+or `~/.cshrc`. Put the line in the file that matches how you log in, or source one
+from the other.
+
+**`uv run` says the project needs a newer Python.** That is fine — `uv` fetches its
+own interpreter; just make sure the machine can reach the network, or pre-seed with
+`uv python install 3.12`.
+
+**No network on the server.** Build a wheel elsewhere (`uv build`) and copy it over,
+or `uv pip install --offline` from a populated cache; the analysis itself needs no
+network.
