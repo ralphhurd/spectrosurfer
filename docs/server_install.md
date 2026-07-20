@@ -194,6 +194,8 @@ segmentation filenames, `--exam` from the `<exam>_*.dicom` / `*pfile.7`
 subdirectories — and `--out-dir` auto-names each output, so a batch loop needs no
 bookkeeping. Point them at one folder per study:
 
+**bash / zsh:**
+
 ```bash
 for d in ~/data/*/ ; do
   echo "=== $(basename "$d") ==="
@@ -202,9 +204,23 @@ for d in ~/data/*/ ; do
 done
 ```
 
-This loop is **bash syntax** — run `bash` first if your login shell is csh/tcsh.
-`|| true` keeps one unusable study from aborting the run. Results are self-naming,
-so nothing collides:
+`|| true` keeps one unusable study from aborting the run.
+
+**tcsh / csh** (the login shell on many scanner/recon hosts — no `bash` needed):
+
+```csh
+foreach d ( ~/data/* )
+  echo "=== $d:t ==="
+  uv run mrsi-pipeline --data-dir $d --out-dir ~/out
+  uv run mrsi-figures  --data-dir $d --out-dir ~/out
+end
+```
+
+`$d:t` is the path's basename. csh does not abort the script on a failed command,
+so a bad study just prints its error and the loop moves on (no `|| true` needed).
+Quote `"$d"` if any study path contains spaces.
+
+Results are self-naming either way, so nothing collides:
 
 ```
 ~/out/testcsi53_core_results.csv   ~/out/32599_figures/…
