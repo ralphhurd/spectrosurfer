@@ -178,7 +178,7 @@ mkdir -p ~/out
 
 # Per-ROI metabolite summaries
 uv run mrsi-pipeline --data-dir ~/mrsi_data/testcsi_test --scan-id testcsi53 \
-    --out ~/out/testcsi53_core_results.csv --qc ~/out/testcsi53_qc.csv
+    --out ~/out/testcsi53_core_results.csv
 
 # Figure-2 panels + phase statistics
 uv run mrsi-figures --data-dir ~/mrsi_data/testcsi_test --exam 32599 \

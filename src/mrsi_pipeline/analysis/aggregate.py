@@ -29,6 +29,7 @@ RESULT_COLUMNS = [
     "n_voxels",
     "effective_voxels",
     "n_in_structure",
+    "n_excluded_quality",
 ]
 
 
@@ -83,6 +84,7 @@ def aggregate(
                     "n_voxels": n,
                     "effective_voxels": effective_voxels,
                     "n_in_structure": n_in_structure,
+                    "n_excluded_quality": n_in_structure - n,
                 }
             )
     return pd.DataFrame.from_records(records, columns=RESULT_COLUMNS)

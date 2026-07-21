@@ -111,8 +111,7 @@ mkdir -p ~/Desktop/out
 
 # per-ROI metabolite summaries
 uv run mrsi-pipeline --data-dir ~/Desktop/mrsi_data/testcsi_test --scan-id testcsi53 \
-    --out ~/Desktop/out/testcsi53_core_results.csv \
-    --qc  ~/Desktop/out/testcsi53_qc.csv
+    --out ~/Desktop/out/testcsi53_core_results.csv
 
 # Figure-2 panels + phase statistics
 uv run mrsi-figures --data-dir ~/Desktop/mrsi_data/testcsi_test --exam 32599 \
@@ -127,8 +126,7 @@ cd ~/mrsi-lcmodel-pipeline
 mkdir -p ~/out
 
 uv run mrsi-pipeline --data-dir ~/mrsi_data/testcsi_test --scan-id testcsi53 \
-    --out ~/out/testcsi53_core_results.csv \
-    --qc  ~/out/testcsi53_qc.csv
+    --out ~/out/testcsi53_core_results.csv
 
 uv run mrsi-figures --data-dir ~/mrsi_data/testcsi_test --exam 32599 \
     --out-dir ~/out --export-editable
@@ -142,7 +140,6 @@ No display is needed — figures render with matplotlib's `Agg` backend. See
 ```
 out/
 ├── testcsi53_core_results.csv     per-ROI weighted metabolite ratios
-├── testcsi53_qc.csv               voxels kept vs dropped per ROI
 └── 32599_figures/
     ├── 32599_panelA.png  32599_panelB.png  32599_panelD.png
     ├── 32599_phase_stats.csv

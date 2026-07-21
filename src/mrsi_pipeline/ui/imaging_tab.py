@@ -67,7 +67,8 @@ class ImagingTab(QWidget):
         self._show_subvoxels = True
         self._gray_images: list = []
         self._canvases: list = []
-        #: Folder the last export was written into (shared with the Segmentation tab).
+        #: Base folder chosen for the last export (the GUI_out the user picked);
+        #: the Segmentation tab defaults its CSV there, beside <exam>_figures/.
         self.last_export_dir: str | None = None
         self._auto_wl = (300.0, 600.0)
         self._vol_key = None
@@ -417,6 +418,8 @@ class ImagingTab(QWidget):
         exam = self._exam.exam if self._exam else self.exam_edit.text().strip()
         written = save_all(self._result, d, self._geom, export_editable=True,
                            show_subvoxels=self._show_subvoxels, exam=exam)
+        # Remember the *base* folder chosen (the GUI_out), so the segmentation CSV
+        # lands there as a sibling of <exam>_figures/, not inside it.
+        self.last_export_dir = d
         target = written[0].parent if written else d
-        self.last_export_dir = str(target)
         self.status.setText(f"Exported {len(written)} items to {target}")

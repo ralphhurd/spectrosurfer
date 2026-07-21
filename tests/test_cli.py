@@ -41,9 +41,13 @@ def test_cli_autodetects_scan_id_and_auto_names_output(synthetic_scan, tmp_path)
     assert rc == 0
 
     results = out_dir / f"{scan}_core_results.csv"
-    qc = out_dir / f"{scan}_core_qc.csv"
-    assert results.exists() and qc.exists()
-    assert set(pd.read_csv(results)["metabolite"]) == {"NAA", "Gln", "Glu", "Glu+Gln"}
+    assert results.exists()
+    # QC is folded into the single results file (no separate _qc.csv).
+    assert not (out_dir / f"{scan}_core_qc.csv").exists()
+
+    df = pd.read_csv(results)
+    assert set(df["metabolite"]) == {"NAA", "Gln", "Glu", "Glu+Gln"}
+    assert (df["n_excluded_quality"] == df["n_in_structure"] - df["n_voxels"]).all()
 
 
 def test_cli_errors_when_scan_id_undetectable(tmp_path):

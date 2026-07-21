@@ -9,7 +9,7 @@ from pathlib import Path
 from ..io.config import DEFAULT_CSV_SUFFIX, Gates, PipelineConfig
 from ..io.config_file import load_config_file
 from ..pipeline import run_pipeline
-from ..qc.report import qc_frame, scan_summary
+from ..qc.report import scan_summary
 from ..reporting.writer import results_to_string, write_results
 
 __all__ = ["build_parser", "config_from_args", "load_config_file", "main"]
@@ -68,11 +68,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     out = p.add_argument_group("output")
     out.add_argument("--out", type=Path, help="Write results to this .csv or .json.")
-    out.add_argument("--qc", type=Path, help="Write the QC table to this .csv.")
     out.add_argument("--out-dir", type=Path,
-                     help="Write auto-named results into this directory: "
-                     "<scan_id>_<metabolites>_results.csv (+ _qc.csv). Handy for "
-                     "batching; --out/--qc override it.")
+                     help="Write an auto-named results file into this directory: "
+                     "<scan_id>_<metabolites>_results.csv. Handy for batching; "
+                     "--out overrides it.")
     return p
 
 
@@ -145,19 +144,15 @@ def main(argv: list[str] | None = None) -> int:
     print(results_to_string(result.results))
 
     # --out-dir auto-names per study, so a batch loop needs no bookkeeping.
-    out_path, qc_path = args.out, args.qc
+    out_path = args.out
     if args.out_dir:
         args.out_dir.mkdir(parents=True, exist_ok=True)
         stem = f"{args.scan_id}_{metabolite_label(args, result.metabolites)}"
         out_path = out_path or args.out_dir / f"{stem}_results.csv"
-        qc_path = qc_path or args.out_dir / f"{stem}_qc.csv"
 
     if out_path:
         write_results(result.results, out_path)
         print(f"wrote {out_path}", file=sys.stderr)
-    if qc_path:
-        qc_frame(result).to_csv(qc_path, index=False)
-        print(f"wrote {qc_path}", file=sys.stderr)
     return 0
 
 

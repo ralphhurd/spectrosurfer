@@ -107,7 +107,8 @@ for d in ~/mrsi_data/*/ ; do uv run mrsi-figures --data-dir "$d" --out-dir ~/out
 Exports are grouped per study and every file carries the exam prefix:
 
 ```
-<chosen folder>/
+GUI_out/                              ← the chosen folder
+├── testcsi53_core_results.csv        ← Segmentation tab exports here, beside the figures
 └── 32599_figures/
     ├── 32599_panelA.png
     ├── 32599_panelB.png
@@ -130,9 +131,8 @@ prefix is omitted.
 The **Export…** dialog opens by default in a **`GUI_out`** folder beside your input
 tree — for a study at `~/…/mrsi_data/<study>` that is `~/…/GUI_out` (created on
 first use), keeping `mrsi_data` for inputs only, next to the CLI `out` /
-`server_out` folders. The Segmentation tab exports there too (into the same
-`<exam>_figures/` folder once imaging has exported), naming the file
-`<scan_id>_<metabolites>_results.csv`.
+`server_out` folders. The Segmentation tab defaults to that same folder and writes
+`<scan_id>_<metabolites>_results.csv` as a **sibling** of `<exam>_figures/`.
 
 ## Phase statistics
 

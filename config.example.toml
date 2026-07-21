@@ -25,7 +25,6 @@ alt_metabolites = ["naa", "glu+gln"]
 
 # Optional output paths.
 # out = "results.csv"
-# qc  = "qc.csv"
 
 [gates]
 tissue_threshold = 0.1   # include sub-voxel when structure tissue% > this

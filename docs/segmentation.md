@@ -34,9 +34,16 @@ uv run python -m mrsi_pipeline.ui.app        # Segmentation tab is the default
 3. **Run** to populate the per-ROI results table; **Export…** to write CSV/JSON.
    The filename defaults to `<scan_id>_<metabolites>_results.csv` — e.g.
    `testcsi25_core_results.csv`, `testcsi25_all_results.csv`, or for an Alt set the
-   resolved names, `testcsi25_NAA-Glu+Gln_results.csv`. If the Figure-2 tab has
-   already exported, the dialog opens in that same `<exam>_figures/` folder so a
-   study's results and figures stay together.
+   resolved names, `testcsi25_NAA-Glu+Gln_results.csv`. The dialog opens in
+   **`GUI_out`** (a sibling of your `mrsi_data` input folder, created on demand),
+   or in whatever folder the Figure-2 tab last exported into. The CSV sits
+   *beside* `<exam>_figures/`, not inside it:
+
+   ```
+   GUI_out/
+   ├── testcsi25_core_results.csv
+   └── 25364_figures/…
+   ```
 4. **Load config… / Save config…** read and write a TOML file with the same
    settings the CLI's `--config` uses, so choices move between GUI and CLI.
 
@@ -82,15 +89,21 @@ One row per (region, metabolite):
 | `n_voxels` | Number of sub-voxels that passed the gates. |
 | `effective_voxels` | Σ of tissue weights — the effective number of fully-occupied sub-voxels (≤ `n_voxels`). |
 | `n_in_structure` | Sub-voxels with tissue% above the threshold (before quality gating). |
+| `n_excluded_quality` | How many of those the CRLB/gm gates dropped (`n_in_structure − n_voxels`). |
 
-`n_in_structure − n_voxels` is how many in-structure sub-voxels the CRLB/gm gates
-dropped. `NaN` weighted_mean means every candidate sub-voxel was gated out.
+`n_excluded_quality` is the reliability flag: a region where most sub-voxels were
+gated out rests on very little data. For example `caud, Gln` with
+`n_in_structure = 11`, `n_voxels = 1`, `n_excluded_quality = 10` reports a mean
+from a *single* voxel (and so a blank `weighted_sd`). A `NaN` `weighted_mean`
+means every candidate sub-voxel was gated out.
+
+There is no separate QC file — these counts live in the one results table.
 
 ## Command line
 
 ```bash
 uv run mrsi-pipeline --data-dir ~/Desktop/mrsi_data/testcsi_test --scan-id testcsi53 \
-    --metabolite-set core --out results.csv --qc qc.csv
+    --metabolite-set core --out results.csv
 ```
 
 Useful flags: `--metabolite-set core|alt|all`, `--alt-metabolites naa glu+gln`,
@@ -100,7 +113,7 @@ Useful flags: `--metabolite-set core|alt|all`, `--alt-metabolites naa glu+gln`,
 
 `--scan-id` is optional — it is detected from the files in `--data-dir` when
 omitted. With `--out-dir` the results are auto-named
-`<scan_id>_<metabolites>_results.csv` (plus `_qc.csv`), which makes batching a
+`<scan_id>_<metabolites>_results.csv`, which makes batching a
 plain loop over study folders:
 
 ```bash
