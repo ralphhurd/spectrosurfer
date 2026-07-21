@@ -15,7 +15,7 @@ from mrsi_pipeline.imaging.pfile import read_mrsi_geometry
 PFILE = Path(
     os.environ.get(
         "MRSI_TEST_PFILE",
-        "/Users/ralphh/Desktop/testcsi53/32599_5_1_pfile.7/P88064.7",
+        "/Users/ralphh/Desktop/mrsi_data/testcsi_test/32599_5_1_pfile.7/P88064.7",
     )
 )
 

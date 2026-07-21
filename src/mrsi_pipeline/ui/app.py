@@ -291,11 +291,15 @@ class MainWindow(QWidget):
         scan_id = self.scan_id_edit.text().strip()
         parts = [p for p in (scan_id, self.metabolite_label(), "results") if p]
         default_name = "_".join(parts) + ".csv"
-        # Default to the folder the Figure-2 tab last exported into, so a study's
-        # results and figures land together.
+        # Default into the folder the Figure-2 tab last exported into (so a study's
+        # results and figures land together); otherwise the GUI_out default.
         getter = getattr(self, "default_export_dir_getter", None)
         base = getter() if callable(getter) else None
-        start = str(Path(base) / default_name) if base else default_name
+        if not base:
+            from .imaging_tab import default_gui_output_dir
+            base = default_gui_output_dir(self.data_dir_edit.text().strip())
+        Path(base).mkdir(parents=True, exist_ok=True)
+        start = str(Path(base) / default_name)
         path, _ = QFileDialog.getSaveFileName(
             self, "Export results", start, "CSV (*.csv);;JSON (*.json)"
         )

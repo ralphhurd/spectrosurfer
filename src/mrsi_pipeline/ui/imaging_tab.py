@@ -8,6 +8,8 @@ optional ``imaging`` extra is not installed.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -29,6 +31,21 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+
+def default_gui_output_dir(data_dir: str | None) -> str:
+    """Default folder for GUI exports: a ``GUI_out`` sibling of the input parent.
+
+    For a study picked at ``~/Desktop/mrsi_data/<study>`` this yields
+    ``~/Desktop/GUI_out`` — keeping the ``mrsi_data`` input tree clean, next to the
+    CLI ``out`` / ``server_out`` folders. Falls back sensibly for shallow paths.
+    """
+    if data_dir and data_dir.strip():
+        p = Path(data_dir).expanduser()
+        base = p.parent.parent if p.parent.parent != p.parent else p.parent
+    else:
+        base = Path.home()
+    return str(base / "GUI_out")
 
 
 def _imaging_available() -> bool:
@@ -390,7 +407,9 @@ class ImagingTab(QWidget):
     def _export(self):
         if self._result is None:
             return
-        d = QFileDialog.getExistingDirectory(self, "Export figures to…")
+        start = default_gui_output_dir(self.dir_edit.text())
+        Path(start).mkdir(parents=True, exist_ok=True)  # create the default GUI_out
+        d = QFileDialog.getExistingDirectory(self, "Export figures to…", start)
         if not d:
             return
         from ..imaging.render import save_all

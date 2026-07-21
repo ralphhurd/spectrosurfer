@@ -125,8 +125,14 @@ Exports are grouped per study and every file carries the exam prefix:
 
 The second-view files are tagged `_mrsi_` or `_axial_` to match the **A/B second
 view** setting. If no exam number is known the folder is simply `figures/` and the
-prefix is omitted. The Segmentation tab's **Export…** defaults to
-`<scan_id>_results.csv`.
+prefix is omitted.
+
+The **Export…** dialog opens by default in a **`GUI_out`** folder beside your input
+tree — for a study at `~/…/mrsi_data/<study>` that is `~/…/GUI_out` (created on
+first use), keeping `mrsi_data` for inputs only, next to the CLI `out` /
+`server_out` folders. The Segmentation tab exports there too (into the same
+`<exam>_figures/` folder once imaging has exported), naming the file
+`<scan_id>_<metabolites>_results.csv`.
 
 ## Phase statistics
 

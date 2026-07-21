@@ -117,27 +117,21 @@ def test_export_roundtrip(tmp_path):
 
 # --- gated CLI integration on the real data ------------------------------
 
-IMG = Path(os.environ.get("MRSI_TEST_IMAGES", "/Users/ralphh/Desktop/testcsi53_images"))
-PFILE = Path(
-    os.environ.get("MRSI_TEST_PFILE", "/Users/ralphh/Desktop/testcsi53/32599_5_1_pfile.7/P88064.7")
-)
+DATA = Path(os.environ.get("MRSI_TEST_IMAGES_EXAM", "/Users/ralphh/Desktop/mrsi_data/testcsi_test"))
+EXAM = "32599"
 
 
 @pytest.mark.skipif(
-    not (PFILE.exists() and (IMG / "32599_2_1.dicom").exists() and (IMG / "32599_3_1.dicom").exists()),
+    not (DATA / f"{EXAM}_2_1.dicom").exists() and (DATA / f"{EXAM}_5_1_pfile.7").exists(),
     reason="reference imaging data not present",
 )
 def test_cli_end_to_end(tmp_path):
     from mrsi_pipeline.imaging.cli import main
 
-    rc = main([
-        "--pfile", str(PFILE),
-        "--t1", str(IMG / "32599_2_1.dicom"),
-        "--phase", str(IMG / "32599_3_1.dicom"),
-        "--out-dir", str(tmp_path),
-        "--export-editable",
-    ])
+    # Discovery + auto exam; output is grouped into <exam>_figures/ with prefixes.
+    rc = main(["--data-dir", str(DATA), "--out-dir", str(tmp_path), "--export-editable"])
     assert rc == 0
+    fig = tmp_path / f"{EXAM}_figures"
     for name in ["panelA.png", "panelB.png", "panelD.png", "phase_stats.csv"]:
-        assert (tmp_path / name).exists()
-    assert (tmp_path / "editable" / "D_grid_RoiSet.zip").exists()
+        assert (fig / f"{EXAM}_{name}").exists()
+    assert (fig / "editable" / f"{EXAM}_D_grid_RoiSet.zip").exists()

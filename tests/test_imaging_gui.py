@@ -25,6 +25,16 @@ def test_discover_exam_inputs():
     assert "hos" in ex.phase_candidates[0].description.lower() or ex.phase is not None
 
 
+def test_default_gui_output_dir():
+    from mrsi_pipeline.ui.imaging_tab import default_gui_output_dir
+
+    # A study under mrsi_data -> GUI_out is a sibling of mrsi_data (input tree stays clean).
+    assert default_gui_output_dir("/Users/x/Desktop/mrsi_data/testcsi_test") == \
+        "/Users/x/Desktop/GUI_out"
+    # Shallow / empty paths still yield a usable GUI_out.
+    assert default_gui_output_dir("").endswith("/GUI_out")
+
+
 def test_discover_returns_missing_for_empty(tmp_path):
     pytest.importorskip("pydicom")
     from mrsi_pipeline.imaging.discover import discover_exam_inputs
