@@ -83,6 +83,18 @@ def test_lcmodel_csv_trailing_extra_columns(tmp_path):
     assert naa.loc[0, "ratio"] == pytest.approx(3.5)
 
 
+def test_lcmodel_csv_snr_alias_normalised(tmp_path):
+    """'S/N' must still be recognised as snr, or the effective-SNR estimate vanishes."""
+    path = tmp_path / "fit.csv"
+    path.write_text(
+        "Col , Row , NAA, NAA %SD, NAA/Cre+PCr, FWHM (Hz), S/N\n"
+        "12,12,7.9,10,3.5,4.2,6\n12,13,7.9,10,3.5,4.4,8\n"
+    )
+    table = parse_lcmodel_csv(path)
+    # SNR normalised; FWHM keeps its unit-bearing slug rather than assuming ppm.
+    assert table.extra_names == ["fwhm_hz", "snr"]
+
+
 def test_lcmodel_csv_without_extras(tmp_path, write_lcmodel_csv):
     metabs = ["NAA", "Cre+PCr"]
     path = write_lcmodel_csv(

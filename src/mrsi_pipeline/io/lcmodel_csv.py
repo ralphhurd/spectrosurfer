@@ -66,6 +66,19 @@ def _slug(name: str) -> str:
     return re.sub(r"[^0-9a-zA-Z]+", "_", name.strip()).strip("_").lower()
 
 
+def _canonical_extra(label: str) -> str:
+    """Slugify an extra column, normalising SNR spellings to ``snr``.
+
+    Downstream keys the effective-SNR estimate off the name ``snr``, so 'S/N' or
+    'SNR est' must not silently disappear. FWHM keeps its own slug, since the
+    units live in the label (``fwhm_ppm`` vs ``fwhm_hz``) and must not be assumed.
+    """
+    s = _slug(label)
+    if s == "s_n" or s.startswith("snr"):
+        return "snr"
+    return s
+
+
 def _parse_header(header: list[str]) -> tuple[list[str], list[str]]:
     """Return ``(metabolites, extra_column_names)`` from a header.
 
@@ -105,7 +118,7 @@ def parse_lcmodel_csv(path: str | Path) -> LCModelTable:
     metabolites, extra_labels = _parse_header(rows[0])
     n_triplet = 2 + 3 * len(metabolites)
     n_expected = n_triplet + len(extra_labels)
-    extra_names = [_slug(c) for c in extra_labels]
+    extra_names = [_canonical_extra(c) for c in extra_labels]
 
     records: list[dict] = []
     coord_pairs: list[tuple[int, int]] = []
