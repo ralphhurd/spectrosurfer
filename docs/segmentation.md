@@ -99,6 +99,33 @@ means every candidate sub-voxel was gated out.
 
 There is no separate QC file — these counts live in the one results table.
 
+### SNR and linewidth (when the CSV provides them)
+
+Some LCModel exports append per-sub-voxel `FWHM (ppm)` and `SNR` columns *after*
+the metabolite triplets. When present they are carried through and averaged over
+the **same gated sub-voxels** as each row, adding:
+
+| Column | Meaning |
+|---|---|
+| `fwhm_ppm` | Tissue-weighted mean linewidth over the contributing sub-voxels. |
+| `snr` | Tissue-weighted mean per-sub-voxel SNR. |
+| `snr_roi_effective` | *Estimated* SNR of the ROI-averaged measurement (below). Blank unless `--interp-factor` is given. |
+
+**On averaging SNR.** Combining N spectra improves SNR by √N *only if their noise
+is independent*. Recon sub-voxels are not: the grid is zero-filled (e.g. 14×14 →
+32×32), so neighbours are correlated by the interpolation. Pass `--interp-factor`
+(= `zerofill / matrix` per axis — 32/16 = 2.0, 32/14 ≈ 2.286) and the independent
+count is estimated as
+
+```
+N_independent     = effective_voxels / interp_factor²
+snr_roi_effective = snr × √max(N_independent, 1)
+```
+
+Concretely, a 3×3 block of a 2.29×-interpolated grid is only ~1.15 independent
+samples, so SNR rises ~7 % (6.67 → 7.14) — **not** the ×3 a naïve √9 implies.
+Without `--interp-factor` the column is left blank rather than asserting a gain.
+
 ## Command line
 
 ```bash

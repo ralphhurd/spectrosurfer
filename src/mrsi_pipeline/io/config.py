@@ -185,6 +185,10 @@ class PipelineConfig:
     metabolite_set: str = "core"  # "core" | "alt" | "all"
     alt_metabolites: list[str] = field(default_factory=list)
     denominator: str = DENOMINATOR
+    #: Recon sub-voxels per acquired voxel, per axis (``zerofill / matrix``, e.g.
+    #: 32/16 = 2.0). Only used to estimate the effective ROI SNR; without it the
+    #: ``snr_roi_effective`` column is left blank rather than assuming √N.
+    interp_factor: float | None = None
 
     gates: Gates = field(default_factory=Gates)
 

@@ -63,6 +63,37 @@ def test_lcmodel_csv_handles_999_and_malformed(tmp_path, write_lcmodel_csv):
     assert math.isnan(naa.loc[1, "ratio"])
 
 
+def test_lcmodel_csv_trailing_extra_columns(tmp_path):
+    """FWHM/SNR follow the triplets as loose scalar columns, not a 4th triplet slot."""
+    path = tmp_path / "fit.csv"
+    path.write_text(
+        "Col , Row , NAA, NAA %SD, NAA/Cre+PCr, Cre+PCr, Cre+PCr %SD, Cre+PCr/Cre+PCr, "
+        "FWHM (ppm) , SNR\n"
+        "12,12,7.9,10,3.5,2.2,5,1.0,0.057,3\n"
+        "13,12,8.4,14,2.2,3.7,7,1.0,0.072,5\n"
+    )
+    table = parse_lcmodel_csv(path)
+    assert table.metabolites == ["NAA", "Cre+PCr"]
+    assert table.extra_names == ["fwhm_ppm", "snr"]  # header labels slugified
+    assert table.extras is not None and len(table.extras) == 2
+    assert table.extras.iloc[0]["fwhm_ppm"] == pytest.approx(0.057)
+    assert table.extras.iloc[1]["snr"] == pytest.approx(5)
+    # The metabolite triplets are unaffected by the extras.
+    naa = table.long[table.long.metabolite == "NAA"].reset_index(drop=True)
+    assert naa.loc[0, "ratio"] == pytest.approx(3.5)
+
+
+def test_lcmodel_csv_without_extras(tmp_path, write_lcmodel_csv):
+    metabs = ["NAA", "Cre+PCr"]
+    path = write_lcmodel_csv(
+        tmp_path / "fit.csv",
+        [(12, 12, {m: (1.0, 5.0, 1.0) for m in metabs})],
+        metabs,
+    )
+    table = parse_lcmodel_csv(path)
+    assert table.extra_names == [] and table.extras is None
+
+
 def test_lcmodel_csv_rejects_bad_header(tmp_path):
     path = tmp_path / "bad.csv"
     path.write_text("Col , Row , NAA, NAA %SD\n12,12,1.0,5\n")  # missing ratio column

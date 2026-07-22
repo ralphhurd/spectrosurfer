@@ -59,6 +59,12 @@ def build_parser() -> argparse.ArgumentParser:
         "discovered <scan>_percentages_<token>.txt files).",
     )
 
+    sel.add_argument("--interp-factor", type=float, default=None,
+                     help="Recon sub-voxels per acquired voxel, per axis "
+                     "(zerofill/matrix, e.g. 32/16=2). Enables the estimated "
+                     "snr_roi_effective column when the CSV carries SNR; without it "
+                     "that column is left blank rather than assuming a full sqrt(N).")
+
     g = p.add_argument_group("gates")
     g.add_argument("--tissue-threshold", type=float, default=0.1)
     g.add_argument("--metab-crlb", type=float, default=30.0)
@@ -115,6 +121,7 @@ def config_from_args(args: argparse.Namespace) -> PipelineConfig:
         metabolite_set=args.metabolite_set,
         alt_metabolites=args.alt_metabolites,
         gates=gates,
+        interp_factor=args.interp_factor,
     )
 
 

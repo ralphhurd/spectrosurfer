@@ -21,6 +21,8 @@ class PipelineResult:
     metabolites: list[str]
     long: pd.DataFrame  # LCModel long form with mask_value
     segmentation: Segmentation
+    #: Per-sub-voxel extras from the CSV (e.g. fwhm_ppm, snr), indexed by mask_value.
+    extras: pd.DataFrame | None = None
 
 
 def run_pipeline(config: PipelineConfig) -> PipelineResult:
@@ -38,11 +40,19 @@ def run_pipeline(config: PipelineConfig) -> PipelineResult:
     metabolites = resolve_metabolite_set(table.metabolites, config)
     denom_sd = metabolite_frame(long, config.denominator)["sd"]
 
-    results = aggregate(long, segmentation, denom_sd, metabolites, config.gates)
+    # Per-sub-voxel extras (FWHM/SNR) keyed by mask_value, if the CSV carries them.
+    extras = None
+    if table.extras is not None:
+        extras = attach_mask_values(table.extras, grid).set_index("mask_value")
+        extras = extras.drop(columns=["Col", "Row"]).sort_index()
+
+    results = aggregate(long, segmentation, denom_sd, metabolites, config.gates,
+                        extras=extras, interp_factor=config.interp_factor)
     return PipelineResult(
         results=results,
         grid=grid,
         metabolites=metabolites,
         long=long,
         segmentation=segmentation,
+        extras=extras,
     )

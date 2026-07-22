@@ -24,7 +24,8 @@ Value quirks handled:
 from __future__ import annotations
 
 import csv
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pandas as pd
@@ -40,6 +41,10 @@ class LCModelTable:
     long: pd.DataFrame  # columns: Col, Row, metabolite, value, sd, ratio
     metabolites: list[str]
     coords: pd.DataFrame  # unique Col, Row per sub-voxel, in file order
+    #: Per-sub-voxel scalar columns that follow the metabolite triplets
+    #: (e.g. ``fwhm_ppm``, ``snr``): Col, Row + one column per extra.
+    extras: pd.DataFrame | None = None
+    extra_names: list[str] = field(default_factory=list)
 
     @property
     def n_subvoxels(self) -> int:
@@ -56,28 +61,36 @@ def _to_float(token: str) -> float:
         return float("nan")
 
 
-def _parse_header(header: list[str]) -> list[str]:
-    """Return the metabolite names from a header, validating the triplet layout."""
+def _slug(name: str) -> str:
+    """'FWHM (ppm)' -> 'fwhm_ppm', 'SNR' -> 'snr'."""
+    return re.sub(r"[^0-9a-zA-Z]+", "_", name.strip()).strip("_").lower()
+
+
+def _parse_header(header: list[str]) -> tuple[list[str], list[str]]:
+    """Return ``(metabolites, extra_column_names)`` from a header.
+
+    Metabolite columns come in ``(<m>, <m> %SD, <m>/Cre+PCr)`` triplets. Any
+    trailing per-sub-voxel scalar columns that do not fit that pattern (e.g.
+    ``FWHM (ppm)``, ``SNR``) are returned as extras rather than rejected.
+    """
     cols = [c.strip() for c in header]
     if len(cols) < 2 or cols[0].lower() != "col" or cols[1].lower() != "row":
         raise ValueError(f"Expected header to start with 'Col , Row'; got {cols[:2]!r}")
     body = cols[2:]
-    if len(body) % 3 != 0:
-        raise ValueError(
-            f"Metabolite columns must come in triplets; got {len(body)} columns "
-            "after Col/Row"
-        )
+
     metabolites: list[str] = []
-    for k in range(0, len(body), 3):
+    k = 0
+    while k + 2 < len(body):
         name, sd_label, ratio_label = body[k], body[k + 1], body[k + 2]
-        if not sd_label.replace(" ", "").endswith(SD_SUFFIX):
-            raise ValueError(f"Expected '<metab> %SD' at column {k + 3}; got {sd_label!r}")
-        if not ratio_label.endswith(RATIO_SUFFIX):
-            raise ValueError(
-                f"Expected '<metab>/Cre+PCr' at column {k + 4}; got {ratio_label!r}"
-            )
+        if not (sd_label.replace(" ", "").endswith(SD_SUFFIX)
+                and ratio_label.endswith(RATIO_SUFFIX)):
+            break  # triplets finished; the rest are trailing scalar columns
         metabolites.append(name)
-    return metabolites
+        k += 3
+    if not metabolites:
+        raise ValueError("No '<metab>, <metab> %SD, <metab>/Cre+PCr' triplets found")
+    extras = [c for c in body[k:] if c]
+    return metabolites, extras
 
 
 def parse_lcmodel_csv(path: str | Path) -> LCModelTable:
@@ -89,11 +102,14 @@ def parse_lcmodel_csv(path: str | Path) -> LCModelTable:
     if not rows:
         raise ValueError(f"{path.name}: file is empty")
 
-    metabolites = _parse_header(rows[0])
-    n_expected = 2 + 3 * len(metabolites)
+    metabolites, extra_labels = _parse_header(rows[0])
+    n_triplet = 2 + 3 * len(metabolites)
+    n_expected = n_triplet + len(extra_labels)
+    extra_names = [_slug(c) for c in extra_labels]
 
     records: list[dict] = []
     coord_pairs: list[tuple[int, int]] = []
+    extra_rows: list[dict] = []
     for lineno, row in enumerate(rows[1:], start=2):
         if len(row) != n_expected:
             raise ValueError(
@@ -114,9 +130,20 @@ def parse_lcmodel_csv(path: str | Path) -> LCModelTable:
                     "ratio": _to_float(row[base + 2]),
                 }
             )
+        if extra_names:
+            extra_rows.append(
+                {"Col": col, "Row": r,
+                 **{name: _to_float(row[n_triplet + i])
+                    for i, name in enumerate(extra_names)}}
+            )
 
     long = pd.DataFrame.from_records(
         records, columns=["Col", "Row", "metabolite", "value", "sd", "ratio"]
     )
     coords = pd.DataFrame(coord_pairs, columns=["Col", "Row"])
-    return LCModelTable(long=long, metabolites=metabolites, coords=coords)
+    extras = (
+        pd.DataFrame.from_records(extra_rows, columns=["Col", "Row", *extra_names])
+        if extra_names else None
+    )
+    return LCModelTable(long=long, metabolites=metabolites, coords=coords,
+                        extras=extras, extra_names=extra_names)

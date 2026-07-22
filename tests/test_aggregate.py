@@ -72,6 +72,60 @@ def test_aggregate_tissue_weighted_with_gating():
     assert row["effective_voxels"] == pytest.approx(1.4)
 
 
+def test_effective_snr_accounts_for_interpolation():
+    from mrsi_pipeline.analysis.aggregate import effective_snr
+
+    # 3x3 block of a 2x zero-filled grid: 9 sub-voxels are only ~2.25 independent
+    # samples, so the gain is sqrt(2.25)=1.5x — not sqrt(9)=3x.
+    assert effective_snr(10.0, effective_voxels=9.0, interp_factor=2.0) == \
+        pytest.approx(15.0)
+    # Fewer than one independent sample -> no gain, never a penalty.
+    assert effective_snr(10.0, effective_voxels=1.0, interp_factor=2.0) == \
+        pytest.approx(10.0)
+    # Unknown interpolation -> blank rather than an optimistic sqrt(N).
+    assert math.isnan(effective_snr(10.0, 9.0, None))
+    assert math.isnan(effective_snr(float("nan"), 9.0, 2.0))
+
+
+def test_aggregate_reports_fwhm_and_snr_when_present():
+    tissue = pd.Series({1: 1.0, 2: 1.0, 3: 0.0, 4: 1.0})
+    tissue.index.name = "mask_value"
+    seg = Segmentation(structures={"put": tissue}, gm_fraction=None)
+    long = _long([
+        (1, 1, "NAA", 0, 10, 2.0, 1), (2, 1, "NAA", 0, 10, 4.0, 2),
+        (1, 2, "NAA", 0, 10, 9.0, 3), (2, 2, "NAA", 0, 10, 3.0, 4),
+        (1, 1, "Cre+PCr", 0, 5, 1.0, 1), (2, 1, "Cre+PCr", 0, 5, 1.0, 2),
+        (1, 2, "Cre+PCr", 0, 5, 1.0, 3), (2, 2, "Cre+PCr", 0, 5, 1.0, 4),
+    ])
+    denom_sd = long[long.metabolite == "Cre+PCr"].set_index("mask_value")["sd"]
+    extras = pd.DataFrame(
+        {"fwhm_ppm": [0.05, 0.07, 0.99, 0.09], "snr": [4.0, 6.0, 99.0, 8.0]},
+        index=pd.Index([1, 2, 3, 4], name="mask_value"),
+    )
+
+    res = aggregate(long, seg, denom_sd, ["NAA"], Gates(),
+                    extras=extras, interp_factor=2.0)
+    row = res.iloc[0]
+    # Averaged over the same gated sub-voxels (1,2,4) — mask 3 is out of the ROI,
+    # so its outlier values must not leak in.
+    assert row["fwhm_ppm"] == pytest.approx((0.05 + 0.07 + 0.09) / 3)
+    assert row["snr"] == pytest.approx((4.0 + 6.0 + 8.0) / 3)
+    assert row["snr_roi_effective"] == pytest.approx(6.0)  # 3 eff voxels / 2^2 < 1
+
+
+def test_aggregate_omits_extra_columns_when_absent():
+    tissue = pd.Series({1: 1.0, 2: 1.0})
+    tissue.index.name = "mask_value"
+    seg = Segmentation(structures={"put": tissue}, gm_fraction=None)
+    long = _long([
+        (1, 1, "NAA", 0, 10, 2.0, 1), (2, 1, "NAA", 0, 10, 4.0, 2),
+        (1, 1, "Cre+PCr", 0, 5, 1.0, 1), (2, 1, "Cre+PCr", 0, 5, 1.0, 2),
+    ])
+    denom_sd = long[long.metabolite == "Cre+PCr"].set_index("mask_value")["sd"]
+    res = aggregate(long, seg, denom_sd, ["NAA"], Gates())
+    assert "snr" not in res.columns and "fwhm_ppm" not in res.columns
+
+
 def test_metabolite_set_resolution(tmp_path):
     cfg = PipelineConfig(
         csv_path=tmp_path / "x.csv",
