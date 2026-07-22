@@ -2,13 +2,17 @@
 /data/*
 !/data/README.md
 
-# Rendered figure/QC output (contains subject images) — never commit
+# Rendered figure/QC output (contains subject images) — never commit.
+# No docs/ exception: the manual's GUI screenshots show rendered brain panels too.
 *_figures/
 figures/
 *.tif
 *.tiff
 *.png
-!docs/**/*.png
+
+# Generated manuals and guides embed those same rendered panels — keep them local.
+*.docx
+*.pdf
 
 # Raw MRI / spectroscopy data (never commit)
 *.dcm

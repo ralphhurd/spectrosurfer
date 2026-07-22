@@ -99,17 +99,36 @@ means every candidate sub-voxel was gated out.
 
 There is no separate QC file — these counts live in the one results table.
 
+### Precision
+
+Floating-point columns are shown and exported to **2 decimal places**, with
+trailing zeros kept (`0.80`, not `0.8`) so a column reads as a table. Counts stay
+whole numbers. `fwhm_ppm` is the one exception at **3 decimals** — linewidths run
+0.05–0.09 ppm, so 2 dp would round every ROI to `0.06` or `0.09` and throw the
+measurement away.
+
+A **blank** cell means *not measurable* (e.g. `weighted_sd` with a single passing
+sub-voxel), never a value that rounded to zero. The GUI table, the terminal
+output and the CSV all use the same rule, so they cannot disagree. JSON export
+stays numeric, since it is read by programs rather than pasted into tables.
+
 ### SNR and linewidth (when the CSV provides them)
 
 Some LCModel exports append per-sub-voxel `FWHM (ppm)` and `SNR` columns *after*
-the metabolite triplets. When present they are carried through and averaged over
-the **same gated sub-voxels** as each row, adding:
+the metabolite triplets. Older CSVs without them run unchanged — the columns are
+simply absent rather than blank — so legacy studies need no special handling, and
+an `S/N` spelling is recognised as `snr`. When present they are carried through
+and averaged over the **same gated sub-voxels** as each row, adding:
 
 | Column | Meaning |
 |---|---|
 | `fwhm_ppm` | Tissue-weighted mean linewidth over the contributing sub-voxels. |
 | `snr` | Tissue-weighted mean per-sub-voxel SNR. |
-| `snr_roi_effective` | *Estimated* SNR of the ROI-averaged measurement (below). Blank unless `--interp-factor` is given. |
+| `snr_roi_effective` | *Estimated* SNR of the ROI-averaged measurement (below). Blank unless the interpolation factor is given. |
+
+In the GUI this is the **interp factor** control at the bottom of the Gates box;
+it reads `unknown` until you set it. `--interp-factor` is the CLI equivalent, and
+`interp_factor` the config-file key, so the setting moves between the two.
 
 **On averaging SNR.** Combining N spectra improves SNR by √N *only if their noise
 is independent*. Recon sub-voxels are not: the grid is zero-filled (e.g. 14×14 →

@@ -28,6 +28,45 @@ def test_gui_run_and_radio_rerun(qtbot, synthetic_scan):
     assert win.table.rowCount() == 30
 
 
+def test_gui_interp_factor_defaults_to_unknown(qtbot, tmp_path):
+    """Left alone it must mean 'unknown' — never a factor of 0 or an assumed 1."""
+    win = MainWindow()
+    qtbot.addWidget(win)
+    assert win.current_interp_factor() is None
+    assert "interp_factor" not in win.current_config_dict()
+
+    win.interp_spin.setValue(2.286)
+    assert win.current_interp_factor() == pytest.approx(2.286)
+
+    cfg = tmp_path / "interp.toml"
+    win.save_config(cfg)
+    other = MainWindow()
+    qtbot.addWidget(other)
+    other.load_config(cfg)
+    assert other.current_interp_factor() == pytest.approx(2.286)
+
+
+def test_gui_table_precision_matches_export(qtbot, synthetic_scan):
+    """Screen shows the same 2 dp the CSV gets, so numbers can't disagree."""
+    data_dir, scan = synthetic_scan
+    win = MainWindow()
+    qtbot.addWidget(win)
+    win.set_inputs(data_dir, scan)
+    win.run()
+
+    cols = list(win.result.results.columns)
+    mean = win.table.item(0, cols.index("weighted_mean")).text()
+    assert len(mean.split(".")[1]) == 2
+    # Counts stay whole numbers rather than gaining ".00".
+    assert "." not in win.table.item(0, cols.index("n_voxels")).text()
+
+    # A not-measurable cell reads blank on screen, exactly as it exports —
+    # never the literal 'nan'.
+    sd_col = cols.index("weighted_sd")
+    texts = [win.table.item(r, sd_col).text() for r in range(win.table.rowCount())]
+    assert "nan" not in texts
+
+
 def test_gui_reports_error_without_crashing(qtbot, tmp_path):
     win = MainWindow()
     qtbot.addWidget(win)

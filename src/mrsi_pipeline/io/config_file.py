@@ -18,8 +18,9 @@ TOP_LEVEL_KEYS = {
     "metabolite_set",
     "alt_metabolites",
     "structures",
+    "interp_factor",
     "out",
-    "qc",
+    "out_dir",
 }
 GATE_KEYS = {"tissue_threshold", "metab_crlb", "denom_crlb", "gm_gate", "gm_min"}
 

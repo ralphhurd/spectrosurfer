@@ -26,8 +26,8 @@ def test_cli_runs_and_writes(synthetic_scan, capsys):
     assert set(df["metabolite"]) == {"NAA", "Gln", "Glu", "Glu+Gln"}
     naa = df[df.metabolite == "NAA"].iloc[0]
     # tissue-weighted mean over mask 1,2,4 (mask 3 tissue=0):
-    # (0.5*1 + 0.2*2 + 0.9*4)/1.6 = 4.5/1.6
-    assert naa["weighted_mean"] == pytest.approx(4.5 / 1.6)
+    # (0.5*1 + 0.2*2 + 0.9*4)/1.6 = 4.5/1.6, written rounded to 2 dp.
+    assert naa["weighted_mean"] == pytest.approx(round(4.5 / 1.6, 2))
     assert naa["n_in_structure"] == 3
 
     assert "put" in capsys.readouterr().out

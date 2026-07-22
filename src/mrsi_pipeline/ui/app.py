@@ -7,6 +7,7 @@ renders the resulting per-ROI table.
 
 from __future__ import annotations
 
+import math
 import sys
 from pathlib import Path
 
@@ -42,7 +43,7 @@ from PySide6.QtWidgets import (
 from ..io.config import Gates, PipelineConfig
 from ..io.config_file import dump_config_toml, load_config_file
 from ..pipeline import PipelineResult, run_pipeline
-from ..reporting.writer import write_results
+from ..reporting.writer import decimals_for, write_results
 
 
 class MainWindow(QWidget):
@@ -105,6 +106,15 @@ class MainWindow(QWidget):
         gate_form.addRow("Cre+PCr %SD <", self.denom_crlb_spin)
         gate_form.addRow(self.gm_gate_check)
         gate_form.addRow("gm/(gm+wm) >", self.gm_min_spin)
+        # Not a gate: a recon property, but it belongs beside the numbers it scales.
+        self.interp_spin = self._spin(0.0, 0.0, 16.0, 0.1)
+        self.interp_spin.setSpecialValueText("unknown")
+        self.interp_spin.setToolTip(
+            "Recon sub-voxels per acquired voxel, per axis (zerofill ÷ matrix — "
+            "32/16 = 2.0, 32/14 ≈ 2.286). Needed for snr_roi_effective; left "
+            "'unknown' that column stays blank rather than assuming a full √N."
+        )
+        gate_form.addRow("interp factor", self.interp_spin)
         root.addWidget(gate_box)
 
         # Actions
@@ -133,7 +143,8 @@ class MainWindow(QWidget):
         # Re-run automatically when selection/gates change after a first run.
         for rb in (self.radio_core, self.radio_alt, self.radio_all):
             rb.toggled.connect(self._maybe_rerun)
-        for spin in (self.tissue_spin, self.metab_crlb_spin, self.denom_crlb_spin, self.gm_min_spin):
+        for spin in (self.tissue_spin, self.metab_crlb_spin, self.denom_crlb_spin,
+                     self.gm_min_spin, self.interp_spin):
             spin.valueChanged.connect(self._maybe_rerun)
         self.gm_gate_check.toggled.connect(self._maybe_rerun)
 
@@ -164,6 +175,11 @@ class MainWindow(QWidget):
             gm_min=self.gm_min_spin.value(),
         )
 
+    def current_interp_factor(self) -> float | None:
+        """The interpolation factor, or ``None`` when left at 'unknown' (0)."""
+        value = self.interp_spin.value()
+        return value if value > 0 else None
+
     def current_config_dict(self) -> dict:
         """Gather the current UI settings into config-file (flat) form."""
         d: dict = {
@@ -179,6 +195,9 @@ class MainWindow(QWidget):
         alt = [m.strip() for m in self.alt_edit.text().split(",") if m.strip()]
         if alt:
             d["alt_metabolites"] = alt
+        interp = self.current_interp_factor()
+        if interp is not None:
+            d["interp_factor"] = interp
         return d
 
     def apply_config_dict(self, d: dict) -> None:
@@ -206,6 +225,7 @@ class MainWindow(QWidget):
                 ("metab_crlb", self.metab_crlb_spin),
                 ("denom_crlb", self.denom_crlb_spin),
                 ("gm_min", self.gm_min_spin),
+                ("interp_factor", self.interp_spin),
             ):
                 if key in d:
                     spin.setValue(float(d[key]))
@@ -222,6 +242,7 @@ class MainWindow(QWidget):
             metabolite_set=self.selected_metabolite_set(),
             alt_metabolites=alt,
             gates=self.current_gates(),
+            interp_factor=self.current_interp_factor(),
         )
 
     # --- actions ----------------------------------------------------------
@@ -265,7 +286,12 @@ class MainWindow(QWidget):
         for r, (_, row) in enumerate(df.iterrows()):
             for c, col in enumerate(df.columns):
                 val = row[col]
-                text = f"{val:.3f}" if isinstance(val, float) else str(val)
+                # Same precision the export uses, so screen and file agree —
+                # including a blank (not 'nan') where a value is not measurable.
+                if isinstance(val, float):
+                    text = "" if math.isnan(val) else f"{val:.{decimals_for(col)}f}"
+                else:
+                    text = str(val)
                 self.table.setItem(r, c, QTableWidgetItem(text))
         self.table.resizeColumnsToContents()
 
