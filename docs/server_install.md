@@ -72,8 +72,11 @@ route.
 Run these **on your laptop**, not on the server:
 
 ```bash
-rsync -av --exclude '.git' --exclude '.venv' --exclude '__pycache__' \
+rsync -av \
+      --exclude '.git' --exclude '.venv' --exclude '__pycache__' \
       --exclude '*_figures' \
+      --exclude '*.docx' --exclude '*.pdf' \
+      --exclude '*.png' --exclude '*.tif' --exclude '*.tiff' \
       ~/Desktop/mrsi-lcmodel-pipeline/ user@server:~/mrsi-lcmodel-pipeline/
 ```
 
@@ -82,11 +85,21 @@ rsync -av --exclude '.git' --exclude '.venv' --exclude '__pycache__' \
 > `pyproject.toml` + `uv.lock` matter — `uv sync` rebuilds the environment on the
 > server. If one slipped through, `rm -rf .venv` and re-run `uv sync`.
 
-If the server has no `rsync`, send a tarball over `scp` instead:
+> **Keep rendered images off the server.** `rsync` does **not** honour
+> `.gitignore`, so the locally-built manual (`docs/*.docx`), `docs/Quick-Guide.pdf`
+> and any rendered panels (`*.png`, `*_figures/`) would otherwise be uploaded —
+> those contain subject brain images and are meant to stay on your laptop. The
+> `--exclude` flags above drop them; keep them in place.
+
+If the server has no `rsync`, send a tarball over `scp` instead — the same
+exclusions apply:
 
 ```bash
 cd ~/Desktop
-tar czf /tmp/mrsi.tgz --exclude .git --exclude .venv --exclude '*_figures' \
+tar czf /tmp/mrsi.tgz \
+    --exclude .git --exclude .venv --exclude '*_figures' \
+    --exclude '*.docx' --exclude '*.pdf' \
+    --exclude '*.png' --exclude '*.tif' --exclude '*.tiff' \
     mrsi-lcmodel-pipeline
 scp /tmp/mrsi.tgz user@server:~/
 ssh user@server 'tar xzf ~/mrsi.tgz'
@@ -246,10 +259,17 @@ The code is a copy, so pushing to GitHub does **not** change the server. Re-run 
 same rsync **from your laptop** — it only sends what changed:
 
 ```bash
-rsync -av --exclude '.git' --exclude '.venv' --exclude '__pycache__' \
+rsync -av \
+      --exclude '.git' --exclude '.venv' --exclude '__pycache__' \
       --exclude '*_figures' \
+      --exclude '*.docx' --exclude '*.pdf' \
+      --exclude '*.png' --exclude '*.tif' --exclude '*.tiff' \
       ~/Desktop/mrsi-lcmodel-pipeline/ user@server:~/mrsi-lcmodel-pipeline/
 ```
+
+(Same image/manual exclusions as the first copy — `rsync` ignores `.gitignore`,
+so without them the locally-built `docs/*.docx` / `docs/Quick-Guide.pdf` and any
+rendered panels would be uploaded to the server.)
 
 Then on the server, only run `uv sync` **if dependencies changed** (i.e.
 `pyproject.toml` / `uv.lock` were edited) — pure code edits need nothing further.
