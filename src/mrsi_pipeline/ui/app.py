@@ -111,8 +111,9 @@ class MainWindow(QWidget):
         self.interp_spin.setSpecialValueText("unknown")
         self.interp_spin.setToolTip(
             "Recon sub-voxels per acquired voxel, per axis (zerofill ÷ matrix — "
-            "32/16 = 2.0, 32/14 ≈ 2.286). Needed for snr_roi_effective; left "
-            "'unknown' that column stays blank rather than assuming a full √N."
+            "32/16 = 2.0, 32/14 ≈ 2.286). Needed for snr_roi_effective. Left "
+            "'unknown', it is auto-derived from the study's pfile when one is "
+            "present; with no pfile that column stays blank rather than assuming √N."
         )
         gate_form.addRow("interp factor", self.interp_spin)
         root.addWidget(gate_box)
@@ -267,10 +268,15 @@ class MainWindow(QWidget):
             return
         self._populate_table(self.result)
         self.export_btn.setEnabled(True)
-        self.status.setText(
+        note = (
             f"{len(self.result.metabolites)} metabolites × "
             f"{len(self.result.segmentation.structures)} structures"
         )
+        if self.result.interp_factor_source == "pfile":
+            # Reflect the auto-derived value in the still-'unknown' control, so the
+            # user sees what fed snr_roi_effective without it looking hand-entered.
+            note += f"  ·  interp {self.result.interp_factor:.4g} (auto from pfile)"
+        self.status.setText(note)
 
     def _maybe_rerun(self) -> None:
         if self._suspend_rerun:

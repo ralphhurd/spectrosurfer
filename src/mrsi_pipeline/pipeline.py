@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import pandas as pd
 
@@ -23,6 +24,45 @@ class PipelineResult:
     segmentation: Segmentation
     #: Per-sub-voxel extras from the CSV (e.g. fwhm_ppm, snr), indexed by mask_value.
     extras: pd.DataFrame | None = None
+    #: Interpolation factor actually used for ``snr_roi_effective`` (the manual
+    #: value, or one auto-derived from the pfile), and where it came from.
+    interp_factor: float | None = None
+    interp_factor_source: str = "unset"  # "manual" | "pfile" | "unset"
+
+
+def _load_geometry(pfile_path: Path | None):
+    """Read the P-file geometry, or ``None`` if unavailable.
+
+    Best-effort: the ``imaging`` extra (spec2nii/pydicom) may not be installed,
+    and a scan may ship without raw data. Either way the pfile-derived features
+    (auto interp factor, grid-shape cross-check) are simply skipped rather than
+    made a hard requirement of the tabular pipeline.
+    """
+    if not pfile_path or not Path(pfile_path).exists():
+        return None
+    try:
+        from .imaging.pfile import read_mrsi_geometry
+
+        return read_mrsi_geometry(pfile_path)
+    except Exception:
+        return None
+
+
+def _assert_grid_matches_pfile(grid: GridSpec, geom) -> None:
+    """QC gate: the CSV's grid must match the pfile's analyzed grid shape.
+
+    A complete-rectangle check alone cannot catch a *uniformly* truncated export
+    (whole trailing rows dropped still looks like a smaller complete grid); the
+    pfile's PRESS-box-derived shape is the independent ground truth that does.
+    """
+    expected = geom.analyzed_shape()  # (n_cols_RL, n_rows_AP)
+    actual = (grid.n_cols, grid.n_rows)
+    if actual != expected:
+        raise ValueError(
+            f"grid shape {actual[0]}x{actual[1]} from the LCModel CSV does not "
+            f"match the pfile's analyzed grid {expected[0]}x{expected[1]}; the "
+            f"CSV may be truncated or from a different scan"
+        )
 
 
 def run_pipeline(config: PipelineConfig) -> PipelineResult:
@@ -30,6 +70,20 @@ def run_pipeline(config: PipelineConfig) -> PipelineResult:
     table = parse_lcmodel_csv(config.csv_path)
     grid = derive_grid(table.coords)
     long = attach_mask_values(table.long, grid)
+
+    # The pfile, when present, both validates the grid shape and supplies the
+    # interpolation factor — read it once and use it for both.
+    geom = _load_geometry(config.pfile_path)
+    if geom is not None:
+        _assert_grid_matches_pfile(grid, geom)
+
+    interp_factor = config.interp_factor
+    interp_source = "unset"
+    if interp_factor is not None:
+        interp_source = "manual"
+    elif geom is not None:
+        interp_factor = geom.interp_factor
+        interp_source = "pfile"
 
     # Region files are normalized against the grid here: full _percentages_ files
     # must span it exactly; reduced selection files are zero-filled to it.
@@ -47,7 +101,7 @@ def run_pipeline(config: PipelineConfig) -> PipelineResult:
         extras = extras.drop(columns=["Col", "Row"]).sort_index()
 
     results = aggregate(long, segmentation, denom_sd, metabolites, config.gates,
-                        extras=extras, interp_factor=config.interp_factor)
+                        extras=extras, interp_factor=interp_factor)
     return PipelineResult(
         results=results,
         grid=grid,
@@ -55,4 +109,6 @@ def run_pipeline(config: PipelineConfig) -> PipelineResult:
         long=long,
         segmentation=segmentation,
         extras=extras,
+        interp_factor=interp_factor,
+        interp_factor_source=interp_source,
     )

@@ -17,6 +17,7 @@ All coordinates are GE ``R/A/S`` = neuroimaging **RAS+**, matching nibabel affin
 
 from __future__ import annotations
 
+import math
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -76,6 +77,19 @@ class MRSIGeometry:
     def voxel_size(self) -> tuple[float, float]:
         """In-plane recon voxel size (mm) = FOV / zero-filled matrix."""
         return (self.fov[0] / self.zerofill, self.fov[1] / self.zerofill)
+
+    @property
+    def interp_factor(self) -> float:
+        """Zero-fill interpolation factor: recon matrix ÷ acquired matrix.
+
+        Taken as the geometric mean of the two in-plane axes, so ``factor**2``
+        equals the areal oversampling ``(zf/nx)·(zf/ny)`` used to discount
+        correlated neighbours when averaging SNR. Isotropic acquisitions
+        (nx == ny) reduce to the familiar ``zerofill / matrix`` (32/16 = 2.0,
+        32/14 ≈ 2.286).
+        """
+        nx, ny = self.matrix
+        return math.sqrt((self.zerofill / nx) * (self.zerofill / ny))
 
     @property
     def center_index(self) -> int:

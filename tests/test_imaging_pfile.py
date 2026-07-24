@@ -55,6 +55,20 @@ def test_matrix_and_press(geom):
     assert geom.press_center == pytest.approx(geom.center, abs=0.05)
 
 
+def test_interp_factor_from_header(geom):
+    # 32 recon / 16 acquired = 2.0; matches what a user would type by hand.
+    assert geom.interp_factor == pytest.approx(2.0)
+
+
+def test_interp_factor_geometric_mean_when_anisotropic():
+    # factor**2 must equal the areal oversampling (zf/nx)*(zf/ny).
+    from mrsi_pipeline.imaging.pfile import MRSIGeometry
+
+    g = object.__new__(MRSIGeometry)  # only matrix/zerofill are read
+    g.matrix, g.zerofill = (14, 16), 32
+    assert g.interp_factor == pytest.approx(((32 / 14) * (32 / 16)) ** 0.5)
+
+
 def test_analyzed_grid_matches_csv_indices(geom):
     idx = geom.analyzed_indices(9)
     assert len(idx) == 81

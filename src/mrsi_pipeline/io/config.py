@@ -61,6 +61,25 @@ def detect_scan_id(data_dir: str | Path) -> str | None:
     return None
 
 
+def discover_pfile(data_dir: str | Path) -> Path | None:
+    """Find the GE P-file in a study directory, if one is present.
+
+    The pfile lives in a ``<exam>_*pfile.7/`` subdirectory holding a ``P*.7``
+    file (the same layout the imaging tab discovers). Pure globbing — no GE
+    header parsing here — so the dependency-light config module can record the
+    path without pulling in the optional ``imaging`` extra.
+    """
+    data_dir = Path(data_dir).expanduser()
+    if not data_dir.is_dir():
+        return None
+    for pdir in sorted(data_dir.glob("*pfile.7")):
+        if pdir.is_dir():
+            p7 = sorted(pdir.glob("P*.7"))
+            if p7:
+                return p7[0]
+    return None
+
+
 def discover_structure_tokens(data_dir: str | Path, scan_id: str) -> list[str]:
     """Find every ROI region for ``scan_id`` in ``data_dir``.
 
@@ -187,8 +206,14 @@ class PipelineConfig:
     denominator: str = DENOMINATOR
     #: Recon sub-voxels per acquired voxel, per axis (``zerofill / matrix``, e.g.
     #: 32/16 = 2.0). Only used to estimate the effective ROI SNR; without it the
-    #: ``snr_roi_effective`` column is left blank rather than assuming √N.
+    #: ``snr_roi_effective`` column is left blank rather than assuming √N. When
+    #: left ``None`` and a pfile is available, it is auto-derived from the header.
     interp_factor: float | None = None
+
+    #: GE P-file, when one sits in the study directory. Used to auto-derive
+    #: ``interp_factor`` and to cross-check the derived grid shape. ``None`` when
+    #: absent (e.g. a scan delivered without raw data) — both are then skipped.
+    pfile_path: Path | None = None
 
     gates: Gates = field(default_factory=Gates)
 
@@ -201,6 +226,8 @@ class PipelineConfig:
             self.gm_path = Path(self.gm_path).expanduser()
         if self.wm_path is not None:
             self.wm_path = Path(self.wm_path).expanduser()
+        if self.pfile_path is not None:
+            self.pfile_path = Path(self.pfile_path).expanduser()
         if self.metabolite_set not in ("core", "alt", "all"):
             raise ValueError(
                 f"metabolite_set must be 'core', 'alt', or 'all'; got {self.metabolite_set!r}"
@@ -245,6 +272,8 @@ class PipelineConfig:
         }
         gm_path = seg(GM_TOKEN)
         wm_path = seg(WM_TOKEN)
+        # A caller-supplied pfile_path wins; otherwise discover one in the folder.
+        kwargs.setdefault("pfile_path", discover_pfile(data_dir))
         return cls(
             csv_path=resolve_csv_path(data_dir, scan_id, csv_suffix),
             structure_paths=structure_paths,

@@ -148,6 +148,14 @@ def main(argv: list[str] | None = None) -> int:
           f"({summary['n_subvoxels']} sub-voxels), "
           f"{summary['n_structures']} structures, "
           f"{summary['n_metabolites']} metabolites", file=sys.stderr)
+    if result.interp_factor is not None:
+        origin = {"pfile": "auto from pfile", "manual": "manual"}.get(
+            result.interp_factor_source, result.interp_factor_source)
+        print(f"# interp factor {result.interp_factor:.4g} ({origin}) "
+              f"-> snr_roi_effective enabled", file=sys.stderr)
+    else:
+        print("# interp factor unknown (no pfile, none given) "
+              "-> snr_roi_effective blank", file=sys.stderr)
     print(results_to_string(result.results))
 
     # --out-dir auto-names per study, so a batch loop needs no bookkeeping.

@@ -126,9 +126,28 @@ and averaged over the **same gated sub-voxels** as each row, adding:
 | `snr` | Tissue-weighted mean per-sub-voxel SNR. |
 | `snr_roi_effective` | *Estimated* SNR of the ROI-averaged measurement (below). Blank unless the interpolation factor is given. |
 
-In the GUI this is the **interp factor** control at the bottom of the Gates box;
-it reads `unknown` until you set it. `--interp-factor` is the CLI equivalent, and
-`interp_factor` the config-file key, so the setting moves between the two.
+**It is auto-derived from the study's P-file.** When a `*pfile.7/P*.7` sits in
+the data directory, the factor is read straight from the GE header
+(`zerofill ÷ acquired matrix` per axis — 32/16 = 2.0, 32/14 ≈ 2.286), so
+`snr_roi_effective` is populated with no manual step. The CLI and GUI report
+which value was used and that it came from the pfile.
+
+The manual control is an **override** for the pfile-less case: in the GUI it is
+the **interp factor** field at the bottom of the Gates box (it reads `unknown`
+until you set it, and shows the auto-derived value in the status line after a
+run); `--interp-factor` is the CLI equivalent and `interp_factor` the config
+key. A value you set always wins over the pfile. With neither a pfile nor a
+manual value the column stays blank rather than assuming √N.
+
+### Grid cross-check (P-file)
+
+When a P-file is present, the derived grid shape is also checked against the
+P-file's analyzed grid (PRESS box ÷ voxel — 9×9 for the 5 mm ACPC case, 9×11 for
+the 4.375 mm 140-FOV case). This catches a **uniformly truncated** LCModel export
+— whole trailing rows dropped still looks like a smaller complete rectangle to
+the CSV alone, but disagrees with the P-file — and fails that scan loudly rather
+than analysing a wrong grid. No P-file, no cross-check; the complete-rectangle
+check on the CSV's own span still applies either way.
 
 **On averaging SNR.** Combining N spectra improves SNR by √N *only if their noise
 is independent*. Recon sub-voxels are not: the grid is zero-filled (e.g. 14×14 →
