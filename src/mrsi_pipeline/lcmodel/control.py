@@ -1,0 +1,173 @@
+"""Build an LCModel ``.CONTROL`` file (the ``$LCMODL`` Fortran namelist).
+
+The defaults reproduce the lab's validated control file exactly, so a rendered
+control is byte-identical to the reference apart from the paths and title. That
+matters: the fit parameters below were tuned for TE30 sLASER and most of them
+implement Table S2 of MRM 95:1896. They are defaults, not suggestions — change
+them deliberately, per study, not by editing this module.
+
+Two settings deserve attention (``docs/recon-plan.md`` §3.6):
+
+* ``KEY`` — the licence key the reference control carries. Kept because the
+  local build accepts it; set ``key=None`` if a build rejects it.
+* ``ECCDON`` — **eddy-current correction inside LCModel**. The reference control
+  sets it ``.TRUE.`` while specifying no ``FILH2O`` water reference, so it is
+  either inert or unaudited. It defaults to ``True`` here only to reproduce
+  existing results bit-for-bit. Once the recon applies its own ECC this must be
+  set explicitly to ``False``, or LCModel may apply a second, different
+  correction on top of ours.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+#: Licence key carried by the reference control file.
+DEFAULT_KEY = 210387309
+
+#: Simulated MM30 resonance and its ratio constraint (Table S2). The index is
+#: the basis slot the constraint applies to, hence the awkward ``(n, text)`` form.
+DEFAULT_NSIMUL = 15
+DEFAULT_CHSIMU: tuple[int, str] = (
+    15, "MM30 @ 3.00 +- .02 FWHM= .14 < .17 +- .015 AMP= 3."
+)
+DEFAULT_CHRATO: tuple[int, str] = (14, "MM30/MM09= 0.5 +- 0.55")
+
+#: Minimum spline knot spacing (ppm) — constrains baseline flexibility.
+DEFAULT_DKNTMN = 0.02
+
+#: Prior SDs on zero- and first-order phase (degrees).
+DEFAULT_SDDEGZ = 3.0
+DEFAULT_SDDEGP = 3.0
+
+
+@dataclass(frozen=True)
+class ShiftDamping:
+    """One ``CHSDSH``/``ALSDSH`` pair: a tight shift prior on a metabolite.
+
+    Cre and PCr are pinned together this way so the fit cannot trade one against
+    the other by shifting them apart — the PCr/Cre separation is an endpoint.
+    """
+
+    name: str
+    alpha: float = 0.001
+
+
+DEFAULT_SHIFT_DAMPING: tuple[ShiftDamping, ...] = (
+    ShiftDamping("Cre"),
+    ShiftDamping("PCr"),
+)
+
+
+@dataclass
+class LCModelControl:
+    """Everything needed to render one ``.CONTROL`` file.
+
+    One voxel (or one combined region) per invocation: ``NDCOLS``/``NDROWS`` are
+    fixed at 1 and the index range at 1..1. The grid position of a fit is
+    therefore *not* recorded by LCModel — the caller must track it. See
+    :mod:`mrsi_pipeline.lcmodel.assemble`.
+    """
+
+    # --- inputs / outputs -------------------------------------------------
+    basis: Path
+    raw: Path
+    title: str
+    tab: Path | None = None
+    csv: Path | None = None
+    ps: Path | None = None
+
+    # --- acquisition ------------------------------------------------------
+    hzpppm: float = 127.765093  # MHz/ppm (field strength)
+    deltat: float = 0.0002  # dwell time (s)
+    nunfil: int = 4096  # points in the FID
+
+    # --- fit range and baseline ------------------------------------------
+    ppmst: float = 4.3
+    ppmend: float = 0.1
+    neach: int = 99
+    dkntmn: float = DEFAULT_DKNTMN
+    sddegz: float = DEFAULT_SDDEGZ
+    sddegp: float = DEFAULT_SDDEGP
+
+    # --- priors -----------------------------------------------------------
+    nsimul: int = DEFAULT_NSIMUL
+    chsimu: tuple[int, str] | None = DEFAULT_CHSIMU
+    chrato: tuple[int, str] | None = DEFAULT_CHRATO
+    shift_damping: tuple[ShiftDamping, ...] = DEFAULT_SHIFT_DAMPING
+
+    # --- flags ------------------------------------------------------------
+    key: int | None = DEFAULT_KEY
+    #: See the module docstring — this is not a free choice.
+    eccdon: bool = True
+
+    def __post_init__(self) -> None:
+        self.basis = Path(self.basis).expanduser()
+        self.raw = Path(self.raw).expanduser()
+        for name in ("tab", "csv", "ps"):
+            value = getattr(self, name)
+            if value is not None:
+                setattr(self, name, Path(value).expanduser())
+        if "'" in self.title:
+            # The title is emitted inside single quotes in a Fortran namelist;
+            # an embedded quote would terminate it early and corrupt the parse.
+            raise ValueError(f"title must not contain a single quote: {self.title!r}")
+
+    def render(self) -> str:
+        """Return the ``.CONTROL`` text, matching the reference layout exactly."""
+        out: list[str] = [" $LCMODL\n"]
+        if self.key is not None:
+            out.append(f" KEY= {self.key}\n")
+        out.append(f" TITLE='{self.title}'\n")
+        out.append(f" HZPPPM={self.hzpppm:15.6f}\n")
+        out.append(f" PPMST={self.ppmst:11.4f}\n")
+        out.append(f" PPMEND={self.ppmend:10.4f}\n")
+        out.append(f" DELTAT={self.deltat:12.9f}\n")
+        out.append(f" NUNFIL={self.nunfil:12d}\n")
+        out.append(f" ECCDON=.{'TRUE' if self.eccdon else 'FALSE'}.\n")
+        out.append(f" sddegz={self.sddegz:8.1f}\n")
+        out.append(f" sddegp={self.sddegp:8.1f}\n")
+
+        if self.nsimul is not None:
+            out.append(f" NSIMUL = {self.nsimul}\n")
+        if self.chsimu is not None:
+            idx, text = self.chsimu
+            # The reference file has a trailing space on these two lines.
+            out.append(f" CHSIMU({idx}) = '{text}' \n")
+        if self.chrato is not None:
+            idx, text = self.chrato
+            out.append(f" CHRATO({idx}) = '{text}' \n")
+
+        out.append(f" DKNTMN={self.dkntmn:9.2f}\n")
+        out.append(f" NSDSH={len(self.shift_damping):6d}\n")
+        for i, sd in enumerate(self.shift_damping, start=1):
+            out.append(f" CHSDSH({i})='{sd.name}'\n")
+            out.append(f" ALSDSH({i})={sd.alpha:8.3f}\n")
+
+        out.append(f" NEACH={self.neach:3d}\n")
+        # One fit per invocation; the caller owns the grid position.
+        for name in ("NDCOLS", "NDROWS", "ICOLST", "ICOLEN", "IROWST", "IROWEN"):
+            out.append(f" {name}={1:2d}\n")
+
+        out.append(f" FILBAS='{self.basis}'\n")
+        out.append(f" FILRAW='{self.raw}'\n")
+        if self.ps is not None:
+            out.append(f" FILPS='{self.ps}'\n")
+        if self.tab is not None:
+            out.append(f" FILTAB='{self.tab}'\n")
+        if self.csv is not None:
+            out.append(f" FILCSV='{self.csv}'\n")
+        # Fortran unit numbers: these are what actually enable the two tables.
+        if self.tab is not None:
+            out.append(" LTABLE=7\n")
+        if self.csv is not None:
+            out.append(" LCSV=11\n")
+
+        out.append(" $END\n")
+        return "".join(out)
+
+    def write(self, path: str | Path) -> Path:
+        path = Path(path)
+        path.write_text(self.render())
+        return path
