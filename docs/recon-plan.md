@@ -357,10 +357,21 @@ return exactly what they returned before.
 - The existing control file already implements most of Table S2 of MRM 95:1896:
   `DKNTMN=0.02`, `ALSDSH=0.001` on Cre and PCr, MM30 via `NSIMUL=15` /
   `CHSIMU(15)`, `CHRATO(14)` MM30/MM09, `sddegz`/`sddegp` 3.0. Preserve these.
-- **Resolve on first local run:** whether the free build still requires
-  `KEY= 210387309`; and `ECCDON=.TRUE.` with no `FILH2O` specified — LCModel's
-  own ECC expects a water reference, so this is either inert or unaudited. Set it
-  explicitly. Do not let LCModel apply a second, different ECC on top of ours.
+- ~~**Resolve on first local run:** whether the free build still requires
+  `KEY= 210387309`~~ — **resolved 2026-07-30.** The local build accepts the
+  reference key; a full fit of `bench_base.RAW` reproduces the reference `.tab`
+  exactly (FWHM 0.053, S/N 19, NAA 3%, Cre/PCr 16%). `key` is a constructor
+  argument so a build that rejects it can drop the line.
+- `ECCDON=.TRUE.` with no `FILH2O` specified — LCModel's own ECC expects a water
+  reference, so this is either inert or unaudited. It is now an explicit
+  constructor argument defaulting to `True` **only** to reproduce existing
+  results; set it `False` once the recon applies its own ECC. Do not let LCModel
+  apply a second, different ECC on top of ours.
+- **Plotting is on by default and cannot be disabled by omitting `FILPS`** —
+  that combination is a fatal error (`FATAL ERROR MYCONT 3`), reported on stdout
+  *while LCModel still exits 0*. Suppress per-voxel plots with `LPS=0` instead
+  (§3.7). Two consequences: the runner must treat "exited 0 but wrote nothing"
+  as a failure, and any per-voxel escape hatch toggles `LPS`, not `FILPS`.
 - LCModel is already invoked **one voxel at a time** (`n_col=1, n_row=1`) despite
   the control file supporting `NDCOLS`/`NDROWS`. Average-then-fit is therefore the
   same writer and same parser with a different FID — close to free.
@@ -730,6 +741,42 @@ the same `÷ f²` correction applies to the SE of the weighted mean.
    signal being gone by ~100 ms, which is a property of the data (TE 30, these
    linewidths), not of the method. Different shim, different grid.
 4. **`n_excluded_quality` with Fermi off** — did the filter buy anything?
+
+   **Still open** — but a first attempt to measure it produced a useful
+   negative, recorded here so it is not repeated.
+
+   **All four SAGE fixture conditions fitted through the new driver
+   (2026-07-30), against the production `testcsi53_r_subcort.csv`:**
+
+   | condition | n | Cre+PCr %SD median | passing `<7` | S/N median | FWHM median |
+   |---|---|---|---|---|---|
+   | ZF then ECC | 81 | 10 | 10 % | 4 | 0.053 |
+   | ZF, no ECC | 81 | 12 | 2 % | 4 | 0.053 |
+   | acquired grid, ECC | 25 | 12 | 4 % | 3 | 0.048 |
+   | acquired grid, no ECC | 25 | 14 | 4 % | 3 | 0.053 |
+   | **production CSV** | 81 | **3** | **99 %** | **11** | 0.053 |
+
+   **The fixtures are single-coil exports and cannot be compared with production
+   this way.** They are `P88064.7_**c17**` — channel 17 of a "Raw Unknown CSI
+   Multicoil" acquisition — while the MATLAB recon combines all 32 (`for
+   coil=1:32`). The observed ~3.1× S/N and ~4× CRLB gap is the coil combination,
+   consistent with an effective ~10 channels contributing per voxel. Neither ECC
+   ordering nor zerofilling explains it: all four conditions cluster within
+   10–14 % SD, far from production's 3 %.
+
+   This does **not** implicate the Fermi filter, and it does not block the
+   `feat/pfile-recon` geometry gate — that branch reads all 32 channels and
+   combines them, which is precisely the missing factor. Fermi remains untested;
+   answering this question needs coil-combined data, i.e. it belongs *after*
+   item 5, not before it.
+
+   Two by-products worth keeping:
+   - **ECC measurably improves the fit** at fixed linewidth: 10 vs 12 % SD
+     zerofilled, 12 vs 14 % on the acquired grid. Direction and rough size agree
+     with §2.4c's "probably mostly real, discount ~15 %".
+   - The fixtures remain valid for what they are for. §2.1's `u =
+     FID_ecc/FID_noecc` is a per-channel ratio, so single-coil data measures it
+     exactly.
 5. **`weighted_sd` for average-then-fit** — CRLB-derived or bootstrap over
    subvoxel subsets.
 6. ~~**Does the pipeline's existing P-file reader** cover header length, coil count,

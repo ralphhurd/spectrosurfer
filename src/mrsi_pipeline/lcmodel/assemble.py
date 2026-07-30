@@ -1,0 +1,141 @@
+"""Assemble per-voxel LCModel fits into the study CSV the pipeline consumes.
+
+LCModel writes one ``.csv`` per invocation, and it is **not** the file this
+pipeline reads:
+
+* its header starts ``Row, Col`` — the pipeline's parser requires ``Col , Row``
+  (:mod:`mrsi_pipeline.io.lcmodel_csv`);
+* every row reports position ``1, 1``, because the control file fits one voxel
+  at a time (``NDCOLS=NDROWS=1``). **The grid position is not in LCModel's
+  output at all** — the caller owns it;
+* it carries no FWHM or S/N; those live in the ``.tab``'s ``$$MISC`` block.
+
+So assembly means: take LCModel's metabolite triplets verbatim, discard its
+``Row, Col``, prepend the *caller's* ``(col, row)``, and append FWHM/SNR from the
+matching ``.tab``.
+
+The MATLAB implementation did this by slicing ten characters off the front of
+each line (``lcm1(11:end)``), assuming ``"Row, Col, "`` never changes width.
+Here the header is parsed and validated instead.
+
+**Why the column order is dangerous.** ``Col , Row`` and ``Row, Col`` transposed
+on a *square* grid produce a mirrored map that is numerically plausible and
+silently wrong — the 9×9 ACPC studies cannot detect it. Only a non-square grid
+(9×11, ``testcsi_legacy``) fails loudly. Both shapes are therefore in the tests,
+and :func:`write_assembled_csv` refuses to emit a header it did not build itself.
+"""
+
+from __future__ import annotations
+
+import csv
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Sequence
+
+from .tab import TabResult
+
+#: What LCModel's own per-voxel CSV starts with, in this order.
+LCMODEL_LEADING_COLUMNS = ("Row", "Col")
+
+#: What the pipeline's parser requires, in this order. Not the same. See above.
+PIPELINE_LEADING_COLUMNS = ("Col ", "Row ")
+
+#: Trailing per-voxel scalars, appended from the .tab's $$MISC block.
+FWHM_COLUMN = "FWHM (ppm)"
+SNR_COLUMN = "SNR"
+
+
+def read_voxel_csv(path: str | Path) -> tuple[list[str], list[str]]:
+    """Read one LCModel ``.csv`` → ``(metabolite_columns, values)``.
+
+    LCModel's leading ``Row, Col`` pair is validated and dropped: it always holds
+    ``1, 1`` and would otherwise be mistaken for a grid position.
+    """
+    path = Path(path)
+    with path.open(newline="") as fh:
+        rows = [r for r in csv.reader(fh) if any(c.strip() for c in r)]
+    if len(rows) < 2:
+        raise ValueError(f"{path.name}: expected a header and one data row")
+
+    header = [c.strip() for c in rows[0]]
+    lead = tuple(header[:2])
+    if lead != LCMODEL_LEADING_COLUMNS:
+        raise ValueError(
+            f"{path.name}: expected LCModel's header to start with "
+            f"{LCMODEL_LEADING_COLUMNS}; got {lead}. If LCModel's column order "
+            f"changed, the assembled Col/Row would be transposed."
+        )
+    if len(rows) > 2:
+        raise ValueError(
+            f"{path.name}: {len(rows) - 1} data rows; expected 1 "
+            f"(the control file fits one voxel per invocation)"
+        )
+
+    values = [c.strip() for c in rows[1]]
+    if len(values) != len(header):
+        raise ValueError(
+            f"{path.name}: {len(values)} values for {len(header)} columns"
+        )
+    return header[2:], values[2:]
+
+
+@dataclass
+class VoxelFit:
+    """One fitted sub-voxel, positioned by the caller rather than by LCModel."""
+
+    col: int
+    row: int
+    columns: list[str]  # metabolite triplet headers, LCModel's own order
+    values: list[str]  # matching values, verbatim (precision preserved)
+    fwhm_ppm: float
+    snr: float
+
+    @classmethod
+    def from_outputs(
+        cls, col: int, row: int, csv_path: str | Path, tab: TabResult
+    ) -> "VoxelFit":
+        """Build from one voxel's ``.csv`` plus its parsed ``.tab``."""
+        columns, values = read_voxel_csv(csv_path)
+        return cls(
+            col=int(col), row=int(row), columns=columns, values=values,
+            fwhm_ppm=tab.fwhm_ppm, snr=tab.snr,
+        )
+
+
+def write_assembled_csv(fits: Sequence[VoxelFit], path: str | Path) -> Path:
+    """Write the study CSV that :func:`parse_lcmodel_csv` consumes.
+
+    Rows are emitted in the pipeline's canonical raster order — **row-major with
+    columns as the inner loop** — matching the ``mask_value`` convention in
+    :mod:`mrsi_pipeline.grid.reconcile`.
+    """
+    path = Path(path)
+    if not fits:
+        raise ValueError("no fits to assemble")
+
+    reference = list(fits[0].columns)
+    for fit in fits:
+        if list(fit.columns) != reference:
+            raise ValueError(
+                f"voxel ({fit.col},{fit.row}) has different metabolite columns "
+                f"than ({fits[0].col},{fits[0].row}); all voxels in a study must "
+                f"be fitted against the same basis set"
+            )
+
+    seen = {(f.col, f.row) for f in fits}
+    if len(seen) != len(fits):
+        raise ValueError("duplicate (col, row) among the fits")
+
+    # Columns are the inner loop: sort by row, then col.
+    ordered = sorted(fits, key=lambda f: (f.row, f.col))
+
+    header = [*PIPELINE_LEADING_COLUMNS, *reference, FWHM_COLUMN, SNR_COLUMN]
+    with path.open("w", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(header)
+        for fit in ordered:
+            writer.writerow([
+                fit.col, fit.row, *fit.values,
+                f"{fit.fwhm_ppm:.6f}", f"{fit.snr:.6f}",
+            ])
+    return path

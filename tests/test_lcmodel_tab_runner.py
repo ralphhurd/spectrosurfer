@@ -1,0 +1,251 @@
+"""LCModel `.tab` parsing, and driving the binary.
+
+Tests that need the reference files or the LCModel binary skip when those are
+absent, so the suite still runs on a server or a machine without the build.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+from pathlib import Path
+
+import pytest
+
+from mrsi_pipeline.lcmodel.control import LCModelControl
+from mrsi_pipeline.lcmodel.runner import LCModelError, default_binary, fit, run_control
+from mrsi_pipeline.lcmodel.tab import UNDEFINED_SD, parse_tab
+
+BENCH = Path(
+    os.environ.get("MRSI_TEST_BENCH", Path.home() / "Desktop/local_lcmodel/bench")
+)
+BASIS = Path(
+    os.environ.get(
+        "MRSI_TEST_BASIS",
+        Path.home()
+        / "Desktop/local_lcmodel/basis-sets/slaser_30ms_37c_no_mm_pol_Oct_22.basis",
+    )
+)
+REF_TAB = BENCH / "bench_base.tab"
+REF_RAW = BENCH / "bench_base.RAW"
+
+needs_tab = pytest.mark.skipif(
+    not REF_TAB.exists(), reason=f"reference .tab not found: {REF_TAB}"
+)
+needs_binary = pytest.mark.skipif(
+    not (default_binary().exists() and REF_RAW.exists() and BASIS.exists()),
+    reason="LCModel binary, reference .RAW, or basis set not available",
+)
+
+
+# --- .tab parsing --------------------------------------------------------
+
+
+@needs_tab
+def test_parse_reference_tab():
+    r = parse_tab(REF_TAB)
+    # $$CONC declares 43 lines = 42 metabolites + the column header.
+    assert len(r.concentrations) == 42
+    assert r.fwhm_ppm == pytest.approx(0.053)
+    assert r.snr == pytest.approx(19.0)
+    assert r.version.startswith("LCModel")
+
+    d = r.by_metabolite()
+    assert d["NAA"].pct_sd == pytest.approx(3.0)
+    assert d["Cre"].ratio == pytest.approx(0.498)
+    # Compound names carry '+' and must survive intact.
+    assert "MM14+Lip13a+Lip13b+MM12" in d
+    # 999 is the "undefined fit" sentinel, not a real CRLB.
+    assert d["Crn"].pct_sd == UNDEFINED_SD and d["Crn"].is_undefined
+    assert not d["NAA"].is_undefined
+    # Diagnostics are captured rather than discarded.
+    assert any("MYBASI" in line for line in r.diagnostics)
+
+
+def _tab(body: str) -> str:
+    return " LCModel (Version 6.3-1N)\n title\n\n" + body
+
+
+def test_fwhm_snr_found_regardless_of_position(tmp_path):
+    """The MATLAB code assumed FWHM was the first $$MISC line; don't."""
+    p = tmp_path / "a.tab"
+    p.write_text(_tab(
+        "$$CONC 2 lines\n"
+        "    Conc.  %SD /Cre+PC  Metabolite\n"
+        " 1.00E-01   5%   1.000 NAA\n"
+        "$$MISC  3 lines in following misc. output table\n"
+        "  Data shift = 0.024 ppm\n"
+        "  FWHM = 0.071 ppm    S/N =  42\n"
+        "  2 inflections.\n"
+    ))
+    r = parse_tab(p)
+    assert (r.fwhm_ppm, r.snr) == (pytest.approx(0.071), pytest.approx(42.0))
+
+
+def test_fwhm_snr_survive_width_shifts(tmp_path):
+    """A wider field would break character-offset parsing; the regex must not care."""
+    p = tmp_path / "a.tab"
+    p.write_text(_tab(
+        "$$CONC 2 lines\n"
+        "    Conc.  %SD /Cre+PC  Metabolite\n"
+        " 1.00E-01   5%   1.000 NAA\n"
+        "$$MISC  1 lines\n"
+        "  FWHM =    0.1234 ppm         S/N = 1234\n"
+    ))
+    r = parse_tab(p)
+    assert (r.fwhm_ppm, r.snr) == (pytest.approx(0.1234), pytest.approx(1234.0))
+
+
+def test_malformed_conc_row_raises(tmp_path):
+    """A format change must fail loudly, not silently drop metabolites."""
+    p = tmp_path / "a.tab"
+    p.write_text(_tab(
+        "$$CONC 2 lines\n"
+        "    Conc.  %SD /Cre+PC  Metabolite\n"
+        " 1.00E-01 this-is-not-a-row\n"
+    ))
+    with pytest.raises(ValueError, match="unparsable"):
+        parse_tab(p)
+
+
+def test_missing_conc_section_raises(tmp_path):
+    p = tmp_path / "a.tab"
+    p.write_text(_tab("$$MISC 1 lines\n  FWHM = 0.05 ppm    S/N = 10\n"))
+    with pytest.raises(ValueError, match=r"\$\$CONC"):
+        parse_tab(p)
+
+
+def test_missing_fwhm_line_raises(tmp_path):
+    """$$MISC present but no FWHM line means the report format moved."""
+    p = tmp_path / "a.tab"
+    p.write_text(_tab(
+        "$$CONC 2 lines\n"
+        "    Conc.  %SD /Cre+PC  Metabolite\n"
+        " 1.00E-01   5%   1.000 NAA\n"
+        "$$MISC 1 lines\n"
+        "  Data shift = 0.024 ppm\n"
+    ))
+    with pytest.raises(ValueError, match="FWHM"):
+        parse_tab(p)
+
+
+def test_absent_misc_section_leaves_nan(tmp_path):
+    """No $$MISC at all is tolerable — the fit still has concentrations."""
+    p = tmp_path / "a.tab"
+    p.write_text(_tab(
+        "$$CONC 2 lines\n"
+        "    Conc.  %SD /Cre+PC  Metabolite\n"
+        " 1.00E-01   5%   1.000 NAA\n"
+    ))
+    r = parse_tab(p)
+    assert math.isnan(r.fwhm_ppm) and math.isnan(r.snr)
+    assert r.by_metabolite()["NAA"].concentration == pytest.approx(0.1)
+
+
+# --- runner --------------------------------------------------------------
+
+
+def test_runner_reports_missing_binary(tmp_path):
+    ctl = LCModelControl(basis=tmp_path / "b", raw=tmp_path / "a", title="t")
+    with pytest.raises(LCModelError, match="binary not found"):
+        run_control(ctl, binary=tmp_path / "nope")
+
+
+@needs_binary
+def test_runner_reports_missing_inputs(tmp_path):
+    ctl = LCModelControl(basis=BASIS, raw=tmp_path / "absent.RAW", title="t")
+    with pytest.raises(LCModelError, match="RAW not found"):
+        run_control(ctl)
+
+    ctl = LCModelControl(basis=tmp_path / "absent.basis", raw=REF_RAW, title="t")
+    with pytest.raises(LCModelError, match="basis set not found"):
+        run_control(ctl)
+
+
+@needs_binary
+def test_fit_reproduces_the_reference_result(tmp_path):
+    """End-to-end gate: our control + the reference .RAW == the reference .tab.
+
+    Same binary, same basis, same input, so this is exact — any drift is a bug
+    in our control writer, not a version difference.
+    """
+    ctl = LCModelControl(
+        basis=BASIS, raw=REF_RAW, title="P88064.7_16_16.out Calib= 1.00",
+        tab=tmp_path / "r.tab", csv=tmp_path / "r.csv", ps=tmp_path / "r.PS",
+    )
+    got = fit(ctl)
+    ref = parse_tab(REF_TAB)
+
+    assert got.fwhm_ppm == pytest.approx(ref.fwhm_ppm)
+    assert got.snr == pytest.approx(ref.snr)
+    assert got.metabolites == ref.metabolites
+    for name, c in got.by_metabolite().items():
+        r = ref.by_metabolite()[name]
+        assert c.concentration == pytest.approx(r.concentration), name
+        assert c.pct_sd == pytest.approx(r.pct_sd), name
+        assert c.ratio == pytest.approx(r.ratio), name
+
+
+@needs_binary
+def test_plot_is_suppressed_without_changing_the_fit(tmp_path):
+    """LPS=0 is how per-voxel .PS is turned off.
+
+    Omitting FILPS instead is a fatal error ('MYCONT 3') because plotting
+    defaults on — the fit is unaffected either way.
+    """
+    common = dict(basis=BASIS, raw=REF_RAW, title="no plot")
+    quiet = fit(LCModelControl(**common, tab=tmp_path / "q.tab"))
+    assert not (tmp_path / "q.PS").exists()
+
+    plotted = fit(LCModelControl(
+        **common, tab=tmp_path / "p.tab", ps=tmp_path / "p.PS"))
+    assert (tmp_path / "p.PS").exists()
+    assert quiet.by_metabolite()["NAA"].concentration == pytest.approx(
+        plotted.by_metabolite()["NAA"].concentration
+    )
+
+
+def test_runner_raises_when_outputs_are_not_produced(tmp_path, monkeypatch):
+    """A zero exit with no output must still be an error.
+
+    LCModel reports some control-file problems as 'FATAL ERROR' on stdout while
+    still exiting 0 — observed live when FILPS is absent with plotting enabled
+    ('MYCONT 3'). Without this check the run looks successful and the missing
+    voxel surfaces much later, so the guard is simulated here rather than left
+    to whichever LCModel quirk happens to trigger it.
+    """
+    import subprocess
+
+    binary = tmp_path / "fake-lcmodel"
+    binary.write_text("")
+    (tmp_path / "in.RAW").write_text("")
+    (tmp_path / "b.basis").write_text("")
+
+    def fake_run(*args, **kwargs):
+        return subprocess.CompletedProcess(
+            args, returncode=0, stdout="***      FATAL ERROR  MYCONT  3\n", stderr=""
+        )
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    ctl = LCModelControl(
+        basis=tmp_path / "b.basis", raw=tmp_path / "in.RAW", title="t",
+        tab=tmp_path / "never-written.tab",
+    )
+    with pytest.raises(LCModelError, match="did not write"):
+        run_control(ctl, binary=binary)
+
+
+def test_runner_surfaces_nonzero_exit(tmp_path, monkeypatch):
+    import subprocess
+
+    binary = tmp_path / "fake-lcmodel"
+    binary.write_text("")
+    (tmp_path / "in.RAW").write_text("")
+    (tmp_path / "b.basis").write_text("")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a, returncode=2, stdout="", stderr="boom"))
+
+    ctl = LCModelControl(basis=tmp_path / "b.basis", raw=tmp_path / "in.RAW",
+                         title="t", tab=tmp_path / "x.tab")
+    with pytest.raises(LCModelError, match="exited 2"):
+        run_control(ctl, binary=binary)
