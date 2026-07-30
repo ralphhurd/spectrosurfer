@@ -154,6 +154,12 @@ class LCModelControl:
         out.append(f" FILRAW='{self.raw}'\n")
         if self.ps is not None:
             out.append(f" FILPS='{self.ps}'\n")
+        else:
+            # Plotting is ON by default, and LCModel raises a fatal error if it
+            # is on with no FILPS to write to (verified: 'FATAL ERROR MYCONT 3').
+            # LPS is the unit number for the plot; <= 0 turns plotting off. This
+            # is how per-voxel .PS output is suppressed — *not* by omitting FILPS.
+            out.append(" LPS=0\n")
         if self.tab is not None:
             out.append(f" FILTAB='{self.tab}'\n")
         if self.csv is not None:
