@@ -86,6 +86,7 @@ One row per (region, metabolite):
 | `metabolite` | Metabolite name. |
 | `weighted_mean` | Tissue-fraction-weighted mean of `metab/(Cre+PCr)`. |
 | `weighted_sd` | Tissue-fraction-weighted SD (`NaN` if fewer than 2 sub-voxels pass). |
+| `weighted_se` | Standard error of the weighted mean, **corrected for zero-fill correlation** (below). Blank when the interpolation factor is unknown. |
 | `n_voxels` | Number of sub-voxels that passed the gates. |
 | `effective_voxels` | Σ of tissue weights — the effective number of fully-occupied sub-voxels (≤ `n_voxels`). |
 | `n_in_structure` | Sub-voxels with tissue% above the threshold (before quality gating). |
@@ -138,6 +139,21 @@ until you set it, and shows the auto-derived value in the status line after a
 run); `--interp-factor` is the CLI equivalent and `interp_factor` the config
 key. A value you set always wins over the pfile. With neither a pfile nor a
 manual value the column stays blank rather than assuming √N.
+
+### Standard error of the weighted mean
+
+`weighted_se` is **not** `weighted_sd / √effective_voxels`. Sub-voxels are
+interpolated from a coarser acquired grid and are not independent — the same
+reason `snr_roi_effective` cannot use √N. Using
+`N_independent = effective_voxels / f²`:
+
+```
+weighted_se = weighted_sd × f / √effective_voxels
+```
+
+The naive form understates the error bar by roughly `f` (≈2× on current
+protocols). Because `f` is auto-derived from the P-file this needs no setup; when
+`f` is unknown the column is blank rather than reporting an uncorrected SE.
 
 ### Grid cross-check (P-file)
 

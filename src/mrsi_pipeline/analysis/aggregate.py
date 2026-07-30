@@ -26,6 +26,7 @@ RESULT_COLUMNS = [
     "metabolite",
     "weighted_mean",
     "weighted_sd",
+    "weighted_se",
     "n_voxels",
     "effective_voxels",
     "n_in_structure",
@@ -72,6 +73,27 @@ def effective_snr(mean_snr: float, effective_voxels: float,
     return mean_snr * math.sqrt(max(n_independent, 1.0))
 
 
+def weighted_se(sd: float, effective_voxels: float,
+                interp_factor: float | None) -> float:
+    """Standard error of the weighted mean, corrected for zero-fill correlation.
+
+    The obvious ``weighted_sd / √effective_voxels`` is **wrong here**, for the
+    same reason :func:`effective_snr` cannot use √N: sub-voxels are interpolated
+    from a coarser acquired grid and are not independent. Using the same
+    ``N_independent = effective_voxels / interp_factor²``,
+
+        SE = weighted_sd / √N_independent = weighted_sd × interp_factor / √effective_voxels
+
+    so the naive form understates the SE by roughly ``interp_factor`` (≈2.0–2.3
+    on current protocols). Returns ``NaN`` when the factor is unknown rather than
+    emitting an uncorrected SE — a blank is honest, an optimistic error bar is not.
+    """
+    if not interp_factor or not math.isfinite(sd) or effective_voxels <= 0:
+        return math.nan
+    n_independent = effective_voxels / (interp_factor ** 2)
+    return sd / math.sqrt(max(n_independent, 1.0))
+
+
 def aggregate(
     long: pd.DataFrame,
     segmentation: Segmentation,
@@ -109,6 +131,7 @@ def aggregate(
                 "metabolite": metab,
                 "weighted_mean": mean,
                 "weighted_sd": sd,
+                "weighted_se": weighted_se(sd, effective_voxels, interp_factor),
                 "n_voxels": n,
                 "effective_voxels": effective_voxels,
                 "n_in_structure": n_in_structure,

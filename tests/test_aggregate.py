@@ -87,6 +87,41 @@ def test_effective_snr_accounts_for_interpolation():
     assert math.isnan(effective_snr(float("nan"), 9.0, 2.0))
 
 
+def test_weighted_se_corrects_for_interpolation():
+    from mrsi_pipeline.analysis.aggregate import weighted_se
+
+    # 9 sub-voxels of a 2x zero-filled grid are ~2.25 independent samples, so the
+    # SE is sd/1.5 — NOT the sd/3 that a naive sqrt(9) would give.
+    assert weighted_se(3.0, effective_voxels=9.0, interp_factor=2.0) == \
+        pytest.approx(2.0)
+    assert weighted_se(3.0, 9.0, 2.0) > 3.0 / math.sqrt(9.0)  # naive is understated
+    # Unknown interpolation -> blank rather than an optimistic error bar.
+    assert math.isnan(weighted_se(3.0, 9.0, None))
+    # No SD (a single contributing sub-voxel) -> no SE.
+    assert math.isnan(weighted_se(float("nan"), 9.0, 2.0))
+
+
+def test_aggregate_emits_weighted_se_only_with_interp_factor():
+    tissue = pd.Series({1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0})
+    tissue.index.name = "mask_value"
+    seg = Segmentation(structures={"put": tissue}, gm_fraction=None)
+    long = _long([
+        (1, 1, "NAA", 0, 10, 2.0, 1), (2, 1, "NAA", 0, 10, 4.0, 2),
+        (1, 2, "NAA", 0, 10, 6.0, 3), (2, 2, "NAA", 0, 10, 8.0, 4),
+        (1, 1, "Cre+PCr", 0, 5, 1.0, 1), (2, 1, "Cre+PCr", 0, 5, 1.0, 2),
+        (1, 2, "Cre+PCr", 0, 5, 1.0, 3), (2, 2, "Cre+PCr", 0, 5, 1.0, 4),
+    ])
+    denom_sd = long[long.metabolite == "Cre+PCr"].set_index("mask_value")["sd"]
+
+    row = aggregate(long, seg, denom_sd, ["NAA"], Gates(), interp_factor=2.0).iloc[0]
+    # 4 effective voxels / 2^2 = 1 independent sample -> SE equals the SD.
+    assert row["weighted_se"] == pytest.approx(row["weighted_sd"])
+
+    blank = aggregate(long, seg, denom_sd, ["NAA"], Gates()).iloc[0]
+    assert math.isnan(blank["weighted_se"])
+    assert math.isfinite(blank["weighted_sd"])  # the SD itself is unaffected
+
+
 def test_aggregate_reports_fwhm_and_snr_when_present():
     tissue = pd.Series({1: 1.0, 2: 1.0, 3: 0.0, 4: 1.0})
     tissue.index.name = "mask_value"

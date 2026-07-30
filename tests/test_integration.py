@@ -37,10 +37,34 @@ def test_grid_is_9x9(result):
 
 
 def test_mask_value_join_direction(result):
-    # Columns are the inner loop: mask 23 <-> (Col 16, Row 14), putamen tissue 1.0.
+    """Columns are the inner loop — asserted *relative* to the grid origin.
+
+    The absolute Col/Row labels are a recon convention, not a pipeline invariant:
+    the 2026-07-24 re-export moved this study's isocenter from (16,16) to (17,17)
+    and shifted every label by +1. `derive_grid` is offset-invariant, so
+    mask_value and every result were unchanged — but an assertion pinned to
+    absolute labels broke. Pin the raster order instead, which is the real
+    contract, and check the isocenter separately (below).
+    """
+    g = result.grid
     row = result.long[(result.long.mask_value == 23) & (result.long.metabolite == "NAA")].iloc[0]
-    assert (int(row.Col), int(row.Row)) == (16, 14)
+    # mask 23 on a 9-wide grid = row offset 2, col offset 4 (columns inner loop).
+    assert (int(row.Col) - g.col_min, int(row.Row) - g.row_min) == (4, 2)
+    assert g.mask_value(int(row.Col), int(row.Row)) == 23
     assert result.segmentation.structures["put"].loc[23] == pytest.approx(1.0)
+
+
+def test_isocenter_is_grid_center(result):
+    """Cheap QC gate from recon-plan §3.5: isocenter must sit at the grid center.
+
+    Currently (17,17) for this study after the recon-numbering fix. This is the
+    assertion that catches an upstream regression — an off-by-one here produces
+    entirely plausible numbers, so it must be checked explicitly rather than
+    inferred from results looking reasonable.
+    """
+    g = result.grid
+    assert (g.col_min + g.col_max) / 2 == pytest.approx(17.0)
+    assert (g.row_min + g.row_max) / 2 == pytest.approx(17.0)
 
 
 def test_caudate_selection_matches_workbook(result):

@@ -1,0 +1,780 @@
+# MRSI Recon Integration — Planning Document
+
+**Status:** planning complete; LCModel built and validated locally; implementation not started
+**Date:** 2026-07-28 (rev 2)
+**Target repo:** `ralphhurd/mrsi-lcmodel-pipeline`
+
+---
+
+## 1. Purpose
+
+Move the MRSI reconstruction into `mrsi-lcmodel-pipeline` so that a study can be
+processed from raw inputs, and add a second estimator that fits tissue-weighted
+anatomical-region spectra directly.
+
+**Current inputs:** LCModel per-subvoxel CSV (externally produced), segmentation
+`.txt`, P-file (interp factor only).
+
+**Target inputs:** P-file, T1/segmentation `.txt`, phase map. The LCModel binary
+and the `.basis` remain required, but become *fixed configuration* rather than
+per-study inputs. What is being removed is a **derived-data** input: today the
+external CSV may be stale, produced with different control parameters, or
+reconned with settings nobody recorded, and the pipeline cannot detect any of it.
+
+**Explicitly out of scope:** segmentation itself (stays external, `.txt` files
+unchanged), and any change to the anatomical structure definitions.
+
+---
+
+## 2. Established findings
+
+These came from analysis of SAGE exports (`P88064.7_c17`) plus simulation. They
+are the empirical basis for the design decisions in §3 and should not be
+re-litigated without new data.
+
+### 2.1 SAGE ECC characterisation
+
+Extracted `u = FID_ecc / FID_noecc` voxel-by-voxel from paired exports:
+
+| property | measurement |
+|---|---|
+| Modulus | `\|u\| = 1.000000`, sd `0.000000`, max deviation `3.6e-7` — phase-only Klose/Webb, magnitude division ruled out |
+| Temporal smoothness | 2nd-difference rms `1e-5` to `9e-4` rad → low-pass filter confirmed present |
+| Reference source | voxel's own residual water. Matches `−arg W(t)` to **0.034 rad rms for t < 20 ms**, 0.226 at 20–80 ms, 1.18 at 80–200 ms, random beyond 200 ms |
+| Grid consistency | zf even indices reproduce the acquired grid to **7.6e-6 rad** |
+| Phase excursion | ±20 to ±140 rad over the FID |
+
+Residual water falls ~75× between 20 ms and 200 ms. Past that, the applied phase
+is a smooth **extrapolation** tracking nothing measurable — and that is where
+almost all the excursion accumulates.
+
+### 2.2 Noise decorrelation
+
+Effective independent sample counts, `N_eff = (N·σ₁/σ_N)²`, 9×9 grid:
+
+| block | measured ECC-ZF | sim no-ECC | measured ZF-ECC | sim with-ECC | manual `N/f²` |
+|---|---|---|---|---|---|
+| 3×3 | 2.70 | 2.70 | 7.42 | 7.90 | 2.25 |
+| 5×5 | 7.64 | 7.38 | 20.83 | 19.75 | 6.25 |
+| 9×9 | 21.9 | 22.2 | 57.4 | 54.8 | 20.25 |
+
+Simulation (white k-space on the acquired 16×16 grid → zerofill 32×32 → crop
+9×9 → apply the *measured* `u`) reproduces measurement within ~6% at every block
+size. **The manual's `effective_voxels ÷ f²` model is validated** (22.2 vs 20.25;
+slightly conservative from edge effects).
+
+**No k-space apodization in the SAGE path** — a Hamming variant gives 4.34 at
+9×9, nowhere near the measured 21.9.
+
+### 2.3 Where the decorrelation comes from
+
+Time-resolved, ground-truth noise, 9×9:
+
+| window (ms) | no-ECC | with-ECC | gain |
+|---|---|---|---|
+| 0–50 | ~21 | ~22 | **1.03** |
+| 50–100 | 20.0 | 25.0 | 1.25 |
+| 100–200 | 21.6 | 38.1 | 1.77 |
+| 200–400 | 20.8 | 73.2 | 3.52 |
+| 400–819 | 22.5 | 83.2 | 3.70 |
+| whole FID | 21.7 | 56.2 | 2.58 |
+
+**There is no decorrelation in the signal-bearing region.** It switches on
+exactly as residual water dies and the phase goes from tracking to extrapolating.
+76% of the FID's noise power sits past 200 ms.
+
+Mechanism restated: `exp(−iφ)` with 100+ rad excursion is pseudo-random
+voxel-to-voxel *even though `φ` itself is smooth and band-limited*. The gain is
+therefore **per-subvoxel phase randomization of a noise-dominated FID tail, at
+zero linewidth cost** (unit modulus cannot change the envelope, hence cannot
+change per-voxel linewidth).
+
+*Correction:* an earlier draft asserted this SNR gain "carries through to CRLB."
+That was inference, not measurement — see §2.4a. The spectrum genuinely has less
+noise; whether that buys metabolite precision is a separate question, and the
+information argument suggests it largely does not.
+
+### 2.4 Deliberate randomization beats SAGE
+
+Ground-truth noise + common signal, T2\* 50 ms (≈0.05 ppm), 9×9 sum:
+
+| condition | N_eff | sum signal | sum noise | SNR |
+|---|---|---|---|---|
+| no correction | 21.1 | 2.03e4 | 17.8 | 1141 |
+| measured SAGE ECC | 54.6 | 1.32e4 | 10.8 | 1218 |
+| random const, t0=100 ms | 48.4 | 1.77e4 | 11.8 | 1502 |
+| random const, t0=150 ms | 48.9 | 1.94e4 | 11.7 | 1658 |
+| **random const, t0=200 ms** | 48.2 | 2.00e4 | 11.7 | **1709** |
+| random const, t0=300 ms | 37.5 | 2.03e4 | 13.2 | 1530 |
+| random per-t, t0=200 ms | 47.3 | 2.00e4 | 11.9 | 1678 |
+
+Clear optimum at **t0 ≈ 4×T2\***. A single random constant phase per subvoxel is
+sufficient; time-varying buys nothing at the right threshold.
+
+*Caveat:* the synthetic signal is identical and phase-aligned across voxels, so
+ECC has no real field variation to correct and is scored unfairly on the signal
+column. The randomization comparison is fair because it acts only where signal
+is gone by construction.
+
+### 2.4a Benchmark result — and why it does not settle anything
+
+Eight conditions were built from the 9×9 SAGE export (ECC with truncate-and-hold
+at 50 ms as the common base) and fitted with local LCModel:
+
+| | FWHM (ppm) | S/N | NAA | Cre | PCr | Glu | Gln | Glx | MYO |
+|---|---|---|---|---|---|---|---|---|---|
+| base | 0.053 | 19 | 3% | 16% | 16% | 12% | 87% | 17% | 8% |
+| trunc @200 ms | 0.048 | 39 | 3% | 10% | 10% | 9% | 69% | 12% | 5% |
+| apod (exp, T2\* 50 ms) | 0.076 | 149 | 2% | 6% | 12% | 6% | **999%** | 6% | 2% |
+| rand ×5 seeds | 0.048 | 26–28 | 3% | 12–13% | 12–13% | 10–11% | 73–80% | 14–15% | 6–7% |
+
+Read naively, truncation dominates randomization on every metabolite at identical
+FWHM. **That reading is wrong.**
+
+**Truncation is apodization** — multiplying the FID by a window, whatever the
+window's shape — and LCModel explicitly warns against spectral-domain
+apodization. The mechanism: LCModel derives %SD assuming noise independent across
+fitted spectral points. Truncating to 1000 of 4096 points and zero-filling back
+leaves 4096 points carrying ~1000 degrees of freedom, so %SD is **understated by
+roughly √(4096/1000) ≈ 2×**. Corrected, `trunc` becomes ~20% on Cre — *worse* than
+base.
+
+Randomization has the same problem, milder. It preserves the envelope and leaves
+noise at every t, so the FID noise stays white in t — but the variance steps down
+at t0, and time-varying variance produces frequency-domain correlation.
+Approximately a quarter of the noise power correlated over ~4 points, versus all
+of it for truncation, giving ~1.3× understatement.
+
+**First-principles reason to expect exactly this.** Fisher information about
+metabolite amplitudes is `Σ|s(t)|²/σ²(t)` — it comes only from where signal
+exists. At T2\* 50 ms the FID past 200 ms holds ~0.03% of signal energy and 76%
+of the noise. Removing or decorrelating it is information-neutral: the true CRLB
+**cannot** improve. What both treatments genuinely do is lower the spectral noise
+floor, which is why S/N doubles. S/N tracks precision only when noise is white.
+
+`apod` fails in the diagnostic way and is worth keeping in any writeup: Gln
+collapses to 999% and PCr goes *backwards* while Cre improves, i.e. 0.076 ppm
+destroys both the Glu/Gln and PCr/Cre separations. Its 7.8× S/N is worthless.
+
+**Consequence:** `feat/tail-randomization` is dropped (§3.4). The remaining
+question is bias, not CRLB (§3.11).
+
+### 2.4b ECC is idempotent — the reference is internal
+
+Applying SAGE ECC to already-ECC-corrected data (ECC-ZF → ECC) gives **the same
+result**. That is what self-referencing guarantees: after one pass the water is
+real-positive, `arg W = 0`, nothing left to remove. An external water reference
+would double the applied phase instead. This independently confirms §2.1.
+
+**It also explains ZF-ECC vs ECC-ZF.** After ECC on the acquired grid, every
+voxel's water is real; zerofill interpolation uses a real Dirichlet kernel, so
+interpolated subvoxel water stays real and there is no phase to correct. In the
+other order, subvoxels are interpolated from voxels at *different* water
+frequencies, and the interpolant of two off-resonance signals has a beat
+structure whose phase resembles neither parent. That beat is what ZF-ECC removes,
+and it produces the ±100 rad excursions and the decorrelation.
+
+The extra structure ZF-ECC corrects is therefore **interpolation-induced, not
+physical**. Zerofilling cannot reveal sub-voxel field detail and this is not that.
+Hence the reframing in §3.4: ECC-after-ZF is an optional *denoising* step, not
+part of the physics.
+
+### 2.4c How much does ZF-ECC understate %SD?
+
+Effective independent spectral points ≈ `(Σσ²)²/Σσ⁴`, using the measured
+time-resolved variance profile:
+
+| | mean σ² | eff. DOF fraction | %SD understated by |
+|---|---|---|---|
+| ZF-ECC sum | 0.38 | 0.76 | **~1.14×** |
+| truncation @200 ms | 0.24 | 0.24 | ~2.0× |
+
+The signal half of Provencher's objection — imposed windowing confounding the
+lineshape LCModel is estimating — **does not apply** to ECC at all, since the
+envelope is untouched. The noise half applies mildly. So the ZF-ECC advantage is
+probably mostly real but should be discounted ~15%, not dismissed the way
+truncation's should.
+
+**Why this matters practically.** Since LCModel forbids apodization, truncation
+and windowing are not available options in this workflow at all. ZF-ECC is the
+only route to a noise reduction of this kind that leaves the lineshape intact —
+which is what makes it worth pursuing rather than a curiosity. See open question
+11.
+
+### 2.5 MATLAB recon (`recon_slaser_csi_lcmodel_snr_fwhm_piglet_siam.m`)
+
+- **Fermi k-space filter is ON** (`use_fermi=1`, `cutoff=matrix_size/4`, `kt=2`).
+  Reduces no-ECC `N_eff` at 9×9 from 22.3 → **6.05**. Decision: default OFF (§3.4).
+- Likely bug: `1./(1+exp(f-cutoff)/kt)` divides by `kt` *outside* the exponential.
+  Standard Fermi is `1./(1+exp((f-cutoff)/kt))`. Edge weight 0.035 as written vs
+  0.119 as presumably intended.
+- **No time-dependent ECC exists.** Only `find_phase0`/`phase0`, zero-order, per
+  coil, during combination. Internal water registration is new code, not a port.
+- Coil combination weights by `|first FID point|²` with per-coil zero-order phase.
+- **Noise normalization is display-only** — verified. `csi_3d_fid` is never
+  touched; line 437 returns to k-space from the un-normalized FID, and
+  `csi_3d_2x_fid` (what reaches LCModel) never inherits it. Affects only the
+  "Full grid before interpolation" figure and the returned `csi_3d`.
+- Zerofill is a four-quadrant corner placement into a hardcoded `zeros(32,32,4096)`.
+  DC placement verified correct for **both** 14 and 16 (for 14: freq 0…+6 → 1:7,
+  freq −7…−1 → 26:32, which are exactly freq −7…−1 in a 32-array).
+- `.out` file is flat float32, interleaved real/imag, 4096 complex — **byte-identical
+  in layout to SAGE `.sdf`**.
+- `printraw` (external GE binary) is used only to get header length. Will not
+  exist on macOS; needs native P-file header parsing.
+
+---
+
+## 3. Settled decisions
+
+### 3.1 Estimators — keep both
+
+Retain **fit-then-average**; add **average-then-fit** alongside it.
+
+These estimate different quantities and will differ systematically:
+
+- fit-then-average = **mean of ratios**, `Σwᵢ(Mᵢ/Cᵢ) / Σwᵢ`
+- average-then-fit = **ratio of means**, `(ΣwᵢMᵢ)/(ΣwᵢCᵢ)`
+
+They agree only when Cre+PCr is constant across the ROI; the gap scales with the
+variance of the denominator (Jensen). **Decide and document which is the Aim-1
+endpoint.** Ratio-of-means is what a single large voxel over the structure would
+measure, which is arguably the regional quantity of interest.
+
+### 3.2 Gating — all filters apply to both paths
+
+A voxel failing CRLB may have artifacts or excess linewidth. In average-then-fit,
+such distortion is baked into the single fitted spectrum at full weight and adds
+**coherently** — it is not diluted by √N the way noise is. Combined path is
+therefore *more* sensitive to bad voxels, not less. Same voxel set, same weights,
+both paths.
+
+Consequence: `n_voxels`, `effective_voxels`, `n_in_structure`,
+`n_excluded_quality` are identical for both paths and need no suffixed variants.
+
+**Add explicit gates** on per-voxel linewidth and frequency shift alongside CRLB.
+CRLB is a composite indicator (low SNR, bad baseline, broad lines, poor fit all
+fire it) and the count is not decomposable. Per-sub-voxel FWHM is already in the
+export.
+
+**Document:** CRLB gating is SNR-dependent, so it preferentially drops
+low-signal ROI-edge voxels. The combined spectrum represents a slightly eroded
+structure, not the full segmented one.
+
+**Kreis caveat — important for the AC/DC endpoints.** CRLB rises when a
+metabolite is genuinely reduced at fixed noise, so CRLB thresholding
+preferentially discards exactly the cases a study is trying to detect. For
+PCr during circulatory arrest this is not hypothetical. Do not threshold on the
+CRLB of the metabolite under study; gate on quality indicators that are
+independent of its concentration (linewidth, frequency shift, water reference,
+and the CRLB of a stable reference such as tCr).
+
+### 3.3 Output schema — suffixed columns
+
+Use `weighted_mean_af`, `snr_af`, `crlb_af`, … **not** a `method` column. A
+method column doubles row count and any existing consumer doing a groupby
+without filtering silently double-counts. Suffixes are fail-safe: existing names
+return exactly what they returned before.
+
+- `weighted_sd` stays on the fit-then-average side where it is defined.
+- Average-then-fit gets CRLB-derived uncertainty, labelled distinctly.
+- `fwhm_af` / `snr_af` are composite (include inter-voxel broadening).
+- `snr_roi_effective` becomes **measured** on the recon path, retiring the
+  interp-factor estimate there. Keep the estimate for legacy CSV input.
+- Emit a divergence indicator (delta or z-score) between the two estimators —
+  routine QC read.
+
+**Default table view:** per-voxel columns plus the divergence indicator. The
+`_af` block is drill-down; regional concentrations and CRLBs are legible on the
+`.PS` plot.
+
+### 3.4 Recon parameters
+
+- **Fermi filter: config flag, default OFF.** Rationale: neutral per-voxel in
+  practice, and costs 3.7× in effective independent samples for the combined
+  path. Keep the code — legacy studies were reconned with it on and exact
+  reproduction will eventually be needed.
+  - **Watch item:** Fermi was presumably there for sidelobe leakage (unapodized
+    16×16 PSF has ~13% first sidelobes; lipid is the usual beneficiary). Check
+    whether `n_excluded_quality` rises with it off. If it doesn't, the filter was
+    buying nothing. If it does, the cost moved from resolution to voxel count.
+- **Randomization: dropped.** See §2.4a. Truncation appeared to dominate it, but
+  both are apodization and both understate %SD; neither can improve true CRLB by
+  the information argument. Not built.
+- **ECC is applied twice, for two different purposes.**
+  1. **ECC on the acquired grid (physical).** Standard internal water
+     registration, corrects real eddy-current and B0 phase. Always on.
+  2. **ECC on the final zerofilled array (optional denoising).** Removes the beat
+     phase introduced by interpolating between voxels at different water
+     frequencies (§2.4b). This is *not* a physical correction — the structure it
+     removes is interpolation-induced. Config flag, off by default until the bias
+     study (§3.11) clears it.
+
+  Because ECC is idempotent (§2.4b), (2) applied after (1) is safe and gives the
+  same result as ECC-ZF alone on already-corrected data. The optional step
+  therefore composes cleanly and can be toggled without reprocessing from raw.
+- **Reverse-engineering SAGE is unnecessary.** Idempotency means any reasonable
+  internal-water ECC converges to the same fixed point, and SAGE's exact `u` can
+  be extracted from the paired exports whenever ground truth is wanted. Implement
+  low-pass → `arg` → smooth/extrapolate → `exp(−iφ)` and validate against the
+  fixtures.
+- ECC spec: low-pass the voxel FID about the carrier to isolate residual water →
+  `φ = unwrap(arg W)` → smooth/extrapolate past the water-SNR collapse →
+  multiply by `exp(−iφ)`. Steps 1, 2, 4 can match SAGE to <0.05 rad. **Step 3 is
+  a free parameter** — expose it (truncate-and-hold / linear or biexponential
+  extrapolation / smooth continuation). Behaviour past water decay is where the
+  denoising effect lives, so this is the parameter that matters.
+
+### 3.5 Geometry
+
+- Isocenter is **fixed at (17,17)** on the 32×32 grid, MATLAB 1-based. SAGE uses
+  (16,16) 0-based — same physical voxel, different label. This is the most likely
+  source of an off-by-one, and an off-by-one produces entirely plausible numbers.
+- Correct for **both** 14×14 (f = 2.286) and 16×16 (f = 2.0) — isocenter maps to
+  isocenter, no half-voxel confound, verified in §2.5.
+- At f = 2.286 **only the isocenter coincides** with an acquired voxel center.
+  The exact co-registration identity is available only on 16×16 studies — so lock
+  the index convention on `testcsi53` first, then run `testcsi_legacy`.
+- **Physical extent differs by FOV.** A fixed 9×9 spans 9 × FOV/32: 45 mm at
+  FOV 160, 39.4 mm at FOV 140. Segmentation is T1-based so tissue fractions are
+  correct either way, but the same structure occupies a different number of
+  subvoxels. Sanity-check that `effective_voxels` for e.g. putamen is comparable
+  across protocols, or ROI coverage rather than physiology could drive
+  legacy-vs-current differences.
+- Make the shift convention **explicit** in the port. The MATLAB zerofill uses
+  DC-at-corner ordering with no spatial `fftshift` after the two `ifft` calls,
+  and depends on an earlier `fftshift(csi_4d_2, 2)` on dimension 2 only. It
+  resolves correctly, but the effect is only visible three steps later.
+- **Guard:** validate recon output grid dimensions against the segmentation file
+  and fail loudly on mismatch. Otherwise tissue fractions attach to the wrong
+  voxels silently.
+
+### 3.6 LCModel
+
+- Binary path and `.basis` are **config, not per-study input**. Sane per-platform
+  default, resolved at runtime.
+- Single `.basis` for TE30 sLASER (replaces the commented FILBAS ladder).
+- The existing control file already implements most of Table S2 of MRM 95:1896:
+  `DKNTMN=0.02`, `ALSDSH=0.001` on Cre and PCr, MM30 via `NSIMUL=15` /
+  `CHSIMU(15)`, `CHRATO(14)` MM30/MM09, `sddegz`/`sddegp` 3.0. Preserve these.
+- **Resolve on first local run:** whether the free build still requires
+  `KEY= 210387309`; and `ECCDON=.TRUE.` with no `FILH2O` specified — LCModel's
+  own ECC expects a water reference, so this is either inert or unaudited. Set it
+  explicitly. Do not let LCModel apply a second, different ECC on top of ours.
+- LCModel is already invoked **one voxel at a time** (`n_col=1, n_row=1`) despite
+  the control file supporting `NDCOLS`/`NDROWS`. Average-then-fit is therefore the
+  same writer and same parser with a different FID — close to free.
+- Replace the `$$MISC` character-position parsing with a regex. The current code
+  walks character offsets and aborts on mismatch; it will break the first time a
+  field width shifts.
+
+### 3.7 Outputs
+
+Primary deliverable is the **per-anatomy `.PS` from LCModel**, not the table.
+
+**Anatomical sums replace the 9× 3×3 blocks** used in the AC/DC proposal figure.
+A 3×3 block is an arbitrary geometric division that straddles tissue boundaries,
+and by the manual's own numbers buys ~1.15 effective samples — almost no
+averaging gain for real partial-volume cost. Anatomical sums are larger, respect
+structure, and make the tissue weighting meaningful rather than diluting.
+
+- `LPS`/`FILPS` on for regional fits; per-voxel `.PS` **off by default** with an
+  escape hatch for named subvoxels when chasing a gate failure.
+- Expose `PPMST`/`PPMEND`, `SUBBAS`, `NEACH` in config.
+- **Stamp `TITLE`** with region, `n_voxels`, `effective_voxels`, and recon
+  parameters including whether the optional final ECC was applied. LCModel
+  prints it at the top of the page — every plot becomes self-documenting.
+- The regional plot is the diagnostic for whether ROI combination worked:
+  imperfect alignment shows as **structured residual under the peaks**, not as a
+  worse CRLB. First thing to look at when the two estimators diverge.
+- **Ghostscript conversion** → PNG (GUI, DPI in config) and PDF (manuscript).
+  LCModel writes landscape, so explicit page/rotation handling, not defaults.
+  Assemble regional PDFs into one multi-page file per study.
+  Keep conversion a **separate post-step** so missing Ghostscript degrades to
+  "you have `.PS` but no previews" rather than failing the run.
+  Verify Ghostscript on svid3 (sparse install) as well as the Mac.
+
+**Saved per region** (phase 1):
+
+```
+<out_root>/<exam>_fits/
+  <exam>_<region>.RAW          # exact LCModel input (~220 KB text)
+  <exam>_<region>.CONTROL      # exact parameters used
+  <exam>_<region>.tab
+  <exam>_<region>.csv
+  <exam>_<region>.PS
+  <exam>_<region>.pdf / .png
+  <exam>_<region>_weights.csv  # col,row,tissue_frac,weight,included,exclude_reason
+  <exam>_results.csv           # per-study results table (both estimator paths)
+  <exam>_fits.pdf              # multi-page assembly
+  <exam>_fits_manifest.json    # recon params, out_root, basis checksum, LCModel version
+```
+
+The `.RAW` makes every regional fit re-runnable without touching the recon. The
+**weights CSV is the irrecoverable one** — the combination is a derived product,
+and "which subvoxels went into this putamen number, at what weights, and why were
+the others excluded" is a question that will be asked. It also makes
+`n_excluded_quality` decomposable per region, pairing with the explicit gates in
+§3.2. Auditable, diffable, greppable — build this before any graphical
+equivalent.
+
+These `.RAW` files are also the natural unit for the bias study (§3.11): a
+forward-modelled simulation writes region `.RAW`s in the same format and runs
+through the identical fitting path, so simulation and pipeline share code rather
+than diverging.
+
+- Output location: `<out_root>/<exam>_fits/<exam>_<region>.pdf`, keyed on the same
+  region token as the results row.
+
+**Output root resolution (GUI and batch).** `GUI_out/` is a *default*, not a
+literal. The root must be:
+
+- settable from the TOML, so a batch config is self-describing;
+- overridable from the CLI, so a loop can redirect per study without rewriting
+  configs;
+- resolved once and recorded in `<exam>_fits_manifest.json` alongside the recon
+  parameters — a result copied out of context otherwise loses its provenance.
+
+The per-study directory structure is **identical in both modes**; only the root
+varies. Nothing downstream needs to know which mode produced a result, and a
+batch run can be pointed at a GUI output tree to top it up.
+
+**Clearing is scoped to `<out_root>/<exam>_fits/`, never to the root.** Stale
+plots from a previous gate setting must not sit beside fresh ones — but a batch
+loop clearing the root would delete the previous study's output. This is the
+failure that costs a re-run of the whole batch.
+
+**Results CSV is per study**, written into the study's own directory. A study
+failing mid-loop cannot corrupt a shared file, and a partial batch leaves every
+completed study intact and readable. Multi-study aggregation is a separate step,
+deferred to phase 2 (§3b).
+
+### 3.8 UI
+
+- New **Recon tab** producing the intermediate (ZF factor, ECC on/off, reference
+  low-pass width, extrapolation rule, optional final ECC flag, Fermi flag, output
+  root). These apply to both estimator paths and don't belong in the Gates box.
+- Average-then-fit is a **checkbox on the Segmentation tab**, not a separate page
+  — it depends on gate results, which depend on the per-voxel fits.
+- **Cache boundary is what makes the checkbox work.** Cache per-voxel fit results
+  keyed on study + recon parameters. Changing a gate threshold must not
+  re-run 81 fits — it changes only which subvoxels enter the combination, hence
+  only the cheap regional fits. Get this wrong and the UI question returns as a
+  symptom.
+- **Disable, don't hide**, for CSV-only legacy studies, with the reason shown
+  ("requires P-file") — same pattern as the interp-factor control reading
+  `unknown`.
+- Everything on the Recon tab must round-trip through Load/Save config. Recon
+  parameters outside the TOML mean two studies processed months apart aren't
+  comparable — and the randomization seed is one of those parameters.
+
+### 3.9 Input paths
+
+- Keep **both** external-CSV and computed-CSV paths in iteration 1. The legacy
+  path is the reference for validation, not just backward compatibility.
+- When both a P-file and CSV are present: during migration, run both and compare;
+  afterwards, recon and ignore the CSV, with comparison behind a flag.
+
+### 3.10 Coil combination — prewhitening (follow-on)
+
+Independent of the spatial work, and a free SNR gain the current recon leaves on
+the table.
+
+**Do not apply randomization across coils.** The two correlations are different
+in kind. Spatial correlation is *artificial* — 81 subvoxels interpolated from ~20
+independent measurements — and randomization survives there only because it meets
+signal that is either phase-matched to it (early times) or absent (late times).
+Inter-coil correlation is *physical*: each channel is a real measurement, and the
+signal carries a specific inter-coil phase relationship from the sensitivity
+profiles that must be preserved for coherent addition. Randomizing per-coil phase
+destroys that at every time point, and there is no tail where it is free because
+the combination applies across the whole FID.
+
+**The correct fix is prewhitening**, which is lossless and optimal: Roemer
+combination with weights ∝ `Ψ⁻¹s`, where `Ψ` is the coil noise covariance. The
+current recon weights by `|first FID point|²` with per-coil zero-order phase —
+the right *form* (magnitude-weighted matched filter, phase-aligned) but it ignores
+`Ψ` entirely.
+
+**Target hardware is a 32+ channel AC/DC coil**, which changes the calculus from
+the 8-channel case:
+
+- **Gain is larger.** It scales with channel count and inter-element coupling; a
+  dense 32+ array has more neighbours per element and stronger coupling. Plausibly
+  10–20% rather than the few percent an 8-channel knee coil would give.
+- **Cost does not scale.** A single fixed linear transform applied once at the raw
+  stage.
+- **`Ψ` is well conditioned.** 32×32 from ~2000 tail time points × ~20 independent
+  voxels ≫ 32 samples per parameter.
+- **Check the skipped frame first.** The MATLAB reader takes `matrix_size²+1`
+  frames per coil and discards one. In GE CSI P-files that extra frame is commonly
+  a baseline/noise frame — if so, it is an exact per-channel noise realization,
+  strictly better than scavenging the FID tail, and requires no estimation code at
+  all. **Verify before building an estimator.**
+- **Fallback estimator:** prefer the far off-resonance *spectral* region (10–24
+  ppm, verified signal-free in §2.4-era analysis) over the FID tail. Noise is white
+  in t so the covariance is identical, but the spectral region is guaranteed clean
+  even with 5% residual water retained by design.
+- **Data volume:** ~270 MB of complex data per P-file (32 × 257 × 4096 × 8). The
+  reader needs chunking, not a single `fread`.
+- **Consider PCA coil compression** to ~8–12 virtual channels *after*
+  prewhitening. SNR-lossless when done in that order, and it speeds everything
+  downstream.
+
+`Ψ` can otherwise be estimated as `Ψᵢⱼ = ⟨nᵢ(t)nⱼ*(t)⟩` over the FID tail,
+t > ~400 ms, where §2.5 established the envelope is flat and signal is gone.
+
+*For completeness:* prewhitening is not available spatially. The spatial
+covariance is rank-20 for 81 voxels and cannot be inverted; attempting it just
+returns the acquired grid, which is the honest statement that the information was
+only ever 20-dimensional.
+
+**Stage ordering:** prewhiten → coil combine → zerofill → ECC → randomize.
+Randomization must come after combination (needs the inter-coil phase
+relationship intact) and after the spatial FT (it is per-subvoxel, hence image
+space).
+
+**Open assumption this exposes.** The current combination computes weights *per
+voxel* in image space, so the combination is spatially varying, which makes the
+combined noise non-stationary and can modify the inter-voxel correlation.
+
+**At 32+ channels this is no longer a minor concern.** Sensitivity profiles are
+far more localized than with 8 channels, so the per-voxel weights vary much more
+sharply across the FOV. Every `N_eff` number in §2.2 assumes stationarity. Cheap
+test: apply a smoothly varying per-voxel weight to the simulated noise in the
+harness, with a spatial scale matched to a 32-channel array's sensitivity
+variation, and see whether `N_eff` moves.
+
+### 3.11 Bias study (gates the optional final ECC)
+
+**Bias, not CRLB, is the endpoint.** Two reasons: %SD from these treatments is
+not trustworthy (§2.4a, §2.4c), and CRLB thresholding is the wrong instrument for
+studies where a metabolite is genuinely reduced (§3.2, Kreis). Bias also
+sidesteps the noise-model validity problem entirely.
+
+This is **not** the single-voxel simulation from MRM 95:1896 with extra steps.
+The operation under test acts on interpolation *between* voxels, so:
+
+1. **Forward-model spatially.** Metabolite concentration maps → per-voxel spectra
+   from the basis → k-space at the acquired matrix → noise → the real recon.
+   Ground truth is the input concentration map. Do not generate per-voxel spectra
+   independently.
+2. **Use real B0 maps, not synthetic gradients.** The effect scales with
+   inter-voxel frequency dispersion. Take HOS phase maps from actual studies and
+   treat field steepness as the primary sweep. **The disqualifying result is bias
+   that varies with local shim quality** — that means a systematic differing
+   between brain regions and between subjects, far worse than a constant offset.
+   This is the single most important question the study answers.
+3. **Titrate, don't spot-check.** Sweep PCr/tCr 0→1 in steps (Figure 5 approach),
+   fit slope and intercept per condition. Constant offset vs concentration-
+   dependent slope are different failure modes and only the second is fatal for
+   dynamic studies. Repeat at two or three field steepnesses to see whether the
+   slope itself moves.
+4. **Keep 5% residual water in the model.** It is the ECC reference — a
+   simulation without it cannot test the thing under test. Its phase must follow
+   the same B0 map as the metabolites.
+
+Conditions: ECC-ZF (reference), ZF-ECC, ECC-ZF-ECC. Measure per-voxel bias and
+ROI-combined bias separately — they can differ, since the combination is where
+the decorrelation acts.
+
+**Cheap preliminary worth running first.** Fit the same voxels with and without
+the optional final ECC and check whether concentration *ratios* move at all. If
+ratios are stable across a range of field conditions, bias is bounded and the
+full study becomes confirmatory rather than exploratory.
+
+---
+
+## 3b. Deferred to phase 2
+
+Explicitly out of scope for the first iteration, to avoid structural churn while
+the core path is being established:
+
+- **Multi-study aggregation.** Phase 1 writes `<exam>_results.csv` per study into
+  that study's own directory (§3.7). Aggregation across studies is a separate
+  read-only step that walks a set of output roots and concatenates, adding exam
+  ID and the manifest's recon parameters as columns. Deliberately deferred: it is
+  trivial once the per-study schema is stable, and building it early would freeze
+  the schema before §3.3's open questions are settled. It must never re-run fits
+  — if aggregation needs data that isn't in the per-study CSV, that's a signal the
+  per-study schema is wrong, not that aggregation needs more powers.
+- **Voxel-weight overlays on T1.** A continuous colormap of combination weight
+  per subvoxel, per region, with acquired-grid boundaries drawn and excluded
+  voxels hatched. Genuinely useful — a displaced or mirrored ROI is obvious in a
+  picture and nearly invisible in a table of indices — but the weights CSV
+  (§3.7) covers the audit requirement, and a graphic cannot be diffed. Best built
+  *during* the geometry acceptance test if it is built at all.
+- **FreeSurfer segmentation overlay** on the T1 slice. Separate figure answering
+  a separate question (what the segmentation did, vs what the pipeline did).
+- **Normalized grid-on-T1 spectral quality figure.** QC display showing spectral
+  quality across the slice. Normalized traces are correct *here* precisely
+  because the point is shape and artifacts, not amplitudes — and it does not
+  conflict with the quantitative figure because the two have different jobs.
+  Note the normalization must come from the display-only path (§2.5), never the
+  quantitative one.
+
+Geometry note for all three: subvoxels are 10 mm thick, containing ten 1 mm T1
+slices, all within the MRSI slab, and the segmentation covers **all** of them —
+so tissue fractions are true volume-weighted averages and there is no projection
+ambiguity in the quantification. Only the *display* must pick a slice to draw on.
+Show the central slice and caption it as one of ten within the slab; the in-plane
+extent, which is what matters for spotting a displaced ROI, is exact.
+
+---
+
+## 4. Sequencing
+
+Short-lived branches off `main`, not one long-lived branch. `main` keeps the CSV
+path green throughout, which is what makes it usable as the reference.
+
+**Tag current state first:**
+```
+git tag -a legacy-csv-2026-07 -m "Pre-recon: external LCModel CSV input only"
+git push origin legacy-csv-2026-07
+```
+
+| order | branch | gate |
+|---|---|---|
+| 0 | ~~`fix/roi-standard-error`~~ | **no code change needed — see note below** |
+| 1 | — | ~~simulation: does randomization justify the feature?~~ **answered, dropped (§2.4a)** |
+| 2 | — | LCModel local: build, resolve KEY + ECCDON, diff vs svid3 — **done** |
+| 4 | `feat/lcmodel-driver` | control writer + runner + parser + Ghostscript + weights CSV |
+| 3 | `feat/average-then-fit` | agreement with fit-then-average modulo Jensen, on current recon |
+| 5 | `feat/pfile-recon` | **geometry acceptance test**; chunked reader (~270 MB at 32ch) |
+| 6 | `feat/optional-final-ecc` | bias study (§3.11) — flag exists but defaults off until cleared |
+| 7 | `feat/coil-prewhitening` | measured before/after SNR gain; 10–20% expected at 32+ ch (§3.10) |
+| — | phase 2 | overlays and QC figures (§3b) |
+
+Do not change the recon and the estimator at the same time — a difference in
+results would be unattributable.
+
+> **Order correction (verified against the source, 2026-07-30).** 4 must precede
+> 3. Average-then-fit requires fitting a *combined* spectrum, and this repo has
+> no LCModel invocation at all today — it only parses an externally-produced CSV
+> (`io/lcmodel_csv.py`). §3.6's "same writer, same parser, close to free" is true
+> of the MATLAB workflow, not of this codebase, where the writer/runner/parser
+> arrive with `feat/lcmodel-driver`. Item 3 does **not** need item 5: the SAGE
+> fixtures are already a reconned 9×9 subvoxel FID set for `testcsi53`, so
+> average-then-fit can be built and validated on those. Effective order: 4 → 3 → 5.
+
+**`fix/roi-standard-error`:** if anything downstream computes SE as
+`weighted_sd/√effective_voxels`, that is understated by roughly `f`. Subvoxels
+are not independent, for exactly the reason the manual already documents for SNR;
+the same `÷ f²` correction applies to the SE of the weighted mean.
+
+> **Verified 2026-07-30: nothing in this repo computes an SE.** `weighted_sd` is
+> produced in `analysis/aggregate.py` and reported; no consumer divides it by
+> `√effective_voxels`. The only `sqrt` calls are the weighted SD itself and
+> `effective_snr`, which already carries the ÷f² correction. The exposure is
+> therefore **external** — whoever loads `results.csv` into stats software and
+> does the obvious thing. Rather than leave that as a documentation warning, the
+> pipeline now emits the corrected column itself (f is auto-derived from the
+> P-file):
+>
+> ```
+> weighted_se = weighted_sd × f / √effective_voxels
+> ```
+>
+> Blank when `f` is unknown, matching the `snr_roi_effective` convention — never
+> a naïve uncorrected SE.
+
+---
+
+## 5. Acceptance tests
+
+| test | criterion |
+|---|---|
+| **Geometry** | Recon `testcsi53` from P-file, fit per voxel, match legacy CSV **voxel for voxel**. Aggregate agreement will pass with a mirrored grid — insufficient. Hard gate on `feat/pfile-recon`. |
+| **RAS cross-check** | Compute voxel centers in RAS from P-file + T1 headers, sample segmentation there, compare tissue fractions to the existing `.txt`. Independent verifier of the index convention: disagreement tells you *which* is wrong, not merely that something is. Note ACPC prescriptions are oblique — full 3D affine required; corner points (tlhc/trhc/brhc) are generally more reliable than center+normal+rotation, and populated fields vary with GE software version. |
+| **LCModel binary** | Run known-good `.RAW` + control pairs from svid3 through the local build; diff metabolite tables and CRLBs. Version string and date will differ. |
+| **ECC module** | Against the SAGE fixtures: `\|u\| = 1.000000` to float precision at all t; coincident-point identity between the 6_10 and 12_20 grids to 7.6e-6 rad. Exact, fast, catches a broken port immediately. |
+| **Grid dimension guard** | Recon output dims vs segmentation file — fail loudly, not silently. |
+| **Estimator consistency** | Both paths on same gated voxels: means agree modulo the ratio-of-means offset, precision better on combined. Large disagreement = frequency misalignment broadening the composite, or outlier voxels dominating the per-voxel average. |
+
+---
+
+## 6. Repo assets to commit before code
+
+- **This document**, as `docs/recon-plan.md`, plus a `CLAUDE.md` pointing at it so
+  agent sessions start from settled conventions rather than re-deriving them.
+- **SAGE exports as test fixtures** — the four `.sdf`/`.shf` pairs, **6.7 MB**
+  measured (an earlier draft said ~3.5 MB), fine committed directly. These are
+  the ECC module regression tests. Now at `tests/fixtures/sage/`; the `.shf`
+  headers carry no subject identifiers, and `.gitignore` denies `*.sdf`/`*.shf`
+  repo-wide with only that directory re-allowed, so an unreviewed export cannot
+  be swept in by `git add -A`.
+- **Analysis scripts** from the characterisation work, in `studies/` outside the
+  package. The noise-covariance simulation is the acceptance test for the
+  randomization feature, and if any of this reaches a paper the numbers must be
+  reproducible from something more durable than a chat log.
+
+  > **Status 2026-07-30: only `make_benchmark_raw.py` survived as a file.** The
+  > §2.1–2.4 characterisation (ECC `u` extraction, `N_eff` noise-covariance
+  > simulation, time-resolved windowing) exists only as chat-log output — exactly
+  > the durability problem this bullet warns about. Those numbers are currently
+  > **not reproducible from the repo.** Reconstructing them is a prerequisite for
+  > any writeup, and the `N_eff` harness is also needed for open question 7.
+- **MATLAB reference recon** at `reference/matlab/` — the port source for
+  `feat/pfile-recon` (§2.5 analyses `recon_slaser_csi_lcmodel_snr_fwhm_piglet_siam.m`).
+  Reference only; not executed by the package.
+
+---
+
+## 7. Open questions
+
+1. ~~CRLB benchmark: randomization vs truncation.~~ **Answered (§2.4a).** Both
+   are apodization, both understate %SD, neither can improve true CRLB. Replaced
+   by the bias study (§3.11).
+2. **Which estimator is the Aim-1 endpoint** — ratio-of-means or mean-of-ratios.
+3. **Does the ZF-ECC effect hold on `testcsi_legacy`?** It depends on metabolite
+   signal being gone by ~100 ms, which is a property of the data (TE 30, these
+   linewidths), not of the method. Different shim, different grid.
+4. **`n_excluded_quality` with Fermi off** — did the filter buy anything?
+5. **`weighted_sd` for average-then-fit** — CRLB-derived or bootstrap over
+   subvoxel subsets.
+6. ~~**Does the pipeline's existing P-file reader** cover header length, coil count,
+   points, spectral width, center frequency, frame layout?~~ **Answered — no, and
+   the gap is larger than "reads only what the interp factor needs."**
+   `imaging/pfile.py` extracts geometry only: plane corners `rhi_{tlhc,trhc,brhc}`,
+   `rhi_ctr`, PRESS `rhi_user8–13`, `rhr_xcsi/ycsi`, `rhr_rh_user4`, psd name and
+   revision. None of header length, coil count, point count, spectral width,
+   center frequency or frame layout is read.
+
+   Structurally more important: `_read_header` calls `Pfile.__new__` +
+   `read_header()` specifically to **bypass spec2nii's missing probe-sl3 *data*
+   mapper**. There is a header path and no data path at all. So `feat/pfile-recon`
+   is not "extend the reader" — it is writing the raw-data reader spec2nii cannot
+   provide (chunked, ~270 MB at 32 channels). That is the largest single piece of
+   work in this plan and it gates items 5–7.
+7. **Does spatially varying coil weighting perturb the `N_eff` numbers in §2.2?**
+   Per-voxel weights make the combined noise non-stationary. **Escalated:** at
+   32+ channels sensitivity is far more localized than at 8, so this needs
+   testing rather than assuming. Harness test in §3.10.
+8. **Is the skipped frame in the P-file a noise reference?** The reader takes
+   `matrix_size²+1` frames per coil and discards one. If that is a baseline/noise
+   frame it gives exact per-channel `Ψ` for free. Check before writing any
+   estimator (§3.10).
+9. **Actual prewhitening gain** on the 32+ channel AC/DC coil. Expected 10–20%
+   given channel count and coupling, but worth measuring before building.
+10. ~~Does the segmentation `.txt` carry through-slab averaged tissue fractions
+    or single-slice?~~ **Answered:** the segmentation covers all T1 slices within
+    the MRSI prescription, so fractions are true volume-weighted averages over the
+    full 10 mm subvoxel. No through-plane ambiguity in quantification.
+11. ~~Does the ZF-ECC advantage over ECC-ZF survive proper windowing of either
+    path?~~ **Moot.** LCModel does not permit apodization — pre-windowing
+    invalidates its noise model and biases the lineshape estimate (§2.4a). So a
+    windowed comparison describes a pipeline that would never ship. The
+    admissible comparison is unwindowed, which is what §2.2 measured.
+
+    **This strengthens the finding.** ZF-ECC is *not* windowing: unit modulus
+    leaves the envelope untouched, so the lineshape LCModel estimates is
+    unperturbed. It delivers a noise reduction that windowing would also deliver,
+    without the lineshape cost that makes windowing inadmissible. The claim is
+    therefore **"the only admissible route to this noise reduction when the
+    fitting model forbids apodization,"** not "recon order matters unless you
+    window."
+
+    Residual caveat to quote alongside it: ZF-ECC makes noise mildly
+    non-stationary in t, so %SD is optimistic by ~1.14× (§2.4c). Small,
+    one-sided, and far less than truncation's ~2.0×. Bias (§3.11) remains the
+    open gate.

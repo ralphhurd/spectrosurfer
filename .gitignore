@@ -24,6 +24,15 @@ figures/
 *.xlsx
 *.xlsm
 
+# SAGE spectroscopy exports are subject-derived: ignored by default so a stray
+# `git add -A` cannot sweep one in. The ECC regression fixtures are the sole
+# exception — de-identified (patient_id/name None) and checked in deliberately.
+# Verify any new file's .shf header before adding it to the allowlist.
+*.sdf
+*.shf
+!tests/fixtures/sage/*.sdf
+!tests/fixtures/sage/*.shf
+
 # Sample tabular inputs / outputs
 *.csv
 *.tsv

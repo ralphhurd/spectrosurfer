@@ -1,0 +1,410 @@
+# SAGE Data Header (SAGE)
+# =======================
+
+# Revision Information
+# --------------------
+SAGE Header Version 2.6
+
+# Data File Information
+# ---------------------
+# This section tells SAGE certain basic information about the
+# corresponding data file.  Fields are:
+#   header_name:     Header Name, any string, for title and annotation.
+#   data_file_name:  Name of the associated data file.
+#   data_type:       Data Type, either Real or Complex.
+#   data_precision:  Data precision (Byte, 16 Bit, 32 Bit, Float).
+#   header_size:     Header size in bytes.
+#   offset_to_data:  Offset to the start of the data in bytes.
+#                    Includes header size + baseline, if any.
+#   data_format:     Signa data format (for information only).
+#   sw_version:      The Signa software version.
+#   rdb_hdr_rev:     Signa Raw/Recon Header version.
+#   header_creator:  Program that created this file.
+sagekey_datafiles
+
+header_name     P88064.7_c17
+data_file_name  P88064.7_c17_zf_ecc_12_20_pro.sdf
+data_type       Complex
+data_precision  Float
+header_size     0
+offset_to_data  0
+data_format     Raw Unknown CSI Multicoil
+sw_version      30
+rdb_hdr_rev     30
+header_creator  SAGE 7.8.1  4/22/2013
+
+# Patient Information
+# -------------------
+# Principally for annotation, this section is also used for
+# crosschecking tables.  The file conversion program `sdbm'
+# stores converted files in the GINX directory format
+# ($SAGE_DATABASE/site/patient_id/study/series), so some of this
+# information is required for file conversion.
+sagekey_patient
+
+site           anon
+patient_id     None
+study_number   0
+series_number  5
+patient_name   None
+patient_age    0
+patient_sex    0
+time_acquired  00:00
+date_acquired  01/01/2000
+
+# Pulse Sequence Information
+# --------------------------
+# This is information about the pulse sequence used to acquire
+# the data.  Fields are:
+#   psd_name:   PSD Sequence Name.
+#   TR, TE, TI: Times in milliseconds.
+#   TM:         Mix time for STEAM, 'G' files only.
+#   TG:         Transmitter Gain.
+#   R1, R2:     Receiver settings.
+#   OPNEX:      Number of excitations.
+#   is_chopped: Is data chopped, Yes/No.
+sagekey_sequence
+
+psd_name  PROBE-sL3
+TR  2000
+TE  30
+TI  0
+TM  0
+TG  124
+R1  11
+R2  30
+OPNEX  1
+is_chopped  No
+
+# Display Information
+# -------------------
+# This section gives information about how the data is to be
+# displayed when first loaded into SAGE.  Each data set can have
+# from zero to four displays of any one channel.  Fields are:
+#   display_type:    Display Type.  Allowed values are:
+#                    Spectrum, Image, Grid, Stack, Description, None.
+#   display_channel: Display Channel.  Allowed values are:
+#                    Real, Imaginary, Magnitude, Power, Phase.
+sagekey_display
+
+display_type  Spectrum
+display_type  Grid
+display_channel  Real
+
+# Data Information
+# ----------------
+# This section contains miscellaneous info about the data.
+# Fields are:
+#   magstrength: Magnet strength in Tesla.
+#   center_freq: Center frequency in MHz.
+#   ppm_offset:  ppm offset from 0 Hz (e.g. 4.7 for protons).
+#   header_tag:  Header Tag value (rhuser5).
+#   scan_mode:   Scan Mode (rhuser3), 1=spectro, 0=image.
+#   freq_mode:   Frequency Mode (rhuser15).
+#   swappf:      Swap Phase/Frequency axis.
+#   position:    Patient Pos, 1=supine, 2=prone, 4=decub L, 8=decub R.
+#   entry:       Patient Entry, 1=head first, 2=feet first.
+#   plane:       Scan Plane, 2=Axial, 4=Sagittal, 8=Coronal, 16=Oblique.
+#   obplane:     18=Axial Oblique, 20=Sag Oblique, 24=Coronal Oblique.
+#   rotation:    Rotation, where 0=0, 1=90, 2=180, 3=270 degrees CCW.
+#   transpose:   Transpose, where 0=Yes, >0=No.
+#   ampl_norm:   Amplitude normalization factor.
+#   temperature: Temperature (degrees C).
+#   xoff, yoff:  Receiver phase shift in points.
+#   freq_scale:  FOV scale in freq dir (not used).
+#   phase_scale: FOV scale in phase or freq dir.
+#   num_coils:   Number of Coils.
+#   coil_name:   Coil Name.
+#   coil_type:   Coil Type.
+#   surface_coil_type:   Surface Coil Type.
+#   extremity_coil_flag: Extremity Coil Flag.
+#   num_slices:          Value of rdb_hdr_nslices, not used by SAGE.
+#   num_sep_slices:      Num slices with separate slice select gradient.
+sagekey_datainfo
+
+magstrength  3
+center_freq  127.798625
+ppm_offset   4.7
+header_tag   1040
+scan_mode    1
+freq_mode    0
+swappf       0
+position     1
+entry        1
+plane        16
+obplane      18
+rotation     0
+transpose    3
+ampl_norm    1.09649e-05
+temperature  37
+xoff         0
+yoff         0
+freq_scale   1
+phase_scale  1
+num_coils    32
+coil_name    RM:Nova32ch2
+coil_type    3
+surface_coil_type    0
+extremity_coil_flag  0
+num_slices           1
+num_sep_slices       1
+
+# RAS Information
+# ---------------
+# This section contains RAS info about the data.
+# Fields are:
+#   tlhc:        Top Left Hand Corner.
+#   trhc:        Top Right Hand Corner.
+#   brhc:        Bottom Right Hand Corner.
+sagekey_ras
+
+tlhc_R  103.549
+tlhc_A  79.6917
+tlhc_S  4.47932
+trhc_R  -56.4509
+trhc_A  79.6917
+trhc_S  4.47932
+brhc_R  -56.4509
+brhc_A  -75.8703
+brhc_S  -32.9436
+
+# Processing Information
+# ----------------------
+# This section contains information about the processing that has
+# been applied so far.  Phase in degrees is correctly accumulated
+# in Global mode.  Fields are:
+#   phase0:    Zero-order phase.
+#   phase1:    First-order phase.
+#   voxshiftx: Accrued voxel shift in X.
+#   voxshifty: Accrued voxel shift in Y.
+#   voxshiftz: Accrued voxel shift in Z.
+#   zoom_extracted: Flag to indicate whether or not an Extract
+#            Zoom Region operation has occurred, `Yes/No'.
+#   isAutoOriented: Flag to indicate whether or not an
+#            Auto-orientation operation has occurred, `Yes/No'.
+sagekey_processing
+
+phase0  0
+phase1  0
+voxshiftx  0
+voxshifty  0
+voxshiftz  0
+zoom_extracted  Yes
+isAutoOriented  Yes
+
+# OPUSER Fields
+# -------------
+# This section contains opuser values from the image header.
+# Fields are:
+#   num_opuserfields:    Number of opuser fields
+#   For each field line: Field_name  Field_value
+sagekey_opuserinfo
+
+num_opuserfields  49
+opuser0  5000
+opuser1  4096
+opuser2  1
+opuser3  1
+opuser4  32
+opuser5  16
+opuser6  16
+opuser7  1
+opuser8  45
+opuser9  50
+opuser10  10
+opuser11  23.5491
+opuser12  1.91071
+opuser13  -14.2321
+opuser14  2
+opuser15  -1
+opuser16  0
+opuser17  60
+opuser18  7
+opuser19  180
+opuser20  8000
+opuser21  12000
+opuser22  0
+opuser23  10
+opuser24  49159
+opuser25  0
+opuser26  0
+opuser27  0
+opuser28  0
+opuser29  0
+opuser30  0
+opuser31  0
+opuser32  0
+opuser33  0
+opuser34  0
+opuser35  0
+opuser36  0
+opuser37  0
+opuser38  0
+opuser39  0
+opuser40  0
+opuser41  0
+opuser42  0
+opuser43  0
+opuser44  0
+opuser45  0
+opuser46  0
+opuser47  0
+opuser48  0
+
+# RHUSER Fields
+# -------------
+# This section contains rhuser values from the recon header.
+# Fields are:
+#   num_rhuserfields:    Number of rhuser fields
+#   For each field line: Field_name  Field_value
+sagekey_rhuserinfo
+
+num_rhuserfields  49
+rhuser0  5000
+rhuser1  4096
+rhuser2  1
+rhuser3  1
+rhuser4  32
+rhuser5  1040
+rhuser6  1
+rhuser7  37
+rhuser8  0
+rhuser9  0
+rhuser10  1040
+rhuser11  0
+rhuser12  0
+rhuser13  0
+rhuser14  0
+rhuser15  0
+rhuser16  0
+rhuser17  0
+rhuser18  0
+rhuser19  0
+rhuser20  8000
+rhuser21  12000
+rhuser22  0
+rhuser23  0
+rhuser24  0
+rhuser25  0
+rhuser26  0
+rhuser27  0
+rhuser28  0
+rhuser29  0
+rhuser30  0
+rhuser31  0
+rhuser32  0
+rhuser33  0
+rhuser34  0
+rhuser35  0
+rhuser36  0
+rhuser37  0
+rhuser38  0
+rhuser39  0
+rhuser40  0
+rhuser41  1
+rhuser42  1
+rhuser43  3
+rhuser44  0
+rhuser45  2
+rhuser46  0
+rhuser47  10
+rhuser48  1
+
+# Dimension Information
+# ---------------------
+# This section contains information about each of the dimensions.
+# For each dimension, the fields are:
+#   dimen_num: Number of the dimension 0, 1, 2 or 3.
+#   domain:    Domain. The allowed values are:
+#              Time, Space, Frequency, Kspace, None
+#   num_pts:   Number of data points.
+#   width:     The total width of the dimension. Measured in Hz for
+#              Time and Frequency, mm for Space and Kspace and
+#              points for None. The FOV for spatial dims.
+#   direction: Direction, only used by Space and Kspace dimensions.
+#              Allowed values are RL, AP, SI, or NA (not applicable).
+#   zero_time: Zero time. The time/kspace offset from the lower edge
+#              to the first point, in units of seconds or 1/mm.
+#   zero_freq: Zero freq. The frequency/space offset from the center
+#              of the pixel with index 0 to the zero frequency point.
+#              Measured in Hz or mm. The FOV location for spatial dims.
+#   pc_time:   Time phase correction, the phase correction to be
+#              applied before the FFT when transforming time->freq or
+#              kspace->space.
+#   pc_freq:   Frequency phase correction, the phase correction to be
+#              applied after the fft when transforming time->freq or
+#              kspace->space.
+# The following two fields hold the RF localized position within the
+# dimension, rather than the phase encode position.
+#   sl_loc:    Slice/ROI location. The center of the RF excited region
+#              in width units.
+#   sl_thick:  Slice/ROI thickness. The width of the RF excited region
+#              in width units.
+
+# dimension 0
+# -----------
+sagekey_dimension
+
+dimen_num  0
+domain     Time
+num_pts    4096
+width      5000
+direction  NA
+zero_time  0
+zero_freq  2500
+pc_time    2048
+pc_freq    0
+sl_loc     0
+sl_thick   0
+
+# dimension 1
+# -----------
+sagekey_dimension
+
+dimen_num  1
+domain     Space
+num_pts    9
+width      45
+direction  RL
+zero_time  0.1
+zero_freq  43.549
+pc_time    4
+pc_freq    4.5
+sl_loc     -23.5491
+sl_thick   45
+
+# dimension 2
+# -----------
+sagekey_dimension
+
+dimen_num  2
+domain     Space
+num_pts    9
+width      45
+direction  AP
+zero_time  0.1
+zero_freq  19.6917
+pc_time    4
+pc_freq    4.5
+sl_loc     -1.85772
+sl_thick   50
+
+# dimension 3
+# -----------
+sagekey_dimension
+
+dimen_num  3
+domain     Space
+num_pts    1
+width      10
+direction  IS
+zero_time  0
+zero_freq  -14.2321
+pc_time    0
+pc_freq    0
+sl_loc     -14.679
+sl_thick   10
+
+# End of File Tag
+# ---------------
+sagekey_endfile
