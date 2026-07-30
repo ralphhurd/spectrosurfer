@@ -742,27 +742,41 @@ the same `÷ f²` correction applies to the SE of the weighted mean.
    linewidths), not of the method. Different shim, different grid.
 4. **`n_excluded_quality` with Fermi off** — did the filter buy anything?
 
-   **Partial evidence, 2026-07-30.** Fitting all 81 sub-voxels of the
-   `zf_ecc_12_20` SAGE fixture through the new driver and comparing with the
-   production `testcsi53_r_subcort.csv`:
+   **Still open** — but a first attempt to measure it produced a useful
+   negative, recorded here so it is not repeated.
 
-   | | Cre+PCr %SD median | passing the `<7` gate | S/N median | FWHM median |
-   |---|---|---|---|---|
-   | fixture (this driver) | 10.0 | **8/81** | 4 | 0.053 |
-   | production CSV | 3.0 | **80/81** | 11 | 0.053 |
+   **All four SAGE fixture conditions fitted through the new driver
+   (2026-07-30), against the production `testcsi53_r_subcort.csv`:**
 
-   Identical linewidth and identical grid labelling (both Col/Row 13–21), so
-   this is a noise difference, not a broadening or registration one — and it is
-   large enough to gate out every ROI. Note the direction: the fixture is
-   ZF-ECC, which per §2.4c *understates* %SD by ~1.14×, so the true gap is wider
-   than measured.
+   | condition | n | Cre+PCr %SD median | passing `<7` | S/N median | FWHM median |
+   |---|---|---|---|---|---|
+   | ZF then ECC | 81 | 10 | 10 % | 4 | 0.053 |
+   | ZF, no ECC | 81 | 12 | 2 % | 4 | 0.053 |
+   | acquired grid, ECC | 25 | 12 | 4 % | 3 | 0.048 |
+   | acquired grid, no ECC | 25 | 14 | 4 % | 3 | 0.053 |
+   | **production CSV** | 81 | **3** | **99 %** | **11** | 0.053 |
 
-   **Confounded** — the recon path (Fermi on in the MATLAB default, §2.5), the
-   ECC ordering, the basis (42 metabolites locally vs 40 in production) and the
-   LCModel build all differ. Not attributable to Fermi alone. Resolving it is a
-   prerequisite for the `feat/pfile-recon` geometry gate, which compares fits
-   voxel-for-voxel: **that comparison cannot pass until the recon condition
-   producing the production CSV is identified and reproduced.**
+   **The fixtures are single-coil exports and cannot be compared with production
+   this way.** They are `P88064.7_**c17**` — channel 17 of a "Raw Unknown CSI
+   Multicoil" acquisition — while the MATLAB recon combines all 32 (`for
+   coil=1:32`). The observed ~3.1× S/N and ~4× CRLB gap is the coil combination,
+   consistent with an effective ~10 channels contributing per voxel. Neither ECC
+   ordering nor zerofilling explains it: all four conditions cluster within
+   10–14 % SD, far from production's 3 %.
+
+   This does **not** implicate the Fermi filter, and it does not block the
+   `feat/pfile-recon` geometry gate — that branch reads all 32 channels and
+   combines them, which is precisely the missing factor. Fermi remains untested;
+   answering this question needs coil-combined data, i.e. it belongs *after*
+   item 5, not before it.
+
+   Two by-products worth keeping:
+   - **ECC measurably improves the fit** at fixed linewidth: 10 vs 12 % SD
+     zerofilled, 12 vs 14 % on the acquired grid. Direction and rough size agree
+     with §2.4c's "probably mostly real, discount ~15 %".
+   - The fixtures remain valid for what they are for. §2.1's `u =
+     FID_ecc/FID_noecc` is a per-channel ratio, so single-coil data measures it
+     exactly.
 5. **`weighted_sd` for average-then-fit** — CRLB-derived or bootstrap over
    subvoxel subsets.
 6. ~~**Does the pipeline's existing P-file reader** cover header length, coil count,
