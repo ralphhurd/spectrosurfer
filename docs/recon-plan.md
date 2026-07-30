@@ -741,6 +741,28 @@ the same `÷ f²` correction applies to the SE of the weighted mean.
    signal being gone by ~100 ms, which is a property of the data (TE 30, these
    linewidths), not of the method. Different shim, different grid.
 4. **`n_excluded_quality` with Fermi off** — did the filter buy anything?
+
+   **Partial evidence, 2026-07-30.** Fitting all 81 sub-voxels of the
+   `zf_ecc_12_20` SAGE fixture through the new driver and comparing with the
+   production `testcsi53_r_subcort.csv`:
+
+   | | Cre+PCr %SD median | passing the `<7` gate | S/N median | FWHM median |
+   |---|---|---|---|---|
+   | fixture (this driver) | 10.0 | **8/81** | 4 | 0.053 |
+   | production CSV | 3.0 | **80/81** | 11 | 0.053 |
+
+   Identical linewidth and identical grid labelling (both Col/Row 13–21), so
+   this is a noise difference, not a broadening or registration one — and it is
+   large enough to gate out every ROI. Note the direction: the fixture is
+   ZF-ECC, which per §2.4c *understates* %SD by ~1.14×, so the true gap is wider
+   than measured.
+
+   **Confounded** — the recon path (Fermi on in the MATLAB default, §2.5), the
+   ECC ordering, the basis (42 metabolites locally vs 40 in production) and the
+   LCModel build all differ. Not attributable to Fermi alone. Resolving it is a
+   prerequisite for the `feat/pfile-recon` geometry gate, which compares fits
+   voxel-for-voxel: **that comparison cannot pass until the recon condition
+   producing the production CSV is identified and reproduced.**
 5. **`weighted_sd` for average-then-fit** — CRLB-derived or bootstrap over
    subvoxel subsets.
 6. ~~**Does the pipeline's existing P-file reader** cover header length, coil count,
