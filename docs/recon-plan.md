@@ -742,8 +742,27 @@ the same `÷ f²` correction applies to the SE of the weighted mean.
    linewidths), not of the method. Different shim, different grid.
 4. **`n_excluded_quality` with Fermi off** — did the filter buy anything?
 
-   **Still open** — but a first attempt to measure it produced a useful
-   negative, recorded here so it is not repeated.
+   **Answered 2026-07-30**, on coil-combined data from the ported recon. The
+   filter buys voxel count, substantially:
+
+   | | Cre+PCr %SD median | passing `<7` | S/N median | FWHM median |
+   |---|---|---|---|---|
+   | ported recon, **Fermi on** | 6 | **59 %** | 10 | 0.053 |
+   | ported recon, **Fermi off** | 8 | **26 %** | 6 | 0.048 |
+   | production CSV | 3 | 99 % | 11 | 0.053 |
+
+   Turning it off costs more than half the surviving sub-voxels at the `<7`
+   denominator gate, and moves FWHM away from production (0.048 vs 0.053) —
+   further evidence production was reconned with it on, consistent with
+   `use_fermi=1` being the MATLAB default.
+
+   This does **not** overturn §3.4's "default off": the filter still costs ~3.7×
+   in effective independent samples. The right reading is that the two are in
+   direct tension — resolution and independence against per-voxel fit quality —
+   so the choice belongs in the manifest as a deliberate per-analysis decision
+   rather than a silent default either way.
+
+   *Superseded evidence below*, kept so the single-coil attempt is not repeated.
 
    **All four SAGE fixture conditions fitted through the new driver
    (2026-07-30), against the production `testcsi53_r_subcort.csv`:**
