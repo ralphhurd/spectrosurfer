@@ -169,9 +169,14 @@ def test_fit_reproduces_the_reference_result(tmp_path):
     Same binary, same basis, same input, so this is exact — any drift is a bug
     in our control writer, not a version difference.
     """
+    from mrsi_pipeline.lcmodel.control import MM30_CHRATO, MM30_CHSIMU, MM30_NSIMUL
+
     ctl = LCModelControl(
         basis=BASIS, raw=REF_RAW, title="P88064.7_16_16.out Calib= 1.00",
         tab=tmp_path / "r.tab", csv=tmp_path / "r.csv", ps=tmp_path / "r.PS",
+        # The reference predates dropping the MM30 simulation, so reinstate it
+        # here — this must stay a test of the driver, not of that decision.
+        nsimul=MM30_NSIMUL, chsimu=MM30_CHSIMU, chrato=MM30_CHRATO,
     )
     got = fit(ctl)
     ref = parse_tab(REF_TAB)

@@ -28,11 +28,20 @@ DEFAULT_KEY = 210387309
 
 #: Simulated MM30 resonance and its ratio constraint (Table S2). The index is
 #: the basis slot the constraint applies to, hence the awkward ``(n, text)`` form.
-DEFAULT_NSIMUL = 15
-DEFAULT_CHSIMU: tuple[int, str] = (
+#:
+#: **Not applied by default.** MM30 sits at 3.00 ppm, directly beneath Cre at
+#: 3.03, so including it spends precision on exactly the separation the AC/DC
+#: endpoints depend on. Measured on the reference voxel, removing it improves
+#: Cre 29 → 28 %SD, PCr 20 → 19, Cre+PCr 5 → 4, and leaves FWHM and S/N
+#: unchanged. Omitting it also yields the 40-component set the lab's own
+#: analyses use, rather than 42.
+#:
+#: Pass all three explicitly to reproduce a run that did include it.
+MM30_NSIMUL = 15
+MM30_CHSIMU: tuple[int, str] = (
     15, "MM30 @ 3.00 +- .02 FWHM= .14 < .17 +- .015 AMP= 3."
 )
-DEFAULT_CHRATO: tuple[int, str] = (14, "MM30/MM09= 0.5 +- 0.55")
+MM30_CHRATO: tuple[int, str] = (14, "MM30/MM09= 0.5 +- 0.55")
 
 #: Minimum spline knot spacing (ppm) — constrains baseline flexibility.
 DEFAULT_DKNTMN = 0.02
@@ -92,9 +101,11 @@ class LCModelControl:
     sddegp: float = DEFAULT_SDDEGP
 
     # --- priors -----------------------------------------------------------
-    nsimul: int = DEFAULT_NSIMUL
-    chsimu: tuple[int, str] | None = DEFAULT_CHSIMU
-    chrato: tuple[int, str] | None = DEFAULT_CHRATO
+    #: Simulated components. Default: none — see MM30_CHSIMU above for why the
+    #: MM30 resonance is not applied.
+    nsimul: int | None = None
+    chsimu: tuple[int, str] | None = None
+    chrato: tuple[int, str] | None = None
     shift_damping: tuple[ShiftDamping, ...] = DEFAULT_SHIFT_DAMPING
 
     # --- flags ------------------------------------------------------------

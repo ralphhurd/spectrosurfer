@@ -97,6 +97,9 @@ def test_raw_reproduces_reference_byte_for_byte(tmp_path):
 
 
 def _reference_control() -> LCModelControl:
+    """The legacy control — which *did* simulate MM30, so pass it explicitly."""
+    from mrsi_pipeline.lcmodel.control import MM30_CHRATO, MM30_CHSIMU, MM30_NSIMUL
+
     return LCModelControl(
         basis=BASIS,
         raw=BENCH / "bench_base.RAW",
@@ -104,6 +107,7 @@ def _reference_control() -> LCModelControl:
         ps=BENCH / "bench_base.PS",
         tab=BENCH / "bench_base.tab",
         csv=BENCH / "bench_base.csv",
+        nsimul=MM30_NSIMUL, chsimu=MM30_CHSIMU, chrato=MM30_CHRATO,
     )
 
 
@@ -118,12 +122,32 @@ def test_control_defaults_carry_the_tuned_fit_parameters(tmp_path):
                           title="t").render()
     assert " DKNTMN=     0.02\n" in text
     assert " sddegz=     3.0\n" in text and " sddegp=     3.0\n" in text
-    assert " NSIMUL = 15\n" in text
-    assert "CHSIMU(15) = 'MM30 @ 3.00" in text
-    assert "CHRATO(14) = 'MM30/MM09= 0.5 +- 0.55' \n" in text
     # Cre and PCr are shift-pinned together; the PCr/Cre split is an endpoint.
     assert " NSDSH=     2\n" in text
     assert "CHSDSH(1)='Cre'" in text and "CHSDSH(2)='PCr'" in text
+
+
+def test_mm30_is_not_simulated_by_default(tmp_path):
+    """MM30 at 3.00 ppm competes with Cre at 3.03 — the separation is an endpoint.
+
+    Excluding it also gives the 40-component set the lab's analyses use.
+    """
+    text = LCModelControl(basis=tmp_path / "b", raw=tmp_path / "a", title="t").render()
+    for absent in ("NSIMUL", "CHSIMU", "CHRATO", "MM30"):
+        assert absent not in text
+
+
+def test_mm30_can_be_reinstated_for_reproduction(tmp_path):
+    """A legacy run that did simulate it must still be reproducible."""
+    from mrsi_pipeline.lcmodel.control import MM30_CHRATO, MM30_CHSIMU, MM30_NSIMUL
+
+    text = LCModelControl(
+        basis=tmp_path / "b", raw=tmp_path / "a", title="t",
+        nsimul=MM30_NSIMUL, chsimu=MM30_CHSIMU, chrato=MM30_CHRATO,
+    ).render()
+    assert " NSIMUL = 15\n" in text
+    assert "CHSIMU(15) = 'MM30 @ 3.00" in text
+    assert "CHRATO(14) = 'MM30/MM09= 0.5 +- 0.55' \n" in text
 
 
 def test_control_fits_one_voxel_per_invocation(tmp_path):
