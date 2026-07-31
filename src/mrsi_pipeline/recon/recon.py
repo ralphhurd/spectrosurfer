@@ -40,32 +40,59 @@ class ReconResult:
     def zerofill(self) -> int:
         return self.volume.shape[0]
 
-    def analysed_grid(self, center: int | None = None) -> GridSpec:
-        """The analysed sub-grid, sized from the PRESS box (``analyzed_shape``).
+    def physical_grid(self) -> GridSpec:
+        """Where the analysed sub-voxels actually sit in the volume.
 
-        ``center`` defaults to the geometry's own isocenter index. Note the
-        *label* is a recon convention that has changed once already (16 -> 17 in
-        the 2026-07-24 re-export); pass it explicitly to match a given export.
+        Centred on the acquisition's own isocenter (``center_index``, i.e.
+        ``zerofill // 2`` = 16 for a 32x32 grid) and sized from the PRESS box.
+        For the ACPC studies this is 12..20 in both axes.
+
+        **This is not the CSV labelling** — see :meth:`label_grid`.
         """
         n_cols, n_rows = self.geometry.analyzed_shape()
-        ci = self.geometry.center_index if center is None else center
+        ci = self.geometry.center_index
         return GridSpec(
             col_min=ci - n_cols // 2, col_max=ci + n_cols // 2,
             row_min=ci - n_rows // 2, row_max=ci + n_rows // 2,
         )
 
+    def label_grid(self, center: int | None = None) -> GridSpec:
+        """The Col/Row labels a study's CSV carries, which need not match physics.
+
+        The 2026-07-24 recon-numbering change relabelled the isocenter 16 -> 17
+        **without moving any voxel**, so `testcsi53`'s CSV reads 13..21 for the
+        physical voxels at 12..20. Pass ``center`` to match the export being
+        reproduced; it defaults to the physical grid, i.e. no relabelling.
+
+        Conflating this with :meth:`physical_grid` shifts the analysed window by
+        a voxel and yields entirely plausible numbers for the wrong anatomy —
+        which is exactly what §3.5 warns about.
+        """
+        if center is None:
+            return self.physical_grid()
+        n_cols, n_rows = self.geometry.analyzed_shape()
+        return GridSpec(
+            col_min=center - n_cols // 2, col_max=center + n_cols // 2,
+            row_min=center - n_rows // 2, row_max=center + n_rows // 2,
+        )
+
     def voxel(self, ix: int, iy: int) -> np.ndarray:
-        """One sub-voxel's FID, by 1-based grid index (as the labels read)."""
+        """One sub-voxel's FID by 1-based **physical** index (MATLAB's numbering).
+
+        ``voxel(16, 16)`` is the isocenter and reproduces the MATLAB's
+        ``*_16_16.out`` exactly.
+        """
         return self.volume[ix - 1, iy - 1]
 
-    def fids(self, grid: GridSpec | None = None) -> np.ndarray:
+    def fids(self) -> np.ndarray:
         """Analysed sub-voxel FIDs as ``(n_voxels, points)``, raster order.
 
-        Columns vary fastest — the order
-        :func:`mrsi_pipeline.lcmodel.study.fit_grid` expects, and the same
-        convention as ``mask_value``.
+        Always drawn from :meth:`physical_grid`; columns vary fastest, which is
+        the order :func:`mrsi_pipeline.lcmodel.study.fit_grid` expects and the
+        same convention as ``mask_value``. Labelling is a separate concern —
+        pass :meth:`label_grid` to ``fit_grid`` when the two differ.
         """
-        grid = grid or self.analysed_grid()
+        grid = self.physical_grid()
         return np.array([
             self.voxel(col, row)
             for row in range(grid.row_min, grid.row_max + 1)

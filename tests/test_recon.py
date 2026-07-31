@@ -265,8 +265,8 @@ def test_recon_output_feeds_the_fit_loop():
     from mrsi_pipeline.recon.recon import reconstruct
 
     result = reconstruct(PFILE, fermi=True)
-    grid = result.analysed_grid(center=17)
-    fids = result.fids(grid)
+    grid = result.physical_grid()
+    fids = result.fids()
 
     assert fids.shape == (grid.n_subvoxels, result.layout.points)
     assert (grid.n_cols, grid.n_rows) == result.geometry.analyzed_shape()
@@ -274,3 +274,38 @@ def test_recon_output_feeds_the_fit_loop():
     coords = positions(grid)
     assert np.allclose(fids[0], result.voxel(*coords[0]))
     assert np.allclose(fids[-1], result.voxel(*coords[-1]))
+
+
+@needs_pfile
+def test_physical_grid_is_centred_on_the_isocenter():
+    """The analysed window must sit where the acquisition put it: 12..20.
+
+    Regression guard. Using the CSV's *label* centre (17) as a physical index
+    shifts the window one voxel diagonally and produces plausible numbers for
+    the wrong voxels — see label_grid's docstring.
+    """
+    from mrsi_pipeline.recon.recon import reconstruct
+
+    result = reconstruct(PFILE, fermi=True)
+    physical = result.physical_grid()
+    assert result.geometry.center_index == 16
+    assert (physical.col_min, physical.col_max) == (12, 20)
+    assert (physical.row_min, physical.row_max) == (12, 20)
+    # The first analysed FID is the physical corner, not the labelled one.
+    assert np.allclose(result.fids()[0], result.voxel(12, 12))
+
+
+@needs_pfile
+def test_label_grid_relabels_without_moving_voxels():
+    """testcsi53's CSV reads 13..21 for the physical voxels at 12..20."""
+    from mrsi_pipeline.recon.recon import reconstruct
+
+    result = reconstruct(PFILE, fermi=True)
+    labels = result.label_grid(center=17)
+    assert (labels.col_min, labels.col_max) == (13, 21)
+    # Same shape and same count as the physical grid — only the names differ.
+    assert labels.n_subvoxels == result.physical_grid().n_subvoxels
+    assert (labels.n_cols, labels.n_rows) == (
+        result.physical_grid().n_cols, result.physical_grid().n_rows)
+    # Default is no relabelling at all.
+    assert result.label_grid() == result.physical_grid()
