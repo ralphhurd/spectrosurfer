@@ -104,16 +104,19 @@ def reconstruct(
     pfile: str | Path,
     *,
     fermi: bool = False,
-    fermi_legacy: bool = True,
+    fermi_legacy: bool = False,
     fermi_cutoff: float | None = None,
     zerofill: int | None = None,
 ) -> ReconResult:
     """Reconstruct a P-file into a zero-filled sub-voxel volume.
 
     ``fermi`` defaults **off** per ``docs/recon-plan.md`` §3.4 — it costs ~3.7x
-    in effective independent samples. Enable it with ``fermi_legacy=True`` (the
-    default) to reproduce a legacy study, which used the filter in its
-    as-written, buggy form; see :mod:`mrsi_pipeline.recon.fermi`.
+    in effective independent samples.
+
+    When it is enabled, the **corrected** filter is used. Add
+    ``fermi_legacy=True`` to reproduce a prior analysis, which used the
+    as-written form that divides by ``kt`` outside the exponential; see
+    :mod:`mrsi_pipeline.recon.fermi` for the measured difference.
     """
     pfile = Path(pfile)
     layout = read_layout(pfile)

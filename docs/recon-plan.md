@@ -298,6 +298,15 @@ return exactly what they returned before.
     16×16 PSF has ~13% first sidelobes; lipid is the usual beneficiary). Check
     whether `n_excluded_quality` rises with it off. If it doesn't, the filter was
     buying nothing. If it does, the cost moved from resolution to voxel count.
+    → **Measured 2026-07-30:** it does. Off, only 26 % of sub-voxels pass the `<7`
+    denominator gate versus 64–72 % on. The cost moved to voxel count.
+  - **When on, the corrected filter is the default** (decided 2026-07-30). The
+    MATLAB divides by `kt` *outside* the exponential; correcting that gains
+    sub-voxels at no cost — 72 % pass the gate versus 64 %, at identical median
+    CRLB, S/N and linewidth. The difference is at the grid edge; the centre voxel
+    is indistinguishable. `fermi_legacy=True` reproduces the as-written form and
+    is required for the `.out` acceptance gate, so reproduction is an explicit
+    opt-in rather than the inherited default.
 - **Randomization: dropped.** See §2.4a. Truncation appeared to dominate it, but
   both are apodization and both understate %SD; neither can improve true CRLB by
   the information argument. Not built.

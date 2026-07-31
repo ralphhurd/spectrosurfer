@@ -61,6 +61,19 @@ def test_fermi_standard_differs_sharply_at_the_edge():
     assert legacy[0] < standard[0]
 
 
+def test_corrected_fermi_is_the_default():
+    """Reproducing the bug must be asked for, not inherited.
+
+    Correcting it gains sub-voxels at no cost (72 % vs 64 % passing the <7 gate
+    on testcsi53, identical CRLB/SNR/linewidth), so the corrected form is the
+    quiet path and `legacy=True` is the deliberate one.
+    """
+    assert fermi_axis(16) == pytest.approx(fermi_axis(16, legacy=False))
+    assert fermi_axis(16)[0] == pytest.approx(0.119, abs=5e-4)  # not 0.035
+    assert fermi_weights((16, 16)) == pytest.approx(
+        fermi_weights((16, 16), legacy=False))
+
+
 def test_fermi_weights_are_separable():
     w = fermi_weights((16, 16))
     assert w.shape == (16, 16)
