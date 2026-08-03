@@ -603,6 +603,53 @@ the optional final ECC and check whether concentration *ratios* move at all. If
 ratios are stable across a range of field conditions, bias is bounded and the
 full study becomes confirmatory rather than exploratory.
 
+#### A second thing the study should adjudicate: which *estimator* is less biased
+
+The study was scoped around ECC, but it can settle §3.1's open question at the
+same time, since both paths now exist and take the same voxel set and weights.
+
+**Prediction (RH, 2026-08-03): average-then-fit should win.** Fitting the
+combined spectrum estimates the non-metabolite terms — macromolecules and
+baseline — at the region's effective SNR rather than a single sub-voxel's, and
+those terms are what metabolite estimates trade against.
+
+**Partially supported already, and narrower than stated.** Measured on
+`testcsi53` (per-voxel n=81 vs 6 regional fits):
+
+| term | per-voxel %SD | regional %SD |
+|---|---|---|
+| MM09 | 26 | 20 |
+| MM20 | 30 | 21 |
+| MM12 | 45 | 36 |
+| MM14 | 61 | 46 |
+| MM17 | 40 | 30 |
+
+* **MM is better determined regionally**, consistently ~1.3x.
+* **But the gain is sub-linear in SNR.** S/N goes 6 -> 16 (2.7x); noise-limited
+  %SD would improve by the same factor. Getting 1.3x says MM determination is
+  only partly noise-limited — the rest is model mismatch, which averaging cannot
+  fix.
+* **The baseline is unchanged**: `alphaB` 0.016 both ways, ~2 inflections, and
+  regional fits used *fewer* knots (32 vs 36). `DKNTMN=0.02` was already holding
+  it stiff, so the baseline half of the mechanism is not operating here.
+
+**The competing effect, which the study must separate.** The same averaging that
+raises SNR also sums voxels with genuinely different MM content into one
+lineshape. A regional fit then models a composite matching no single voxel —
+a bias source the per-voxel path does not have, growing with heterogeneity.
+So the honest form of the prediction is *MM/metabolite crosstalk falls, but
+lineshape mismatch rises*, and which dominates is what the forward model has to
+say.
+
+**What to measure, beyond ECC bias:** run the same titration through both
+estimators and compare slope and intercept against the known input. Split
+regions by heterogeneity — the geometric 3x3 blocks straddle tissue boundaries
+by construction and make the natural high-heterogeneity arm, against an
+anatomical ROI as the low-heterogeneity one.
+
+Note none of the above is bias — it is all precision. Only the forward model,
+with a known input concentration map, can distinguish them.
+
 ---
 
 ## 3b. Deferred to phase 2
