@@ -290,6 +290,28 @@ def test_recon_output_feeds_the_fit_loop():
 
 
 @needs_pfile
+def test_voxel_axis_order_matches_the_matlab():
+    """Row is the volume's first axis, column its second.
+
+    The MATLAB writes ``csi_3d_2x_fid(row, col, :)`` into ``<col>_<row>.out``
+    while *building* k-space as ``fid_4d(kx, ...)``. Getting this backwards
+    transposes the whole grid — and because the reference voxel (16,16) is on
+    the diagonal, the `.out` gate is invariant to it and cannot catch it. Found
+    only by correlating per-voxel FWHM/SNR maps against a reference study.
+    """
+    from mrsi_pipeline.recon.recon import reconstruct
+
+    result = reconstruct(PFILE, fermi=True)
+    # An off-diagonal pair must not be interchangeable.
+    a = result.voxel(14, 18)
+    b = result.voxel(18, 14)
+    assert not np.allclose(a, b), "grid is symmetric — axis order is untestable here"
+    # voxel(col, row) indexes volume[row - 1, col - 1].
+    assert np.allclose(a, result.volume[17, 13])
+    assert np.allclose(b, result.volume[13, 17])
+
+
+@needs_pfile
 def test_physical_grid_is_centred_on_the_isocenter():
     """The analysed window must sit where the acquisition put it: 12..20.
 

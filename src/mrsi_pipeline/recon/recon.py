@@ -76,13 +76,21 @@ class ReconResult:
             row_min=center - n_rows // 2, row_max=center + n_rows // 2,
         )
 
-    def voxel(self, ix: int, iy: int) -> np.ndarray:
-        """One sub-voxel's FID by 1-based **physical** index (MATLAB's numbering).
+    def voxel(self, col: int, row: int) -> np.ndarray:
+        """One sub-voxel's FID by 1-based **physical** ``(col, row)``.
 
-        ``voxel(16, 16)`` is the isocenter and reproduces the MATLAB's
-        ``*_16_16.out`` exactly.
+        **Row is the volume's first axis, column its second** — matching the
+        MATLAB, which writes ``csi_3d_2x_fid(row, col, :)`` into a file named
+        ``<col>_<row>.out``. Note that it *builds* k-space the other way round
+        (``fid_4d(kx, …)`` puts kx first), so the transpose is real and lives in
+        its output loop, not in ours.
+
+        ``voxel(16, 16)`` is the isocenter and reproduces ``*_16_16.out``
+        exactly — but being on the diagonal it is invariant under this
+        transpose, so that gate alone cannot detect the axis order. See
+        ``tests/test_recon.py::test_voxel_axis_order_matches_the_matlab``.
         """
-        return self.volume[ix - 1, iy - 1]
+        return self.volume[row - 1, col - 1]
 
     def fids(self) -> np.ndarray:
         """Analysed sub-voxel FIDs as ``(n_voxels, points)``, raster order.
