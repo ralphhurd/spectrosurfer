@@ -40,6 +40,34 @@ Why the peak and not a band sum: metabolites within a band carry different
 phases, so summing partially cancels them and dilutes the sensitivity estimate
 with off-peak noise.
 
+**Only enable this on an unapodised path.** Measured NAA SNR on `testcsi53`:
+
+=================  ==========  ============  ==================
+filter             existing    Roemer Ψ=I    Roemer measured Ψ
+=================  ==========  ============  ==================
+Fermi off                16.9          13.8            **18.5**
+Fermi legacy             28.8            --                22.7
+Fermi corrected      **31.3**          19.4                23.5
+=================  ==========  ============  ==================
+
+Prewhitening itself always helps — measured ``Ψ`` beats ``Ψ = I`` by 34 % with
+the filter off and 21 % with it on, and the channel coupling barely moves
+(0.173 vs 0.179), so Fermi does not disturb the covariance. What loses is the
+*Roemer estimator* against the existing ``|s|²`` weighting once the filter is on:
+23.5 against 31.3. Why an apodised k-space should favour ``|s|²`` over the
+theoretically optimal form is **not understood**, and it is the open question
+here.
+
+A hybrid — water magnitude with the NAA phase — is far worse than either (5.7 /
+7.8), so residual water amplitude is not a usable sensitivity proxy on its own.
+It plausibly tracks water-suppression efficiency per voxel rather than coil
+sensitivity; that cancels in a relative across-channel weighting but not when
+used directly.
+
+**Best measured configuration overall remains Fermi corrected with the existing
+combination (31.3).** Prewhitening's +9 % applies only to the unapodised path,
+which starts from a much lower base.
+
 **Where Ψ comes from.** Not the extra frame: that is all zeros in these P-files
 (verified), so it is padding rather than a noise reference. Instead the far
 off-resonance spectral region, which carries no metabolite signal and — because
