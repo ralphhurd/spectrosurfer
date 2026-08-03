@@ -161,6 +161,7 @@ def reconstruct(
     fermi: bool = False,
     fermi_legacy: bool = False,
     fermi_cutoff: float | None = None,
+    fermi_kt: float | None = None,
     zerofill: int | None = None,
     ecc: ECCSettings | None = None,
     ecc_zf: ECCSettings | None = None,
@@ -189,7 +190,8 @@ def reconstruct(
     def coil_images(record_water: bool = False):
         for _, kspace in iter_coil_kspace(pfile, layout):
             if fermi:
-                kspace = apply_fermi(kspace, cutoff=fermi_cutoff, legacy=fermi_legacy)
+                kspace = apply_fermi(kspace, cutoff=fermi_cutoff, legacy=fermi_legacy,
+                                     **({} if fermi_kt is None else {'kt': fermi_kt}))
             image = kspace_to_image(kspace)
             if record_water:
                 inside, outside = water_band_energy(

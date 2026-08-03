@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import pandas as pd
 
 from ..io.config import Gates
@@ -94,6 +95,37 @@ def weighted_se(sd: float, effective_voxels: float,
     return sd / math.sqrt(max(n_independent, 1.0))
 
 
+
+def _independent_count(idx, weights, effective_voxels, interp_factor, spatial_noise):
+    """Independent sub-voxel count for one ROI: measured if possible, else modelled.
+
+    Measured wins because it reflects what the recon actually did; the geometric
+    estimate only knows the zero-fill ratio.
+    """
+    if spatial_noise is not None and len(idx) > 0:
+        position = np.asarray(idx, dtype=int) - 1  # mask_value is 1-based
+        if position.min() >= 0 and position.max() < spatial_noise.n_voxels:
+            return spatial_noise.subset(position).effective_n(
+                np.asarray(weights, dtype=float))
+    if not interp_factor or effective_voxels <= 0:
+        return math.nan
+    return max(effective_voxels / (interp_factor ** 2), 1.0)
+
+
+def _snr_from_n(mean_snr: float, n_independent: float) -> float:
+    """ROI-averaged SNR: ``mean_snr × √N_independent``."""
+    if not math.isfinite(mean_snr) or not math.isfinite(n_independent):
+        return math.nan
+    return mean_snr * math.sqrt(max(n_independent, 1.0))
+
+
+def _se_from_n(sd: float, n_independent: float) -> float:
+    """SE of the weighted mean over ``n_independent`` effective samples."""
+    if not math.isfinite(sd) or not math.isfinite(n_independent):
+        return math.nan
+    return sd / math.sqrt(max(n_independent, 1.0))
+
+
 def aggregate(
     long: pd.DataFrame,
     segmentation: Segmentation,
@@ -102,6 +134,7 @@ def aggregate(
     gates: Gates,
     extras: pd.DataFrame | None = None,
     interp_factor: float | None = None,
+    spatial_noise=None,
 ) -> pd.DataFrame:
     """Aggregate every (structure, metabolite) into one weighted summary row.
 
@@ -112,6 +145,15 @@ def aggregate(
     LCModel CSV) are averaged over the same gated sub-voxels as the row, so they
     describe exactly the data behind that metabolite's mean. When ``snr`` is
     present, an effective ROI SNR is also estimated — see :func:`effective_snr`.
+
+    ``spatial_noise`` is an optional
+    :class:`mrsi_pipeline.recon.neff.SpatialNoise` measured off the recon's own
+    FID tail, indexed by ``mask_value - 1``. When given, each ROI's independent
+    count is **measured** for that ROI's actual sub-voxels and weights rather
+    than estimated from ``effective_voxels / interp_factor²``. The estimate is
+    the right model for the legacy CSV path, but it is fixed by acquisition
+    geometry and blind to the recon — post-zerofill ECC roughly doubles the true
+    count, so the estimate understates it by ~1.5x on reconned data.
     """
     extra_cols = list(extras.columns) if extras is not None else []
     records: list[dict] = []
@@ -126,12 +168,14 @@ def aggregate(
             idx = selected[selected].index
             weights = tissue.reindex(idx)
             mean, sd, n, effective_voxels = weighted_stats(ratio.reindex(idx), weights)
+            n_independent = _independent_count(
+                idx, weights, effective_voxels, interp_factor, spatial_noise)
             row = {
                 "structure": structure,
                 "metabolite": metab,
                 "weighted_mean": mean,
                 "weighted_sd": sd,
-                "weighted_se": weighted_se(sd, effective_voxels, interp_factor),
+                "weighted_se": _se_from_n(sd, n_independent),
                 "n_voxels": n,
                 "effective_voxels": effective_voxels,
                 "n_in_structure": n_in_structure,
@@ -140,13 +184,12 @@ def aggregate(
             for col in extra_cols:  # tissue-weighted mean over the same sub-voxels
                 vals = extras[col].reindex(idx)
                 row[col], *_ = weighted_stats(vals, weights)
+            row["n_independent"] = n_independent
             if "snr" in extra_cols:
-                row["snr_roi_effective"] = effective_snr(
-                    row["snr"], effective_voxels, interp_factor
-                )
+                row["snr_roi_effective"] = _snr_from_n(row["snr"], n_independent)
             records.append(row)
 
-    columns = list(RESULT_COLUMNS) + extra_cols
+    columns = list(RESULT_COLUMNS) + ["n_independent"] + extra_cols
     if "snr" in extra_cols:
         columns.append("snr_roi_effective")
     return pd.DataFrame.from_records(records, columns=columns)

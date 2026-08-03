@@ -83,7 +83,7 @@ def ecc_phase(
     sw: float,
     *,
     lowpass_hz: float = DEFAULT_LOWPASS_HZ,
-    extrapolation: Extrapolation = "hold",
+    extrapolation: Extrapolation = "linear",
     hold_index: int | None = None,
     floor: float = DEFAULT_WATER_FLOOR,
 ) -> np.ndarray:
@@ -93,8 +93,12 @@ def ecc_phase(
 
     * ``"hold"`` — freeze the phase at ``hold_index``. Conservative: adds no
       structure where there is no measurement.
-    * ``"linear"`` — continue at the average slope measured over the reliable
-      stretch, i.e. treat the residual as a constant frequency offset.
+    * ``"linear"`` — **the default.** Continue at the average slope measured over
+      the reliable stretch, i.e. treat the residual as a constant frequency
+      offset, which is what an off-resonance voxel actually does. Measured
+      against the SAGE reference matrix this is decisively the best of the three
+      (see the table below); ``hold`` under-delivers and ``none`` is worse than
+      no correction at all.
     * ``"none"`` — follow ``arg W`` throughout, noise included. This is closest
       to what SAGE appears to do late in the FID, and is what produces the
       pseudo-random tail phase behind the decorrelation in §2.3.
@@ -132,7 +136,7 @@ class ECCSettings:
     """How the correction is applied; round-trips through the config."""
 
     lowpass_hz: float = DEFAULT_LOWPASS_HZ
-    extrapolation: Extrapolation = "hold"
+    extrapolation: Extrapolation = "linear"
     floor: float = DEFAULT_WATER_FLOOR
 
 
