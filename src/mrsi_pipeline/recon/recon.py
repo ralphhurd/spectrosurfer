@@ -23,6 +23,7 @@ from .combine import CoilAccumulator
 from .ecc import ECCSettings, apply_ecc
 from .fermi import apply_fermi
 from .pfile_data import PfileLayout, iter_coil_kspace, read_layout
+from .prewhiten import NoiseStats, covariance_from_samples, noise_samples, roemer_weights
 from .spatial import kspace_to_image, zerofill_image
 
 
@@ -38,6 +39,7 @@ class ReconResult:
     fermi_legacy: bool
     ecc: ECCSettings | None = None
     ecc_zf: ECCSettings | None = None
+    noise_stats: NoiseStats | None = None
 
     @property
     def zerofill(self) -> int:
@@ -111,6 +113,39 @@ class ReconResult:
         ])
 
 
+
+def _combine_prewhitened(coil_images, layout: PfileLayout, hzppm: float):
+    """Roemer combination with the inter-channel noise covariance folded in.
+
+    Two passes over the channels. The first collects what is small — the noise
+    covariance and the per-voxel sensitivity — and the second streams the
+    channels again applying a scalar weight per voxel. Peak memory therefore
+    stays at one channel, as in the unwhitened path.
+    """
+    samples, sensitivity, shape, dtype = [], [], None, None
+    for image in coil_images():
+        if shape is None:
+            shape, dtype = image.shape, image.dtype
+        # Subsample the off-resonance band: 10^4 samples is ample for a 32x32
+        # covariance and keeps this pass cheap.
+        samples.append(noise_samples(image, layout.spectral_width, hzppm)[::37])
+        sensitivity.append(image[..., 0])
+    if shape is None:
+        raise ValueError("no coil data")
+
+    stats = covariance_from_samples(np.array(samples))
+    weights, norm = roemer_weights(np.array(sensitivity), stats)
+
+    total = np.zeros(shape, dtype=dtype)
+    for index, image in enumerate(coil_images()):
+        total += (weights[index].conj()[:, :, None] * image).astype(dtype)
+    combined = total / norm[:, :, None].astype(dtype)
+
+    # Match the unwhitened path's convention: first point real and positive.
+    phase = np.angle(combined[..., 0])
+    return combined * np.exp(-1j * phase)[..., None], stats
+
+
 def reconstruct(
     pfile: str | Path,
     *,
@@ -120,6 +155,8 @@ def reconstruct(
     zerofill: int | None = None,
     ecc: ECCSettings | None = None,
     ecc_zf: ECCSettings | None = None,
+    prewhiten: bool = False,
+    hzppm: float = 127.765093,
 ) -> ReconResult:
     """Reconstruct a P-file into a zero-filled sub-voxel volume.
 
@@ -136,19 +173,24 @@ def reconstruct(
     geometry = read_mrsi_geometry(pfile)
     size = zerofill or geometry.zerofill
 
-    accumulator: CoilAccumulator | None = None
-    for _, kspace in iter_coil_kspace(pfile, layout):
-        if fermi:
-            kspace = apply_fermi(kspace, cutoff=fermi_cutoff, legacy=fermi_legacy)
-        image = kspace_to_image(kspace)
+    def coil_images():
+        for _, kspace in iter_coil_kspace(pfile, layout):
+            if fermi:
+                kspace = apply_fermi(kspace, cutoff=fermi_cutoff, legacy=fermi_legacy)
+            yield kspace_to_image(kspace)
+
+    if prewhiten:
+        combined, noise_stats = _combine_prewhitened(coil_images, layout, hzppm)
+    else:
+        noise_stats = None
+        accumulator: CoilAccumulator | None = None
+        for image in coil_images():
+            if accumulator is None:
+                accumulator = CoilAccumulator(shape=image.shape, dtype=image.dtype)
+            accumulator.add(image)
         if accumulator is None:
-            accumulator = CoilAccumulator(shape=image.shape, dtype=image.dtype)
-        accumulator.add(image)
-
-    if accumulator is None:
-        raise ValueError(f"{pfile.name}: no coil data")
-
-    combined = accumulator.result()
+            raise ValueError(f"{pfile.name}: no coil data")
+        combined = accumulator.result()
     if ecc is not None:
         # On the acquired grid, after combination and before zero-filling: this
         # is the physical correction (§3.4). Applying it after interpolation
@@ -168,4 +210,5 @@ def reconstruct(
     return ReconResult(
         volume=volume, geometry=geometry, layout=layout,
         fermi=fermi, fermi_legacy=fermi_legacy, ecc=ecc, ecc_zf=ecc_zf,
+        noise_stats=noise_stats,
     )
