@@ -1,0 +1,99 @@
+"""Recon tab: defaults, and that they reflect what was measured.
+
+The defaults are not conventional — Fermi and post-zerofill ECC are both ON —
+so they are pinned here. A silent flip would change every number the tab
+produces.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("pytestqt")
+pytest.importorskip("PySide6")
+
+from mrsi_pipeline.ui.recon_tab import ReconTab
+
+
+def test_defaults_match_the_measured_recommendation(qtbot):
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    s = tab.settings()
+
+    # Fermi on at 90/10: buys NAA 7 -> 6 %SD for ~5% N_eff once ECC is on.
+    assert s["fermi"] is True
+    assert (s["fermi_diameter"], s["fermi_transition"]) == (90.0, 10.0)
+    assert s["fermi_legacy"] is False  # corrected form; legacy is for reproduction
+
+    # Post-zerofill ECC on, linear: ~2x N_eff at no lineshape cost.
+    assert s["ecc_zf"] is True
+    assert s["ecc_extrapolation"] == "linear"
+
+    # Measured inert / a documented negative respectively.
+    assert s["ecc"] is False
+    assert s["prewhiten"] is False
+
+
+def test_bias_study_switch_is_reachable(qtbot):
+    """§3.11 needs post-ZF ECC off — it must be a visible control, not a rebuild."""
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.ecc_zf_check.setChecked(False)
+    assert tab.settings()["ecc_zf"] is False
+
+
+def test_dependent_controls_grey_out(qtbot):
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+
+    tab.fermi_check.setChecked(False)
+    assert not tab.fermi_diameter.isEnabled()
+    assert not tab.fermi_transition.isEnabled()
+    assert not tab.fermi_legacy.isEnabled()
+
+    tab.fermi_check.setChecked(True)
+    assert tab.fermi_diameter.isEnabled()
+
+    tab.ecc_zf_check.setChecked(False)
+    assert not tab.ecc_extrapolation.isEnabled()
+
+
+def test_settings_round_trip(qtbot):
+    """Recon settings must survive save/load — §3.8: two studies months apart
+    are only comparable if their recon parameters are known."""
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    wanted = {
+        "fermi": True, "fermi_diameter": 75.0, "fermi_transition": 12.0,
+        "fermi_legacy": True, "ecc_zf": False, "ecc": True,
+        "ecc_extrapolation": "hold", "prewhiten": True, "workers": 3,
+        "reuse": False,
+    }
+    tab.apply_settings(wanted)
+    got = tab.settings()
+    for key, value in wanted.items():
+        assert got[key] == value, key
+
+
+def test_argv_reflects_the_controls(qtbot, monkeypatch):
+    """The tab drives the same CLI the terminal does — no parallel code path."""
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.data_dir_edit.setText("/tmp/study")
+    tab.ecc_zf_check.setChecked(False)
+    tab.fermi_check.setChecked(False)
+
+    captured = {}
+
+    def fake_main(argv):
+        captured["argv"] = argv
+        return 0
+
+    monkeypatch.setattr("mrsi_pipeline.recon.cli.main", fake_main)
+    tab.run()
+
+    argv = captured["argv"]
+    assert "--no-fermi" in argv and "--no-ecc-zf" in argv
+    assert "--data-dir" in argv and "/tmp/study" in argv
+    # Fermi geometry is not passed when the filter is off.
+    assert "--fermi-diameter" not in argv

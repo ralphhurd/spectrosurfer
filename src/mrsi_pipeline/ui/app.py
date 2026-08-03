@@ -381,10 +381,14 @@ class AppWindow(QWidget):
         from .imaging_tab import ImagingTab
 
         layout = QVBoxLayout(self)
+        from .recon_tab import ReconTab
+
+        self.recon = ReconTab()
         self.tabs = QTabWidget()
         self.segmentation = MainWindow()
         self.imaging = ImagingTab()
         self.tabs.addTab(self.segmentation, "Segmentation")
+        self.tabs.addTab(self.recon, "Recon")
         self.tabs.addTab(self.imaging, "Figure 2 (imaging)")
         layout.addWidget(self.tabs)
 

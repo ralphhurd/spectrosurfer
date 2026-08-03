@@ -48,10 +48,11 @@ def build_parser() -> argparse.ArgumentParser:
                      help="Output root (default: a GUI_out sibling of the study).")
 
     rc = p.add_argument_group("recon")
-    rc.add_argument("--fermi", action="store_true",
-                    help="Apply the k-space Fermi filter (default: off). Improves "
-                         "per-voxel fits but costs effective independent samples.")
-    rc.add_argument("--fermi-diameter", type=float, default=75.0,
+    rc.add_argument("--no-fermi", dest="fermi", action="store_false",
+                    help="Disable the k-space Fermi filter (on by default at "
+                         "90/10). It improves per-voxel fits and, with post-ZF "
+                         "ECC on, costs only ~5%% in independent samples.")
+    rc.add_argument("--fermi-diameter", type=float, default=90.0,
                     help="Fermi diameter as %% of the acquired matrix (SAGE "
                          "convention; the 50%% point). Default 75.")
     rc.add_argument("--fermi-transition", type=float, default=10.0,
@@ -62,10 +63,12 @@ def build_parser() -> argparse.ArgumentParser:
                          "by kt outside the exponential. For legacy studies only.")
     rc.add_argument("--ecc", action="store_true",
                     help="Water-referenced ECC on the acquired grid (physical).")
-    rc.add_argument("--ecc-zf", action="store_true",
-                    help="ECC after zero-filling. Removes an interpolation beat and "
-                         "roughly doubles the independent-sample count; it does not "
-                         "change per-voxel fits.")
+    rc.add_argument("--no-ecc-zf", dest="ecc_zf", action="store_false",
+                    help="Disable post-zerofill ECC (on by default). It removes an "
+                         "interpolation beat and roughly doubles the "
+                         "independent-sample count at no lineshape cost. Switch it "
+                         "off to run the §3.11 bias study, which has not yet been "
+                         "done.")
     rc.add_argument("--ecc-extrapolation", default="linear",
                     choices=("linear", "hold", "none"),
                     help="Phase treatment past water decay. Default linear.")

@@ -158,7 +158,7 @@ def _combine_prewhitened(coil_images, layout: PfileLayout, hzppm: float):
 def reconstruct(
     pfile: str | Path,
     *,
-    fermi: bool = False,
+    fermi: bool = True,
     fermi_legacy: bool = False,
     fermi_cutoff: float | None = None,
     fermi_kt: float | None = None,
@@ -170,13 +170,29 @@ def reconstruct(
 ) -> ReconResult:
     """Reconstruct a P-file into a zero-filled sub-voxel volume.
 
-    ``fermi`` defaults **off** per ``docs/recon-plan.md`` §3.4 — it costs ~3.7x
-    in effective independent samples.
+    ``fermi`` defaults **on**, at the mild 90/10 setting the CLI supplies.
+    §3.4 set it off on the strength of a 3.7x cost in effective independent
+    samples — but that was measured on the MATLAB's 25%-diameter filter, which is
+    far harsher than anything you would choose. Measured at 9x9 on `testcsi53`:
 
-    When it is enabled, the **corrected** filter is used. Add
-    ``fermi_legacy=True`` to reproduce a prior analysis, which used the
-    as-written form that divides by ``kt`` outside the exponential; see
-    :mod:`mrsi_pipeline.recon.fermi` for the measured difference.
+    ====================  =============  ==================
+    filter                N_eff, no ECC  N_eff + post-ZF ECC
+    ====================  =============  ==================
+    none                           21.3                49.8
+    90/10 (default)                17.2                47.2
+    75/10                          13.1                43.7
+    MATLAB 25%                      5.7                46.9
+    ====================  =============  ==================
+
+    The 3.7x reproduces for the MATLAB filter, so §3.4 was right about it. But a
+    mild filter costs 1.24x alone and only **1.05x once ECC is on** — ECC largely
+    cancels the independence cost — while still buying the per-voxel gain
+    (NAA 7 -> 6 %SD).
+
+    ``fermi_cutoff``/``fermi_kt`` are in samples; use
+    :func:`mrsi_pipeline.recon.cli._fermi_params` to convert from SAGE's
+    diameter/transition percentages. ``fermi_legacy=True`` reproduces the
+    as-written MATLAB form for legacy studies.
     """
     pfile = Path(pfile)
     layout = read_layout(pfile)
