@@ -32,6 +32,7 @@ imaging = [
 [project.scripts]
 mrsi-pipeline = "mrsi_pipeline.cli.main:main"
 mrsi-figures = "mrsi_pipeline.imaging.cli:main"
+mrsi-recon = "mrsi_pipeline.recon.cli:main"
 
 [build-system]
 requires = ["hatchling"]

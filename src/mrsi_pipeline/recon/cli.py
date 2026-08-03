@@ -1,0 +1,267 @@
+"""``mrsi-recon``: GE P-file to per-ROI results, without an external LCModel CSV.
+
+Runs the whole chain in one command::
+
+    P-file -> recon -> per-sub-voxel .RAW -> LCModel -> study CSV -> ROI results
+
+The study CSV it writes is the same file the legacy path consumes, so a study
+processed this way drops into the rest of the pipeline unchanged. What it adds is
+provenance: every recon parameter is recorded, and the ROI results carry a
+**measured** independent-sample count rather than one inferred from the zero-fill
+ratio (see :mod:`mrsi_pipeline.recon.neff`).
+
+The legacy path stays available — ``mrsi-pipeline`` still reads an existing CSV —
+which is what makes the two comparable (``docs/recon-plan.md`` §3.9).
+
+**On Col/Row labels.** They are cosmetic. ``mask_value`` — the key everything
+joins on — is ``(row - row_min) * n_cols + (col - col_min) + 1``, so it depends
+only on the raster *order*, not on where the labels start. Writing 12..20 or
+13..21 gives byte-identical ROI results (verified). The output therefore uses the
+acquisition's own isocenter, 16, and ``--label-center`` exists only to match some
+other export's numbering. What must match the segmentation is the ordering, and
+that is guarded by the grid-shape cross-check against the P-file.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="mrsi-recon",
+        description="Reconstruct and fit a study from its GE P-file.",
+    )
+    src = p.add_argument_group("inputs")
+    src.add_argument("--data-dir", required=True, type=Path,
+                     help="Study directory: the P-file and segmentation .txt files.")
+    src.add_argument("--pfile", type=Path,
+                     help="GE P-file. Auto-discovered from --data-dir when omitted.")
+    src.add_argument("--scan-id", help="Scan id prefix. Auto-detected when omitted.")
+    src.add_argument("--out-dir", type=Path,
+                     help="Output root (default: a GUI_out sibling of the study).")
+
+    rc = p.add_argument_group("recon")
+    rc.add_argument("--fermi", action="store_true",
+                    help="Apply the k-space Fermi filter (default: off). Improves "
+                         "per-voxel fits but costs effective independent samples.")
+    rc.add_argument("--fermi-diameter", type=float, default=75.0,
+                    help="Fermi diameter as %% of the acquired matrix (SAGE "
+                         "convention; the 50%% point). Default 75.")
+    rc.add_argument("--fermi-transition", type=float, default=10.0,
+                    help="Fermi transition width as %% of the matrix, measured "
+                         "90%%->10%%. Default 10.")
+    rc.add_argument("--fermi-legacy", action="store_true",
+                    help="Reproduce the MATLAB's as-written filter, which divides "
+                         "by kt outside the exponential. For legacy studies only.")
+    rc.add_argument("--ecc", action="store_true",
+                    help="Water-referenced ECC on the acquired grid (physical).")
+    rc.add_argument("--ecc-zf", action="store_true",
+                    help="ECC after zero-filling. Removes an interpolation beat and "
+                         "roughly doubles the independent-sample count; it does not "
+                         "change per-voxel fits.")
+    rc.add_argument("--ecc-extrapolation", default="linear",
+                    choices=("linear", "hold", "none"),
+                    help="Phase treatment past water decay. Default linear.")
+    rc.add_argument("--prewhiten", action="store_true",
+                    help="Roemer coil combination using the measured noise "
+                         "covariance. Loses SNR when --fermi is on; see the module "
+                         "docs before enabling.")
+
+    fit = p.add_argument_group("fitting")
+    fit.add_argument("--basis", type=Path, help="LCModel .basis (overrides the default).")
+    fit.add_argument("--lcmodel", type=Path, help="LCModel binary (overrides $LCMODEL_BINARY).")
+    fit.add_argument("--workers", type=int, default=6,
+                     help="Concurrent LCModel fits. Results are independent of this.")
+    fit.add_argument("--label-center", type=int,
+                     help="Relabel the CSV's Col/Row about this isocenter, e.g. 17. "
+                          "Cosmetic only: mask_value is derived from the raster "
+                          "order, which is offset-invariant, so the ROI results are "
+                          "identical either way (verified). Defaults to the physical "
+                          "index, i.e. isocenter 16.")
+    fit.add_argument("--reuse", action="store_true",
+                     help="Reuse per-voxel fits already on disk (resumes a run).")
+    fit.add_argument("--no-aggregate", action="store_true",
+                     help="Stop after writing the study CSV; skip the ROI join.")
+    return p
+
+
+def _fermi_params(diameter_pct: float, transition_pct: float, matrix: int):
+    """SAGE's (diameter %, transition %) -> our (cutoff radius, kt).
+
+    SAGE defines the diameter at the 50% point and the transition as the 90%->10%
+    width, so ``kt`` follows from ``2·ln9·kt = transition``.
+    """
+    cutoff = (diameter_pct / 100.0) * matrix / 2.0
+    kt = (transition_pct / 100.0) * matrix / (2.0 * np.log(9.0))
+    return cutoff, kt
+
+
+def main(argv: list[str] | None = None) -> int:
+    from ..io.config import detect_scan_id, discover_pfile
+    from ..lcmodel.assemble import write_assembled_csv
+    from ..lcmodel.control import LCModelControl
+    from ..lcmodel.study import fit_grid, summarize
+    from ..pipeline import run_pipeline
+    from ..reporting.writer import results_to_string, write_results
+    from .ecc import ECCSettings
+    from .neff import spatial_noise
+    from .recon import reconstruct
+
+    args = build_parser().parse_args(argv)
+    data_dir = args.data_dir.expanduser()
+
+    pfile = args.pfile or discover_pfile(data_dir)
+    if not pfile:
+        print(f"error: no P-file found in {data_dir}", file=sys.stderr)
+        return 1
+    scan_id = args.scan_id or detect_scan_id(data_dir) or "scan"
+    out_root = (args.out_dir or data_dir.parent.parent / "GUI_out").expanduser()
+    out_root.mkdir(parents=True, exist_ok=True)
+
+    ecc = ECCSettings(extrapolation=args.ecc_extrapolation)
+    started = time.time()
+    result = reconstruct(
+        pfile,
+        fermi=args.fermi, fermi_legacy=args.fermi_legacy,
+        ecc=ecc if args.ecc else None,
+        ecc_zf=ecc if args.ecc_zf else None,
+        prewhiten=args.prewhiten,
+        **_fermi_kwargs(args, pfile),
+    )
+    print(f"# recon: {result.layout.n_coils} coils, {result.layout.matrix[0]}x"
+          f"{result.layout.matrix[1]} -> {result.zerofill}x{result.zerofill}, "
+          f"{time.time() - started:.0f}s", file=sys.stderr)
+    if result.water is not None:
+        print(f"# water QC: {result.water.summary()}", file=sys.stderr)
+
+    fids = result.fids()
+    grid = result.label_grid(args.label_center)
+    noise = spatial_noise(fids, result.layout.spectral_width)
+
+    template = LCModelControl(
+        basis=args.basis or _default_basis(), raw=Path("/dev/null"), title=scan_id)
+    started = time.time()
+    fits = fit_grid(fids, grid, template, out_root, scan_id=scan_id,
+                    binary=args.lcmodel, workers=args.workers,
+                    reuse_existing=args.reuse)
+    print(f"# fitted {len(fits)} sub-voxels in {time.time() - started:.0f}s | "
+          f"{summarize(fits)}", file=sys.stderr)
+
+    csv_path = write_assembled_csv(fits, out_root / f"{scan_id}_r_subcort.csv")
+    print(f"wrote {csv_path}", file=sys.stderr)
+    _write_manifest(out_root / f"{scan_id}_recon_manifest.json", args, pfile,
+                    result, noise, csv_path)
+
+    if args.no_aggregate:
+        return 0
+
+    # The ROI join, with the measured independent count rather than the estimate.
+    # Built explicitly rather than via from_scan_dir: segmentation lives with the
+    # study while the CSV we just wrote lives in the output root, and
+    # from_scan_dir would also insist on finding an existing CSV — the very thing
+    # this path exists to stop needing.
+    config = _config_for(data_dir, scan_id, csv_path, pfile)
+    pipeline = run_pipeline(config, spatial_noise=noise)
+    print(f"# N_independent measured from the FIDs "
+          f"(median {pipeline.results['n_independent'].median():.1f})",
+          file=sys.stderr)
+    print(results_to_string(pipeline.results))
+    out = write_results(pipeline.results, out_root / f"{scan_id}_recon_results.csv")
+    print(f"wrote {out}", file=sys.stderr)
+    return 0
+
+
+
+def _config_for(data_dir: Path, scan_id: str, csv_path: Path, pfile: Path):
+    """Segmentation from the study directory, CSV from what we just wrote."""
+    from ..io.config import (
+        GM_TOKEN, WM_TOKEN, PipelineConfig, discover_structure_tokens,
+        resolve_structure_path,
+    )
+
+    tokens = discover_structure_tokens(data_dir, scan_id)
+    if not tokens:
+        raise SystemExit(
+            f"error: no '{scan_id}_percentages_*.txt' region files in {data_dir}"
+        )
+    gm = data_dir / f"{scan_id}_percentages_{GM_TOKEN}.txt"
+    wm = data_dir / f"{scan_id}_percentages_{WM_TOKEN}.txt"
+    return PipelineConfig(
+        csv_path=csv_path,
+        structure_paths={t: resolve_structure_path(data_dir, scan_id, t) for t in tokens},
+        gm_path=gm if gm.exists() else None,
+        wm_path=wm if wm.exists() else None,
+        pfile_path=pfile,
+    )
+
+
+def _fermi_kwargs(args, pfile) -> dict:
+    if not args.fermi:
+        return {}
+    from .pfile_data import read_layout
+
+    cutoff, kt = _fermi_params(
+        args.fermi_diameter, args.fermi_transition, read_layout(pfile).matrix[0])
+    return {"fermi_cutoff": cutoff, "fermi_kt": kt}
+
+
+def _default_basis() -> Path:
+    return (Path.home() / "Desktop/local_lcmodel/basis-sets"
+            / "slaser_30ms_37c_no_mm_pol_Oct_22.basis")
+
+
+def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path) -> Path:
+    """Record what produced this output.
+
+    §3.7: a result copied out of context otherwise loses its provenance — and
+    with recon parameters that change the numbers (Fermi strength, ECC placement,
+    the extrapolation rule), "which settings produced this?" is a question that
+    will be asked. Written next to the CSV so the two travel together.
+    """
+    payload = {
+        "pfile": str(pfile),
+        "csv": str(csv_path),
+        "acquisition": {
+            "coils": result.layout.n_coils,
+            "matrix": list(result.layout.matrix),
+            "points": result.layout.points,
+            "zerofill": result.zerofill,
+            "spectral_width_hz": result.layout.spectral_width,
+        },
+        "recon": {
+            "fermi": bool(args.fermi),
+            "fermi_diameter_pct": args.fermi_diameter if args.fermi else None,
+            "fermi_transition_pct": args.fermi_transition if args.fermi else None,
+            "fermi_legacy": bool(args.fermi_legacy) if args.fermi else None,
+            "ecc_acquired_grid": args.ecc_extrapolation if args.ecc else None,
+            "ecc_post_zerofill": args.ecc_extrapolation if args.ecc_zf else None,
+            "prewhiten": bool(args.prewhiten),
+        },
+        "n_independent": {
+            "source": "measured",
+            "whole_grid": round(noise.effective_n(), 3),
+            "n_subvoxels": noise.n_voxels,
+            "tail_samples": noise.n_samples,
+        },
+        "water_qc": (
+            None if result.water is None
+            else {
+                "out_over_in_median": round(result.water.median_ratio, 4),
+                "out_over_in_max": round(float(result.water.ratio.max()), 4),
+                "flagged_channels": result.water.flagged,
+            }
+        ),
+    }
+    path.write_text(json.dumps(payload, indent=2) + "\n")
+    return path
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())
