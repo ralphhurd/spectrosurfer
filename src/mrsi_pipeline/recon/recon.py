@@ -23,7 +23,10 @@ from .combine import CoilAccumulator
 from .ecc import ECCSettings, apply_ecc
 from .fermi import apply_fermi
 from .pfile_data import PfileLayout, iter_coil_kspace, read_layout
-from .prewhiten import NoiseStats, covariance_from_samples, noise_samples, roemer_weights
+from .prewhiten import (
+    NoiseStats, covariance_from_samples, noise_samples, roemer_weights,
+    sensitivity_map,
+)
 from .spatial import kspace_to_image, zerofill_image
 
 
@@ -122,28 +125,32 @@ def _combine_prewhitened(coil_images, layout: PfileLayout, hzppm: float):
     channels again applying a scalar weight per voxel. Peak memory therefore
     stays at one channel, as in the unwhitened path.
     """
-    samples, sensitivity, shape, dtype = [], [], None, None
+    samples, images, shape, dtype = [], [], None, None
     for image in coil_images():
         if shape is None:
             shape, dtype = image.shape, image.dtype
         # Subsample the off-resonance band: 10^4 samples is ample for a 32x32
         # covariance and keeps this pass cheap.
         samples.append(noise_samples(image, layout.spectral_width, hzppm)[::37])
-        sensitivity.append(image[..., 0])
+        images.append(image)
     if shape is None:
         raise ValueError("no coil data")
 
     stats = covariance_from_samples(np.array(samples))
-    weights, norm = roemer_weights(np.array(sensitivity), stats)
+    # From a metabolite peak, NOT the first FID point: that is residual water,
+    # whose phase does not match the metabolites' and wrecks the combination.
+    sensitivity = sensitivity_map(np.array(images), layout.spectral_width, hzppm)
+    weights, norm = roemer_weights(sensitivity, stats)
 
     total = np.zeros(shape, dtype=dtype)
-    for index, image in enumerate(coil_images()):
+    for index, image in enumerate(images):
         total += (weights[index].conj()[:, :, None] * image).astype(dtype)
-    combined = total / norm[:, :, None].astype(dtype)
-
-    # Match the unwhitened path's convention: first point real and positive.
-    phase = np.angle(combined[..., 0])
-    return combined * np.exp(-1j * phase)[..., None], stats
+    # No further phase rotation. The Roemer estimate already carries the phase
+    # of the sensitivity reference (the NAA peak), so the metabolites are
+    # correctly aligned in the real spectrum. Rotating to make the *first point*
+    # real — the unwhitened path's convention — would impose residual water's
+    # phase instead and undo exactly that.
+    return total / norm[:, :, None].astype(dtype), stats
 
 
 def reconstruct(

@@ -14,27 +14,31 @@ noise covariance and ``s`` the per-voxel sensitivity::
 This is lossless in principle, unlike randomisation or apodisation — a change of
 basis, not a discarding of information.
 
-.. warning::
+**The sensitivity estimate is what makes or breaks this.** Taking ``s`` from the
+first FID point — as the existing combination does — is catastrophic here: that
+point is dominated by residual water, whose phase tracks B0 per voxel and does
+not match the metabolites'. Weighting metabolites by a water-derived phase
+destroys SNR (16.9 -> 4.6 on `testcsi53`). Estimating ``s`` from the **NAA peak**
+instead recovers it and then some:
 
-   **As implemented this loses SNR and must not be enabled.** On `testcsi53`,
-   median NAA SNR falls from 16.9 (existing combination) to 4.6. The covariance
-   is not the culprit: substituting ``Ψ = I`` gives 3.8, i.e. *worse*, so the
-   defect is in the sensitivity term. Using the first FID point as ``s`` — which
-   is what the existing combination also does — the textbook ``conj(s)`` matched
-   filter scores 3.8 while ``|s|²`` with the phase aligned separately scores
-   16.9, a 4.4x gap that should not exist when the channel sensitivities are
-   comparable (measured 0.45-0.87 of max). That discrepancy is unexplained and
-   is the thing to resolve before this is useful.
+===========================  =======  ============
+sensitivity from             Ψ = I    measured Ψ
+===========================  =======  ============
+first FID point (t=0)            3.8           4.6
+NAA band sum (1.8-2.2 ppm)       7.0           8.9
+**NAA peak**                    13.8          18.5
+metabolite band sum              6.0           7.6
+===========================  =======  ============
 
-   The likely suspect is ``s`` itself: the first FID point is dominated by
-   residual water, whose phase varies per voxel with B0 and need not match the
-   metabolites'. A smoothed or low-rank sensitivity map, or one estimated from
-   the metabolite band rather than ``t=0``, is the obvious next thing to try.
+Against the existing combination's 16.9, the NAA-peak Roemer estimate gives
+**+9.3 % on NAA**, and the gain is not an artefact of tuning on the band being
+measured — Cho +8.2 %, mI +21.7 %, Cr +3.3 %. Prewhitening itself contributes
+about 30 % of that: at every sensitivity estimate, the measured ``Ψ`` beats
+``Ψ = I``.
 
-   What *is* established is the premise: the channels are genuinely correlated
-   (mean |off-diagonal| 0.173, max 0.58, 80 of 496 pairs above 0.3) with noise
-   power varying 2.2x across channels, and ``Ψ`` is well conditioned (17.6). So
-   there is real headroom here — this implementation simply does not reach it.
+Why the peak and not a band sum: metabolites within a band carry different
+phases, so summing partially cancels them and dilutes the sensitivity estimate
+with off-peak noise.
 
 **Where Ψ comes from.** Not the extra frame: that is all zeros in these P-files
 (verified), so it is padding rather than a noise reference. Instead the far
@@ -162,3 +166,35 @@ def roemer_weights(
     norm = np.einsum("cv,cv->v", flat.conj(), weights).real
     norm = np.where(norm > 0, norm, 1.0)
     return weights.reshape(sensitivity.shape), norm.reshape(sensitivity.shape[1:])
+
+
+#: Band the sensitivity is estimated from (ppm). NAA is the strongest, most
+#: reliably present resonance, so it gives the cleanest per-voxel estimate.
+DEFAULT_SENSITIVITY_BAND = (1.8, 2.2)
+
+
+def sensitivity_map(
+    images: np.ndarray,
+    sw: float,
+    hzppm: float,
+    band: tuple[float, float] = DEFAULT_SENSITIVITY_BAND,
+) -> np.ndarray:
+    """Per-channel, per-voxel complex sensitivity from a metabolite peak.
+
+    ``images`` is ``(n_coils, nx, ny, t)``. Returns ``(n_coils, nx, ny)``.
+
+    The peak position is chosen per voxel from the **channel-averaged**
+    magnitude, so every channel is sampled at the same frequency and their
+    relative phases stay meaningful. Picking a peak per channel would let each
+    one land on its own noise maximum in a weak voxel.
+    """
+    spectra = np.fft.fftshift(np.fft.fft(images, axis=-1), axes=-1)
+    ppm = ppm_axis(spectra.shape[-1], sw, hzppm)
+    lo, hi = min(band), max(band)
+    mask = (ppm > lo) & (ppm < hi)
+    if not mask.any():
+        raise ValueError(f"sensitivity band {band} ppm is outside the spectrum")
+
+    within = spectra[..., mask]
+    peak = np.abs(within).mean(axis=0).argmax(axis=-1)
+    return np.take_along_axis(within, peak[None, :, :, None], axis=-1)[..., 0]
