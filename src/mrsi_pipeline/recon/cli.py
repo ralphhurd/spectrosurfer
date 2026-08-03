@@ -90,6 +90,11 @@ def build_parser() -> argparse.ArgumentParser:
                           "index, i.e. isocenter 16.")
     fit.add_argument("--reuse", action="store_true",
                      help="Reuse per-voxel fits already on disk (resumes a run).")
+    fit.add_argument("--no-regions", dest="regions", action="store_false",
+                     help="Skip the per-anatomy regional fits. They are on by "
+                          "default: the regional .PS is the artefact worth "
+                          "looking at, and the diagnostic for whether the "
+                          "combination worked (§3.7).")
     fit.add_argument("--no-aggregate", action="store_true",
                      help="Stop after writing the study CSV; skip the ROI join.")
     return p
@@ -172,6 +177,10 @@ def main(argv: list[str] | None = None) -> int:
     # this path exists to stop needing.
     config = _config_for(data_dir, scan_id, csv_path, pfile)
     pipeline = run_pipeline(config, spatial_noise=noise)
+
+    if args.regions:
+        _fit_regions(args, pipeline, config.gates, fids, template,
+                     out_root, scan_id)
     print(f"# N_independent measured from the FIDs "
           f"(median {pipeline.results['n_independent'].median():.1f})",
           file=sys.stderr)
@@ -180,6 +189,36 @@ def main(argv: list[str] | None = None) -> int:
     print(f"wrote {out}", file=sys.stderr)
     return 0
 
+
+
+
+def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id: str):
+    """Per-anatomy average-then-fit, with plots (§3.1, §3.7)."""
+    from ..lcmodel.regional import (
+        combine_regions, fit_regions, summary_frame, write_manifest,
+    )
+    from ..metabolites.table import metabolite_frame
+
+    denom_sd = metabolite_frame(pipeline.long, "Cre+PCr")["sd"]
+    combos = combine_regions(fids, pipeline.segmentation, gates, denom_sd)
+    fits_dir = out_root / f"{scan_id}_fits"
+
+    note = "fermi" if args.fermi else "nofermi"
+    if args.ecc_zf:
+        note += "+zfecc"
+    results = fit_regions(combos, template, fits_dir, scan_id=scan_id,
+                          binary=args.lcmodel, note=note)
+    if not results:
+        print("# no region had sub-voxels passing the gates", file=sys.stderr)
+        return
+
+    write_manifest(fits_dir / f"{scan_id}_regions.csv", combos, results)
+    frame = summary_frame(combos, results, pipeline.metabolites)
+    frame.to_csv(out_root / f"{scan_id}_regional_results.csv", index=False)
+    rendered = len(list(fits_dir.glob(f"{scan_id}_*.png")))
+    print(f"# regional fits: {len(results)} regions, {rendered} plots -> {fits_dir}",
+          file=sys.stderr)
+    print(frame.to_string(index=False))
 
 
 def _config_for(data_dir: Path, scan_id: str, csv_path: Path, pfile: Path):

@@ -1,0 +1,245 @@
+"""Fit one spectrum per anatomical region — the average-then-fit estimator.
+
+Per-sub-voxel fitting answers "what is in this voxel?"; this answers "what is in
+this structure?", by combining the region's sub-voxels with their tissue
+fractions as weights and fitting the sum once. ``docs/recon-plan.md`` §3.7 calls
+the resulting ``.PS`` the primary deliverable: a structured residual under a peak
+is visible there and invisible in a table of numbers.
+
+The two estimators are **different quantities** and will differ systematically
+(§3.1): per-voxel fitting then averaging gives a *mean of ratios*, this gives a
+*ratio of means*. They agree only when Cre+PCr is uniform across the region.
+
+**Gating.** One sub-voxel set per region, not per metabolite: a combined spectrum
+has no metabolite to gate on yet. Following §3.2's Kreis caveat, selection uses
+only concentration-independent indicators — tissue fraction and the CRLB of the
+stable reference (Cre+PCr). Gating on the CRLB of the metabolite under study
+would preferentially discard exactly the cases a study is trying to detect.
+
+Weights are written alongside as a CSV. §3.7 flags this as the irrecoverable
+artefact: "which sub-voxels went into this putamen number, at what weights, and
+why were the others excluded" is a question that gets asked later, and the
+combination is a derived product that cannot be reconstructed from the spectrum.
+"""
+
+from __future__ import annotations
+
+import csv
+import dataclasses
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from ..io.config import Gates
+from ..segmentation.structures import Segmentation
+from .control import LCModelControl
+from .raw import write_raw
+from .runner import run_control
+from .tab import TabResult, parse_tab
+
+
+@dataclass
+class RegionCombination:
+    """One region's combined FID, and the record of how it was built."""
+
+    region: str
+    fid: np.ndarray
+    mask_values: list[int]
+    weights: list[float]
+    excluded: dict[int, str] = field(default_factory=dict)
+
+    @property
+    def n_voxels(self) -> int:
+        return len(self.mask_values)
+
+    @property
+    def effective_voxels(self) -> float:
+        return float(sum(self.weights))
+
+    def weights_frame(self) -> pd.DataFrame:
+        """Every candidate sub-voxel: weight if used, reason if not."""
+        rows = [
+            {"mask_value": mv, "weight": w, "included": True, "exclude_reason": ""}
+            for mv, w in zip(self.mask_values, self.weights)
+        ]
+        rows += [
+            {"mask_value": mv, "weight": 0.0, "included": False, "exclude_reason": why}
+            for mv, why in sorted(self.excluded.items())
+        ]
+        return pd.DataFrame(rows).sort_values("mask_value").reset_index(drop=True)
+
+
+def combine_regions(
+    fids: np.ndarray,
+    segmentation: Segmentation,
+    gates: Gates,
+    denom_sd: pd.Series | None = None,
+) -> list[RegionCombination]:
+    """Tissue-weighted sum of each region's sub-voxels.
+
+    ``fids`` is ``(n_subvoxels, n_points)`` in ``mask_value`` order (i.e. what
+    :meth:`mrsi_pipeline.recon.recon.ReconResult.fids` returns). ``denom_sd`` is
+    the Cre+PCr CRLB per ``mask_value``; when omitted, only the tissue gate
+    applies.
+    """
+    fids = np.asarray(fids)
+    combinations: list[RegionCombination] = []
+
+    for region, tissue in segmentation.structures.items():
+        used_mv: list[int] = []
+        used_w: list[float] = []
+        excluded: dict[int, str] = {}
+
+        for mask_value, fraction in tissue.items():
+            index = int(mask_value) - 1
+            if not 0 <= index < len(fids):
+                continue
+            if not fraction > gates.tissue_threshold:
+                continue  # not in the structure at all; not an exclusion
+            if denom_sd is not None:
+                sd = denom_sd.get(mask_value, np.nan)
+                if not (sd < gates.denom_crlb_limit):
+                    excluded[int(mask_value)] = (
+                        f"Cre+PCr %SD {sd:.0f} >= {gates.denom_crlb_limit:.0f}"
+                    )
+                    continue
+            used_mv.append(int(mask_value))
+            used_w.append(float(fraction))
+
+        if not used_mv:
+            combinations.append(RegionCombination(
+                region=region, fid=np.zeros(fids.shape[1], dtype=complex),
+                mask_values=[], weights=[], excluded=excluded))
+            continue
+
+        weights = np.array(used_w)
+        stack = fids[[mv - 1 for mv in used_mv]]
+        combined = (stack * weights[:, None]).sum(axis=0) / weights.sum()
+        combinations.append(RegionCombination(
+            region=region, fid=combined, mask_values=used_mv,
+            weights=used_w, excluded=excluded))
+
+    return combinations
+
+
+def _title(scan_id: str, item: RegionCombination, note: str = "") -> str:
+    """Stamp the plot with what it is and what produced it (§3.7).
+
+    LCModel prints TITLE at the top of the page, so every sheet is
+    self-documenting — which matters when a plot outlives the run that made it.
+    """
+    text = (f"{scan_id} {item.region} n={item.n_voxels} "
+            f"eff={item.effective_voxels:.2f}")
+    if note:
+        text = f"{text} {note}"
+    return text.replace("'", "")[:120]
+
+
+def fit_regions(
+    combinations: list[RegionCombination],
+    template: LCModelControl,
+    out_dir: str | Path,
+    *,
+    scan_id: str = "scan",
+    binary: str | Path | None = None,
+    note: str = "",
+    render: bool = True,
+    dpi: int = 150,
+) -> dict[str, TabResult]:
+    """Fit each region and write ``.RAW``/``.CONTROL``/``.tab``/``.csv``/``.PS``.
+
+    Unlike the per-sub-voxel path, plotting is **on**: the regional plot is the
+    artefact worth looking at, and it is the diagnostic for whether the
+    combination worked — imperfect alignment shows as structured residual under
+    the peaks rather than as a worse CRLB (§3.7).
+
+    Rendering to PNG is best-effort: a missing Ghostscript leaves the ``.PS``
+    files rather than failing a run that has already done the expensive part.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    results: dict[str, TabResult] = {}
+
+    for item in combinations:
+        if item.n_voxels == 0:
+            continue
+        stem = f"{scan_id}_{item.region}"
+        raw = write_raw(out_dir / f"{stem}.RAW", item.fid, stem)
+        control = dataclasses.replace(
+            template,
+            raw=raw,
+            tab=out_dir / f"{stem}.tab",
+            csv=out_dir / f"{stem}.csv",
+            ps=out_dir / f"{stem}.PS",
+            title=_title(scan_id, item, note),
+        )
+        control.write(out_dir / f"{stem}.CONTROL")
+        run_control(control, binary=binary)
+        results[item.region] = parse_tab(control.tab)
+
+        item.weights_frame().to_csv(out_dir / f"{stem}_weights.csv", index=False)
+
+        if render:
+            try:
+                from .plots import ps_to_pdf, ps_to_png
+
+                ps_to_png(control.ps, out_dir / f"{stem}.png", dpi=dpi)
+                ps_to_pdf(control.ps, out_dir / f"{stem}.pdf")
+            except Exception:
+                pass  # .PS is still there; previews are a convenience
+
+    return results
+
+
+def summary_frame(
+    combinations: list[RegionCombination],
+    results: dict[str, TabResult],
+    metabolites: list[str] | None = None,
+) -> pd.DataFrame:
+    """Per-region fit results, suffixed ``_af`` per §3.3.
+
+    Suffixes rather than a ``method`` column: a method column doubles the row
+    count, and any existing consumer doing a groupby without filtering would
+    silently double-count.
+    """
+    by_region = {c.region: c for c in combinations}
+    rows: list[dict] = []
+    for region, tab in results.items():
+        item = by_region[region]
+        table = tab.by_metabolite()
+        names = metabolites or tab.metabolites
+        for metabolite in names:
+            entry = table.get(metabolite)
+            if entry is None:
+                continue
+            rows.append({
+                "structure": region,
+                "metabolite": metabolite,
+                "ratio_af": entry.ratio,
+                "crlb_af": entry.pct_sd,
+                "fwhm_af": tab.fwhm_ppm,
+                "snr_af": tab.snr,
+                "n_voxels": item.n_voxels,
+                "effective_voxels": item.effective_voxels,
+            })
+    return pd.DataFrame(rows)
+
+
+def write_manifest(path: str | Path, combinations, results) -> Path:
+    """One row per region: what went in, and what came out."""
+    path = Path(path)
+    with path.open("w", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["region", "n_voxels", "effective_voxels", "excluded",
+                         "fwhm_ppm", "snr"])
+        for item in combinations:
+            tab = results.get(item.region)
+            writer.writerow([
+                item.region, item.n_voxels, f"{item.effective_voxels:.3f}",
+                len(item.excluded),
+                "" if tab is None else f"{tab.fwhm_ppm:.3f}",
+                "" if tab is None else f"{tab.snr:.0f}",
+            ])
+    return path
