@@ -1,0 +1,130 @@
+"""Recon-level quality checks.
+
+Currently one: whether residual water stays inside the excited volume.
+
+**Why it matters.** Water suppression works by putting water inside a narrow
+stop-band. A focal high-order shim optimises B0 over the PRESS box, which can
+leave the field well off-resonance *outside* it — far enough to push out-of-volume
+water clear of the stop-band, where it is not suppressed at all. That water then
+appears as a large artefact, and a receive channel sitting near the offending
+gradient sees far more of it than the rest of the array.
+
+Two consequences, both quiet:
+
+* the coil-combination weight for that channel is set by an artefact rather than
+  by its sensitivity to the volume of interest, so it is wrong;
+* if the artefact reaches the off-resonance band used to estimate the noise
+  covariance, ``Ψ`` is wrong too.
+
+Neither shows up as an error. Measured on the two studies to hand this does not
+fire — water is 4-16x stronger inside PRESS than outside on `testcsi53`, and no
+channel of 32 exceeds parity on either study — but neither is a focally shimmed
+acquisition, which is the case the mechanism predicts. Hence a standing check
+rather than a one-off look.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ..imaging.pfile import MRSIGeometry
+from .prewhiten import ppm_axis
+
+#: Band taken as residual water (ppm).
+WATER_BAND = (4.0, 5.4)
+
+#: A channel is flagged when out-of-volume water reaches this fraction of the
+#: in-volume signal. 1.0 means "more water outside the excited volume than
+#: inside", which is unambiguous; observed values are 0.06-0.56.
+DEFAULT_RATIO_LIMIT = 1.0
+
+#: ...or when it is this many times the array median, which catches a single
+#: badly placed channel long before it reaches parity.
+DEFAULT_OUTLIER_FACTOR = 3.0
+
+
+def press_mask(geometry: MRSIGeometry, matrix: tuple[int, int]) -> np.ndarray:
+    """Boolean ``(nx, ny)`` mask of the excited volume on the **acquired** grid.
+
+    Note the acquired voxel is ``fov / matrix``, not ``fov / zerofill`` — the
+    latter is the interpolated recon voxel and would give a mask far too small.
+    """
+    nx, ny = matrix
+    vx, vy = geometry.fov[0] / nx, geometry.fov[1] / ny
+    half_x = max(geometry.press_size[0] / vx, 1.0) / 2.0
+    half_y = max(geometry.press_size[1] / vy, 1.0) / 2.0
+
+    x = np.abs(np.arange(nx) - (nx - 1) / 2.0)
+    y = np.abs(np.arange(ny) - (ny - 1) / 2.0)
+    return (x[:, None] <= half_x) & (y[None, :] <= half_y)
+
+
+@dataclass
+class WaterContainment:
+    """Per-channel out-of-volume water, and which channels look wrong."""
+
+    ratio: np.ndarray  # out-of-PRESS / in-PRESS water, per channel
+    ratio_limit: float = DEFAULT_RATIO_LIMIT
+    outlier_factor: float = DEFAULT_OUTLIER_FACTOR
+    flagged: list[int] = field(default_factory=list)
+
+    @property
+    def median_ratio(self) -> float:
+        return float(np.median(self.ratio))
+
+    @property
+    def worst(self) -> int:
+        return int(np.argmax(self.ratio))
+
+    def summary(self) -> str:
+        text = (
+            f"out-of-PRESS water {self.ratio.min():.2f}-{self.ratio.max():.2f} "
+            f"(median {self.median_ratio:.2f})"
+        )
+        if self.flagged:
+            return f"{text} — FLAGGED channels {self.flagged}"
+        return f"{text} — all channels contained"
+
+
+def water_containment(
+    in_press: np.ndarray,
+    out_press: np.ndarray,
+    *,
+    ratio_limit: float = DEFAULT_RATIO_LIMIT,
+    outlier_factor: float = DEFAULT_OUTLIER_FACTOR,
+) -> WaterContainment:
+    """Assess per-channel water containment from summed in/out band energies.
+
+    Both arrays are ``(n_coils,)`` mean water-band magnitude. Kept separate from
+    the measurement so the recon can accumulate them per channel while streaming,
+    rather than holding every channel in memory.
+    """
+    in_press = np.asarray(in_press, dtype=float)
+    out_press = np.asarray(out_press, dtype=float)
+    ratio = out_press / np.where(in_press > 0, in_press, np.inf)
+
+    median = float(np.median(ratio))
+    flagged = sorted(
+        set(np.flatnonzero(ratio > ratio_limit).tolist())
+        | set(np.flatnonzero(ratio > outlier_factor * median).tolist())
+        if median > 0
+        else np.flatnonzero(ratio > ratio_limit).tolist()
+    )
+    return WaterContainment(
+        ratio=ratio, ratio_limit=ratio_limit,
+        outlier_factor=outlier_factor, flagged=[int(i) for i in flagged],
+    )
+
+
+def water_band_energy(
+    image: np.ndarray, sw: float, hzppm: float, mask: np.ndarray
+) -> tuple[float, float]:
+    """Mean water-band magnitude inside and outside ``mask`` for one channel."""
+    spectrum = np.fft.fftshift(np.fft.fft(image, axis=-1), axes=-1)
+    ppm = ppm_axis(spectrum.shape[-1], sw, hzppm)
+    lo, hi = min(WATER_BAND), max(WATER_BAND)
+    band = (ppm > lo) & (ppm < hi)
+    energy = np.abs(spectrum[..., band]).mean(axis=-1)
+    return float(energy[mask].mean()), float(energy[~mask].mean())

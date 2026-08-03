@@ -23,6 +23,7 @@ from .combine import CoilAccumulator
 from .ecc import ECCSettings, apply_ecc
 from .fermi import apply_fermi
 from .pfile_data import PfileLayout, iter_coil_kspace, read_layout
+from .qc import WaterContainment, press_mask, water_band_energy, water_containment
 from .prewhiten import (
     NoiseStats, covariance_from_samples, noise_samples, roemer_weights,
     sensitivity_map,
@@ -43,6 +44,7 @@ class ReconResult:
     ecc: ECCSettings | None = None
     ecc_zf: ECCSettings | None = None
     noise_stats: NoiseStats | None = None
+    water: WaterContainment | None = None
 
     @property
     def zerofill(self) -> int:
@@ -126,7 +128,7 @@ def _combine_prewhitened(coil_images, layout: PfileLayout, hzppm: float):
     stays at one channel, as in the unwhitened path.
     """
     samples, images, shape, dtype = [], [], None, None
-    for image in coil_images():
+    for image in coil_images(record_water=True):
         if shape is None:
             shape, dtype = image.shape, image.dtype
         # Subsample the off-resonance band: 10^4 samples is ample for a 32x32
@@ -180,18 +182,28 @@ def reconstruct(
     geometry = read_mrsi_geometry(pfile)
     size = zerofill or geometry.zerofill
 
-    def coil_images():
+    mask = press_mask(geometry, layout.matrix)
+    water_in: list[float] = []
+    water_out: list[float] = []
+
+    def coil_images(record_water: bool = False):
         for _, kspace in iter_coil_kspace(pfile, layout):
             if fermi:
                 kspace = apply_fermi(kspace, cutoff=fermi_cutoff, legacy=fermi_legacy)
-            yield kspace_to_image(kspace)
+            image = kspace_to_image(kspace)
+            if record_water:
+                inside, outside = water_band_energy(
+                    image, layout.spectral_width, hzppm, mask)
+                water_in.append(inside)
+                water_out.append(outside)
+            yield image
 
     if prewhiten:
         combined, noise_stats = _combine_prewhitened(coil_images, layout, hzppm)
     else:
         noise_stats = None
         accumulator: CoilAccumulator | None = None
-        for image in coil_images():
+        for image in coil_images(record_water=True):
             if accumulator is None:
                 accumulator = CoilAccumulator(shape=image.shape, dtype=image.dtype)
             accumulator.add(image)
@@ -218,4 +230,5 @@ def reconstruct(
         volume=volume, geometry=geometry, layout=layout,
         fermi=fermi, fermi_legacy=fermi_legacy, ecc=ecc, ecc_zf=ecc_zf,
         noise_stats=noise_stats,
+        water=water_containment(water_in, water_out) if water_in else None,
     )
