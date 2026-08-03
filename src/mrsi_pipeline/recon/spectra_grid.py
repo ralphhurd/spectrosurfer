@@ -23,6 +23,21 @@ DEFAULT_PPM_RANGE = (4.3, 0.2)
 #: Water reference frequency (ppm) — the carrier in this acquisition.
 WATER_PPM = 4.7
 
+#: Signal-free stretch used to estimate noise (ppm), per ``docs/recon-plan.md``
+#: §3.10. Well outside any metabolite resonance and inside the sampled band
+#: (+/- 19.6 ppm about water at this sweep width).
+NOISE_PPM_RANGE = (10.0, 24.0)
+
+
+def noise_level(spectra: np.ndarray, ppm: np.ndarray,
+                band: tuple[float, float] = NOISE_PPM_RANGE) -> np.ndarray:
+    """Per-spectrum noise sd, measured off-resonance where there is no signal."""
+    lo, hi = min(band), max(band)
+    mask = (ppm >= lo) & (ppm <= hi)
+    if not mask.any():
+        raise ValueError(f"noise band {band} ppm falls outside the spectrum")
+    return spectra[..., mask].real.std(axis=-1)
+
 
 def spectrum(fid: np.ndarray, zero_fill: int | None = None) -> np.ndarray:
     """Magnitude-mode spectrum of one FID, DC at the centre."""
@@ -46,15 +61,24 @@ def render_grid(
     hzppm: float = 127.765093,
     ppm_range: tuple[float, float] = DEFAULT_PPM_RANGE,
     real_part: bool = True,
+    normalize: str = "noise",
     title: str = "",
     labels: list[str] | None = None,
     dpi: int = 130,
 ) -> Path:
     """Draw ``fids`` (raster order, columns fastest) as an ``n_cols x n_rows`` grid.
 
-    Each panel is independently normalised. ``real_part`` plots the real
-    spectrum, which shows phase errors; set it False for magnitude mode, which
-    hides them.
+    ``normalize``:
+
+    * ``"noise"`` (default) — scale each spectrum by its own off-resonance noise
+      sd and share one y-axis across the grid, so **peak height reads as SNR**
+      and voxels are directly comparable. This is what you want for judging
+      where the data is good.
+    * ``"max"`` — scale each panel to its own maximum. Shape only; a weak voxel
+      looks as tall as a strong one, which flatters bad data.
+
+    ``real_part`` plots the real spectrum, which shows phase errors; set it False
+    for magnitude mode, which hides them.
     """
     import matplotlib
     matplotlib.use("Agg")
@@ -70,19 +94,42 @@ def render_grid(
     hi, lo = max(ppm_range), min(ppm_range)
     band = (ppm <= hi) & (ppm >= lo)
 
+    if normalize == "noise":
+        # One scale for the whole grid, in units of each voxel's own noise.
+        scale = noise_level(spectra, ppm)
+        scale = np.where(scale > 0, scale, 1.0)
+    elif normalize == "max":
+        scale = None
+    else:
+        raise ValueError(f"normalize must be 'noise' or 'max'; got {normalize!r}")
+
+    traces = []
+    for index in range(len(fids)):
+        trace = spectra[index][band]
+        trace = trace.real if real_part else np.abs(trace)
+        if scale is None:
+            peak = np.abs(trace).max()
+            trace = trace / (peak if peak else 1.0)
+        else:
+            trace = trace / scale[index]
+        traces.append(trace)
+
+    if scale is None:
+        ylim = (-0.45, 1.15)
+    else:
+        top = max(np.abs(t).max() for t in traces)
+        ylim = (-0.35 * top, 1.1 * top)
+
     fig, axes = plt.subplots(
         n_rows, n_cols, figsize=(1.5 * n_cols, 1.15 * n_rows),
         sharex=True, squeeze=False,
     )
-    for index in range(len(fids)):
+    for index, trace in enumerate(traces):
         row, col = divmod(index, n_cols)
         ax = axes[row][col]
-        trace = spectra[index][band]
-        trace = trace.real if real_part else np.abs(trace)
-        peak = np.abs(trace).max()
-        ax.plot(ppm[band], trace / (peak if peak else 1.0), lw=0.6, color="k")
+        ax.plot(ppm[band], trace, lw=0.6, color="k")
         ax.set_xlim(hi, lo)  # ppm decreases left to right, as spectra are read
-        ax.set_ylim(-0.45, 1.15)
+        ax.set_ylim(*ylim)
         ax.set_yticks([])
         ax.tick_params(labelsize=5)
         for side in ("top", "right", "left"):
