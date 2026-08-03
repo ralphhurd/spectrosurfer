@@ -90,6 +90,11 @@ def build_parser() -> argparse.ArgumentParser:
                           "index, i.e. isocenter 16.")
     fit.add_argument("--reuse", action="store_true",
                      help="Reuse per-voxel fits already on disk (resumes a run).")
+    fit.add_argument("--plot-voxels", nargs="+", metavar="COL,ROW",
+                     help="Also render per-sub-voxel plots for these voxels, e.g. "
+                          "--plot-voxels 17,17 18,17. Per-voxel plotting is off by "
+                          "default (§3.7) — this is the escape hatch for chasing a "
+                          "gate failure or a divergence between the estimators.")
     fit.add_argument("--no-regions", dest="regions", action="store_false",
                      help="Skip the per-anatomy regional fits. They are on by "
                           "default: the regional .PS is the artefact worth "
@@ -179,8 +184,13 @@ def main(argv: list[str] | None = None) -> int:
     pipeline = run_pipeline(config, spatial_noise=noise)
 
     if args.regions:
-        _fit_regions(args, pipeline, config.gates, fids, template,
-                     out_root, scan_id)
+        regional = _fit_regions(args, pipeline, config.gates, fids, template,
+                                out_root, scan_id)
+        if regional is not None:
+            _compare_estimators(pipeline.results, regional, out_root, scan_id)
+
+    if args.plot_voxels:
+        _plot_voxels(args, fids, grid, template, out_root, scan_id)
     print(f"# N_independent measured from the FIDs "
           f"(median {pipeline.results['n_independent'].median():.1f})",
           file=sys.stderr)
@@ -219,6 +229,70 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
     print(f"# regional fits: {len(results)} regions, {rendered} plots -> {fits_dir}",
           file=sys.stderr)
     print(frame.to_string(index=False))
+    return frame
+
+
+
+def _compare_estimators(per_voxel, regional, out_root: Path, scan_id: str) -> None:
+    """Divergence between mean-of-ratios and ratio-of-means (§3.3)."""
+    from ..lcmodel.compare import compare_estimators, summary
+
+    comparison = compare_estimators(per_voxel, regional)
+    if comparison.empty:
+        return
+    out = out_root / f"{scan_id}_estimator_comparison.csv"
+    comparison.to_csv(out, index=False)
+    print(f"# estimators: {summary(comparison)}", file=sys.stderr)
+    print(f"wrote {out}", file=sys.stderr)
+
+
+def _plot_voxels(args, fids, grid, template, out_root: Path, scan_id: str) -> None:
+    """Re-fit named sub-voxels with plotting on (§3.7's escape hatch).
+
+    Deliberately a separate pass: the main loop suppresses plots with LPS=0, and
+    re-running 81 fits to see one of them would be wasteful.
+    """
+    import dataclasses
+
+    from ..lcmodel.plots import ps_to_png
+    from ..lcmodel.raw import write_raw
+    from ..lcmodel.runner import run_control
+    from ..lcmodel.study import positions
+
+    coords = positions(grid)
+    fits_dir = out_root / f"{scan_id}_fits"
+    fits_dir.mkdir(parents=True, exist_ok=True)
+
+    wanted = []
+    for item in args.plot_voxels:
+        col, _, row = item.partition(",")
+        try:
+            wanted.append((int(col), int(row)))
+        except ValueError:
+            print(f"error: '{item}' is not COL,ROW", file=sys.stderr)
+            return
+
+    for col, row in wanted:
+        if (col, row) not in coords:
+            print(f"error: ({col},{row}) is outside the grid "
+                  f"(Col {grid.col_min}-{grid.col_max}, "
+                  f"Row {grid.row_min}-{grid.row_max})", file=sys.stderr)
+            continue
+        index = coords.index((col, row))
+        stem = f"{scan_id}_c{col:02d}_r{row:02d}"
+        raw = write_raw(fits_dir / f"{stem}.RAW", fids[index], stem)
+        control = dataclasses.replace(
+            template, raw=raw,
+            tab=fits_dir / f"{stem}.tab", csv=fits_dir / f"{stem}.csv",
+            ps=fits_dir / f"{stem}.PS",
+            title=f"{scan_id} sub-voxel col={col} row={row}",
+        )
+        run_control(control, binary=args.lcmodel)
+        try:
+            ps_to_png(control.ps, fits_dir / f"{stem}.png")
+        except Exception:
+            pass
+        print(f"# plotted sub-voxel ({col},{row}) -> {stem}.png", file=sys.stderr)
 
 
 def _config_for(data_dir: Path, scan_id: str, csv_path: Path, pfile: Path):
