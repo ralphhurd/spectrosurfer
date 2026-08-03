@@ -155,3 +155,53 @@ def test_settings_round_trip_through_apply():
     a = apply_ecc(noecc, SW, ECCSettings(extrapolation="hold"))
     b = apply_ecc(noecc, SW, extrapolation="hold")
     assert np.allclose(a, b)
+
+
+# --- post-zerofill variant (§3.4 item 2) --------------------------------
+
+PFILE = Path(
+    "/Users/ralphh/Desktop/mrsi_data/testcsi_test/32599_5_1_pfile.7/P88064.7"
+)
+needs_pfile = pytest.mark.skipif(not PFILE.exists(), reason="P-file not present")
+
+
+@needs_pfile
+def test_post_zerofill_ecc_is_a_separate_flag():
+    """`ecc` and `ecc_zf` are different operations and must not be conflated.
+
+    The first corrects field phase on the acquired grid; the second removes a
+    beat introduced by interpolation (§2.4b). They compose, and each is recorded
+    on the result for provenance.
+    """
+    from mrsi_pipeline.recon.recon import reconstruct
+
+    settings = ECCSettings()
+    plain = reconstruct(PFILE, fermi=False)
+    after = reconstruct(PFILE, fermi=False, ecc_zf=settings)
+
+    assert plain.ecc_zf is None and after.ecc_zf is settings
+    assert not np.allclose(plain.voxel(16, 16), after.voxel(16, 16))
+    # Phase-only, so the magnitude envelope is untouched.
+    assert np.allclose(np.abs(plain.voxel(16, 16)), np.abs(after.voxel(16, 16)),
+                       rtol=1e-5)
+
+
+@needs_pfile
+def test_second_ecc_pass_is_not_idempotent():
+    """§2.4b reports SAGE's ECC as idempotent. Ours is not, and that is expected.
+
+    Applying a time-varying phase mixes frequencies, so the low-pass after
+    correction does not see the same components it saw before — `lowpass(x *
+    exp(-i phi))` is not `lowpass(x) * exp(-i phi)`. A second pass therefore
+    finds something left to remove (measured: ~3.5% of peak). Pinned so the
+    difference from the plan's claim stays visible rather than being assumed
+    away.
+    """
+    from mrsi_pipeline.recon.recon import reconstruct
+
+    settings = ECCSettings()
+    once = reconstruct(PFILE, fermi=False, ecc=settings).voxel(16, 16)
+    twice = reconstruct(PFILE, fermi=False, ecc=settings,
+                        ecc_zf=settings).voxel(16, 16)
+    residual = np.abs(twice - once).max() / np.abs(once).max()
+    assert 1e-3 < residual < 0.1, f"unexpected second-pass residual {residual:.2e}"

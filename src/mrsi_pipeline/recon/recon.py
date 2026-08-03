@@ -37,6 +37,7 @@ class ReconResult:
     fermi: bool
     fermi_legacy: bool
     ecc: ECCSettings | None = None
+    ecc_zf: ECCSettings | None = None
 
     @property
     def zerofill(self) -> int:
@@ -118,6 +119,7 @@ def reconstruct(
     fermi_cutoff: float | None = None,
     zerofill: int | None = None,
     ecc: ECCSettings | None = None,
+    ecc_zf: ECCSettings | None = None,
 ) -> ReconResult:
     """Reconstruct a P-file into a zero-filled sub-voxel volume.
 
@@ -155,7 +157,15 @@ def reconstruct(
         combined = apply_ecc(combined, layout.spectral_width, ecc)
 
     volume = zerofill_image(combined, size)
+    if ecc_zf is not None:
+        # A *second*, different correction (§3.4 item 2). What it removes is the
+        # beat phase created by interpolating between voxels at different water
+        # frequencies — an artefact of zero-filling, not a field effect (§2.4b).
+        # This is the variant §2.2 measured at N_eff 21.9 -> 57.4 on a 9x9 block,
+        # and the one §3.11's bias study exists to gate. Off by default.
+        volume = apply_ecc(volume, layout.spectral_width, ecc_zf)
+
     return ReconResult(
         volume=volume, geometry=geometry, layout=layout,
-        fermi=fermi, fermi_legacy=fermi_legacy, ecc=ecc,
+        fermi=fermi, fermi_legacy=fermi_legacy, ecc=ecc, ecc_zf=ecc_zf,
     )
