@@ -20,6 +20,7 @@ import numpy as np
 from ..grid.reconcile import GridSpec
 from ..imaging.pfile import MRSIGeometry, read_mrsi_geometry
 from .combine import CoilAccumulator
+from .ecc import ECCSettings, apply_ecc
 from .fermi import apply_fermi
 from .pfile_data import PfileLayout, iter_coil_kspace, read_layout
 from .spatial import kspace_to_image, zerofill_image
@@ -35,6 +36,7 @@ class ReconResult:
     layout: PfileLayout
     fermi: bool
     fermi_legacy: bool
+    ecc: ECCSettings | None = None
 
     @property
     def zerofill(self) -> int:
@@ -115,6 +117,7 @@ def reconstruct(
     fermi_legacy: bool = False,
     fermi_cutoff: float | None = None,
     zerofill: int | None = None,
+    ecc: ECCSettings | None = None,
 ) -> ReconResult:
     """Reconstruct a P-file into a zero-filled sub-voxel volume.
 
@@ -143,8 +146,16 @@ def reconstruct(
     if accumulator is None:
         raise ValueError(f"{pfile.name}: no coil data")
 
-    volume = zerofill_image(accumulator.result(), size)
+    combined = accumulator.result()
+    if ecc is not None:
+        # On the acquired grid, after combination and before zero-filling: this
+        # is the physical correction (§3.4). Applying it after interpolation
+        # instead removes a beat artefact between voxels at different water
+        # frequencies, which is a different operation with different bias risk.
+        combined = apply_ecc(combined, layout.spectral_width, ecc)
+
+    volume = zerofill_image(combined, size)
     return ReconResult(
         volume=volume, geometry=geometry, layout=layout,
-        fermi=fermi, fermi_legacy=fermi_legacy,
+        fermi=fermi, fermi_legacy=fermi_legacy, ecc=ecc,
     )

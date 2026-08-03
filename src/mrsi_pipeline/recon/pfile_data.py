@@ -53,6 +53,7 @@ class PfileLayout:
     frames_per_coil: int  # includes the skipped padding frame
     points: int  # complex points per frame
     matrix: tuple[int, int]  # acquired CSI matrix (nx, ny)
+    spectral_width: float = 5000.0  # Hz; dwell = 1 / spectral_width
 
     @property
     def acquired_frames(self) -> int:
@@ -95,6 +96,7 @@ def read_layout(path: str | Path) -> PfileLayout:
     layout = PfileLayout(
         offset=offset, n_coils=n_coils, frames_per_coil=frames,
         points=points, matrix=(nx, ny),
+        spectral_width=_first_present(hdr, "rhr_spectral_width", "rhr_rh_user0"),
     )
 
     if frames != layout.acquired_frames + 1:
