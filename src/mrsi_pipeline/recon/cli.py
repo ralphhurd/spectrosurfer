@@ -139,11 +139,15 @@ def _fermi_params(diameter_pct: float, transition_pct: float, matrix: int):
     return cutoff, kt
 
 
-#: How the run splits, by wall clock: recon is a fixed ~40s, the fits scale with
-#: the grid and dominate, the ROI join and regional fits are the tail. Rough on
-#: purpose — a bar that is honest about which stage it is in beats a precise one.
-_STAGE_RECON = 0.15
-_STAGE_FITS = 0.70
+#: Where a run's wall clock goes, measured (testcsi_legacy, 99 sub-voxels, 18
+#: workers, 36.6s total): recon 0.7s, per-voxel fits 21.5s, ROI join <0.1s,
+#: regional fits and their plots 14.4s. The regional stage is serial — one
+#: LCModel call plus two Ghostscript renders per region — so it stays a third of
+#: the run however many workers the voxel fits get, and giving it a tenth of the
+#: bar made it look hung.
+_STAGE_RECON = 0.03
+_STAGE_FITS = 0.62
+_STAGE_REGIONS = 0.32
 
 
 def main(argv: list[str] | None = None,
@@ -219,6 +223,7 @@ def main(argv: list[str] | None = None,
         report(1.0, "done")
         return 0
     report(_STAGE_RECON + _STAGE_FITS, "joining ROIs")
+    joined = _STAGE_RECON + _STAGE_FITS
 
     # The ROI join, with the measured independent count rather than the estimate.
     # Built explicitly rather than via from_scan_dir: segmentation lives with the
@@ -229,14 +234,19 @@ def main(argv: list[str] | None = None,
     pipeline = run_pipeline(config, spatial_noise=noise)
 
     if args.regions:
-        report(0.90, "fitting regions")
+        def on_region(done: int, total: int, region: str) -> None:
+            report(joined + _STAGE_REGIONS * done / max(total, 1),
+                   f"fitting region {done}/{total} ({region})")
+
+        report(joined, "combining regions")
         regional = _fit_regions(args, pipeline, config.gates, fids, template,
-                                out_root, scan_id)
+                                out_root, scan_id, progress=on_region)
         if regional is not None:
             _compare_estimators(pipeline.results, regional, out_root, scan_id)
 
     if args.plot_voxels:
         _plot_voxels(args, fids, grid, template, out_root, scan_id)
+    report(0.98, "writing results")
     print(f"# N_independent measured from the FIDs "
           f"(median {pipeline.results['n_independent'].median():.1f})",
           file=sys.stderr)
@@ -249,7 +259,8 @@ def main(argv: list[str] | None = None,
 
 
 
-def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id: str):
+def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id: str,
+                 progress=None):
     """Per-anatomy average-then-fit, with plots (§3.1, §3.7)."""
     from ..lcmodel.regional import (
         combine_regions, fit_regions, summary_frame, write_manifest,
@@ -264,7 +275,7 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
     if args.ecc_zf:
         note += "+zfecc"
     results = fit_regions(combos, template, fits_dir, scan_id=scan_id,
-                          binary=args.lcmodel, note=note)
+                          binary=args.lcmodel, note=note, progress=progress)
     if not results:
         print("# no region had sub-voxels passing the gates", file=sys.stderr)
         return

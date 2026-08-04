@@ -72,6 +72,35 @@ def test_empty_region_is_reported_not_dropped():
     assert got.effective_voxels == 0.0
 
 
+def test_progress_counts_only_the_regions_actually_fitted(tmp_path, monkeypatch):
+    """The regional stage is a third of a run's wall clock, so the bar has to
+    move within it — and an empty region is skipped, not counted."""
+    from pathlib import Path
+
+    from mrsi_pipeline.lcmodel import regional
+    from mrsi_pipeline.lcmodel.control import LCModelControl
+    from mrsi_pipeline.lcmodel.tab import TabResult
+
+    seg = _seg(put={1: 1.0}, caud={2: 1.0}, nacc={3: 0.0, 4: 0.0})
+    combos = combine_regions(_fids(), seg, Gates())
+    assert [c.n_voxels for c in combos] == [1, 1, 0]
+
+    monkeypatch.setattr(regional, "run_control", lambda control, binary=None: None)
+    monkeypatch.setattr(
+        regional, "parse_tab",
+        lambda path: TabResult(concentrations=[], fwhm_ppm=0.05, snr=20.0),
+    )
+
+    seen = []
+    regional.fit_regions(
+        combos,
+        LCModelControl(basis=Path("/dev/null"), raw=Path("/dev/null"), title="t"),
+        tmp_path, scan_id="s", render=False,
+        progress=lambda done, total, region: seen.append((done, total, region)),
+    )
+    assert seen == [(1, 2, "put"), (2, 2, "caud")]
+
+
 def test_weights_frame_records_included_and_excluded():
     seg = _seg(put={1: 1.0, 2: 1.0})
     denom = pd.Series({1: 3.0, 2: 40.0})

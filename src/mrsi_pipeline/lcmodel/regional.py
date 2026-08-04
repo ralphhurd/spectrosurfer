@@ -28,6 +28,7 @@ import csv
 import dataclasses
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 import pandas as pd
@@ -147,6 +148,7 @@ def fit_regions(
     note: str = "",
     render: bool = True,
     dpi: int = 150,
+    progress: Callable[[int, int, str], None] | None = None,
 ) -> dict[str, TabResult]:
     """Fit each region and write ``.RAW``/``.CONTROL``/``.tab``/``.csv``/``.PS``.
 
@@ -157,14 +159,17 @@ def fit_regions(
 
     Rendering to PNG is best-effort: a missing Ghostscript leaves the ``.PS``
     files rather than failing a run that has already done the expensive part.
+
+    ``progress`` is called ``(done, total, region)`` after each region. This
+    stage is a third of a run's wall clock — one LCModel invocation plus two
+    Ghostscript renders per region, all serial — so it needs to be visible.
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     results: dict[str, TabResult] = {}
 
-    for item in combinations:
-        if item.n_voxels == 0:
-            continue
+    fittable = [c for c in combinations if c.n_voxels > 0]
+    for done, item in enumerate(fittable, start=1):
         stem = f"{scan_id}_{item.region}"
         raw = write_raw(out_dir / f"{stem}.RAW", item.fid, stem)
         control = dataclasses.replace(
@@ -189,6 +194,9 @@ def fit_regions(
                 ps_to_pdf(control.ps, out_dir / f"{stem}.pdf")
             except Exception:
                 pass  # .PS is still there; previews are a convenience
+
+        if progress:
+            progress(done, len(fittable), item.region)
 
     return results
 
