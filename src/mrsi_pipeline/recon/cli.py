@@ -139,15 +139,15 @@ def _fermi_params(diameter_pct: float, transition_pct: float, matrix: int):
     return cutoff, kt
 
 
-#: Where a run's wall clock goes, measured (testcsi_legacy, 99 sub-voxels, 18
-#: workers, 36.6s total): recon 0.7s, per-voxel fits 21.5s, ROI join <0.1s,
-#: regional fits and their plots 14.4s. The regional stage is serial — one
-#: LCModel call plus two Ghostscript renders per region — so it stays a third of
-#: the run however many workers the voxel fits get, and giving it a tenth of the
-#: bar made it look hung.
+#: Where a run's wall clock goes, measured (testcsi_legacy, 99 sub-voxels, 4
+#: regions, 18 workers, ~25s total): recon 0.7s, per-voxel fits 21.5s, ROI join
+#: <0.1s, regional fits and their plots 3.3s. Both fit stages are parallel, and
+#: a study has far fewer regions than sub-voxels, so the regional stage is one
+#: round of LCModel-plus-Ghostscript whatever the region count — it does not
+#: grow the way the grid does.
 _STAGE_RECON = 0.03
-_STAGE_FITS = 0.62
-_STAGE_REGIONS = 0.32
+_STAGE_FITS = 0.84
+_STAGE_REGIONS = 0.13
 
 
 def main(argv: list[str] | None = None,
@@ -275,7 +275,8 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
     if args.ecc_zf:
         note += "+zfecc"
     results = fit_regions(combos, template, fits_dir, scan_id=scan_id,
-                          binary=args.lcmodel, note=note, progress=progress)
+                          binary=args.lcmodel, note=note, workers=args.workers,
+                          progress=progress)
     if not results:
         print("# no region had sub-voxels passing the gates", file=sys.stderr)
         return

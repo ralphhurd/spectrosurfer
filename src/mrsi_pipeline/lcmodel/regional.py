@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import csv
 import dataclasses
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -148,6 +149,7 @@ def fit_regions(
     note: str = "",
     render: bool = True,
     dpi: int = 150,
+    workers: int = 1,
     progress: Callable[[int, int, str], None] | None = None,
 ) -> dict[str, TabResult]:
     """Fit each region and write ``.RAW``/``.CONTROL``/``.tab``/``.csv``/``.PS``.
@@ -160,16 +162,20 @@ def fit_regions(
     Rendering to PNG is best-effort: a missing Ghostscript leaves the ``.PS``
     files rather than failing a run that has already done the expensive part.
 
-    ``progress`` is called ``(done, total, region)`` after each region. This
-    stage is a third of a run's wall clock — one LCModel invocation plus two
-    Ghostscript renders per region, all serial — so it needs to be visible.
+    ``progress`` is called ``(done, total, region)`` after each region.
+
+    ``workers`` > 1 fits regions concurrently. As with the per-sub-voxel grid,
+    regions are independent — distinct file stems, and each LCModel run gets its
+    own scratch directory — so results do not depend on it. Regions are a third
+    of a run's wall clock and there are only a handful of them, so one thread
+    each is the usual choice.
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    results: dict[str, TabResult] = {}
 
     fittable = [c for c in combinations if c.n_voxels > 0]
-    for done, item in enumerate(fittable, start=1):
+
+    def work(item: RegionCombination) -> tuple[str, TabResult]:
         stem = f"{scan_id}_{item.region}"
         raw = write_raw(out_dir / f"{stem}.RAW", item.fid, stem)
         control = dataclasses.replace(
@@ -182,7 +188,7 @@ def fit_regions(
         )
         control.write(out_dir / f"{stem}.CONTROL")
         run_control(control, binary=binary)
-        results[item.region] = parse_tab(control.tab)
+        result = parse_tab(control.tab)
 
         item.weights_frame().to_csv(out_dir / f"{stem}_weights.csv", index=False)
 
@@ -194,9 +200,25 @@ def fit_regions(
                 ps_to_pdf(control.ps, out_dir / f"{stem}.pdf")
             except Exception:
                 pass  # .PS is still there; previews are a convenience
+        return item.region, result
 
-        if progress:
-            progress(done, len(fittable), item.region)
+    results: dict[str, TabResult] = {}
+
+    def collect(pairs) -> None:
+        for done, (region, result) in enumerate(pairs, start=1):
+            results[region] = result
+            if progress:
+                progress(done, len(fittable), region)
+
+    # ``map`` submits everything at once but yields in submission order, so the
+    # dict follows the caller's region order however the threads interleave —
+    # the summary frame and the manifest must not reshuffle with the worker
+    # count — while progress still arrives during the run rather than after it.
+    if workers > 1 and len(fittable) > 1:
+        with ThreadPoolExecutor(max_workers=min(workers, len(fittable))) as pool:
+            collect(pool.map(work, fittable))
+    else:
+        collect(work(item) for item in fittable)
 
     return results
 

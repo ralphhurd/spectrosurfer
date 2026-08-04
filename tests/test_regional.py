@@ -72,9 +72,13 @@ def test_empty_region_is_reported_not_dropped():
     assert got.effective_voxels == 0.0
 
 
-def test_progress_counts_only_the_regions_actually_fitted(tmp_path, monkeypatch):
-    """The regional stage is a third of a run's wall clock, so the bar has to
-    move within it — and an empty region is skipped, not counted."""
+@pytest.mark.parametrize("workers", [1, 4])
+def test_progress_counts_only_the_regions_actually_fitted(
+    tmp_path, monkeypatch, workers
+):
+    """The bar has to move within the regional stage, and an empty region is
+    skipped rather than counted. Region order must not depend on the worker
+    count: the summary frame and manifest follow this dict."""
     from pathlib import Path
 
     from mrsi_pipeline.lcmodel import regional
@@ -92,13 +96,14 @@ def test_progress_counts_only_the_regions_actually_fitted(tmp_path, monkeypatch)
     )
 
     seen = []
-    regional.fit_regions(
+    got = regional.fit_regions(
         combos,
         LCModelControl(basis=Path("/dev/null"), raw=Path("/dev/null"), title="t"),
-        tmp_path, scan_id="s", render=False,
+        tmp_path, scan_id="s", render=False, workers=workers,
         progress=lambda done, total, region: seen.append((done, total, region)),
     )
     assert seen == [(1, 2, "put"), (2, 2, "caud")]
+    assert list(got) == ["put", "caud"]
 
 
 def test_weights_frame_records_included_and_excluded():
