@@ -103,6 +103,12 @@ def build_parser() -> argparse.ArgumentParser:
                           "combination worked (§3.7).")
     fit.add_argument("--no-aggregate", action="store_true",
                      help="Stop after writing the study CSV; skip the ROI join.")
+    fit.add_argument("--no-spectra-png", dest="spectra_png", action="store_false",
+                     help="Skip Figure 2's panel C — the analysed sub-voxel "
+                          "spectra on a shared, noise-normalised scale. It is "
+                          "the qualitative check the numbers do not give: water "
+                          "suppression across the slab, lipid bleed, which "
+                          "corner of the grid is worth fitting.")
 
     # Same names and defaults as `mrsi-analyze`: the two entry points must not
     # disagree about which sub-voxels count, and the GUI passes the Segmentation
@@ -214,6 +220,11 @@ def main(argv: list[str] | None = None,
     print(f"# fitted {len(fits)} sub-voxels in {time.time() - started:.0f}s | "
           f"{summarize(fits)}", file=sys.stderr)
 
+    if args.spectra_png:
+        report(_STAGE_RECON + _STAGE_FITS, "drawing panel C")
+        _render_spectra(args, result, fids, grid, noise, out_root, scan_id,
+                        template.hzpppm)
+
     csv_path = write_assembled_csv(fits, out_root / f"{scan_id}_r_subcort.csv")
     print(f"wrote {csv_path}", file=sys.stderr)
     _write_manifest(out_root / f"{scan_id}_recon_manifest.json", args, pfile,
@@ -257,6 +268,40 @@ def main(argv: list[str] | None = None,
     return 0
 
 
+
+
+def _settings_caption(args) -> str:
+    """The recon settings, as a reader of the panel needs them."""
+    if args.fermi:
+        fermi = (f"Fermi {args.fermi_diameter:g}/{args.fermi_transition:g}"
+                 + (" (legacy)" if args.fermi_legacy else ""))
+    else:
+        fermi = "Fermi OFF"
+    ecc = []
+    if args.ecc:
+        ecc.append(f"ECC before ZF (acquired grid, {args.ecc_extrapolation})")
+    if args.ecc_zf:
+        ecc.append(f"post-ZF ECC ({args.ecc_extrapolation})")
+    return " — ".join([fermi, *(ecc or ["ECC OFF"])])
+
+
+def _render_spectra(args, result, fids, grid, noise, out_root: Path, scan_id: str,
+                    hzppm: float):
+    """Panel C. Best-effort: a missing matplotlib must not fail a fitted run."""
+    from .spectra import MatplotlibMissing, render_spectral_grid
+
+    out = out_root / f"{scan_id}_panelC_spectra.png"
+    try:
+        render_spectral_grid(
+            fids, grid, out,
+            sw=result.layout.spectral_width, hzppm=hzppm,
+            noise_sd=np.sqrt(noise.variance),
+            title=f"{scan_id} — {_settings_caption(args)}",
+        )
+    except MatplotlibMissing as exc:
+        print(f"# panel C skipped: {exc}", file=sys.stderr)
+        return
+    print(f"wrote {out}", file=sys.stderr)
 
 
 def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id: str,
