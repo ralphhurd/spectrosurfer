@@ -585,23 +585,165 @@ The operation under test acts on interpolation *between* voxels, so:
    that varies with local shim quality** — that means a systematic differing
    between brain regions and between subjects, far worse than a constant offset.
    This is the single most important question the study answers.
-3. **Titrate, don't spot-check.** Sweep PCr/tCr 0→1 in steps (Figure 5 approach),
-   fit slope and intercept per condition. Constant offset vs concentration-
-   dependent slope are different failure modes and only the second is fatal for
-   dynamic studies. Repeat at two or three field steepnesses to see whether the
-   slope itself moves.
+3. **Titrate, don't spot-check.** Fit slope and intercept per condition. Constant
+   offset vs concentration-dependent slope are different failure modes and only
+   the second is fatal for dynamic studies. Repeat at two or three field
+   steepnesses to see whether the slope itself moves. **The endpoint is Glu, not
+   PCr/tCr** — see "Choosing the titrated species" below.
 4. **Keep 5% residual water in the model.** It is the ECC reference — a
    simulation without it cannot test the thing under test. Its phase must follow
-   the same B0 map as the metabolites.
+   the same B0 map as the metabolites. **Satisfied at the basis level**: the
+   basis in use is primarily experimental and carries residual water by design.
 
 Conditions: ECC-ZF (reference), ZF-ECC, ECC-ZF-ECC. Measure per-voxel bias and
 ROI-combined bias separately — they can differ, since the combination is where
 the decorrelation acts.
 
-**Cheap preliminary worth running first.** Fit the same voxels with and without
-the optional final ECC and check whether concentration *ratios* move at all. If
-ratios are stable across a range of field conditions, bias is bounded and the
+#### Phantom construction (RH, 2026-08-04)
+
+**Ground truth from a fit to the average of the 9x9 array of `testcsi_test`.**
+High SNR, and self-consistent with this scanner, sequence and basis — so no model
+mismatch is smuggled in. Whatever bias produced those amplitudes is irrelevant
+once they are *inputs to the simulator*: they become exact truth by construction.
+That also bounds the claim — the study measures **recon-induced** bias only,
+since the simulated data is exactly representable by the basis.
+
+The non-metabolite signal (MM + spline baseline) is extracted from the same fit
+and re-added. Its absolute *shape* does not matter under these control
+parameters — `DKNTMN=0.02` holds the spline stiff (measured `alphaB` 0.016, ~2
+inflections either way). That invariance is about shape, not amplitude.
+
+**Linewidth budget.** 1.25 Hz exponential apodisation for metabolite T2
+(T2 = 255 ms), plus the observed B0 distribution for T2*. Checked against
+`testcsi53`: intra-voxel B0 SD 1.87 Hz → 4.40 Hz Gaussian, which with the 1.25 Hz
+Lorentzian gives a Voigt FWHM of **5.11 Hz** against the observed **6.13 Hz**
+(0.048 ppm). The 1.0 Hz shortfall needs an intra-voxel SD of ~2.3 Hz to close;
+the phase map is finer-resolution and likely smoothed relative to true
+dephasing, and an experimental basis carries some width of its own. **Reproducing
+6.13 Hz is an acceptance test on the simulator**, not an afterthought.
+
+**The two B0 statistics do different jobs**, and `imaging/phase_stats.py` already
+returns both: `sd_hz` **within** a voxel drives T2* broadening; `mean_hz`
+**between** voxels is the frequency dispersion the recon interpolates across and
+the only one ECC acts on. On `testcsi53` the between-voxel SD is 2.21 Hz
+(peak-to-peak 12.0) — the well-shimmed end of the range, which is why the
+focally-shimmed arm matters.
+
+**Arms.** A 5x5 of *identical* ground truth at the centre:
+
+* **flat B0** — the null. Bias must come out at zero; if it does not, the chain
+  is broken and nothing downstream is interpretable.
+* **real B0 map** — the first active arm. The map is not a decoration on the
+  uniform phantom; it *is* the independent variable, since a spatially flat
+  object gives the operation under test nothing to act on.
+
+**Embed the patch, do not leave an island.** A 5x5 of signal in an otherwise
+empty FOV is a sharp edge in image space, so PSF ringing would dominate the
+measured bias — an artefact of the phantom. Fill the acquired matrix with the
+uniform object and measure only the central 5x5.
+
+**Order of work, so the basis reader is not on the critical path.** Enabling
+`LCOORD`/`FILCOO` makes LCModel write a `.COORD` holding the data, total fit and
+baseline arrays: ground truth is then the fit, the non-metabolite signal is the
+baseline, and **arm 1 needs no basis parser at all**. A reader is required only
+for the titration, which scales one basis function independently.
+
+**The simulation must enter the same code path as real data.** `reconstruct()`
+currently starts from a P-file; the post-coil-combination spatial path (Fermi →
+FFT → zerofill → ECC) needs to be callable on synthetic k-space, rather than
+composing those functions separately — otherwise the study characterises a copy
+of the recon. Coil combination is not under test, so a single combined channel
+with noise matched to the measured tail σ is a fair simplification.
+
+**GM/WM realism buys nothing** for the ECC arm and is deliberately out of scope;
+see the estimator section below for where heterogeneity *is* needed.
+
+#### Choosing the titrated species: Glu, not PCr/tCr
+
+PCr/Cr separation was the endpoint of the earlier single-voxel work. It is not
+the primary goal in these subcortical studies, and the measured conditioning
+says it would be the wrong probe here anyway. **Glu is the endpoint; Glx is
+secondary; PCr/Cr is out of scope for this study.**
+
+Measured on the gated sub-voxels of both studies (default settings, post-ZF ECC
+on), plus the production reference voxel:
+
+| | Glu | Gln | Glu+Gln |
+|---|---|---|---|
+| `testcsi53`, median %SD | **16** | 50 | 18 |
+| `testcsi25`, median %SD | 26 | 48 | 25 |
+| production reference voxel (16,16) | **15** | 89 | 22 |
+
+* **Glx does not behave the way the usual argument assumes.** Reporting Glu+Gln
+  is normally justified by the parts anti-correlating, so the sum is better
+  determined than either. Here the errors are **positively** correlated,
+  ρ ≈ +0.17: the observed absolute SD of Glx (2.08 / 1.77) *exceeds* the
+  independent-error prediction (1.94 / 1.63). Glx **inherits** Gln's error
+  rather than cancelling it.
+* **Gln is not measurable per-voxel at all** — 48-50 %SD median, 89 % at the
+  production reference. The 30 % metabolite gate excludes it almost everywhere
+  (0-1 gated voxels across both studies), so any per-voxel Gln or Glx endpoint
+  is computed on a severely SNR-selected subset.
+* **This is visible in the preliminary below**: on `testcsi25` Glu moves −0.15 %
+  when ECC is switched off while Glx moves −7.65 %, i.e. Gln carries the entire
+  shift. The Glx sensitivity is Gln's ill-conditioning being pushed around.
+
+**Two sweeps, not one.**
+
+* **(a) Glu at fixed Gln** — absolute bias in the endpoint of interest.
+* **(b) The Glu/Gln split at fixed Glx** — the separation question, and the true
+  analogue of the PCr/Cr sweep. Answerable **only** on the SNR ladder below: at
+  per-voxel SNR the split is undetermined before the recon touches it.
+
+**Range is physiological, not 0→1.** PCr/tCr 0→1 was reasonable because both
+endpoints are physically reachable. Glu → 0 is not, and LCModel's soft
+non-negativity misbehaves near zero, which would contaminate the fitted slope
+with an artefact of the constraint. The reference voxel gives Glu ≈ 9.7,
+Gln ≈ 2.06 (institutional units), Glu/Glx ≈ 0.83. Sweep **Glu ±40 % about 9.7**
+and the **split over 0.60-0.95**.
+
+**tCr is exonerated as the reference for this operation** (see the preliminary):
+Cre+PCr moves −0.6 to −0.7 % across the ECC switch against Glx's −5.8/−7.7 %, so
+it can be held fixed as a control. The simulation should still report absolute
+and ratio bias separately — decomposing the two is something only the simulation
+can do — but the real data already says the numerator is where the action is.
+
+#### Cheap preliminary — RUN 2026-08-04, and it does NOT clear ECC
+
+Fit the same voxels with and without the optional final ECC and check whether
+concentration *ratios* move at all; if they are stable, bias is bounded and the
 full study becomes confirmatory rather than exploratory.
+
+Run on both studies, restricted to sub-voxels passing the gates in **both**
+conditions so gate-membership changes cannot confound it. Ratio change when
+post-ZF ECC is switched **off** (median, IQR, % of voxels sharing the sign):
+
+| metabolite | `testcsi53` (n=62) | `testcsi25` (n=51) |
+|---|---|---|
+| NAA | **+0.54 %** [+0.02,+1.62], 74 % | **−0.80 %** [−2.64,+0.24], 69 % |
+| Glu | −4.04 % [−5.63,−1.67], 84 % | −2.72 % [−5.60,+1.35], 73 % |
+| Glu+Gln | **−5.80 %** [−8.89,−2.63], 80 % | **−8.97 %** [−10.62,−3.24], 86 % |
+
+**Ratios are not stable, so the full study stands.** Glu+Gln moves 6-9 % with a
+consistent sign on both studies — the order of the biological effects the pilot
+is powered for.
+
+* **It does not say which condition is right**, only that they differ. Without
+  ground truth that is unanswerable, which is what the forward model is for.
+* **Precision is unchanged; the central value moved.** "Per-voxel fits are flat
+  with and without ECC" (§2.4a, measured) was about %SD / FWHM / S/N and remains
+  true. Accuracy and precision are separable here and only the first is at issue.
+* **The effect tracks J-coupling.** Singlet-dominated NAA moves ≤1 %; the coupled
+  multiplets move 3-9 %. A phase-only correction perturbs multiplet phase far
+  more than a singlet — and this is a specific prediction the forward model must
+  reproduce, which doubles as a validity check on the simulation.
+* **NAA's sign differs between the two studies** (+0.54 % vs −0.80 %). Small, but
+  that is the signature item 2 calls disqualifying. Two studies cannot establish
+  it; it is what the focally-shimmed arm exists to test.
+* Do **not** quote the raw signed-rank p-values (1e-3 to 3e-7). Neighbouring
+  sub-voxels are spatially correlated — the whole §2.2 story — so voxel-wise *n*
+  overstates independence. Effect size and sign consistency are the robust
+  statements.
 
 #### A second thing the study should adjudicate: which *estimator* is less biased
 
@@ -641,14 +783,45 @@ So the honest form of the prediction is *MM/metabolite crosstalk falls, but
 lineshape mismatch rises*, and which dominates is what the forward model has to
 say.
 
-**What to measure, beyond ECC bias:** run the same titration through both
-estimators and compare slope and intercept against the known input. Split
-regions by heterogeneity — the geometric 3x3 blocks straddle tissue boundaries
-by construction and make the natural high-heterogeneity arm, against an
-anatomical ROI as the low-heterogeneity one.
+**Two mechanisms, and they need separating.** It is tempting to think a phantom
+with identical spectra in every voxel cannot distinguish the estimators. That is
+true of one mechanism and false of the other:
 
-Note none of the above is bias — it is all precision. Only the forward model,
-with a known input concentration map, can distinguish them.
+1. **Jensen's gap** on the ratio (mean-of-ratios vs ratio-of-means) — vanishes
+   exactly when between-voxel variance is zero.
+2. **SNR-dependent bias in LCModel** (RH, from the single-voxel work) — does
+   **not** vanish. Averaging raises SNR, so the two paths fit at different SNRs
+   and carry different biases even when every voxel is identical. Averaging
+   biased per-voxel estimates removes variance, not bias.
+
+So a **uniform phantom is the cleanest arm for the estimator question**, not a
+null: it switches mechanism 1 off and isolates mechanism 2. Adding heterogeneity
+would confound them. Heterogeneity belongs in a separate, later arm that targets
+mechanism 1 — and a two-level concentration step suffices there; GM/WM realism
+buys nothing.
+
+**What to measure, beyond ECC bias — the SNR ladder.** Hold ground truth exactly
+constant and average 1, 3x3, 5x5, 9x9 sub-voxels, fitting each. That traces bias
+against SNR directly, with the x-axis given honestly by the measured N_eff
+(8.8 / 19.7 / 48.8 for 3x3 / 5x5 / 9x9 with linear ECC — so ~3x / 4.4x / 7x SNR
+over a single voxel, against a per-voxel median S/N of 8). It is the direct
+quantitative test of the prediction above, and it spans the range where the bias
+would move. Keep B0 fixed across the ladder: the ECC arm wants the real map for
+inter-voxel dispersion, the ladder wants only the voxel count varying, so the two
+sweeps must not be collapsed.
+
+**A third thing the same phantom measures: gate-selection bias.** If bias depends
+on SNR and the CRLB gate preferentially keeps higher-SNR voxels, the
+fit-then-average estimate is computed on an SNR-selected subset — a bias on top
+of the per-voxel one. With identical truth everywhere, any difference between the
+gated and ungated average is *pure* selection bias, cleanly separable. This
+matters most for exactly the endpoint of interest: the 30 % metabolite gate
+excludes Gln almost everywhere. Average-then-fit sidesteps it entirely by never
+gating on the metabolite under study (§3.2's Kreis constraint) — a second
+argument for it, independent of the non-metabolite-SNR one.
+
+Note the MM/baseline numbers above are all **precision**, not bias. Only the
+forward model, with a known input concentration map, can distinguish them.
 
 ---
 
