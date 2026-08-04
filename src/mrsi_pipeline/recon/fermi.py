@@ -17,29 +17,96 @@ standard     0.881  0.731       0.500  0.269  0.119
 
 This is a bug, but it is the filter **every existing study was reconned with**,
 so reproducing a legacy result requires it. Both forms therefore ship, selected
-by ``legacy=``.
+by ``legacy=``, and the corrected form is the default. Measured on the full 9x9
+grid of `testcsi53` at the MATLAB's own geometry with post-ZF ECC on, correcting
+it gains sub-voxels at no cost: **73 % pass the `<7` denominator gate versus
+64 %**, S/N 10 versus 9, at the same median CRLB (5 %SD) and linewidth
+(0.048 ppm). The gain is at the grid edge, where the sharper roll-off discards
+real signal; at the centre voxel — dominated by low k, where both weightings are
+~1 — the two are indistinguishable.
 
-**The corrected form is the default.** Measured on the full 9x9 grid of
-`testcsi53`, correcting it costs nothing and gains sub-voxels: 72 % pass the
-`<7` denominator gate versus 64 % for the as-written form, at identical median
-CRLB (5 %SD), S/N (10) and linewidth (0.048 ppm). The gain is at the grid edge,
-where the buggy roll-off discards real signal; at the centre voxel — dominated
-by low k, where both weightings are ~1 — the two are indistinguishable.
+**What the MATLAB's fixed parameters actually specify.** They are
+``fermi_cutoff = matrix_size/4`` and ``kt = 2``, and ``cutoff`` is a *radius*.
+Read as a correct Fermi in SAGE's convention that is a **50 % diameter, 54.9 %
+transition** filter — soft and wide. It has been written up repeatedly as a
+"25 % diameter" filter, which mistook the radius for a diameter and made it look
+far more aggressive than the lab ever asked for. :func:`matlab_percentages`
+returns the right numbers, and they are what a comparison against the MATLAB
+should use: **the filter its parameters describe, not the shape its arithmetic
+slip produced.**
 
-Pass ``legacy=True`` to reproduce a prior analysis. That is the uncommon case,
-so it is the one that has to be asked for.
-
-Per ``docs/recon-plan.md`` §3.4 the filter itself defaults **off**: it costs a
-factor of ~3.7 in effective independent samples for the combined path.
+The slip is nonetheless exactly characterisable — see
+:func:`as_written_equivalent`. Dividing by ``kt`` outside the exponential yields
+precisely a Fermi of scale 1 with the cutoff shifted out by ``ln kt``, i.e.
+diameter 58.7 % and transition 27.5 %. So ``legacy=True`` is not an unprincipled
+curve; it is simply a different filter from the one intended, and it is kept for
+byte-exact reproduction of prior analyses only.
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-#: MATLAB defaults: cutoff at a quarter of the matrix, transition width 2.
+#: MATLAB's fixed parameters: ``fermi_cutoff = matrix_size/4``, ``kt = 2``
+#: (``recon_slaser_csi_lcmodel_individual.m`` line 32). ``cutoff`` is a **radius**.
 DEFAULT_CUTOFF_FRACTION = 0.25
 DEFAULT_KT = 2.0
+
+#: SAGE parameterises a Fermi by the **diameter** at the 50 % point and the
+#: transition as the 90 %->10 % width, both as a percentage of the matrix. Our
+#: ``cutoff``/``kt`` are a radius and an exponential scale, so::
+#:
+#:     cutoff = (D/100) * N / 2          D = 200 * cutoff / N
+#:     kt     = (T/100) * N / (2 ln 9)   T = 200 * ln9 * kt / N
+#:
+#: One conversion, shared by the CLI, the GUI and the docs. Quoting a filter in
+#: the wrong convention is how ``matrix/4`` came to be written up as a "25 %
+#: diameter" filter when it describes a 50 % one.
+_LN9 = float(np.log(9.0))
+
+
+def sage_percentages(cutoff: float, kt: float, matrix: int) -> tuple[float, float]:
+    """``(cutoff, kt)`` -> SAGE's ``(diameter %, transition %)``."""
+    return 200.0 * cutoff / matrix, 200.0 * _LN9 * kt / matrix
+
+
+def sage_parameters(diameter_pct: float, transition_pct: float,
+                    matrix: int) -> tuple[float, float]:
+    """SAGE's ``(diameter %, transition %)`` -> ``(cutoff, kt)``."""
+    return ((diameter_pct / 100.0) * matrix / 2.0,
+            (transition_pct / 100.0) * matrix / (2.0 * _LN9))
+
+
+def matlab_percentages(matrix: int) -> tuple[float, float]:
+    """The MATLAB's fixed parameters, read as a **correct** Fermi.
+
+    ``cutoff = matrix/4`` with ``kt = 2`` is, in SAGE's convention, a **50 %
+    diameter, 54.9 % transition** filter — a soft, wide roll-off, not the
+    aggressive one the "25 %" label long attached to it implied. That label
+    mistook the cutoff *radius* for a diameter.
+
+    This is the parameterisation to compare against: the correct filter the
+    MATLAB's own numbers describe, rather than the shape its arithmetic slip
+    happened to produce.
+    """
+    return sage_percentages(matrix * DEFAULT_CUTOFF_FRACTION, DEFAULT_KT, matrix)
+
+
+def as_written_equivalent(cutoff: float, kt: float) -> tuple[float, float]:
+    """``(cutoff, kt)`` of the correct Fermi identical to the as-written curve.
+
+    Dividing by ``kt`` outside the exponential does not produce a different
+    *family* of curve — it is exactly a Fermi with a different pair of
+    parameters::
+
+        1 / (1 + e^(f-c)/kt)  ==  1 / (1 + e^((f - (c + ln kt)) / 1))
+
+    So the legacy filter is a Fermi of scale **1** whose cutoff is shifted out by
+    ``ln kt``: on the MATLAB's own numbers, diameter 58.7 % and transition
+    27.5 % rather than the intended 50 % and 54.9 %. Wider *and* twice as sharp,
+    which is what costs signal at the grid edge.
+    """
+    return cutoff + float(np.log(kt)), 1.0
 
 
 def fermi_axis(

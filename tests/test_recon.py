@@ -74,6 +74,53 @@ def test_corrected_fermi_is_the_default():
         fermi_weights((16, 16), legacy=False))
 
 
+def test_matlab_fixed_parameters_are_a_50_percent_diameter():
+    """cutoff = matrix/4 is a RADIUS, so the diameter is half the matrix.
+
+    Reading it as a diameter is how this filter came to be written up as an
+    aggressive "25 %" one when the lab's own numbers describe a soft, wide
+    roll-off. The comparison arm against the MATLAB has to be its real geometry.
+    """
+    from mrsi_pipeline.recon.fermi import matlab_percentages, sage_parameters
+
+    diameter, transition = matlab_percentages(16)
+    assert diameter == pytest.approx(50.0)
+    assert transition == pytest.approx(54.93, abs=0.01)
+
+    # Round-trips back to the MATLAB's literals.
+    cutoff, kt = sage_parameters(diameter, transition, 16)
+    assert (cutoff, kt) == (pytest.approx(4.0), pytest.approx(2.0))
+
+    # The diameter is matrix-independent (cutoff = N/4 scales with N) but the
+    # transition is NOT: kt = 2 is a fixed number of *samples*, so as a
+    # percentage it goes as 1/N. testcsi25's 14 matrix therefore gets a wider
+    # relative roll-off than testcsi53's 16 — the MATLAB never applied one
+    # filter, it applied one that drifts with matrix size.
+    d14, t14 = matlab_percentages(14)
+    assert d14 == pytest.approx(50.0)
+    assert t14 == pytest.approx(62.78, abs=0.01)
+    assert t14 > transition
+
+
+def test_the_as_written_form_is_a_fermi_at_other_parameters():
+    """1/(1 + e^(f-c)/kt) == 1/(1 + e^((f - (c + ln kt))/1)), exactly.
+
+    So the slip is not an unprincipled curve — it is the wrong filter, and
+    naming the parameters it really applies is what lets the two be compared
+    honestly instead of one being tuned against the other.
+    """
+    from mrsi_pipeline.recon.fermi import as_written_equivalent, sage_percentages
+
+    cutoff, kt = 4.0, 2.0
+    c_eff, kt_eff = as_written_equivalent(cutoff, kt)
+    assert fermi_axis(16, cutoff=cutoff, kt=kt, legacy=True) == pytest.approx(
+        fermi_axis(16, cutoff=c_eff, kt=kt_eff, legacy=False), abs=1e-15)
+
+    diameter, transition = sage_percentages(c_eff, kt_eff, 16)
+    assert diameter == pytest.approx(58.66, abs=0.01)   # intended 50.0
+    assert transition == pytest.approx(27.47, abs=0.01)  # intended 54.93
+
+
 def test_fermi_weights_are_separable():
     w = fermi_weights((16, 16))
     assert w.shape == (16, 16)

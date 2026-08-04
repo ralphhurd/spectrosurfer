@@ -61,7 +61,18 @@ def build_parser() -> argparse.ArgumentParser:
                          "90%%->10%%. Default 10.")
     rc.add_argument("--fermi-legacy", action="store_true",
                     help="Reproduce the MATLAB's as-written filter, which divides "
-                         "by kt outside the exponential. For legacy studies only.")
+                         "by kt outside the exponential. Byte-exact reproduction "
+                         "of prior analyses only — it is a different filter from "
+                         "the one the MATLAB's parameters describe (see "
+                         "--fermi-matlab), so do not use it as a comparison arm.")
+    rc.add_argument("--fermi-matlab", action="store_true",
+                    help="Set the Fermi geometry from the MATLAB's own fixed "
+                         "parameters (cutoff = matrix/4, kt = 2) applied in the "
+                         "CORRECT form: diameter 50%%, transition 54.9%% at a 16 "
+                         "matrix. This is the like-for-like comparison against "
+                         "the legacy recon; --fermi-legacy reproduces its "
+                         "arithmetic slip instead. Overrides --fermi-diameter "
+                         "and --fermi-transition.")
     rc.add_argument("--ecc", action="store_true",
                     help="Water-referenced ECC on the acquired grid (physical).")
     rc.add_argument("--no-ecc-zf", dest="ecc_zf", action="store_false",
@@ -147,12 +158,13 @@ def _gates_from(args):
 def _fermi_params(diameter_pct: float, transition_pct: float, matrix: int):
     """SAGE's (diameter %, transition %) -> our (cutoff radius, kt).
 
-    SAGE defines the diameter at the 50% point and the transition as the 90%->10%
-    width, so ``kt`` follows from ``2·ln9·kt = transition``.
+    Thin alias for :func:`~mrsi_pipeline.recon.fermi.sage_parameters`, which owns
+    the conversion in both directions — one definition, or a filter ends up
+    quoted in a convention it was not measured in.
     """
-    cutoff = (diameter_pct / 100.0) * matrix / 2.0
-    kt = (transition_pct / 100.0) * matrix / (2.0 * np.log(9.0))
-    return cutoff, kt
+    from .fermi import sage_parameters
+
+    return sage_parameters(diameter_pct, transition_pct, matrix)
 
 
 #: Where a run's wall clock goes, measured (testcsi_legacy, 99 sub-voxels, 4
@@ -462,10 +474,20 @@ def _config_for(data_dir: Path, scan_id: str, csv_path: Path, pfile: Path,
 def _fermi_kwargs(args, pfile) -> dict:
     if not args.fermi:
         return {}
+    from .fermi import matlab_percentages
     from .pfile_data import read_layout
 
-    cutoff, kt = _fermi_params(
-        args.fermi_diameter, args.fermi_transition, read_layout(pfile).matrix[0])
+    matrix = read_layout(pfile).matrix[0]
+    if getattr(args, "fermi_matlab", False):
+        # Resolved against this study's own matrix: the MATLAB fixes the cutoff
+        # as a fraction of it, so the percentages are matrix-independent but the
+        # radius is not.
+        diameter, transition = matlab_percentages(matrix)
+        args.fermi_diameter, args.fermi_transition = diameter, transition
+        print(f"# Fermi from the MATLAB's fixed parameters: diameter "
+              f"{diameter:.1f}%, transition {transition:.1f}% (correct form)",
+              file=sys.stderr)
+    cutoff, kt = _fermi_params(args.fermi_diameter, args.fermi_transition, matrix)
     return {"fermi_cutoff": cutoff, "fermi_kt": kt}
 
 
