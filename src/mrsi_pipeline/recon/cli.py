@@ -266,6 +266,7 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
         combine_regions, fit_regions, summary_frame, write_manifest,
     )
     from ..metabolites.table import metabolite_frame
+    from ..reporting.writer import decimals_for
 
     denom_sd = metabolite_frame(pipeline.long, "Cre+PCr")["sd"]
     combos = combine_regions(fids, pipeline.segmentation, gates, denom_sd)
@@ -283,6 +284,10 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
 
     write_manifest(fits_dir / f"{scan_id}_regions.csv", combos, results)
     frame = summary_frame(combos, results, pipeline.metabolites)
+    frame = frame.assign(
+        effective_voxels=frame["effective_voxels"].round(
+            decimals_for("effective_voxels"))
+    )
     frame.to_csv(out_root / f"{scan_id}_regional_results.csv", index=False)
     rendered = len(list(fits_dir.glob(f"{scan_id}_*.png")))
     print(f"# regional fits: {len(results)} regions, {rendered} plots -> {fits_dir}",
@@ -295,12 +300,15 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
 def _compare_estimators(per_voxel, regional, out_root: Path, scan_id: str) -> None:
     """Divergence between mean-of-ratios and ratio-of-means (§3.3)."""
     from ..lcmodel.compare import compare_estimators, summary
+    from ..reporting.writer import format_frame
 
     comparison = compare_estimators(per_voxel, regional)
     if comparison.empty:
         return
     out = out_root / f"{scan_id}_estimator_comparison.csv"
-    comparison.to_csv(out, index=False)
+    # 3 dp: these are differences between two estimates of the same ratio, and
+    # the raw floats carry 16 places of arithmetic noise (0.010500000000000065).
+    format_frame(comparison, decimals=3).to_csv(out, index=False)
     print(f"# estimators: {summary(comparison)}", file=sys.stderr)
     print(f"wrote {out}", file=sys.stderr)
 

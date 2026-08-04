@@ -35,6 +35,7 @@ import numpy as np
 import pandas as pd
 
 from ..io.config import Gates
+from ..reporting.writer import decimals_for
 from ..segmentation.structures import Segmentation
 from .control import LCModelControl
 from .raw import write_raw
@@ -267,7 +268,8 @@ def write_manifest(path: str | Path, combinations, results) -> Path:
         for item in combinations:
             tab = results.get(item.region)
             writer.writerow([
-                item.region, item.n_voxels, f"{item.effective_voxels:.3f}",
+                item.region, item.n_voxels,
+                f"{item.effective_voxels:.{decimals_for('effective_voxels')}f}",
                 len(item.excluded),
                 "" if tab is None else f"{tab.fwhm_ppm:.3f}",
                 "" if tab is None else f"{tab.snr:.0f}",
