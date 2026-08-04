@@ -282,6 +282,38 @@ class ReconTab(QWidget):
         if pfile and not self.scan_id_edit.text().strip():
             self.scan_id_edit.setText(detect_scan_id(data_dir) or "")
 
+    # --- what this stage hands to the next -------------------------------
+
+    def output_root(self) -> Path | None:
+        """Where a run writes. Mirrors ``mrsi-recon``'s own default exactly.
+
+        The Results page looks here for the study CSV, so the two must not
+        disagree about the default — hence one implementation, shared.
+        """
+        from ..recon.cli import default_output_root
+
+        chosen = self.out_dir_edit.text().strip()
+        if chosen:
+            return Path(chosen).expanduser()
+        data_dir = self.data_dir_edit.text().strip()
+        return default_output_root(Path(data_dir).expanduser()) if data_dir else None
+
+    def csv_path(self) -> Path | None:
+        """The study CSV the last run wrote, if it is there."""
+        root, scan_id = self.output_root(), self.scan_id_edit.text().strip()
+        if not root or not scan_id:
+            return None
+        path = root / f"{scan_id}_r_subcort.csv"
+        return path if path.exists() else None
+
+    def panel_c_path(self) -> Path | None:
+        """Figure 2's panel C from the last run, if it was drawn."""
+        root, scan_id = self.output_root(), self.scan_id_edit.text().strip()
+        if not root or not scan_id:
+            return None
+        path = root / f"{scan_id}_panelC_spectra.png"
+        return path if path.exists() else None
+
     def settings(self) -> dict:
         """Current recon settings, flat — the form the manifest records."""
         return {

@@ -40,10 +40,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..io.config import Gates, PipelineConfig
+from ..io.config import DENOMINATOR, Gates, PipelineConfig
 from ..io.config_file import dump_config_toml, load_config_file
 from ..pipeline import PipelineResult, run_pipeline
 from ..reporting.writer import decimals_for, write_results
+
+
+#: What the recon names the study CSV it writes. The Results page consumes that
+#: file by name rather than searching for "any CSV with a Col , Row header" the
+#: way ``from_scan_dir`` does: a P-file is required in any case, so the fits come
+#: from the Recon tab, and a stray CSV in the study folder must not silently
+#: become the input. ``mrsi-pipeline`` keeps the general search for legacy work.
+STUDY_CSV_SUFFIX = "_r_subcort.csv"
 
 
 class MainWindow(QWidget):
@@ -52,6 +60,11 @@ class MainWindow(QWidget):
         self.setWindowTitle("MRSI Segmentation–LCModel Pipeline")
         self.result: PipelineResult | None = None
         self._suspend_rerun = False
+        #: Set by the Recon tab when a run finishes; until then the page looks
+        #: for a CSV a previous run left on disk.
+        self.csv_path: Path | None = None
+        #: Supplied by AppWindow — where the Recon tab writes its output.
+        self.output_root_getter = None
         self._build_ui()
 
     # --- construction -----------------------------------------------------
@@ -137,9 +150,18 @@ class MainWindow(QWidget):
         actions.addWidget(self.status, stretch=1)
         root.addLayout(actions)
 
-        # Results table
+        # Results, and the per-sub-voxel gate report that explains them. The
+        # ROI table says a structure lost 18 of 22 sub-voxels; the second tab
+        # says which 18, and to which gate.
+        from PySide6.QtWidgets import QTabWidget
+
         self.table = QTableWidget(0, 0)
-        root.addWidget(self.table, stretch=1)
+        self.gate_table = QTableWidget(0, 0)
+        self.gate_table.setSortingEnabled(True)
+        self.result_tabs = QTabWidget()
+        self.result_tabs.addTab(self.table, "ROI results")
+        self.result_tabs.addTab(self.gate_table, "Sub-voxel gates")
+        root.addWidget(self.result_tabs, stretch=1)
 
         # Re-run automatically when selection/gates change after a first run.
         for rb in (self.radio_core, self.radio_alt, self.radio_all):
@@ -235,11 +257,45 @@ class MainWindow(QWidget):
         finally:
             self._suspend_rerun = False
 
+    def recon_csv(self) -> Path | None:
+        """The study CSV the recon produced, or ``None`` if it has not run.
+
+        Checked in order: the path the Recon tab handed over this session, then
+        the conventional name in its output root, then beside the study. Only
+        that one name — see :data:`STUDY_CSV_SUFFIX`.
+        """
+        if self.csv_path and Path(self.csv_path).exists():
+            return Path(self.csv_path)
+
+        scan_id = self.scan_id_edit.text().strip()
+        data_dir = self.data_dir_edit.text().strip()
+        if not scan_id:
+            return None
+
+        roots = []
+        if self.output_root_getter:
+            root = self.output_root_getter()
+            if root:
+                roots.append(Path(root).expanduser())
+        if data_dir:
+            roots.append(Path(data_dir).expanduser())
+        for root in roots:
+            candidate = root / f"{scan_id}{STUDY_CSV_SUFFIX}"
+            if candidate.exists():
+                return candidate
+        return None
+
     def build_config(self) -> PipelineConfig:
+        csv_path = self.recon_csv()
+        if csv_path is None:
+            raise FileNotFoundError(
+                "no fits for this study yet — run the Recon tab first"
+            )
         alt = [m.strip() for m in self.alt_edit.text().split(",") if m.strip()]
-        return PipelineConfig.from_scan_dir(
+        return PipelineConfig.from_recon(
             self.data_dir_edit.text().strip(),
             self.scan_id_edit.text().strip(),
+            csv_path,
             metabolite_set=self.selected_metabolite_set(),
             alt_metabolites=alt,
             gates=self.current_gates(),
@@ -257,6 +313,14 @@ class MainWindow(QWidget):
         if not self.data_dir_edit.text().strip() or not self.scan_id_edit.text().strip():
             self.status.setText("Set a data directory and scan id first.")
             return
+        if self.recon_csv() is None:
+            # Not an error: it is simply the previous step in the flow. A study
+            # holding only a P-file, a T1 and a phase map is the normal starting
+            # point, and used to open on "no LCModel CSV found in …".
+            self.result = None
+            self.export_btn.setEnabled(False)
+            self.status.setText("No fits yet — run the Recon tab first.")
+            return
         try:
             self.result = run_pipeline(self.build_config())
         except Exception as exc:  # surface errors without crashing the UI
@@ -267,6 +331,7 @@ class MainWindow(QWidget):
                 QMessageBox.warning(self, "Pipeline error", str(exc))
             return
         self._populate_table(self.result)
+        self._populate_gate_table(self.result)
         self.export_btn.setEnabled(True)
         note = (
             f"{len(self.result.metabolites)} metabolites × "
@@ -300,6 +365,33 @@ class MainWindow(QWidget):
                     text = str(val)
                 self.table.setItem(r, c, QTableWidgetItem(text))
         self.table.resizeColumnsToContents()
+
+    def _populate_gate_table(self, result: PipelineResult) -> None:
+        """The per-sub-voxel verdicts behind the ROI table."""
+        from ..analysis.gate_report import voxel_gate_report
+        from ..metabolites.table import metabolite_frame
+        from ..reporting.writer import format_frame
+
+        try:
+            denom_sd = metabolite_frame(result.long, DENOMINATOR)["sd"]
+            frame = format_frame(voxel_gate_report(
+                result.long, result.segmentation, denom_sd, result.metabolites,
+                self.current_gates(), result.grid, denominator=DENOMINATOR,
+            ))
+        except Exception:
+            # A diagnostic view must never be the thing that fails a run.
+            self.gate_table.setRowCount(0)
+            return
+
+        self.gate_table.setSortingEnabled(False)
+        self.gate_table.setColumnCount(len(frame.columns))
+        self.gate_table.setHorizontalHeaderLabels(list(frame.columns))
+        self.gate_table.setRowCount(len(frame))
+        for r, (_, row) in enumerate(frame.iterrows()):
+            for c, col in enumerate(frame.columns):
+                self.gate_table.setItem(r, c, QTableWidgetItem(str(row[col])))
+        self.gate_table.resizeColumnsToContents()
+        self.gate_table.setSortingEnabled(True)
 
     def _browse_data_dir(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Choose data directory")
@@ -387,9 +479,13 @@ class AppWindow(QWidget):
         self.tabs = QTabWidget()
         self.segmentation = MainWindow()
         self.imaging = ImagingTab()
-        self.tabs.addTab(self.segmentation, "Segmentation")
-        self.tabs.addTab(self.recon, "Recon")
-        self.tabs.addTab(self.imaging, "Figure 2 (imaging)")
+        # In the order the work happens: reconstruct and fit the sub-voxels,
+        # join them to the segmentation, then draw the figures. A P-file is
+        # required in any case, so the fits always originate here rather than
+        # being imported — which is why Results no longer asks for a CSV.
+        self.tabs.addTab(self.recon, "1 · Recon + fit")
+        self.tabs.addTab(self.segmentation, "2 · Results")
+        self.tabs.addTab(self.imaging, "3 · Figure 2 (imaging)")
         layout.addWidget(self.tabs)
 
         # Segmentation exports default into the folder the imaging tab last wrote
@@ -412,6 +508,22 @@ class AppWindow(QWidget):
         # The Recon tab fits with the Segmentation tab's gates, so the two pages
         # cannot silently disagree about which sub-voxels count.
         self.recon.gates_getter = self.segmentation.current_gates
+
+        # Stage 1 hands its output to stage 2: where the fits went, and the CSV
+        # itself once a run completes.
+        self.segmentation.output_root_getter = self.recon.output_root
+        self.recon.run_finished.connect(self._on_recon_finished)
+
+    def _on_recon_finished(self, code: int) -> None:
+        """Carry the new fits through to Results, and to Figure 2's panel C."""
+        if code != 0:
+            return
+        self.segmentation.csv_path = self.recon.csv_path()
+        self.imaging.panel_c_getter = self.recon.panel_c_path
+        # Refresh only a page that has already been run, so a first-time user
+        # still chooses when to move on rather than finding a table appear.
+        if self.segmentation.result is not None:
+            self.segmentation.run()
 
     def _sync_dir(self, text: str, source: str) -> None:
         if self._syncing:

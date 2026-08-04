@@ -281,3 +281,54 @@ class PipelineConfig:
             wm_path=wm_path if wm_path.exists() else None,
             **kwargs,
         )
+
+    @classmethod
+    def from_recon(
+        cls,
+        data_dir: str | Path,
+        scan_id: str,
+        csv_path: str | Path,
+        *,
+        pfile_path: str | Path | None = None,
+        structures: list[str] | None = None,
+        **kwargs,
+    ) -> "PipelineConfig":
+        """Build a config around a CSV the recon just wrote.
+
+        The two halves of a study live in different places once the fits are
+        produced here rather than imported: the segmentation ``.txt`` files stay
+        with the study, while the CSV lands in the output root. So the CSV is
+        passed in rather than discovered, and — unlike :meth:`from_scan_dir` —
+        no ``.csv`` is looked for in ``data_dir``. That lookup is the reason a
+        study holding only a P-file, a T1 and a phase map used to fail before
+        it had been fitted at all.
+
+        ``from_scan_dir`` remains for the legacy path, where an externally
+        produced CSV *is* the input.
+        """
+        data_dir = Path(data_dir).expanduser()
+
+        if structures is None:
+            structures = discover_structure_tokens(data_dir, scan_id)
+            if not structures:
+                raise ValueError(
+                    f"no '{scan_id}_percentages_*.txt' region files found in "
+                    f"{data_dir.resolve()}"
+                )
+
+        def seg(token: str) -> Path:
+            return data_dir / f"{scan_id}_percentages_{token}.txt"
+
+        gm_path = seg(GM_TOKEN)
+        wm_path = seg(WM_TOKEN)
+        kwargs.setdefault("pfile_path", pfile_path or discover_pfile(data_dir))
+        return cls(
+            csv_path=Path(csv_path).expanduser(),
+            structure_paths={
+                token: resolve_structure_path(data_dir, scan_id, token)
+                for token in structures
+            },
+            gm_path=gm_path if gm_path.exists() else None,
+            wm_path=wm_path if wm_path.exists() else None,
+            **kwargs,
+        )

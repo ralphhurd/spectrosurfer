@@ -19,10 +19,24 @@ from mrsi_pipeline.pipeline import run_pipeline
 DATA_DIR = Path(os.environ.get("MRSI_TEST_DATA", "/Users/ralphh/Desktop/mrsi_data/testcsi_test"))
 SCAN_ID = "testcsi53"
 
-# Accept either the normal _r_subcort.csv or the legacy _fixed name.
+def _reference_csv_present() -> bool:
+    """Whether this machine holds the reference scan's imported CSV.
+
+    Accepts either the normal ``_r_subcort.csv`` or the legacy ``_fixed`` name.
+    ``resolve_csv_path`` *raises* when a directory holds no LCModel CSV, so
+    calling it bare here turned "no reference data" into a collection error —
+    and a study directory holding only a P-file, a T1 and a phase map is
+    exactly that case now that the fits are produced rather than imported.
+    """
+    try:
+        return resolve_csv_path(DATA_DIR, SCAN_ID, DEFAULT_CSV_SUFFIX).exists()
+    except (ValueError, OSError):
+        return False
+
+
 pytestmark = pytest.mark.skipif(
-    not resolve_csv_path(DATA_DIR, SCAN_ID, DEFAULT_CSV_SUFFIX).exists(),
-    reason=f"reference scan not found under {DATA_DIR}",
+    not _reference_csv_present(),
+    reason=f"reference scan CSV not found under {DATA_DIR}",
 )
 
 

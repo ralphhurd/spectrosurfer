@@ -70,6 +70,9 @@ class ImagingTab(QWidget):
         #: Base folder chosen for the last export (the GUI_out the user picked);
         #: the Segmentation tab defaults its CSV there, beside <exam>_figures/.
         self.last_export_dir: str | None = None
+        #: Supplied by AppWindow: where the recon put panel C, the spectral
+        #: array. It is produced there because it needs the FIDs, not images.
+        self.panel_c_getter = None
         self._auto_wl = (300.0, 600.0)
         self._vol_key = None
         self._vols = None  # cached (geom, t1, phase, magnitude)
@@ -381,6 +384,15 @@ class ImagingTab(QWidget):
             lay.addWidget(canvas, stretch=1)
             self._canvases.append(canvas)
             self.fig_tabs.addTab(page, f"Panel {name}")
+        # Panel C is the spectral array. It comes from the recon rather than
+        # from here — it needs the FIDs, not the images — so it arrives as a
+        # rendered PNG and slots in between B and D.
+        panel_c = self._panel_c_page()
+        if panel_c is not None:
+            index = next((i for i in range(self.fig_tabs.count())
+                          if self.fig_tabs.tabText(i) == "Panel D"),
+                         self.fig_tabs.count())
+            self.fig_tabs.insertTab(index, panel_c, "Panel C")
         if result.stats is not None:
             self.fig_tabs.addTab(self._stats_table(result.stats), "Phase stats")
         # Stay on the panel the user was viewing across a re-render.
@@ -389,6 +401,31 @@ class ImagingTab(QWidget):
                 if self.fig_tabs.tabText(i) == prev:
                     self.fig_tabs.setCurrentIndex(i)
                     break
+
+    def _panel_c_page(self):
+        """A scrollable view of the recon's panel C, or ``None`` if not drawn.
+
+        Best-effort by design: the imaging panels must render whether or not a
+        recon has been run for this study.
+        """
+        getter = getattr(self, "panel_c_getter", None)
+        path = getter() if getter else None
+        if not path or not Path(path).exists():
+            return None
+
+        from PySide6.QtGui import QPixmap
+        from PySide6.QtWidgets import QScrollArea
+
+        pixmap = QPixmap(str(path))
+        if pixmap.isNull():
+            return None
+        label = QLabel()
+        label.setPixmap(pixmap)
+        label.setScaledContents(False)
+        area = QScrollArea()
+        area.setWidget(label)
+        area.setWidgetResizable(False)
+        return area
 
     @staticmethod
     def _stats_table(df) -> QTableWidget:

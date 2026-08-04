@@ -21,8 +21,9 @@ HOSpatch"), and the **P-file** (`<exam>_*pfile.7/P*.7`) — and produces:
 - **Panel B** — the higher-order-shim (HOS) B0 phase map in the 16-color LUT
   (±219 Hz), brain-masked, on sagittal and axial T1.
 - **Panel C** — the analyzed sub-voxel spectra, one small plot per sub-voxel,
-  laid out as the grid sits. Written by the **recon** (`mrsi-recon`), not by this
-  tool, because it needs the FIDs: see below.
+  laid out as the grid sits. Produced by the **Recon + fit** tab (`mrsi-recon`),
+  not by this tool, because it needs the FIDs rather than the images; it appears
+  here as a sub-tab once that step has run. See below.
 - **Panel D** — the analyzed voxel grid over the anatomical T1 slice, with a
   central 3×3 color-coded macro grid (labelled `UL … BR`) and RAS orientation
   markers.
@@ -35,7 +36,8 @@ P-file header, so oblique and orthogonal acquisitions are handled automatically.
 ### Panel C — the spectral array
 
 Panels A, B and D need images; panel C needs spectra, so it comes out of a recon
-run as `<scan_id>_panelC_spectra.png` alongside the results CSV. Disable it with
+run as `<scan_id>_panelC_spectra.png` alongside the results CSV. In the GUI it is
+picked up automatically after the Recon tab finishes. Disable it with
 `mrsi-recon --no-spectra-png`.
 
 Each sub-voxel is divided by **its own** measured noise SD, so the y axis is in

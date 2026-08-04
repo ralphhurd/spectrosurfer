@@ -122,6 +122,16 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def default_output_root(data_dir: Path) -> Path:
+    """Where a run writes when ``--out-dir`` is not given: a ``GUI_out`` sibling.
+
+    Shared with the GUI, which looks here for the study CSV: if the two computed
+    it separately, a defaulted run would write where the Results page does not
+    look, and the page would report no fits for a study it had just fitted.
+    """
+    return data_dir.parent.parent / "GUI_out"
+
+
 def _gates_from(args):
     from ..io.config import Gates
 
@@ -183,7 +193,7 @@ def main(argv: list[str] | None = None,
         print(f"error: no P-file found in {data_dir}", file=sys.stderr)
         return 1
     scan_id = args.scan_id or detect_scan_id(data_dir) or "scan"
-    out_root = (args.out_dir or data_dir.parent.parent / "GUI_out").expanduser()
+    out_root = (args.out_dir or default_output_root(data_dir)).expanduser()
     out_root.mkdir(parents=True, exist_ok=True)
 
     ecc = ECCSettings(extrapolation=args.ecc_extrapolation)
@@ -243,6 +253,7 @@ def main(argv: list[str] | None = None,
     # this path exists to stop needing.
     config = _config_for(data_dir, scan_id, csv_path, pfile, _gates_from(args))
     pipeline = run_pipeline(config, spatial_noise=noise)
+    _write_gate_report(pipeline, config.gates, out_root, scan_id)
 
     if args.regions:
         def on_region(done: int, total: int, region: str) -> None:
@@ -304,6 +315,27 @@ def _render_spectra(args, result, fids, grid, noise, out_root: Path, scan_id: st
     print(f"wrote {out}", file=sys.stderr)
 
 
+def _write_gate_report(pipeline, gates, out_root: Path, scan_id: str) -> Path:
+    """Which sub-voxels passed the gates, and why the rest did not.
+
+    The ROI table says a structure lost 18 of 22 sub-voxels; this says which 18
+    and to which gate. Written before the regional fits, because it is also the
+    explanation for a region that produces no fit at all.
+    """
+    from ..analysis.gate_report import gate_summary, voxel_gate_report
+    from ..metabolites.table import metabolite_frame
+    from ..reporting.writer import format_frame
+
+    denom_sd = metabolite_frame(pipeline.long, "Cre+PCr")["sd"]
+    frame = voxel_gate_report(pipeline.long, pipeline.segmentation, denom_sd,
+                              pipeline.metabolites, gates, pipeline.grid)
+    out = out_root / f"{scan_id}_voxel_gates.csv"
+    format_frame(frame).to_csv(out, index=False)
+    print(gate_summary(frame), file=sys.stderr)
+    print(f"wrote {out}", file=sys.stderr)
+    return out
+
+
 def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id: str,
                  progress=None):
     """Per-anatomy average-then-fit, with plots (§3.1, §3.7)."""
@@ -315,27 +347,29 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
 
     denom_sd = metabolite_frame(pipeline.long, "Cre+PCr")["sd"]
     combos = combine_regions(fids, pipeline.segmentation, gates, denom_sd)
-    fits_dir = out_root / f"{scan_id}_fits"
+    # Its own directory. A study's anatomy fits are the handful of plots worth
+    # looking at; sharing <scan>_fits with ~100 per-sub-voxel fits buried them.
+    regions_dir = out_root / f"{scan_id}_regions"
 
     note = "fermi" if args.fermi else "nofermi"
     if args.ecc_zf:
         note += "+zfecc"
-    results = fit_regions(combos, template, fits_dir, scan_id=scan_id,
+    results = fit_regions(combos, template, regions_dir, scan_id=scan_id,
                           binary=args.lcmodel, note=note, workers=args.workers,
                           progress=progress)
     if not results:
         print("# no region had sub-voxels passing the gates", file=sys.stderr)
         return
 
-    write_manifest(fits_dir / f"{scan_id}_regions.csv", combos, results)
+    write_manifest(regions_dir / f"{scan_id}_regions.csv", combos, results)
     frame = summary_frame(combos, results, pipeline.metabolites)
     frame = frame.assign(
         effective_voxels=frame["effective_voxels"].round(
             decimals_for("effective_voxels"))
     )
     frame.to_csv(out_root / f"{scan_id}_regional_results.csv", index=False)
-    rendered = len(list(fits_dir.glob(f"{scan_id}_*.png")))
-    print(f"# regional fits: {len(results)} regions, {rendered} plots -> {fits_dir}",
+    rendered = len(list(regions_dir.glob(f"{scan_id}_*.png")))
+    print(f"# regional fits: {len(results)} regions, {rendered} plots -> {regions_dir}",
           file=sys.stderr)
     print(frame.to_string(index=False))
     return frame
@@ -409,28 +443,20 @@ def _plot_voxels(args, fids, grid, template, out_root: Path, scan_id: str) -> No
 
 def _config_for(data_dir: Path, scan_id: str, csv_path: Path, pfile: Path,
                 gates=None):
-    """Segmentation from the study directory, CSV from what we just wrote."""
-    from ..io.config import (
-        GM_TOKEN, WM_TOKEN, PipelineConfig, discover_structure_tokens,
-        resolve_structure_path,
-    )
+    """Segmentation from the study directory, CSV from what we just wrote.
 
-    tokens = discover_structure_tokens(data_dir, scan_id)
-    if not tokens:
-        raise SystemExit(
-            f"error: no '{scan_id}_percentages_*.txt' region files in {data_dir}"
-        )
-    gm = data_dir / f"{scan_id}_percentages_{GM_TOKEN}.txt"
-    wm = data_dir / f"{scan_id}_percentages_{WM_TOKEN}.txt"
+    A thin wrapper over :meth:`PipelineConfig.from_recon` so the GUI and this
+    CLI cannot drift on where a study's two halves live; the only difference is
+    that a missing region file exits rather than raises.
+    """
+    from ..io.config import PipelineConfig
+
     kwargs = {"gates": gates} if gates is not None else {}
-    return PipelineConfig(
-        csv_path=csv_path,
-        structure_paths={t: resolve_structure_path(data_dir, scan_id, t) for t in tokens},
-        gm_path=gm if gm.exists() else None,
-        wm_path=wm if wm.exists() else None,
-        pfile_path=pfile,
-        **kwargs,
-    )
+    try:
+        return PipelineConfig.from_recon(
+            data_dir, scan_id, csv_path, pfile_path=pfile, **kwargs)
+    except ValueError as exc:
+        raise SystemExit(f"error: {exc}") from exc
 
 
 def _fermi_kwargs(args, pfile) -> dict:

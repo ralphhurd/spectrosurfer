@@ -216,3 +216,28 @@ denom_crlb = 7
 
 See also [`figure2_imaging.md`](figure2_imaging.md) for the imaging (Figure 2)
 tab, and [`../data/README.md`](../data/README.md) for the expected input files.
+
+## Where the fits come from
+
+The Results tab consumes the fits the **Recon + fit** tab produced — a study CSV
+named `<scan_id>_r_subcort.csv` in the recon's output root. Until that step has
+run the page says so rather than reporting an error: a folder holding only a
+P-file, a T1 and a phase map is the normal starting point, not a broken study.
+
+The GUI does not accept an externally produced LCModel CSV. A P-file is required
+in any case, so the fits originate in the pipeline; `mrsi-pipeline` on the
+command line keeps that path for legacy studies.
+
+## Sub-voxel gates
+
+Beside the ROI table is a **Sub-voxel gates** tab: one row per (structure,
+sub-voxel) with its tissue fraction, its `Cre+PCr` and per-metabolite `%SD`,
+whether it passed, and — when it did not — which gate stopped it, in the order
+the gates apply (tissue%, gm fraction, denominator `%SD`, metabolite `%SD`).
+
+It answers the question the ROI table raises but cannot settle: `n_excluded_
+quality` says a structure lost 18 of 22 sub-voxels; this says which 18 and why.
+The same table is written by a recon run as `<scan_id>_voxel_gates.csv`.
+
+It is derived from the same gate functions the aggregation uses, so the counts
+cannot disagree — that equivalence is asserted in `tests/test_gate_report.py`.
