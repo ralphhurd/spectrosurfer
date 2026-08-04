@@ -12,6 +12,10 @@ import pytest
 pytest.importorskip("pytestqt")
 pytest.importorskip("PySide6")
 
+from mrsi_pipeline.recon.fermi import (
+    DEFAULT_DIAMETER_PCT,
+    DEFAULT_TRANSITION_PCT,
+)
 from mrsi_pipeline.ui.recon_tab import ReconTab
 
 
@@ -20,10 +24,21 @@ def test_defaults_match_the_measured_recommendation(qtbot):
     qtbot.addWidget(tab)
     s = tab.settings()
 
-    # Fermi on at 90/10: buys NAA 7 -> 6 %SD for ~5% N_eff once ECC is on.
+    # Fermi on at 75/40 — the SNR / spatial-blurring trade. Sits at the minimum
+    # of energy landing beyond one acquired voxel (2.1%); the old 90/10 was
+    # dominated, paying PSF width for almost no sidelobe suppression.
     assert s["fermi"] is True
-    assert (s["fermi_diameter"], s["fermi_transition"]) == (90.0, 10.0)
+    assert (s["fermi_diameter"], s["fermi_transition"]) == (75.0, 40.0)
     assert s["fermi_legacy"] is False  # corrected form; legacy is for reproduction
+
+    # The tab and the CLI must ship the same filter under the same name.
+    assert (s["fermi_diameter"], s["fermi_transition"]) == (
+        DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT)
+
+    # The MATLAB's own geometry must be reachable from the controls, since it is
+    # the comparison arm: 54.9% transition at a 16 matrix, 62.8% at 14.
+    assert tab.fermi_transition.maximum() >= 62.8
+    assert tab.fermi_diameter.minimum() <= 50.0
 
     # Post-zerofill ECC on, linear: ~2x N_eff at no lineshape cost.
     assert s["ecc_zf"] is True

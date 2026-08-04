@@ -41,6 +41,47 @@ precisely a Fermi of scale 1 with the cutoff shifted out by ``ln kt``, i.e.
 diameter 58.7 % and transition 27.5 %. So ``legacy=True`` is not an unprincipled
 curve; it is simply a different filter from the one intended, and it is kept for
 byte-exact reproduction of prior analyses only.
+
+The default: 75 % diameter, 40 % transition
+-------------------------------------------
+
+Apodisation trades SNR against spatial resolution, and a pipeline that assigns
+each voxel to an anatomical structure by tissue fraction cares about both: the
+partial-volume weighting assumes a voxel's signal came from *that voxel*, so
+blur is an unmodelled contamination, not merely a softer picture.
+
+Measured on `testcsi53` (9x9 grid, post-ZF ECC on). PSF metrics are from the
+image-domain transform of the k-space window, in units of the **acquired** voxel:
+
+=============  ========  ========  =========  =======  ====  ====  =====
+geometry       PSF FWHM  sidelobe  >1 voxel   Cre+PCr   <7    S/N  N_eff
+=============  ========  ========  =========  =======  ====  ====  =====
+none (boxcar)      1.20     22.0 %     9.6 %      8.0   28 %    6   49.8
+90/10 (was)        1.33     20.4 %     6.3 %      7.0   37 %    6   47.2
+**75/40 (now)**    1.48      9.6 %     2.1 %      6.0   58 %    8   40.3
+MATLAB 50/54.9     1.64      3.6 %     3.4 %      5.0   73 %   10   46.9
+=============  ========  ========  =========  =======  ====  ====  =====
+
+Three things decided it:
+
+* **The old 90/10 was dominated.** A 10 % transition is nearly a boxcar, so it
+  paid 11 % in PSF width and bought almost no sidelobe suppression (20.4 % vs
+  22 % unfiltered). Every geometry below is better on both axes at once.
+* **75/40 sits at the minimum of *distant* contamination.** Energy landing
+  beyond ±1 acquired voxel bottoms out at ~2 % across a broad basin
+  (diameter 72-80, transition 40-60) and **rises again** for the MATLAB's
+  heavier filter (3.4 %), whose main lobe is itself wider than a voxel. Heavier
+  apodisation is not monotonically cleaner. What apodisation really does here is
+  convert *distant* leakage — skull lipid reaching mid-brain — into *local*
+  blur, which is the benign kind and partly absorbed by the tissue weighting,
+  since a neighbour usually belongs to the same structure.
+* **It takes most of the SNR.** Gate pass 37 % -> 58 %, S/N 6 -> 8, median
+  Cre+PCr 7 -> 6 %SD. The MATLAB geometry does better still (73 %, S/N 10) but
+  costs another 11 % of PSF width *and* more distant contamination — the wrong
+  trade for this pipeline. Use ``--fermi-matlab`` to compare against it.
+
+The cost is ~15 % of the measured independent-sample count (N_eff 47.2 -> 40.3),
+still roughly double what running without post-zerofill ECC gives.
 """
 
 from __future__ import annotations
@@ -63,6 +104,12 @@ DEFAULT_KT = 2.0
 #: the wrong convention is how ``matrix/4`` came to be written up as a "25 %
 #: diameter" filter when it describes a 50 % one.
 _LN9 = float(np.log(9.0))
+
+#: The shipped default geometry, in SAGE percentages. Chosen as the SNR /
+#: spatial-blurring trade rather than either extreme — see the module docstring.
+#: One definition, shared by ``mrsi-recon`` and the Recon tab.
+DEFAULT_DIAMETER_PCT = 75.0
+DEFAULT_TRANSITION_PCT = 40.0
 
 
 def sage_percentages(cutoff: float, kt: float, matrix: int) -> tuple[float, float]:

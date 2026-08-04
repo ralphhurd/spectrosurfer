@@ -7,9 +7,11 @@ apart are only comparable if their recon settings are known
 
 Defaults follow what was measured on `testcsi53`, not convention:
 
-* **Fermi on, 90/10.** Improves per-voxel fits (NAA 7 -> 6 %SD). §3.4 set it off
-  because of a 3.7x cost in independent samples, but that was the MATLAB's
-  25%-diameter filter; a mild one costs 1.24x alone and ~1.05x with ECC on.
+* **Fermi on, 75/40.** The SNR / spatial-blurring trade: gate pass 37 -> 58 %
+  and S/N 6 -> 8 against the old 90/10, at the minimum of distant contamination
+  (energy beyond one acquired voxel, 2.1 %). §3.4 set it off over a 3.7x cost in
+  independent samples, but that was measured on the MATLAB's filter — which is a
+  50 % diameter, not the 25 % it was long written up as.
 * **Post-zerofill ECC on, linear.** Roughly doubles the independent-sample count
   (N_eff 9x9: 21.3 -> 49.8) at no lineshape cost — it is phase-only. Switch it
   **off** to run the §3.11 bias study, which has not been done.
@@ -45,15 +47,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+#: SAGE's convention: diameter at the 50% point, transition the 90%->10% width.
+#: Imported rather than restated — the tab and the CLI must not ship different
+#: filters under the same name.
+from ..recon.fermi import DEFAULT_DIAMETER_PCT as DEFAULT_FERMI_DIAMETER
+from ..recon.fermi import DEFAULT_TRANSITION_PCT as DEFAULT_FERMI_TRANSITION
+
 #: LCModel is single-threaded and CPU-bound, and each sub-voxel is an independent
 #: subprocess, so throughput scales with cores almost linearly and then stops:
 #: measured 1 -> 18 workers = 10.7x on an 18-core M5 Pro, with 24 and 36 no
 #: faster. One fit per core is therefore the right default.
 DEFAULT_WORKERS = os.cpu_count() or 6
 
-#: SAGE's convention: diameter at the 50% point, transition the 90%->10% width.
-DEFAULT_FERMI_DIAMETER = 90.0
-DEFAULT_FERMI_TRANSITION = 10.0
 
 
 class ReconTab(QWidget):
@@ -137,22 +142,30 @@ class ReconTab(QWidget):
         self.fermi_check = QCheckBox("Fermi k-space filter")
         self.fermi_check.setChecked(True)
         self.fermi_check.setToolTip(
-            "On by default. Improves per-voxel fits (NAA 7 -> 6 %SD). At 90/10 it "
-            "costs 1.24x in independent samples alone, ~1.05x with post-ZF ECC on."
+            "On by default at 75/40 — the SNR / spatial-resolution trade.\n\n"
+            "Against no filter: PSF widens 1.20 -> 1.48 acquired voxels, but "
+            "sidelobes drop 22% -> 10% and the energy landing beyond one voxel "
+            "drops 9.6% -> 2.1%, while the Cre+PCr gate pass rises 28% -> 58%."
         )
         form.addRow(self.fermi_check)
 
         self.fermi_diameter = self._spin(DEFAULT_FERMI_DIAMETER, 10.0, 100.0, 5.0)
         self.fermi_diameter.setToolTip(
             "SAGE convention: diameter as % of the acquired matrix, at the 50% "
-            "point. Lower is more aggressive."
+            "point. Lower is more aggressive.\n\n"
+            "The MATLAB recon's own fixed parameters are 50% diameter with a "
+            "54.9% transition (at a 16 matrix) — set those to compare against "
+            "the legacy recon."
         )
         form.addRow("  diameter (%)", self.fermi_diameter)
 
-        self.fermi_transition = self._spin(DEFAULT_FERMI_TRANSITION, 1.0, 50.0, 1.0)
+        self.fermi_transition = self._spin(DEFAULT_FERMI_TRANSITION, 1.0, 100.0, 5.0)
         self.fermi_transition.setToolTip(
             "SAGE convention: transition width as % of the matrix, measured "
-            "between the 90% and 10% points."
+            "between the 90% and 10% points.\n\n"
+            "This, not the diameter, is what suppresses the sidelobes that carry "
+            "distant contamination. The range reaches 100% because the MATLAB's "
+            "own transition is 54.9% at a 16 matrix (62.8% at 14)."
         )
         form.addRow("  transition (%)", self.fermi_transition)
 

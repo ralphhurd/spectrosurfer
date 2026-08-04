@@ -33,6 +33,8 @@ from typing import Callable
 
 import numpy as np
 
+from .fermi import DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT
+
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
@@ -50,15 +52,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     rc = p.add_argument_group("recon")
     rc.add_argument("--no-fermi", dest="fermi", action="store_false",
-                    help="Disable the k-space Fermi filter (on by default at "
-                         "90/10). It improves per-voxel fits and, with post-ZF "
-                         "ECC on, costs only ~5%% in independent samples.")
-    rc.add_argument("--fermi-diameter", type=float, default=90.0,
-                    help="Fermi diameter as %% of the acquired matrix (SAGE "
-                         "convention; the 50%% point). Default 75.")
-    rc.add_argument("--fermi-transition", type=float, default=10.0,
-                    help="Fermi transition width as %% of the matrix, measured "
-                         "90%%->10%%. Default 10.")
+                    help=f"Disable the k-space Fermi filter (on by default at "
+                         f"{DEFAULT_DIAMETER_PCT:.0f}/{DEFAULT_TRANSITION_PCT:.0f}). "
+                         f"It trades spatial resolution for SNR; see the module "
+                         f"docs for the measured trade.")
+    rc.add_argument("--fermi-diameter", type=float, default=DEFAULT_DIAMETER_PCT,
+                    help=f"Fermi diameter as %% of the acquired matrix (SAGE "
+                         f"convention; the 50%% point). Default "
+                         f"{DEFAULT_DIAMETER_PCT:.0f}.")
+    rc.add_argument("--fermi-transition", type=float,
+                    default=DEFAULT_TRANSITION_PCT,
+                    help=f"Fermi transition width as %% of the matrix, measured "
+                         f"90%%->10%%. Default {DEFAULT_TRANSITION_PCT:.0f} — a "
+                         f"sharp transition barely suppresses the sidelobes that "
+                         f"cause distant bleed.")
     rc.add_argument("--fermi-legacy", action="store_true",
                     help="Reproduce the MATLAB's as-written filter, which divides "
                          "by kt outside the exponential. Byte-exact reproduction "
