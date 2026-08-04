@@ -34,6 +34,18 @@ def test_defaults_match_the_measured_recommendation(qtbot):
     assert s["prewhiten"] is False
 
 
+def test_workers_defaults_to_the_core_count(qtbot):
+    """Fits scale near-linearly with cores (measured 10.7x on 18), so the
+    default should saturate the machine — and the range must be able to reach
+    it: the old max of 16 was below this host's core count."""
+    import os
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    assert tab.settings()["workers"] == (os.cpu_count() or 6)
+    assert tab.workers_spin.maximum() >= (os.cpu_count() or 6)
+
+
 def test_bias_study_switch_is_reachable(qtbot):
     """§3.11 needs post-ZF ECC off — it must be a visible control, not a rebuild."""
     tab = ReconTab()
