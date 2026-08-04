@@ -111,7 +111,7 @@ class MainWindow(QWidget):
         gate_form = QFormLayout(gate_box)
         self.tissue_spin = self._spin(0.1, 0.0, 1.0, 0.05)
         self.metab_crlb_spin = self._spin(30.0, 0.0, 999.0, 1.0)
-        self.denom_crlb_spin = self._spin(7.0, 0.0, 999.0, 1.0)
+        self.denom_crlb_spin = self._spin(10.0, 0.0, 999.0, 1.0)
         self.gm_gate_check = QCheckBox("Enable gm/(gm+wm) gate")
         self.gm_min_spin = self._spin(0.5, 0.0, 1.0, 0.05)
         gate_form.addRow("tissue% >", self.tissue_spin)

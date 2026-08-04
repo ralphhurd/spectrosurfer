@@ -116,7 +116,7 @@ def build_parser() -> argparse.ArgumentParser:
     g = p.add_argument_group("gates")
     g.add_argument("--tissue-threshold", type=float, default=0.1)
     g.add_argument("--metab-crlb", type=float, default=30.0)
-    g.add_argument("--denom-crlb", type=float, default=7.0)
+    g.add_argument("--denom-crlb", type=float, default=10.0)
     g.add_argument("--gm-gate", action="store_true", help="Enable gm/(gm+wm) gate.")
     g.add_argument("--gm-min", type=float, default=0.5)
     return p

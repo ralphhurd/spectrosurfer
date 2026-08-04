@@ -185,7 +185,13 @@ class Gates:
 
     tissue_threshold: float = 0.1
     metab_crlb_limit: float = 30.0
-    denom_crlb_limit: float = 7.0
+    #: Raised from the workbook's 7 to 10 on 2026-08-04. On `testcsi53` the
+    #: reconned Cre+PCr %SD runs median 7.0 (min 3, max 21 at the grid edge), so
+    #: a limit of 7 sat exactly on the median and excluded about half the grid —
+    #: a threshold that decides that much should not be inherited by accident.
+    #: The legacy CSV path still reproduces the workbook by passing
+    #: ``--denom-crlb 7`` explicitly.
+    denom_crlb_limit: float = 10.0
     # gm/(gm+wm) gate is off by default in the redesigned (tissue-weighted)
     # pipeline; enable to reproduce the workbook's gray-matter restriction.
     gm_gate_enabled: bool = False

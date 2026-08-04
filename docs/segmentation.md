@@ -69,7 +69,7 @@ are carried from the lab workbook; all are adjustable.
 |---|---|---|
 | **tissue% >** | `0.1` | Include the sub-voxel if its structure tissue fraction exceeds this (its fraction is also the aggregation weight). |
 | **metab %SD <** | `30` | Metabolite CRLB limit. The LCModel `999` "undefined fit" sentinel fails this automatically. |
-| **Cre+PCr %SD <** | `7` | CRLB limit on the denominator fit. |
+| **Cre+PCr %SD <** | `10` | CRLB limit on the denominator fit. Was `7` (the workbook's value) until 2026-08-04: on reconned data that sat at the median of the grid, so it decided roughly half the sub-voxels. |
 | **Enable gm/(gm+wm) gate** | off | Optional gray-matter restriction (partial-volume handling is already covered by tissue-fraction weighting, so this is off by default). |
 | **gm/(gm+wm) >** | `0.5` | Threshold used only when the gm gate is enabled. |
 
@@ -211,7 +211,7 @@ metabolite_set = "core"
 [gates]
 tissue_threshold = 0.1
 metab_crlb = 30
-denom_crlb = 7
+denom_crlb = 10
 ```
 
 See also [`figure2_imaging.md`](figure2_imaging.md) for the imaging (Figure 2)

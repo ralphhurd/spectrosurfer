@@ -35,7 +35,9 @@ weighted_mean = Σ(wᵢ·rᵢ) / Σ wᵢ        wᵢ = structure tissue%ᵢ,  r�
 ```
 
 Default gates (all configurable): `tissue% > 0.1`, metabolite `%SD < 30`,
-`Cre+PCr %SD < 7`. The `999` `%SD` sentinel is excluded by the CRLB gate.
+`Cre+PCr %SD < 10`. The `999` `%SD` sentinel is excluded by the CRLB gate.
+The denominator limit was the workbook's `7` until 2026-08-04; pass
+`--denom-crlb 7` to reproduce that.
 
 ## Install
 

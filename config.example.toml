@@ -29,6 +29,6 @@ alt_metabolites = ["naa", "glu+gln"]
 [gates]
 tissue_threshold = 0.1   # include sub-voxel when structure tissue% > this
 metab_crlb       = 30    # metabolite %SD must be below this
-denom_crlb       = 7     # Cre+PCr %SD must be below this
+denom_crlb       = 10    # Cre+PCr %SD must be below this (7 = workbook)
 gm_gate          = false # enable the gm/(gm+wm) gate (off in the weighted design)
 gm_min           = 0.5   # gm/(gm+wm) threshold when gm_gate = true

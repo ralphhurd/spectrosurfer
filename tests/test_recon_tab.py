@@ -138,9 +138,13 @@ def test_gates_come_from_the_segmentation_tab(qtbot):
 
 
 def test_gates_default_when_the_tab_stands_alone(qtbot):
+    from mrsi_pipeline.io.config import Gates
+
     tab = ReconTab()
     qtbot.addWidget(tab)
     tab.data_dir_edit.setText("/tmp/study")
     argv = tab.build_argv()
-    assert argv[argv.index("--denom-crlb") + 1] == "7.0"
+    # Whatever the default is, the tab must pass the *shared* one — a tab with
+    # its own copy would fit to different gates than the rest of the pipeline.
+    assert argv[argv.index("--denom-crlb") + 1] == str(Gates().denom_crlb_limit)
     assert "--gm-gate" not in argv
