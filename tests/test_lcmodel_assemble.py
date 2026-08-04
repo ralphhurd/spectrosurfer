@@ -162,6 +162,44 @@ def test_mismatched_metabolite_columns_are_rejected(tmp_path):
         write_assembled_csv([good, bad], tmp_path / "x.csv")
 
 
+def test_a_failed_denominator_does_not_abort_the_study(tmp_path):
+    """When Cre+PCr fails outright, LCModel forms ratios against something else.
+
+    ``testcsi_legacy`` voxel (12,11) fits Cre+PCr at ``0.000 999%``, so its
+    header reads ``/Cr`` rather than ``/Cre+PCr``. The metabolites are the same
+    — only the denominator differs — so the study must still assemble.
+    """
+    good = _fit(tmp_path, 11, 11)
+
+    other = tmp_path / "cr.csv"
+    header = ["Row", "Col"]
+    row = ["  1", "  1"]
+    for m in METABS:
+        header += [m, f"{m} %SD", f"{m}/Cr"]
+        row += ["2.000", "999" if m != "NAA" else "  8", "0.500"]
+    other.write_text(", ".join(header) + "\n" + ", ".join(row) + "\n")
+    odd = VoxelFit.from_outputs(12, 11, other, _tab())
+
+    out = write_assembled_csv([good, odd], tmp_path / "study.csv")
+    lines = out.read_text().splitlines()
+    assert lines[0].count("/Cre+PCr") == len(METABS)  # the study header wins
+
+    odd_row = [c.strip() for c in lines[2].split(",")]
+    assert odd_row[:2] == ["12", "11"]
+    assert odd_row[2] == "2.000"  # its own concentration is kept
+    assert odd_row[4] == ""  # the ratio measured a different quantity: blanked
+
+
+def test_a_different_basis_is_still_rejected(tmp_path):
+    """Blanking ratios must not weaken the real guard: a differing metabolite set."""
+    good = _fit(tmp_path, 11, 11)
+    other = tmp_path / "other.csv"
+    other.write_text("Row, Col, Tau, Tau %SD, Tau/Cr\n  1,  1, 1.0, 5, 1.0\n")
+    bad = VoxelFit.from_outputs(12, 11, other, _tab())
+    with pytest.raises(ValueError, match="same basis set"):
+        write_assembled_csv([good, bad], tmp_path / "x.csv")
+
+
 def test_duplicate_positions_are_rejected(tmp_path):
     fits = [_fit(tmp_path, 13, 13), _fit(tmp_path, 13, 13)]
     with pytest.raises(ValueError, match="duplicate"):

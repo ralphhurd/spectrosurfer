@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QObject, Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
@@ -51,9 +52,18 @@ DEFAULT_FERMI_TRANSITION = 10.0
 class ReconTab(QWidget):
     """P-file -> recon -> LCModel fits -> study CSV -> ROI results."""
 
+    #: Emitted with the exit code once a run finishes, success or failure. The
+    #: fit runs on a worker thread, so this is the only completion point.
+    run_finished = Signal(int)
+
     def __init__(self) -> None:
         super().__init__()
         self.result = None
+        #: Supplied by AppWindow so the Recon tab fits with the Segmentation
+        #: tab's gates — two pages must not disagree about which sub-voxels count.
+        self.gates_getter = None
+        self._worker = None
+        self._thread = None
         self._build_ui()
 
     # --- construction ----------------------------------------------------
@@ -67,8 +77,15 @@ class ReconTab(QWidget):
         actions = QHBoxLayout()
         self.run_btn = QPushButton("Reconstruct && fit")
         self.run_btn.clicked.connect(self.run)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.setTextVisible(True)
+        self.progress.setFormat("%p%")
+        self.progress.setMaximumWidth(220)
         self.status = QLabel("")
         actions.addWidget(self.run_btn)
+        actions.addWidget(self.progress)
         actions.addWidget(self.status, stretch=1)
         root.addLayout(actions)
 
@@ -176,6 +193,20 @@ class ReconTab(QWidget):
         self._sync_enabled()
         return box
 
+    def gates(self):
+        """The Segmentation tab's gates when wired up, else the defaults."""
+        from ..io.config import Gates
+
+        return self.gates_getter() if self.gates_getter else Gates()
+
+    def gates_summary(self) -> str:
+        g = self.gates()
+        text = (f"tissue% > {g.tissue_threshold:g}, metab %SD < "
+                f"{g.metab_crlb_limit:g}, Cre+PCr %SD < {g.denom_crlb_limit:g}")
+        if g.gm_gate_enabled:
+            text += f", gm/(gm+wm) > {g.gm_min:g}"
+        return text
+
     def _fit_box(self) -> QGroupBox:
         box = QGroupBox("Fitting")
         form = QFormLayout(box)
@@ -200,6 +231,13 @@ class ReconTab(QWidget):
             "or an interruption take seconds instead of minutes."
         )
         form.addRow(self.reuse_check)
+
+        self.gates_label = QLabel("—")
+        self.gates_label.setToolTip(
+            "Gates come from the Segmentation tab so the two pages cannot "
+            "disagree about which sub-voxels count. Change them there."
+        )
+        form.addRow("Gates (from Segmentation)", self.gates_label)
         return box
 
     @staticmethod
@@ -270,15 +308,13 @@ class ReconTab(QWidget):
 
     # --- run -------------------------------------------------------------
 
-    def run(self) -> None:
-        from ..recon.cli import main as recon_main
+    def build_argv(self) -> list[str]:
+        """The `mrsi-recon` command line these controls describe.
 
-        data_dir = self.data_dir_edit.text().strip()
-        if not data_dir:
-            self.status.setText("Choose a study directory first.")
-            return
-
-        argv = ["--data-dir", data_dir]
+        The tab drives the same CLI the terminal does, so a run is reproducible
+        from what the manifest records — there is no second code path.
+        """
+        argv = ["--data-dir", self.data_dir_edit.text().strip()]
         if self.out_dir_edit.text().strip():
             argv += ["--out-dir", self.out_dir_edit.text().strip()]
         if self.scan_id_edit.text().strip():
@@ -305,27 +341,99 @@ class ReconTab(QWidget):
         if settings["reuse"]:
             argv.append("--reuse")
 
-        self.log.setPlainText("Running… fitting 81 sub-voxels takes about a minute.")
-        self.status.setText("Running…")
-        self.run_btn.setEnabled(False)
-        try:
-            code = self._run_capturing(recon_main, argv)
-        except Exception as exc:  # surface without killing the UI
-            self.status.setText(f"Error: {exc}")
-            QMessageBox.warning(self, "Recon error", str(exc))
-            return
-        finally:
-            self.run_btn.setEnabled(True)
-        self.status.setText("Done." if code == 0 else f"Failed (exit {code}).")
+        g = self.gates()
+        argv += ["--tissue-threshold", str(g.tissue_threshold),
+                 "--metab-crlb", str(g.metab_crlb_limit),
+                 "--denom-crlb", str(g.denom_crlb_limit)]
+        if g.gm_gate_enabled:
+            argv += ["--gm-gate", "--gm-min", str(g.gm_min)]
+        return argv
 
-    def _run_capturing(self, entry, argv: list[str]) -> int:
-        """Run the CLI, mirroring its output into the log pane."""
+    def run(self) -> None:
+        if not self.data_dir_edit.text().strip():
+            self.status.setText("Choose a study directory first.")
+            return
+        if self._thread is not None:
+            return  # already running; the button is disabled, but be certain
+
+        self.log.setPlainText("Running…")
+        self.progress.setValue(0)
+        self.status.setText("starting…")
+        self.run_btn.setEnabled(False)
+
+        # The fit is minutes long, so it runs off the GUI thread: a frozen window
+        # is indistinguishable from a hung one, and this tab's whole point is
+        # watching a long job.
+        self._thread = QThread(self)
+        self._worker = _ReconWorker(self.build_argv())
+        self._worker.moveToThread(self._thread)
+        self._thread.started.connect(self._worker.run)
+        self._worker.progress.connect(self._on_progress)
+        self._worker.finished.connect(self._on_finished)
+        self._thread.start()
+
+    def _on_progress(self, percent: int, stage: str) -> None:
+        self.progress.setValue(percent)
+        self.status.setText(stage)
+
+    def _on_finished(self, code: int, log: str, error: str) -> None:
+        self._thread.quit()
+        self._thread.wait()
+        self._thread.deleteLater()
+        self._thread = None
+        self._worker = None
+
+        self.run_btn.setEnabled(True)
+        if log:
+            self.log.setPlainText(log)
+            self.log.verticalScrollBar().setValue(0)
+        if error:
+            self.status.setText(f"Error: {error}")
+            self.run_finished.emit(code)
+            QMessageBox.warning(self, "Recon error", error)
+            return
+        self.progress.setValue(100 if code == 0 else self.progress.value())
+        self.status.setText("Done." if code == 0 else f"Failed (exit {code}).")
+        self.run_finished.emit(code)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        """Refresh the gate summary: they may have changed on the other tab."""
+        super().showEvent(event)
+        self.gates_label.setText(self.gates_summary())
+
+
+class _ReconWorker(QObject):
+    """Runs :func:`mrsi_pipeline.recon.cli.main` on a worker thread.
+
+    Output is captured rather than streamed: the CLI writes progress to stderr
+    and the summary tables to stdout, and interleaving them into the pane while
+    the bar is moving buys nothing over the final report.
+    """
+
+    progress = Signal(int, str)
+    finished = Signal(int, str, str)  # exit code, log text, error text
+
+    def __init__(self, argv: list[str]) -> None:
+        super().__init__()
+        self._argv = argv
+
+    def run(self) -> None:
         import contextlib
         import io
 
+        from ..recon import cli
+
         out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = entry(argv)
-        self.log.setPlainText((err.getvalue() + "\n" + out.getvalue()).strip())
-        self.log.verticalScrollBar().setValue(0)
-        return int(code or 0)
+        code, error = 0, ""
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = cli.main(self._argv, progress=self._report)
+        except SystemExit as exc:  # argparse and _config_for both use it
+            code, error = 2, str(exc) or "the recon exited early"
+        except Exception as exc:  # surface it rather than killing the window
+            code, error = 1, f"{type(exc).__name__}: {exc}"
+        text = (err.getvalue() + "\n" + out.getvalue()).strip()
+        self.finished.emit(int(code or 0), text, error)
+
+    def _report(self, fraction: float, stage: str) -> None:
+        self.progress.emit(int(round(100 * fraction)), stage)

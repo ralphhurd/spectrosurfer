@@ -29,6 +29,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 
@@ -102,7 +103,29 @@ def build_parser() -> argparse.ArgumentParser:
                           "combination worked (§3.7).")
     fit.add_argument("--no-aggregate", action="store_true",
                      help="Stop after writing the study CSV; skip the ROI join.")
+
+    # Same names and defaults as `mrsi-analyze`: the two entry points must not
+    # disagree about which sub-voxels count, and the GUI passes the Segmentation
+    # tab's values straight through.
+    g = p.add_argument_group("gates")
+    g.add_argument("--tissue-threshold", type=float, default=0.1)
+    g.add_argument("--metab-crlb", type=float, default=30.0)
+    g.add_argument("--denom-crlb", type=float, default=7.0)
+    g.add_argument("--gm-gate", action="store_true", help="Enable gm/(gm+wm) gate.")
+    g.add_argument("--gm-min", type=float, default=0.5)
     return p
+
+
+def _gates_from(args):
+    from ..io.config import Gates
+
+    return Gates(
+        tissue_threshold=args.tissue_threshold,
+        metab_crlb_limit=args.metab_crlb,
+        denom_crlb_limit=args.denom_crlb,
+        gm_gate_enabled=args.gm_gate,
+        gm_min=args.gm_min,
+    )
 
 
 def _fermi_params(diameter_pct: float, transition_pct: float, matrix: int):
@@ -116,7 +139,20 @@ def _fermi_params(diameter_pct: float, transition_pct: float, matrix: int):
     return cutoff, kt
 
 
-def main(argv: list[str] | None = None) -> int:
+#: How the run splits, by wall clock: recon is a fixed ~40s, the fits scale with
+#: the grid and dominate, the ROI join and regional fits are the tail. Rough on
+#: purpose — a bar that is honest about which stage it is in beats a precise one.
+_STAGE_RECON = 0.15
+_STAGE_FITS = 0.70
+
+
+def main(argv: list[str] | None = None,
+         progress: Callable[[float, str], None] | None = None) -> int:
+    """Run the recon and fit. ``progress`` is called with ``(fraction, stage)``.
+
+    The callback exists for the GUI: fitting a grid is minutes, and a frozen
+    window is indistinguishable from a hung one.
+    """
     from ..io.config import detect_scan_id, discover_pfile
     from ..lcmodel.assemble import write_assembled_csv
     from ..lcmodel.control import LCModelControl
@@ -128,6 +164,8 @@ def main(argv: list[str] | None = None) -> int:
     from .recon import reconstruct
 
     args = build_parser().parse_args(argv)
+    report = progress or (lambda fraction, stage: None)
+    report(0.0, "reading the P-file")
     data_dir = args.data_dir.expanduser()
 
     pfile = args.pfile or discover_pfile(data_dir)
@@ -154,6 +192,7 @@ def main(argv: list[str] | None = None) -> int:
     if result.water is not None:
         print(f"# water QC: {result.water.summary()}", file=sys.stderr)
 
+    report(_STAGE_RECON, "measuring noise")
     fids = result.fids()
     grid = result.label_grid(args.label_center)
     noise = spatial_noise(fids, result.layout.spectral_width)
@@ -161,9 +200,13 @@ def main(argv: list[str] | None = None) -> int:
     template = LCModelControl(
         basis=args.basis or _default_basis(), raw=Path("/dev/null"), title=scan_id)
     started = time.time()
+    def on_voxel(p) -> None:
+        report(_STAGE_RECON + _STAGE_FITS * p.done / max(p.total, 1),
+               f"fitting sub-voxel {p.done}/{p.total}")
+
     fits = fit_grid(fids, grid, template, out_root, scan_id=scan_id,
                     binary=args.lcmodel, workers=args.workers,
-                    reuse_existing=args.reuse)
+                    reuse_existing=args.reuse, progress=on_voxel)
     print(f"# fitted {len(fits)} sub-voxels in {time.time() - started:.0f}s | "
           f"{summarize(fits)}", file=sys.stderr)
 
@@ -173,17 +216,20 @@ def main(argv: list[str] | None = None) -> int:
                     result, noise, csv_path)
 
     if args.no_aggregate:
+        report(1.0, "done")
         return 0
+    report(_STAGE_RECON + _STAGE_FITS, "joining ROIs")
 
     # The ROI join, with the measured independent count rather than the estimate.
     # Built explicitly rather than via from_scan_dir: segmentation lives with the
     # study while the CSV we just wrote lives in the output root, and
     # from_scan_dir would also insist on finding an existing CSV — the very thing
     # this path exists to stop needing.
-    config = _config_for(data_dir, scan_id, csv_path, pfile)
+    config = _config_for(data_dir, scan_id, csv_path, pfile, _gates_from(args))
     pipeline = run_pipeline(config, spatial_noise=noise)
 
     if args.regions:
+        report(0.90, "fitting regions")
         regional = _fit_regions(args, pipeline, config.gates, fids, template,
                                 out_root, scan_id)
         if regional is not None:
@@ -197,6 +243,7 @@ def main(argv: list[str] | None = None) -> int:
     print(results_to_string(pipeline.results))
     out = write_results(pipeline.results, out_root / f"{scan_id}_recon_results.csv")
     print(f"wrote {out}", file=sys.stderr)
+    report(1.0, "done")
     return 0
 
 
@@ -295,7 +342,8 @@ def _plot_voxels(args, fids, grid, template, out_root: Path, scan_id: str) -> No
         print(f"# plotted sub-voxel ({col},{row}) -> {stem}.png", file=sys.stderr)
 
 
-def _config_for(data_dir: Path, scan_id: str, csv_path: Path, pfile: Path):
+def _config_for(data_dir: Path, scan_id: str, csv_path: Path, pfile: Path,
+                gates=None):
     """Segmentation from the study directory, CSV from what we just wrote."""
     from ..io.config import (
         GM_TOKEN, WM_TOKEN, PipelineConfig, discover_structure_tokens,
@@ -309,12 +357,14 @@ def _config_for(data_dir: Path, scan_id: str, csv_path: Path, pfile: Path):
         )
     gm = data_dir / f"{scan_id}_percentages_{GM_TOKEN}.txt"
     wm = data_dir / f"{scan_id}_percentages_{WM_TOKEN}.txt"
+    kwargs = {"gates": gates} if gates is not None else {}
     return PipelineConfig(
         csv_path=csv_path,
         structure_paths={t: resolve_structure_path(data_dir, scan_id, t) for t in tokens},
         gm_path=gm if gm.exists() else None,
         wm_path=wm if wm.exists() else None,
         pfile_path=pfile,
+        **kwargs,
     )
 
 

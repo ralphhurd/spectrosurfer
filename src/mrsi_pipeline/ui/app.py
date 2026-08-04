@@ -406,6 +406,12 @@ class AppWindow(QWidget):
             self.imaging.dir_edit.textChanged.connect(
                 lambda t: self._sync_dir(t, source="img")
             )
+        self.recon.data_dir_edit.textChanged.connect(
+            lambda t: self._sync_dir(t, source="recon")
+        )
+        # The Recon tab fits with the Segmentation tab's gates, so the two pages
+        # cannot silently disagree about which sub-voxels count.
+        self.recon.gates_getter = self.segmentation.current_gates
 
     def _sync_dir(self, text: str, source: str) -> None:
         if self._syncing:
@@ -413,10 +419,11 @@ class AppWindow(QWidget):
         self._syncing = True
         try:
             img_edit = getattr(self.imaging, "dir_edit", None)
-            if source == "seg" and img_edit is not None and img_edit.text() != text:
-                img_edit.setText(text)
-            elif source == "img" and self.segmentation.data_dir_edit.text() != text:
-                self.segmentation.data_dir_edit.setText(text)
+            for name, edit in (("seg", self.segmentation.data_dir_edit),
+                               ("img", img_edit),
+                               ("recon", self.recon.data_dir_edit)):
+                if name != source and edit is not None and edit.text() != text:
+                    edit.setText(text)
             self._autofill_ids(text)
         finally:
             self._syncing = False
@@ -431,6 +438,7 @@ class AppWindow(QWidget):
         scan_id = detect_scan_id(path)
         if scan_id:
             self.segmentation.scan_id_edit.setText(scan_id)
+            self.recon.scan_id_edit.setText(scan_id)
         if getattr(self.imaging, "exam_edit", None) is not None:
             from ..imaging.discover import detect_exam
 

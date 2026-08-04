@@ -85,15 +85,50 @@ def test_argv_reflects_the_controls(qtbot, monkeypatch):
 
     captured = {}
 
-    def fake_main(argv):
+    def fake_main(argv, progress=None):
         captured["argv"] = argv
+        if progress:
+            progress(0.5, "fitting")
         return 0
 
     monkeypatch.setattr("mrsi_pipeline.recon.cli.main", fake_main)
-    tab.run()
+    with qtbot.waitSignal(tab.run_finished, timeout=5000):
+        tab.run()
 
     argv = captured["argv"]
     assert "--no-fermi" in argv and "--no-ecc-zf" in argv
     assert "--data-dir" in argv and "/tmp/study" in argv
     # Fermi geometry is not passed when the filter is off.
     assert "--fermi-diameter" not in argv
+    # The bar actually moved, and the run is marked finished.
+    assert tab.progress.value() == 100
+    assert tab.run_btn.isEnabled()
+
+
+def test_gates_come_from_the_segmentation_tab(qtbot):
+    """A gate change on the other page must reach the fit, not be silently lost."""
+    from mrsi_pipeline.io.config import Gates
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.data_dir_edit.setText("/tmp/study")
+    tab.gates_getter = lambda: Gates(
+        tissue_threshold=0.25, metab_crlb_limit=20.0, denom_crlb_limit=5.0,
+        gm_gate_enabled=True, gm_min=0.6,
+    )
+
+    argv = tab.build_argv()
+    assert argv[argv.index("--tissue-threshold") + 1] == "0.25"
+    assert argv[argv.index("--metab-crlb") + 1] == "20.0"
+    assert argv[argv.index("--denom-crlb") + 1] == "5.0"
+    assert "--gm-gate" in argv and argv[argv.index("--gm-min") + 1] == "0.6"
+    assert "0.25" in tab.gates_summary()
+
+
+def test_gates_default_when_the_tab_stands_alone(qtbot):
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.data_dir_edit.setText("/tmp/study")
+    argv = tab.build_argv()
+    assert argv[argv.index("--denom-crlb") + 1] == "7.0"
+    assert "--gm-gate" not in argv

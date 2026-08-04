@@ -90,19 +90,30 @@ def ps_to_png(
     return out
 
 
-def ps_to_pdf(ps: str | Path, out: str | Path | None = None) -> Path:
-    """Render a ``.PS`` to PDF — the manuscript-facing form."""
+def ps_to_pdf(ps: str | Path, out: str | Path | None = None,
+              *, landscape: bool = True) -> Path:
+    """Render a ``.PS`` to PDF — the manuscript-facing form.
+
+    Takes the same ``Orientation 1`` as :func:`ps_to_png`. Without it the page
+    comes out rotated 90 degrees anticlockwise: ``-dAutoRotatePages=/None`` stops
+    Ghostscript guessing, but LCModel's landscape page then needs telling which
+    way is up, and the PNG and PDF paths must not disagree about that.
+    """
     ps = Path(ps)
     binary = ghostscript()
     if binary is None:
         raise GhostscriptMissing("Ghostscript not found")
     out = Path(out) if out else ps.with_suffix(".pdf")
     out.parent.mkdir(parents=True, exist_ok=True)
-    _run([
+    args = [
         binary, "-q", "-dNOPAUSE", "-dBATCH", "-dSAFER",
         "-sDEVICE=pdfwrite", "-dAutoRotatePages=/None",
-        f"-sOutputFile={out}", str(ps),
-    ])
+        f"-sOutputFile={out}",
+    ]
+    if landscape:
+        args += ["-c", "<</Orientation 1>> setpagedevice", "-f"]
+    args.append(str(ps))
+    _run(args)
     return out
 
 
