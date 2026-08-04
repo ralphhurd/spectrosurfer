@@ -108,6 +108,30 @@ def test_malformed_conc_row_raises(tmp_path):
         parse_tab(p)
 
 
+def test_name_abutting_the_ratio_is_parsed(tmp_path):
+    """LCModel does not reliably put a space between the ratio and the name.
+
+    A short ratio leaves the fixed-width field's last column holding a `+`, so
+    the row reads `4.588+-CrCH2`. Both spellings below name the same
+    metabolite. Requiring whitespace there aborted an entire study on the one
+    sub-voxel where the Cr-CH2 subtraction came out large.
+    """
+    p = tmp_path / "a.tab"
+    p.write_text(_tab(
+        "$$CONC 4 lines\n"
+        "    Conc.  %SD /Cre+PC  Metabolite\n"
+        "    0.189 659% 1.6E-02 -CrCH2\n"
+        "    3.276  16%   4.588+-CrCH2\n"
+        "    1.337  27%   1.872 NAA+NAAG\n"
+    ))
+    conc = {c.metabolite: c for c in parse_tab(p).concentrations}
+    assert set(conc) == {"-CrCH2", "NAA+NAAG"}  # not '+-CrCH2'
+    assert conc["-CrCH2"].ratio == pytest.approx(4.588)  # the later row wins
+    assert conc["-CrCH2"].pct_sd == pytest.approx(16.0)
+    # A '+' *inside* a name is a real combination and must survive.
+    assert conc["NAA+NAAG"].ratio == pytest.approx(1.872)
+
+
 def test_missing_conc_section_raises(tmp_path):
     p = tmp_path / "a.tab"
     p.write_text(_tab("$$MISC 1 lines\n  FWHM = 0.05 ppm    S/N = 10\n"))

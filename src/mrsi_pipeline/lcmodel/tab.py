@@ -34,12 +34,27 @@ from pathlib import Path
 #: ``$$CONC 43 lines in following concentration table = NCONC+1``
 _SECTION = re.compile(r"^\$\$(?P<name>[A-Z]+)\s+(?P<count>\d+)\s+lines")
 
+_NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
+
 #: `` 3.50E-03 170% 3.4E-02 Ala`` — metabolite names carry ``+`` but no spaces.
+#:
+#: The name is **not** reliably separated from the ratio. LCModel writes the
+#: ratio right-justified in a fixed-width field, and a short value leaves that
+#: field's last column holding a ``+`` which then abuts the name::
+#:
+#:     0.189 659% 1.6E-02 -CrCH2     <- 7-char ratio, space before the name
+#:     3.276  16%   4.588+-CrCH2     <- 5-char ratio, no space at all
+#:
+#: Both rows name the same metabolite, ``-CrCH2``. Requiring whitespace there
+#: aborted a whole study on the one sub-voxel where the basis's Cr-CH2
+#: subtraction came out large. The optional ``\+`` absorbs it; a leading ``+`` is
+#: never part of a name, since LCModel uses it only *between* components as in
+#: ``NAA+NAAG``.
 _CONC_ROW = re.compile(
-    r"^\s*(?P<conc>[-+0-9.]+(?:[eE][-+]?\d+)?)"
-    r"\s+(?P<sd>\d+)%"
-    r"\s+(?P<ratio>[-+0-9.]+(?:[eE][-+]?\d+)?)"
-    r"\s+(?P<name>\S+)\s*$"
+    rf"^\s*(?P<conc>{_NUMBER})"
+    rf"\s+(?P<sd>\d+)%"
+    rf"\s+(?P<ratio>{_NUMBER})"
+    rf"\+?\s*(?P<name>\S+)\s*$"
 )
 
 #: ``  FWHM = 0.053 ppm    S/N =  19``
