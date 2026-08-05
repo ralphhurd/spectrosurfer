@@ -675,9 +675,34 @@ dephasing, and an experimental basis carries some width of its own. **Reproducin
 **The two B0 statistics do different jobs**, and `imaging/phase_stats.py` already
 returns both: `sd_hz` **within** a voxel drives T2* broadening; `mean_hz`
 **between** voxels is the frequency dispersion the recon interpolates across and
-the only one ECC acts on. On `testcsi53` the between-voxel SD is 2.21 Hz
-(peak-to-peak 12.0) — the well-shimmed end of the range, which is why the
-focally-shimmed arm matters.
+the only one ECC acts on. On `testcsi53` the between-voxel SD is 2.27 Hz
+(peak-to-peak 12.0) and the within-voxel median is 1.83 Hz.
+
+**These studies ARE focally shimmed**, with the scanner's high-order shims —
+what the field map shows is the *residual* the HOS leaves, and reducing that
+residual further is what the AC/DC project is for. An earlier note in this file
+called a focally-shimmed dataset a missing prerequisite; that was wrong, and it
+was blocking the study for no reason.
+
+**The residual varies enough across one slab to be the independent variable.**
+Measured over `testcsi53`'s nine 3x3 blocks:
+
+| | span |
+|---|---|
+| local dispersion `sd_hz` | **1.49 - 3.59 Hz (2.4x)** |
+| block `mean_hz` | −10.4 to −5.2 Hz (5.2 Hz across the slab) |
+| per-sub-voxel `sd_hz` | 0.73 - 3.87 Hz (5.3x) |
+
+So the disqualifying test — *does bias vary with local shim quality?* — is
+answerable **within a single study**, using the nine blocks, which is exactly
+the analysis item 3 asks for. No new acquisition is needed to ask the question.
+
+**Arm 3 scales the measured map** rather than waiting for differently-shimmed
+scans: x0 (flat, the null), x0.5 (an AC/DC-improved residual), x1 (as acquired,
+post-HOS), x2 (a degraded shim). The map's *spatial structure* is real and stays
+fixed; only the amplitude moves, so the sweep spans both sides of the present
+shim. Real AC/DC data would then validate the x0.5 point rather than being a
+precondition for having one.
 
 **Arms.** A 5x5 of *identical* ground truth at the centre:
 
@@ -789,7 +814,8 @@ is powered for.
   reproduce, which doubles as a validity check on the simulation.
 * **NAA's sign differs between the two studies** (+0.54 % vs −0.80 %). Small, but
   that is the signature item 2 calls disqualifying. Two studies cannot establish
-  it; it is what the focally-shimmed arm exists to test.
+  it — the test is arm 3's nine 3x3 blocks, where local shim residual varies
+  2.4x within one slab.
 * Do **not** quote the raw signed-rank p-values (1e-3 to 3e-7). Neighbouring
   sub-voxels are spatially correlated — the whole §2.2 story — so voxel-wise *n*
   overstates independence. Effect size and sign consistency are the robust
