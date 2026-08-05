@@ -733,6 +733,46 @@ with noise matched to the measured tail σ is a fair simplification.
 **GM/WM realism buys nothing** for the ECC arm and is deliberately out of scope;
 see the estimator section below for where heterogeneity *is* needed.
 
+#### The metabolite CRLB gate is off (2026-08-05), and gating is a study condition
+
+§3.2 argued from Kreis that CRLB thresholding is the wrong instrument when a
+metabolite may be genuinely reduced. Measured on both studies, it is worse than
+that: gating on the metabolite under study selects on **the quantity being
+measured**, because `%SD = SD/value` means a larger fitted value passes more
+easily for the same absolute uncertainty.
+
+| | rho(ratio, %SD) | mean ratio kept | rejected | selection |
+|---|---|---|---|---|
+| `testcsi53` Glu | −0.74 | 0.963 | 0.442 | **+118 %** |
+| `testcsi53` Glu+Gln | −0.71 | 1.243 | 0.615 | +102 % |
+| `testcsi25` Gln | −0.91 | 0.814 | 0.267 | **+205 %** |
+| `testcsi25` NAA | −0.68 | 0.899 | 0.332 | +171 % |
+
+Removing it moves ROI means by up to **−36 %**, always downward, and recovers
+24–38 % more reportable rows; the median well-determined row does not move at
+all. `Gates.metab_crlb_limit` therefore defaults to `None`. The **denominator**
+gate stays — dropping it moves means 4–14 %, and it is legitimate selection,
+being independent of the metabolite under study. Tissue% and the optional gm%
+gate are unaffected and, being known before fitting, are the only ones that
+could ever skip a fit (worth 14–20 % of the grid; the denominator gate still
+requires every in-structure sub-voxel to be fitted).
+
+**The estimator comparison was confounded by this.** `combine_regions` never
+gated on the metabolite; the per-voxel path did. Matching them on `testcsi53`
+takes the gap from +2.9 % (mean-of-ratios larger in 56 % of rows) to −0.9 %
+(47 % — a coin flip), so what was attributed to Jensen's inequality was
+substantially the gate. On `testcsi25` the gap survives matching, so the
+attribution is not simply wrong. `_compare_estimators` now re-aggregates the
+per-voxel side without the metabolite gate whenever one is set, so the
+comparison cannot be confounded again.
+
+**Gating on/off is itself a bias-study condition (RH).** The phantom knows the
+truth, so it can measure the selection bias directly rather than inferring it:
+run each arm with the metabolite gate off (the default) and on, and the
+difference *is* the gate-induced bias. In the uniform arm, where every voxel has
+identical truth, any gated-vs-ungated difference is **pure selection** with no
+other mechanism available — the cleanest possible measurement of it.
+
 #### Choosing the titrated species: Glu, not PCr/tCr
 
 PCr/Cr separation was the endpoint of the earlier single-voxel work. It is not

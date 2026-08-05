@@ -110,7 +110,17 @@ class MainWindow(QWidget):
         gate_box = QGroupBox("Gates")
         gate_form = QFormLayout(gate_box)
         self.tissue_spin = self._spin(0.1, 0.0, 1.0, 0.05)
-        self.metab_crlb_spin = self._spin(30.0, 0.0, 999.0, 1.0)
+        # 0 == off, and off is the default: this gate selects on the value
+        # rather than the quality (see io.config.Gates).
+        self.metab_crlb_spin = self._spin(0.0, 0.0, 999.0, 1.0)
+        self.metab_crlb_spin.setSpecialValueText("off")
+        self.metab_crlb_spin.setToolTip(
+            "CRLB limit on the metabolite under study. Off by default — it "
+            "keeps sub-voxels whose value happened to fit large, since "
+            "%SD = SD/value. Measured selection: kept sub-voxels average "
+            "94-205% higher than rejected ones. Set a number to reproduce "
+            "prior work."
+        )
         self.denom_crlb_spin = self._spin(10.0, 0.0, 999.0, 1.0)
         self.gm_gate_check = QCheckBox("Enable gm/(gm+wm) gate")
         self.gm_min_spin = self._spin(0.5, 0.0, 1.0, 0.05)
@@ -192,7 +202,7 @@ class MainWindow(QWidget):
     def current_gates(self) -> Gates:
         return Gates(
             tissue_threshold=self.tissue_spin.value(),
-            metab_crlb_limit=self.metab_crlb_spin.value(),
+            metab_crlb_limit=self.metab_crlb_spin.value() or None,
             denom_crlb_limit=self.denom_crlb_spin.value(),
             gm_gate_enabled=self.gm_gate_check.isChecked(),
             gm_min=self.gm_min_spin.value(),

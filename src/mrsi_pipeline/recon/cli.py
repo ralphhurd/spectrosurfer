@@ -133,7 +133,8 @@ def build_parser() -> argparse.ArgumentParser:
     # tab's values straight through.
     g = p.add_argument_group("gates")
     g.add_argument("--tissue-threshold", type=float, default=0.1)
-    g.add_argument("--metab-crlb", type=float, default=30.0)
+    g.add_argument("--metab-crlb", type=float, default=None,
+                   help="CRLB limit on the metabolite under study. OFF by default: it selects on the value, not the quality (rho(ratio,%%SD) -0.5 to -0.9; kept sub-voxels average 94-205%% higher than rejected ones). Give a number, e.g. 30, to reproduce prior work.")
     g.add_argument("--denom-crlb", type=float, default=10.0)
     g.add_argument("--gm-gate", action="store_true", help="Enable gm/(gm+wm) gate.")
     g.add_argument("--gm-min", type=float, default=0.5)
@@ -291,7 +292,8 @@ def main(argv: list[str] | None = None,
         regional = _fit_regions(args, pipeline, config.gates, fids, template,
                                 out_root, scan_id, progress=on_region)
         if regional is not None:
-            _compare_estimators(pipeline.results, regional, out_root, scan_id)
+            _compare_estimators(pipeline, config, noise, regional, out_root,
+                                scan_id)
 
     if args.plot_voxels:
         _plot_voxels(args, fids, grid, template, out_root, scan_id)
@@ -403,10 +405,37 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
 
 
 
-def _compare_estimators(per_voxel, regional, out_root: Path, scan_id: str) -> None:
-    """Divergence between mean-of-ratios and ratio-of-means (§3.3)."""
+def _compare_estimators(pipeline, config, noise, regional, out_root: Path,
+                        scan_id: str) -> None:
+    """Divergence between mean-of-ratios and ratio-of-means (§3.3).
+
+    **Both sides are selected the same way.** The regional path never gates on
+    the metabolite under study (§3.2's Kreis caveat, enforced in
+    ``combine_regions``), so if the per-voxel side did, the comparison would be
+    measuring the selection rule as much as the estimator. Measured on
+    `testcsi53` that confound accounted for the whole apparent difference:
+    +2.9 % with the metabolite gate on, −0.9 % with it matched, and the fraction
+    of rows where mean-of-ratios was larger fell from 56 % to a coin-flip 47 %.
+    (On `testcsi25` the gap survived matching, so the effect is real there.)
+
+    The metabolite gate is off by default, so this normally costs nothing — but
+    it re-aggregates rather than trusting the default, so re-enabling the gate
+    for a study cannot silently confound the comparison.
+    """
+    import dataclasses
+
     from ..lcmodel.compare import compare_estimators, summary
+    from ..pipeline import run_pipeline
     from ..reporting.writer import format_frame
+
+    per_voxel = pipeline.results
+    if config.gates.metab_crlb_limit is not None:
+        matched = dataclasses.replace(config.gates, metab_crlb_limit=None)
+        per_voxel = run_pipeline(
+            dataclasses.replace(config, gates=matched), spatial_noise=noise
+        ).results
+        print("# estimator comparison re-aggregated without the metabolite gate, "
+              "to match the regional path's selection", file=sys.stderr)
 
     comparison = compare_estimators(per_voxel, regional)
     if comparison.empty:

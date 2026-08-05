@@ -184,7 +184,22 @@ class Gates:
     """
 
     tissue_threshold: float = 0.1
-    metab_crlb_limit: float = 30.0
+    #: CRLB limit on the metabolite **under study**. ``None`` (the default since
+    #: 2026-08-05) means no such gate.
+    #:
+    #: It was 30 %. Measured on both studies, it does not filter quality — it
+    #: selects on the quantity being measured. ``%SD = SD/value``, so for a given
+    #: absolute uncertainty a *larger* fitted value passes more easily:
+    #: rho(ratio, %SD) runs −0.53 to −0.91, and the sub-voxels it keeps have mean
+    #: ratios **94-205 % higher** than the ones it rejects. Removing it moves ROI
+    #: means by up to −36 % (always downward) and recovers 24-38 % more
+    #: reportable rows, while the median well-determined row does not move.
+    #:
+    #: This is §3.2's Kreis caveat, and the regional path already obeyed it —
+    #: :func:`~mrsi_pipeline.lcmodel.regional.combine_regions` selects on tissue
+    #: fraction and the *reference* CRLB only. The per-voxel path was the
+    #: inconsistent one. Set a number to reproduce prior work.
+    metab_crlb_limit: float | None = None
     #: Raised from the workbook's 7 to 10 on 2026-08-04. On `testcsi53` the
     #: reconned Cre+PCr %SD runs median 7.0 (min 3, max 21 at the grid edge), so
     #: a limit of 7 sat exactly on the median and excluded about half the grid —

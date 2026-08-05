@@ -69,13 +69,14 @@ def test_report_counts_match_the_aggregation(
 def test_reason_names_the_first_failing_gate(
     tmp_path, write_lcmodel_csv, write_segmentation_txt
 ):
+    """With the metabolite gate explicitly ON — it is opt-in since 2026-08-05."""
     sds = [
         {"NAA": 5.0, "Glu": 12.0, "Cre+PCr": 3.0},
         {"NAA": 99.0, "Glu": 99.0, "Cre+PCr": 3.0},
         {"NAA": 5.0, "Glu": 12.0, "Cre+PCr": 99.0},
         {"NAA": 5.0, "Glu": 12.0, "Cre+PCr": 3.0},
     ]
-    gates = Gates()
+    gates = Gates(metab_crlb_limit=30.0)
     cfg = _study(tmp_path, write_lcmodel_csv, write_segmentation_txt,
                  sds=sds, tissue=[0.9, 0.9, 0.9, 0.0])
     cfg.gates = gates
@@ -85,6 +86,30 @@ def test_reason_names_the_first_failing_gate(
     assert report.loc[2, "reason"] == "metabolite %SD"
     assert "Cre+PCr %SD" in report.loc[3, "reason"]  # denominator beats metabolite
     assert "tissue%" in report.loc[4, "reason"]      # not in the structure at all
+
+
+def test_the_metabolite_gate_is_off_by_default(
+    tmp_path, write_lcmodel_csv, write_segmentation_txt
+):
+    """A voxel whose own %SD is hopeless still counts, so long as the
+    denominator is sound — the gate selected on the value, not the quality."""
+    sds = [
+        {"NAA": 5.0, "Glu": 12.0, "Cre+PCr": 3.0},
+        {"NAA": 99.0, "Glu": 99.0, "Cre+PCr": 3.0},   # metabolites hopeless
+        {"NAA": 5.0, "Glu": 12.0, "Cre+PCr": 99.0},   # denominator failed
+        {"NAA": 5.0, "Glu": 12.0, "Cre+PCr": 3.0},
+    ]
+    gates = Gates()
+    assert gates.metab_crlb_limit is None
+    cfg = _study(tmp_path, write_lcmodel_csv, write_segmentation_txt,
+                 sds=sds, tissue=[0.9, 0.9, 0.9, 0.0])
+    cfg.gates = gates
+    report = _report_for(run_pipeline(cfg), gates).set_index("mask_value")
+
+    assert report.loc[2, "passed_any"]          # kept, despite 99 %SD
+    assert report.loc[2, "reason"] == ""
+    assert not report.loc[3, "passed_any"]      # denominator still gates
+    assert "Cre+PCr %SD" in report.loc[3, "reason"]
 
 
 def test_coordinates_invert_the_mask_value(

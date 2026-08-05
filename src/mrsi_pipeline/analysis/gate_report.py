@@ -104,7 +104,12 @@ def voxel_gate_report(
         # metabolite's own CRLB (or a missing ratio) and not a repeat of the above.
         metab_cols = [f"passed_{m}" for m in metabolites]
         none_passed = ~frame[metab_cols].any(axis=1)
-        reasons[members & none_passed & (reasons == "")] = "metabolite %SD"
+        if gates.metab_crlb_limit is not None:
+            reasons[members & none_passed & (reasons == "")] = "metabolite %SD"
+        else:
+            # With no metabolite gate the only way to fail here is a missing
+            # ratio, which is a failed fit rather than a threshold.
+            reasons[members & none_passed & (reasons == "")] = "no usable ratio"
 
         frame["passed_any"] = frame[metab_cols].any(axis=1)
         frame["reason"] = reasons

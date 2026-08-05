@@ -221,8 +221,10 @@ class ReconTab(QWidget):
 
     def gates_summary(self) -> str:
         g = self.gates()
-        text = (f"tissue% > {g.tissue_threshold:g}, metab %SD < "
-                f"{g.metab_crlb_limit:g}, Cre+PCr %SD < {g.denom_crlb_limit:g}")
+        metab = ("off" if g.metab_crlb_limit is None
+                 else f"< {g.metab_crlb_limit:g}")
+        text = (f"tissue% > {g.tissue_threshold:g}, metab %SD {metab}, "
+                f"Cre+PCr %SD < {g.denom_crlb_limit:g}")
         if g.gm_gate_enabled:
             text += f", gm/(gm+wm) > {g.gm_min:g}"
         return text
@@ -399,8 +401,9 @@ class ReconTab(QWidget):
 
         g = self.gates()
         argv += ["--tissue-threshold", str(g.tissue_threshold),
-                 "--metab-crlb", str(g.metab_crlb_limit),
                  "--denom-crlb", str(g.denom_crlb_limit)]
+        if g.metab_crlb_limit is not None:  # omitted means off, the default
+            argv += ["--metab-crlb", str(g.metab_crlb_limit)]
         if g.gm_gate_enabled:
             argv += ["--gm-gate", "--gm-min", str(g.gm_min)]
         return argv
