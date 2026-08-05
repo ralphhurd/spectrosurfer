@@ -613,6 +613,26 @@ and re-added. Its absolute *shape* does not matter under these control
 parameters — `DKNTMN=0.02` holds the spline stiff (measured `alphaB` 0.016, ~2
 inflections either way). That invariance is about shape, not amplitude.
 
+**Linewidth sweep (arm 1).** Total Voigt FWHM, in ppm:
+
+    0.02  0.03  0.04  0.05  0.06  0.07  0.09
+
+`0.04/0.05/0.06` were added to the original four because the coarse set stepped
+straight over the range the data occupies — `testcsi53` runs a median of
+**0.048 ppm** (0.019–0.096 across the grid) and its centre voxel **0.057**, both
+of which fell in the gap between 0.03 and 0.07. A bias-vs-linewidth curve would
+then have to be interpolated exactly where it is read. Implemented as
+`sim/lineshape.py::VOIGT_TARGETS_PPM`, with the Gaussian solved per target
+against the fixed 1.25 Hz Lorentzian (at 127.799 MHz/ppm: 1.80, 3.11, 4.41,
+5.69, 6.98, 8.26, 10.82 Hz).
+
+Two conventions the implementation had to get right, both of which change the
+answer at these widths: linewidth is measured on the **absorption line**, since
+the magnitude spectrum of a one-sided FID is ~1.7× wider than the Gaussian that
+produced it; and the half-maximum crossings must be **interpolated**, since a
+6 Hz line spans five 1.22 Hz bins and whole-bin counting underestimates by
+15–25 %.
+
 **Linewidth budget.** 1.25 Hz exponential apodisation for metabolite T2
 (T2 = 255 ms), plus the observed B0 distribution for T2*. Checked against
 `testcsi53`: intra-voxel B0 SD 1.87 Hz → 4.40 Hz Gaussian, which with the 1.25 Hz
