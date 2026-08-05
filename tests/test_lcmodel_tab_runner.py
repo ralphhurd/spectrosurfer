@@ -132,6 +132,50 @@ def test_name_abutting_the_ratio_is_parsed(tmp_path):
     assert conc["NAA+NAAG"].ratio == pytest.approx(1.872)
 
 
+def test_baseline_parameterisation_is_recorded(tmp_path):
+    """Knot count decides which solution branch a fit landed on.
+
+    On testcsi53's centre voxel a 0.026% HZPPPM change flipped 29 -> 28 knots
+    and moved every concentration ~7%. A fit that does not record it cannot be
+    compared with another, because a branch flip looks exactly like an effect.
+    """
+    p = tmp_path / "a.tab"
+    p.write_text(_tab(
+        "$$CONC 2 lines\n"
+        "    Conc.  %SD /Cre+PC  Metabolite\n"
+        "    0.517   8%   1.000 NAA\n"
+        "$$MISC 5 lines\n"
+        "  FWHM = 0.057 ppm    S/N =  12\n"
+        "  Data shift = 0.029 ppm\n"
+        "  Ph:   0 deg      -1.5 deg/ppm\n"
+        "  alphaB,S = 1.6E-02,   1.0E+02\n"
+        "   29 spline knots.   Ns = 6(2)\n"
+    ))
+    r = parse_tab(p)
+    assert r.n_knots == 29
+    assert r.ns == 6
+    assert r.alpha_b == pytest.approx(0.016)
+    assert r.alpha_s == pytest.approx(100.0)
+    assert r.data_shift_ppm == pytest.approx(0.029)
+    assert r.phase0_deg == pytest.approx(0.0)
+    assert r.phase1_deg_per_ppm == pytest.approx(-1.5)
+
+
+def test_a_tab_without_the_extra_misc_lines_still_parses(tmp_path):
+    """Older reports carry only FWHM/SNR; the extras must be optional."""
+    p = tmp_path / "a.tab"
+    p.write_text(_tab(
+        "$$CONC 2 lines\n"
+        "    Conc.  %SD /Cre+PC  Metabolite\n"
+        "    0.517   8%   1.000 NAA\n"
+        "$$MISC 1 lines\n"
+        "  FWHM = 0.057 ppm    S/N =  12\n"
+    ))
+    r = parse_tab(p)
+    assert r.n_knots is None and math.isnan(r.alpha_b)
+    assert r.fwhm_ppm == pytest.approx(0.057)
+
+
 def test_hzpppm_follows_the_basis_not_the_scanner(tmp_path):
     """The control's ppm frame must be the basis', or every peak misaligns.
 

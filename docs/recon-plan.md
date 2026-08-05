@@ -633,6 +633,36 @@ produced it; and the half-maximum crossings must be **interpolated**, since a
 6 Hz line spans five 1.22 Hz bins and whole-bin counting underestimates by
 15–25 %.
 
+**Record the baseline parameterisation on every fit — it is an SNR-dependent
+output, not a nuisance.** LCModel chooses its spline knot count per fit, and on
+`testcsi53` that choice moves concentrations by ~7 %: a 0.026 % change in HZPPPM
+flipped the centre voxel between 29 and 28 knots, taking FWHM 0.057 -> 0.067 and
+every metabolite with it, at identical `Data shift`. RH's single-voxel bias study
+found the same — knot count was the key variable.
+
+Measured across the 81 sub-voxels of `testcsi53` (now parsed onto `TabResult`
+and written into the regional manifest):
+
+| | range | median |
+|---|---|---|
+| spline knots | 20-67 | 33 |
+| `alphaS` | 3-410 | 100 |
+
+and its drivers, by Spearman rho against knot count:
+
+| | rho |
+|---|---|
+| FWHM | **-0.96** |
+| S/N, raw | +0.47 |
+| S/N, with linewidth held fixed | **-0.34** |
+
+**Linewidth is the dominant driver; the apparent SNR effect is mostly mediated
+through it** — narrow lines have both higher S/N and more knots — and once
+linewidth is partialled out, higher SNR gives slightly *fewer* knots. In
+observational data the two are confounded, which is precisely why arm 1 crosses
+SNR against linewidth rather than sweeping either alone. Both must be reported
+per point: a knot-count flip is otherwise indistinguishable from bias.
+
 **Linewidth budget.** 1.25 Hz exponential apodisation for metabolite T2
 (T2 = 255 ms), plus the observed B0 distribution for T2*. Checked against
 `testcsi53`: intra-voxel B0 SD 1.87 Hz → 4.40 Hz Gaussian, which with the 1.25 Hz

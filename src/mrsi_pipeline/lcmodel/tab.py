@@ -70,6 +70,23 @@ _FWHM_SNR = re.compile(
     re.IGNORECASE,
 )
 
+#: The rest of the ``$$MISC`` block. These describe the **baseline
+#: parameterisation**, and they are not cosmetic: on `testcsi53`'s centre voxel a
+#: 0.026 % change in HZPPPM flipped the fit between 29 and 28 spline knots, and
+#: every concentration moved ~7 % with it. RH's single-voxel bias study found the
+#: same — knot count was the key variable. A fit whose knot count is not recorded
+#: cannot be compared with another, because a branch flip is indistinguishable
+#: from a real effect.
+#:
+#: ``  Data shift = 0.029 ppm``
+_DATA_SHIFT = re.compile(r"Data\s+shift\s*=\s*(" + _NUMBER + r")\s*ppm", re.I)
+#: ``  Ph:   0 deg      -1.5 deg/ppm``
+_PHASE = re.compile(r"Ph:\s*(" + _NUMBER + r")\s*deg\s+(" + _NUMBER + r")\s*deg/ppm", re.I)
+#: ``  alphaB,S = 1.6E-02,   1.0E+02``
+_ALPHA = re.compile(r"alphaB\s*,\s*S\s*=\s*(" + _NUMBER + r")\s*,\s*(" + _NUMBER + r")", re.I)
+#: ``   29 spline knots.   Ns = 6(2)``
+_KNOTS = re.compile(r"(\d+)\s+spline\s+knots\.?(?:\s*Ns\s*=\s*(\d+))?", re.I)
+
 #: LCModel's "undefined fit" sentinel in the %SD column.
 UNDEFINED_SD = 999.0
 
@@ -106,6 +123,16 @@ class TabResult:
     title: str = ""
     diagnostics: list[str] = field(default_factory=list)
     misc: list[str] = field(default_factory=list)
+
+    #: Baseline parameterisation, from ``$$MISC``. NaN/None when absent. See
+    #: the module constants: these decide which solution branch a fit is on.
+    n_knots: int | None = None
+    ns: int | None = None
+    alpha_b: float = math.nan
+    alpha_s: float = math.nan
+    data_shift_ppm: float = math.nan
+    phase0_deg: float = math.nan
+    phase1_deg_per_ppm: float = math.nan
 
     @property
     def metabolites(self) -> list[str]:
@@ -180,7 +207,23 @@ def parse_tab(path: str | Path) -> TabResult:
                 f"the report format may have changed"
             )
 
+    extra: dict = {}
+    for line in misc:
+        if (m := _DATA_SHIFT.search(line)):
+            extra["data_shift_ppm"] = _to_float(m.group(1))
+        if (m := _PHASE.search(line)):
+            extra["phase0_deg"] = _to_float(m.group(1))
+            extra["phase1_deg_per_ppm"] = _to_float(m.group(2))
+        if (m := _ALPHA.search(line)):
+            extra["alpha_b"] = _to_float(m.group(1))
+            extra["alpha_s"] = _to_float(m.group(2))
+        if (m := _KNOTS.search(line)):
+            extra["n_knots"] = int(m.group(1))
+            if m.group(2):
+                extra["ns"] = int(m.group(2))
+
     return TabResult(
+        **extra,
         concentrations=concentrations,
         fwhm_ppm=fwhm,
         snr=snr,

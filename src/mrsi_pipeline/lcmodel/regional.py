@@ -263,8 +263,12 @@ def write_manifest(path: str | Path, combinations, results) -> Path:
     path = Path(path)
     with path.open("w", newline="") as fh:
         writer = csv.writer(fh)
+        # Knot count and alphaB/S travel with every regional fit: a change in
+        # baseline parameterisation moves concentrations ~7% on this data, so a
+        # comparison that does not record it cannot tell a branch flip from a
+        # real effect. RH's single-voxel bias study found the same.
         writer.writerow(["region", "n_voxels", "effective_voxels", "excluded",
-                         "fwhm_ppm", "snr"])
+                         "fwhm_ppm", "snr", "n_knots", "alpha_b", "alpha_s"])
         for item in combinations:
             tab = results.get(item.region)
             writer.writerow([
@@ -273,5 +277,8 @@ def write_manifest(path: str | Path, combinations, results) -> Path:
                 len(item.excluded),
                 "" if tab is None else f"{tab.fwhm_ppm:.3f}",
                 "" if tab is None else f"{tab.snr:.0f}",
+                "" if tab is None or tab.n_knots is None else tab.n_knots,
+                "" if tab is None else f"{tab.alpha_b:.2e}",
+                "" if tab is None else f"{tab.alpha_s:.2e}",
             ])
     return path
