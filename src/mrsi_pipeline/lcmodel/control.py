@@ -51,13 +51,20 @@ DEFAULT_HZPPPM = 127.765093
 def basis_hzpppm(basis: "str | Path", default: float = DEFAULT_HZPPPM) -> float:
     """``HZPPPM`` from a ``.basis`` file's ``$SEQPAR`` header.
 
-    **The control must agree with the basis, not with the scanner.** LCModel's
-    model lives in the basis' ppm frame, so a control that disagrees misaligns
-    every basis function. Measured on `testcsi53`'s centre voxel: substituting
-    the P-file header's own 127.798625 for the basis' 127.765091 — a difference
-    of 0.026 %, which looks negligible — moved concentrations by +7 to +13 % and
-    broadened the reported FWHM from 0.057 to 0.067 ppm. The obvious-looking
-    correctness fix is a regression.
+    **This is the basis' field, not the data's.** The lab's basis was collected
+    on a different scanner, so its ``HZPPPM`` (127.765091) differs from the
+    acquisition's (127.798625 on `testcsi53`). ``LCModelControl.hzpppm`` must
+    carry the *data's* value — ppm is the link between the two frames, and that
+    is what each ``HZPPPM`` exists to define. Use this function to record the
+    basis' field for provenance, or to check the two are plausibly consistent.
+
+    Beware how much rides on it: on `testcsi53`'s centre voxel the two values
+    put LCModel in **different local optima** — FWHM 0.057 with NAA 9.15 versus
+    FWHM 0.067 with NAA 9.80, a 7 % step. Sweeping HZPPPM shows plateaus with
+    abrupt transitions rather than a gradient, and the spline knot count changes
+    across them (29 vs 28). Concentrations are discretely sensitive to the
+    baseline parameterisation, which is worth knowing before quoting any
+    absolute number to better than ~10 %.
 
     Reads only the header, so it is cheap enough to call per run. Falls back to
     ``default`` if the file is unreadable or has no HZPPPM: a missing header
@@ -121,9 +128,9 @@ class LCModelControl:
     ps: Path | None = None
 
     # --- acquisition ------------------------------------------------------
-    #: MHz/ppm. **Must match the basis**, not the scanner — see
-    #: :func:`basis_hzpppm`. The default is the value in the lab's TE30 sLASER
-    #: basis; prefer reading it from whichever basis is actually in use.
+    #: MHz/ppm of **this acquisition** — read it from the P-file header
+    #: (``PfileLayout.hzppm``), not from the basis, which was collected on a
+    #: different scanner and carries its own. See :func:`basis_hzpppm`.
     hzpppm: float = DEFAULT_HZPPPM
     deltat: float = 0.0002  # dwell time (s)
     nunfil: int = 4096  # points in the FID

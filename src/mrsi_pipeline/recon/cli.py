@@ -236,15 +236,15 @@ def main(argv: list[str] | None = None,
     grid = result.label_grid(args.label_center)
     noise = spatial_noise(fids, result.layout.spectral_width)
 
-    # HZPPPM follows the BASIS, not the scanner. Measured on testcsi53's centre
-    # voxel: feeding the header's 127.798625 instead of the basis' 127.765091
-    # moves concentrations +7 to +13% and broadens the reported FWHM from 0.057
-    # to 0.067 ppm. LCModel's model lives in the basis' ppm frame, so a control
-    # that disagrees with it misaligns every basis function.
+    # HZPPPM describes THIS acquisition's field, from the P-file header. The
+    # basis was collected on a different scanner and carries its own HZPPPM;
+    # ppm is the link between them, which is exactly what LCModel needs each
+    # value for. The nominal 127.765093 that used to be hardcoded happened to
+    # match the basis, not the data.
     basis_path = args.basis or _default_basis()
     template = LCModelControl(
         basis=basis_path, raw=Path("/dev/null"), title=scan_id,
-        hzpppm=basis_hzpppm(basis_path),
+        hzpppm=result.hzppm,
         deltat=1.0 / result.layout.spectral_width, nunfil=result.layout.points)
     started = time.time()
     def on_voxel(p) -> None:
@@ -512,6 +512,8 @@ def _default_basis() -> Path:
 
 
 def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path) -> Path:
+    from ..lcmodel.control import basis_hzpppm
+
     """Record what produced this output.
 
     §3.7: a result copied out of context otherwise loses its provenance — and
@@ -528,9 +530,12 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
             "points": result.layout.points,
             "zerofill": result.zerofill,
             "spectral_width_hz": result.layout.spectral_width,
-            # The scanner's own proton frequency. Recorded, not used for
-            # fitting: HZPPPM must follow the basis (see control.basis_hzpppm).
+            # Both fields, because ppm is the link between them: the data's
+            # own frequency (used as HZPPPM) and the basis', which was
+            # collected on a different scanner.
             "center_frequency_mhz": round(result.hzppm, 6),
+            "basis_center_frequency_mhz": round(
+                basis_hzpppm(args.basis or _default_basis()), 6),
         },
         "recon": {
             "fermi": bool(args.fermi),
