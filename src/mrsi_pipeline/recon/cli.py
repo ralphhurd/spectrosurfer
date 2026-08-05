@@ -194,7 +194,7 @@ def main(argv: list[str] | None = None,
     """
     from ..io.config import detect_scan_id, discover_pfile
     from ..lcmodel.assemble import write_assembled_csv
-    from ..lcmodel.control import LCModelControl
+    from ..lcmodel.control import LCModelControl, basis_hzpppm
     from ..lcmodel.study import fit_grid, summarize
     from ..pipeline import run_pipeline
     from ..reporting.writer import results_to_string, write_results
@@ -236,8 +236,16 @@ def main(argv: list[str] | None = None,
     grid = result.label_grid(args.label_center)
     noise = spatial_noise(fids, result.layout.spectral_width)
 
+    # HZPPPM follows the BASIS, not the scanner. Measured on testcsi53's centre
+    # voxel: feeding the header's 127.798625 instead of the basis' 127.765091
+    # moves concentrations +7 to +13% and broadens the reported FWHM from 0.057
+    # to 0.067 ppm. LCModel's model lives in the basis' ppm frame, so a control
+    # that disagrees with it misaligns every basis function.
+    basis_path = args.basis or _default_basis()
     template = LCModelControl(
-        basis=args.basis or _default_basis(), raw=Path("/dev/null"), title=scan_id)
+        basis=basis_path, raw=Path("/dev/null"), title=scan_id,
+        hzpppm=basis_hzpppm(basis_path),
+        deltat=1.0 / result.layout.spectral_width, nunfil=result.layout.points)
     started = time.time()
     def on_voxel(p) -> None:
         report(_STAGE_RECON + _STAGE_FITS * p.done / max(p.total, 1),
@@ -520,6 +528,9 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
             "points": result.layout.points,
             "zerofill": result.zerofill,
             "spectral_width_hz": result.layout.spectral_width,
+            # The scanner's own proton frequency. Recorded, not used for
+            # fitting: HZPPPM must follow the basis (see control.basis_hzpppm).
+            "center_frequency_mhz": round(result.hzppm, 6),
         },
         "recon": {
             "fermi": bool(args.fermi),

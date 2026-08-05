@@ -132,6 +132,27 @@ def test_name_abutting_the_ratio_is_parsed(tmp_path):
     assert conc["NAA+NAAG"].ratio == pytest.approx(1.872)
 
 
+def test_hzpppm_follows_the_basis_not_the_scanner(tmp_path):
+    """The control's ppm frame must be the basis', or every peak misaligns.
+
+    Substituting the P-file header's measured 127.798625 for the basis'
+    127.765091 — 0.026%, which reads as negligible — moved testcsi53's centre
+    voxel by +7 to +13% and broadened FWHM 0.057 -> 0.067 ppm.
+    """
+    from mrsi_pipeline.lcmodel.control import DEFAULT_HZPPPM, basis_hzpppm
+
+    b = tmp_path / "fake.basis"
+    b.write_text(" $SEQPAR\n FWHMBA = 0.013,\n HZPPPM =  123.456789,\n $END\n")
+    assert basis_hzpppm(b) == pytest.approx(123.456789)
+
+    # A basis without the field, and a missing file, both fall back rather than
+    # stopping a study from fitting.
+    bare = tmp_path / "bare.basis"
+    bare.write_text(" $SEQPAR\n SEQ = 'sLase'\n $END\n")
+    assert basis_hzpppm(bare) == DEFAULT_HZPPPM
+    assert basis_hzpppm(tmp_path / "nope.basis") == DEFAULT_HZPPPM
+
+
 def test_overflowed_snr_field_is_not_an_error(tmp_path):
     """A noiseless spectrum overflows Fortran's S/N field into asterisks.
 

@@ -17,6 +17,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .pfile_data import DEFAULT_HZPPM
+
 #: Default display window (ppm). Metabolites of interest sit inside this.
 DEFAULT_PPM_RANGE = (4.3, 0.2)
 
@@ -58,7 +60,7 @@ def render_grid(
     out: str | Path,
     *,
     sw: float = 5000.0,
-    hzppm: float = 127.765093,
+    hzppm: float = DEFAULT_HZPPM,
     ppm_range: tuple[float, float] = DEFAULT_PPM_RANGE,
     real_part: bool = True,
     normalize: str = "noise",

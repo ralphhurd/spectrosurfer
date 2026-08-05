@@ -43,6 +43,39 @@ MM30_CHSIMU: tuple[int, str] = (
 )
 MM30_CHRATO: tuple[int, str] = (14, "MM30/MM09= 0.5 +- 0.55")
 
+#: MHz/ppm of the lab's TE30 sLASER basis. A fallback only — the basis file
+#: carries its own value and :func:`basis_hzpppm` reads it.
+DEFAULT_HZPPPM = 127.765093
+
+
+def basis_hzpppm(basis: "str | Path", default: float = DEFAULT_HZPPPM) -> float:
+    """``HZPPPM`` from a ``.basis`` file's ``$SEQPAR`` header.
+
+    **The control must agree with the basis, not with the scanner.** LCModel's
+    model lives in the basis' ppm frame, so a control that disagrees misaligns
+    every basis function. Measured on `testcsi53`'s centre voxel: substituting
+    the P-file header's own 127.798625 for the basis' 127.765091 — a difference
+    of 0.026 %, which looks negligible — moved concentrations by +7 to +13 % and
+    broadened the reported FWHM from 0.057 to 0.067 ppm. The obvious-looking
+    correctness fix is a regression.
+
+    Reads only the header, so it is cheap enough to call per run. Falls back to
+    ``default`` if the file is unreadable or has no HZPPPM: a missing header
+    field should not stop a study fitting.
+    """
+    try:
+        with open(basis, errors="replace") as handle:
+            for _ in range(40):  # $SEQPAR is the first block
+                line = handle.readline()
+                if not line:
+                    break
+                if "HZPPPM" in line.upper():
+                    return float(line.split("=")[1].strip().rstrip(",").strip())
+    except (OSError, ValueError, IndexError):
+        return default
+    return default
+
+
 #: Minimum spline knot spacing (ppm) — constrains baseline flexibility.
 DEFAULT_DKNTMN = 0.02
 
@@ -88,7 +121,10 @@ class LCModelControl:
     ps: Path | None = None
 
     # --- acquisition ------------------------------------------------------
-    hzpppm: float = 127.765093  # MHz/ppm (field strength)
+    #: MHz/ppm. **Must match the basis**, not the scanner — see
+    #: :func:`basis_hzpppm`. The default is the value in the lab's TE30 sLASER
+    #: basis; prefer reading it from whichever basis is actually in use.
+    hzpppm: float = DEFAULT_HZPPPM
     deltat: float = 0.0002  # dwell time (s)
     nunfil: int = 4096  # points in the FID
 

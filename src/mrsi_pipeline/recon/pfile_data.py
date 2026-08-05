@@ -44,6 +44,11 @@ def _first_present(hdr, *names: str) -> float:
     raise ValueError(f"P-file header has none of: {names}")
 
 
+#: Nominal proton frequency at 3 T (MHz, hence MHz/ppm). Only a fallback for a
+#: header that does not carry ``ps_mps_freq`` — prefer the measured value.
+DEFAULT_HZPPM = 127.765093
+
+
 @dataclass(frozen=True)
 class PfileLayout:
     """Where the spectral data sits, and how it is shaped."""
@@ -54,6 +59,11 @@ class PfileLayout:
     points: int  # complex points per frame
     matrix: tuple[int, int]  # acquired CSI matrix (nx, ny)
     spectral_width: float = 5000.0  # Hz; dwell = 1 / spectral_width
+    #: Proton resonance frequency, MHz — numerically also MHz/ppm, so it is the
+    #: ppm<->Hz scale for every spectrum derived from this file. Read from the
+    #: header rather than assumed: the nominal 3 T value 127.765093 was hardcoded
+    #: throughout and is 0.026 % off this scanner's actual 127.798625.
+    hzppm: float = DEFAULT_HZPPM
 
     @property
     def acquired_frames(self) -> int:
@@ -66,6 +76,23 @@ class PfileLayout:
 
     def expected_size(self) -> int:
         return self.offset + self.n_coils * self.bytes_per_coil
+
+
+def _center_frequency_mhz(hdr) -> float:
+    """Proton frequency in MHz from ``ps_mps_freq``, which GE stores in 0.1 Hz.
+
+    Falls back to the nominal 3 T value rather than failing: a study whose
+    header lacks the field still reconstructs, just on the old assumption.
+    """
+    try:
+        raw = _first_present(hdr, "rhr_rh_ps_mps_freq", "rh_ps_mps_freq")
+    except ValueError:
+        return DEFAULT_HZPPM
+    mhz = float(raw) / 1e7  # 0.1 Hz -> Hz -> MHz
+    # A proton frequency far from the plausible 1.5-7 T range means the field is
+    # not in the units assumed, and silently scaling every ppm axis by a wrong
+    # constant is worse than keeping the nominal value.
+    return mhz if 60.0 < mhz < 300.0 else DEFAULT_HZPPM
 
 
 def read_layout(path: str | Path) -> PfileLayout:
@@ -97,6 +124,7 @@ def read_layout(path: str | Path) -> PfileLayout:
         offset=offset, n_coils=n_coils, frames_per_coil=frames,
         points=points, matrix=(nx, ny),
         spectral_width=_first_present(hdr, "rhr_spectral_width", "rhr_rh_user0"),
+        hzppm=_center_frequency_mhz(hdr),
     )
 
     if frames != layout.acquired_frames + 1:

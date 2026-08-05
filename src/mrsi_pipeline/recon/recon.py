@@ -43,6 +43,8 @@ class ReconResult:
     fermi_legacy: bool
     ecc: ECCSettings | None = None
     ecc_zf: ECCSettings | None = None
+    #: The ppm<->Hz scale this recon used, from the P-file header.
+    hzppm: float = 0.0
     noise_stats: NoiseStats | None = None
     water: WaterContainment | None = None
 
@@ -166,7 +168,7 @@ def reconstruct(
     ecc: ECCSettings | None = None,
     ecc_zf: ECCSettings | None = None,
     prewhiten: bool = False,
-    hzppm: float = 127.765093,
+    hzppm: float | None = None,
 ) -> ReconResult:
     """Reconstruct a P-file into a zero-filled sub-voxel volume.
 
@@ -196,6 +198,11 @@ def reconstruct(
     """
     pfile = Path(pfile)
     layout = read_layout(pfile)
+    # None means "ask the scanner": the nominal 3 T constant is 0.026 % off the
+    # measured frequency on this system, which shifts every ppm axis derived
+    # from the recon. An explicit value still wins, for reproducing an export
+    # that was made under the old assumption.
+    hzppm = layout.hzppm if hzppm is None else hzppm
     geometry = read_mrsi_geometry(pfile)
     size = zerofill or geometry.zerofill
 
@@ -247,6 +254,7 @@ def reconstruct(
     return ReconResult(
         volume=volume, geometry=geometry, layout=layout,
         fermi=fermi, fermi_legacy=fermi_legacy, ecc=ecc, ecc_zf=ecc_zf,
+        hzppm=hzppm,
         noise_stats=noise_stats,
         water=water_containment(water_in, water_out) if water_in else None,
     )
