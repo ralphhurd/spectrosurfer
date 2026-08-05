@@ -58,9 +58,15 @@ _CONC_ROW = re.compile(
 )
 
 #: ``  FWHM = 0.053 ppm    S/N =  19``
+#:
+#: ``****`` is accepted for either field. Fortran fills a fixed-width field with
+#: asterisks when the value does not fit, and a **noiseless** spectrum overflows
+#: the S/N field — which is exactly what the bias study's null test feeds in.
+#: Raising there would make the one case with no noise the one case that cannot
+#: be parsed.
 _FWHM_SNR = re.compile(
-    r"FWHM\s*=\s*(?P<fwhm>[-+0-9.]+(?:[eE][-+]?\d+)?|NaN)\s*ppm"
-    r"\s+S/N\s*=\s*(?P<snr>[-+0-9.]+(?:[eE][-+]?\d+)?|NaN)",
+    r"FWHM\s*=\s*(?P<fwhm>[-+0-9.]+(?:[eE][-+]?\d+)?|NaN|\*+)\s*ppm"
+    r"\s+S/N\s*=\s*(?P<snr>[-+0-9.]+(?:[eE][-+]?\d+)?|NaN|\*+)",
     re.IGNORECASE,
 )
 

@@ -132,6 +132,25 @@ def test_name_abutting_the_ratio_is_parsed(tmp_path):
     assert conc["NAA+NAAG"].ratio == pytest.approx(1.872)
 
 
+def test_overflowed_snr_field_is_not_an_error(tmp_path):
+    """A noiseless spectrum overflows Fortran's S/N field into asterisks.
+
+    That is precisely what the bias study's null test feeds in, so raising
+    would make the one case with no noise the one case that cannot be read.
+    """
+    p = tmp_path / "a.tab"
+    p.write_text(_tab(
+        "$$CONC 2 lines\n"
+        "    Conc.  %SD /Cre+PC  Metabolite\n"
+        "    0.517   0%   1.000 NAA\n"
+        "$$MISC 1 lines\n"
+        "  FWHM = 0.014 ppm    S/N =****\n"
+    ))
+    result = parse_tab(p)
+    assert result.fwhm_ppm == pytest.approx(0.014)
+    assert math.isnan(result.snr)
+
+
 def test_missing_conc_section_raises(tmp_path):
     p = tmp_path / "a.tab"
     p.write_text(_tab("$$MISC 1 lines\n  FWHM = 0.05 ppm    S/N = 10\n"))
