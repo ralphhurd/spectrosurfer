@@ -766,6 +766,39 @@ attribution is not simply wrong. `_compare_estimators` now re-aggregates the
 per-voxel side without the metabolite gate whenever one is set, so the
 comparison cannot be confounded again.
 
+**Would SNR have been the better gate? Measured: every quality proxy is
+confounded with the value.** RH's instinct — averaging low signal with full
+noise should not help — is borne out: scatter about the ROI centre roughly
+doubles in the low-SNR half (Glu+Gln 0.388 vs 0.152 on `testcsi53`,
+rho(SNR, |r − median|) −0.19 to −0.39). But no available quality measure is
+independent of the metabolite:
+
+| candidate | rho with the ratio | why it is not clean |
+|---|---|---|
+| metabolite %SD | −0.53 to −0.91 | `%SD = SD/value` — it *is* the value |
+| LCModel S/N | +0.10 to +0.45 | computed from the tallest peak, usually NAA |
+| measured noise sigma | +0.31 to +0.72 | tracks coil sensitivity, which tracks signal |
+| FWHM (§3.2's proposal) | −0.45 to −0.71 | broad lines sit where the ratio is low |
+
+They agree because voxel quality is spatially structured and so is the ratio.
+**Weighting inherits the problem**: weighting by a value-correlated quantity
+pulls the mean exactly as gating on it does.
+
+**The open question is whether "edge voxels read low" is composition or
+measurement.** If edge voxels genuinely hold less metabolite, excluding them
+redefines the ROI; if broad lines and low SNR make LCModel *underestimate*,
+excluding them corrects a bias. Within-structure correlations mostly survive
+(rho(FWHM, Glx) −0.63 thal, −0.64 put, −0.76 middle3x3, with two small-n
+positives), which leans toward measurement but does not settle it.
+
+**The phantom settles it, and this is now a first-class study output.** With
+identical truth in every voxel, any ratio-versus-linewidth or ratio-versus-SNR
+trend is *pure estimation bias* — no composition explanation is available. If
+the trend is there, a linewidth or SNR gate is a bias correction and should be
+reinstated on that basis; if it is not, both are selection and the denominator
+gate alone is right. Test gating **and** inverse-variance weighting against the
+same truth.
+
 **Gating on/off is itself a bias-study condition (RH).** The phantom knows the
 truth, so it can measure the selection bias directly rather than inferring it:
 run each arm with the metabolite gate off (the default) and on, and the
