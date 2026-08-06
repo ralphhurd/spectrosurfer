@@ -253,9 +253,13 @@ def truth_fids(
                               dwell=dwell, hzppm=hzppm, taper_ppm=taper_ppm)
 
     if basis is not None:
-        return basis_metabolite_fids(
+        metabolites = basis_metabolite_fids(
             basis, truth, points=points, dwell=dwell, hzppm=hzppm,
-            scale=scale, target_ppm=target_ppm), composite
+            scale=scale, target_ppm=target_ppm)
+        composite = composite * _composite_scale(
+            truth, metabolites, scale=scale, points=points, dwell=dwell,
+            hzppm=hzppm, taper_ppm=taper_ppm)
+        return metabolites, composite
 
     per_metabolite: dict[str, np.ndarray] = {}
     for name, amplitude in truth.amplitudes.items():
@@ -276,6 +280,35 @@ def truth_fids(
             per_metabolite[name] = per_metabolite[name] * weights
         composite = composite * weights
     return per_metabolite, composite
+
+
+def _composite_scale(truth: GroundTruth, metabolites: dict[str, np.ndarray], *,
+                     scale: dict[str, float], points: int, dwell: float,
+                     hzppm: float, taper_ppm: float) -> float:
+    """Put the ``.COORD`` composite into the basis' amplitude convention.
+
+    The two sources are not commensurate. On the ``.COORD`` route the
+    metabolites and the composite come from the same file, so their ratio is
+    whatever LCModel fitted — **34.6 % of peak here**, against the file's own
+    35.4 %. On the basis route the metabolites carry the basis' arbitrary
+    scaling instead, and the composite silently drops to **2.0 %**: a phantom
+    with no macromolecular background, spline baseline or model mismatch for
+    LCModel to solve, which is not the thing the study is about.
+
+    Matched on the **integrated** metabolite signal rather than on peak height,
+    since the two routes sit at different linewidths and only the integral is
+    invariant to that. ``fid[0]`` is exactly that integral, and apodisation
+    leaves it untouched.
+    """
+    total = np.zeros(len(truth.ppm), dtype=float)
+    for name, amplitude in truth.amplitudes.items():
+        total = total + scale.get(name, 1.0) * amplitude * truth.unit_curves[name]
+    reference = _analytic_fid(total, truth.ppm, points=points, dwell=dwell,
+                              hzppm=hzppm, taper_ppm=taper_ppm)
+    built = sum(metabolites.values())
+    if not np.abs(reference[0]):
+        return 1.0
+    return float(np.abs(built[0]) / np.abs(reference[0]))
 
 
 def basis_metabolite_fids(
@@ -303,6 +336,10 @@ def basis_metabolite_fids(
     input ratios return NAA -0.5 %, Glu +4.5 %, MYO -1.9 %, GPC -4.9 %. So the
     basis' ``CONC``/``TRAMP`` scaling is consistent with LCModel's reported
     concentrations and needs no per-metabolite calibration.
+
+    The composite comes back from :func:`truth_fids` **rescaled** into this
+    convention — see :func:`_composite_scale`, without which the phantom has
+    almost no non-metabolite background at all.
 
     **The composite is not narrowed with them**, because MM/Lip shapes exist
     only in the ``.COORD``. RH: their width is chemical-shift dispersion plus

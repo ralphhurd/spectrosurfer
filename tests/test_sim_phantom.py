@@ -264,14 +264,62 @@ def test_the_basis_route_scales_by_the_truths_own_amplitudes(truth):
 
 
 def test_the_composite_still_comes_from_the_coord_on_the_basis_route(truth):
-    """MM/Lip exist in no basis file — they are LCModel NSIMUL components."""
+    """MM/Lip exist in no basis file — they are LCModel NSIMUL components.
+
+    Same shape either way; only the amplitude is rescaled into the basis'
+    convention, which is what keeps the non-metabolite fraction right.
+    """
     _, plain = truth_fids(truth, points=POINTS, dwell=DWELL, hzppm=HZPPM)
     _, viabasis = truth_fids(truth, points=POINTS, dwell=DWELL, hzppm=HZPPM,
                              basis=_FakeBasis())
-    assert viabasis == pytest.approx(plain)
+    factor = np.abs(viabasis[0]) / np.abs(plain[0])
+    assert viabasis == pytest.approx(plain * factor)
 
 
 def test_a_truth_naming_metabolites_the_basis_lacks_is_refused(truth):
     basis = _FakeBasis(drop="Cre")
     with pytest.raises(ValueError, match="absent from the basis"):
         truth_fids(truth, points=POINTS, dwell=DWELL, hzppm=HZPPM, basis=basis)
+
+
+def test_the_basis_route_keeps_the_non_metabolite_fraction(truth):
+    """Without rescaling, the basis-route phantom has almost no background.
+
+    The two sources are not commensurate: on the .COORD route metabolites and
+    composite come from one file and the composite is 34.6% of peak (the file
+    itself says 35.4%); on the basis route the metabolites carry the basis'
+    own scaling and the composite silently drops to 2.0%. That is a phantom
+    with no macromolecules, no spline baseline and no model mismatch — the
+    very things the fit has to solve, and where the bias lives.
+    """
+    class _Basis(_FakeBasis):
+        def resample(self, *, dwell, points):
+            # An arbitrary amplitude convention, which is the whole point.
+            return {k: 1e6 * v for k, v in
+                    _FakeBasis.resample(self, dwell=dwell, points=points).items()}
+
+    def fraction(**kw):
+        mets, comp = truth_fids(truth, points=POINTS, dwell=DWELL, hzppm=HZPPM,
+                                **kw)
+        m = np.abs(np.fft.fft(sum(mets.values()))).max()
+        c = np.abs(np.fft.fft(comp)).max()
+        return c / (m + c)
+
+    plain = fraction()
+    scaled = fraction(basis=_Basis())
+    # The basis' 1e6 amplitude convention must not change the fraction. On the
+    # real truth this is 0.02 unscaled against 0.35 scaled.
+    assert scaled == pytest.approx(plain, rel=0.35)
+
+
+def test_the_composite_scale_is_matched_on_area_not_peak(truth):
+    """The two routes sit at different linewidths; only the integral is
+    invariant to that, and fid[0] is exactly the integral."""
+    basis = _FakeBasis()
+    wide = truth.linewidth_ppm() * 2.0
+    _, narrow_c = truth_fids(truth, points=POINTS, dwell=DWELL, hzppm=HZPPM,
+                             basis=basis)
+    _, wide_c = truth_fids(truth, points=POINTS, dwell=DWELL, hzppm=HZPPM,
+                           basis=basis, target_ppm=wide)
+    # Apodisation leaves fid[0] alone, so the scaling cannot drift with the arm.
+    assert np.abs(wide_c[0]) == pytest.approx(np.abs(narrow_c[0]), rel=1e-9)
