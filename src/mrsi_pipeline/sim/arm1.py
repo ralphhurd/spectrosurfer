@@ -1,0 +1,236 @@
+"""Arm 1 of the §3.11 bias study: SNR x linewidth, crossed.
+
+RH's specification: a constant ground truth over the whole array, Glu bias
+against SNR at a range of Voigt linewidths, plus the summed-absolute-bias over
+every measured metabolite, and the centre 5x5 sum as the second estimator --
+"our finding with single voxel data is that bias is SNR dependent in lcmodel,
+which means fit then average could well be different from average then fit."
+
+Three things this measures that the real data cannot:
+
+* **Bias, not precision.** The truth is known, so a departure is bias. Every
+  earlier comparison on real data could only say two conditions *differ*.
+* **SNR and linewidth separately.** They are confounded in nature -- a broader
+  line spreads the same signal energy over more points, so its peak falls
+  against unchanged noise. Noise here is one k-space sigma per column, held
+  across linewidths, so S/N falls down a column exactly as it does on the
+  scanner; the *crossing* is what separates the two mechanisms, and the
+  physically reachable locus is one diagonal through the grid.
+* **The two estimators against the same truth.** A uniform phantom removes
+  Jensen's gap entirely, so any fit-then-average vs average-then-fit difference
+  is the SNR-dependence of the fit itself, which is the mechanism RH predicted.
+
+The phantom is uniform, so "fit then average" over identical voxels is just the
+centre voxel; what changes between the estimators is the SNR the fit happens at.
+"""
+
+from __future__ import annotations
+
+import csv
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+import numpy as np
+
+from ..recon.ecc import ECCSettings
+from ..recon.fermi import (DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT,
+                           sage_parameters)
+from .lineshape import VOIGT_TARGETS_PPM
+from .phantom import (LOCALISATION_PPM, MIN_WATER_RATIO_FOR_ECC,
+                      build_phantom, _phase_encode_noise)
+from .truth import GroundTruth
+
+#: Residual water for every arm-1 phantom, as a multiple of the tallest
+#: metabolite peak. Matches testcsi53's measured 11-26x and sits inside the
+#: 8-60x window where ECC is trustworthy and the water tail does not reach the
+#: fitted range.
+ARM1_WATER_RATIO = 16.0
+
+#: k-space noise sigma per SNR level, as a fraction of the clean k-space
+#: maximum. Held across linewidths so S/N falls as the line broadens.
+ARM1_SIGMAS = (2e-4, 4e-4, 8e-4, 1.6e-3, 3.2e-3)
+
+#: Half-width of the second estimator's block, in zero-filled voxels: RH's
+#: "center 5x5 sum to test ECC impact on voxel averaging".
+SUM_BLOCK = 2
+
+
+@dataclass
+class Cell:
+    """One (linewidth, sigma, condition, estimator, replicate) measurement."""
+
+    linewidth_ppm: float
+    sigma: float
+    condition: str
+    estimator: str
+    replicate: int
+    snr: float
+    fwhm_ppm: float
+    n_knots: int
+    ratios: dict[str, float]
+
+
+def scored_metabolites(truth: GroundTruth) -> list[str]:
+    """The metabolites the summed-absolute-bias runs over.
+
+    ``truth.measured`` already drops the artefact terms -- RH: ``-CrCH2`` is
+    "really a fudge factor for poor water suppression slop, and should be zero,
+    as will Crn". Anything the truth puts at zero is dropped too: a percentage
+    bias against zero is undefined, and those components are reported separately
+    as diagnostics rather than folded into a total.
+    """
+    return [m for m in truth.measured if truth.amplitudes.get(m, 0.0) > 0]
+
+
+def truth_ratios(truth: GroundTruth) -> dict[str, float]:
+    """Ground-truth concentration ratios to Cre+PCr, as LCModel reports them."""
+    denominator = truth.amplitudes["Cre"] + truth.amplitudes["PCr"]
+    ratios = {m: truth.amplitudes[m] / denominator for m in scored_metabolites(truth)}
+    if "Glu" in truth.amplitudes and "Gln" in truth.amplitudes:
+        ratios["Glu+Gln"] = (truth.amplitudes["Glu"]
+                             + truth.amplitudes["Gln"]) / denominator
+    return ratios
+
+
+def summed_absolute_bias(measured: dict[str, float], truth: dict[str, float],
+                         names: list[str]) -> float:
+    """RH's readout (b): total |bias| over the measured metabolites, in percent.
+
+    Summed rather than averaged, so adding a metabolite cannot dilute the score,
+    and absolute so cancellation between over- and under-estimates -- which is
+    exactly what redistribution between components looks like -- does not hide.
+    """
+    total = 0.0
+    for name in names:
+        value = measured.get(name)
+        if value is not None and truth.get(name):
+            total += abs(100.0 * (value - truth[name]) / truth[name])
+    return total
+
+
+def _fit(fid: np.ndarray, tag: str, out: Path, *, basis: Path, hzppm: float,
+         dwell: float, points: int, lcmodel: Path | None):
+    from ..lcmodel.control import LCModelControl
+    from ..lcmodel.raw import write_raw
+    from ..lcmodel.runner import run_control
+    from ..lcmodel.tab import parse_tab
+
+    raw = write_raw(out / f"{tag}.RAW", fid.astype(np.complex128), tag)
+    control = LCModelControl(
+        basis=basis, raw=raw, title=tag, tab=out / f"{tag}.tab",
+        csv=out / f"{tag}.csv", hzpppm=hzppm, deltat=dwell, nunfil=points,
+    )
+    control.write(out / f"{tag}.CONTROL")
+    run_control(control, binary=lcmodel)
+    tab = parse_tab(control.tab)
+    return ({c.metabolite: c.ratio for c in tab.concentrations}, tab)
+
+
+def run_arm1(
+    truth: GroundTruth,
+    out_dir: Path,
+    *,
+    basis_path: Path,
+    basis,
+    points: int,
+    dwell: float,
+    hzppm: float,
+    linewidths: tuple[float, ...] = VOIGT_TARGETS_PPM,
+    sigmas: tuple[float, ...] = ARM1_SIGMAS,
+    replicates: int = 8,
+    matrix: tuple[int, int] = (16, 16),
+    fov_mm: tuple[float, float] = (160.0, 160.0),
+    box_mm: tuple[float, float] = (45.0, 50.0),
+    conditions: tuple[str, ...] = ("fermi+ecc", "fermi"),
+    workers: int = 10,
+    lcmodel: Path | None = None,
+    progress=None,
+) -> list[Cell]:
+    """Run the crossing. One recon per (linewidth, sigma, condition, replicate),
+    two fits from it: the centre voxel and the centre 5x5 sum."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cutoff, kt = sage_parameters(DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT,
+                                 matrix[0])
+    size = 2 * matrix[0]
+    centre = matrix[0]
+    common = dict(matrix=matrix, fov_mm=fov_mm, box_mm=box_mm, points=points,
+                  dwell=dwell, hzppm=hzppm, metabolite_ppm=LOCALISATION_PPM,
+                  basis=basis)
+
+    # One phantom per linewidth, water calibrated to ARM1_WATER_RATIO. Built
+    # once and reused across sigma and condition, so every condition sees
+    # identical k-space and a difference between them is the processing alone.
+    phantoms, references = {}, {}
+    for width in linewidths:
+        unit = build_phantom(truth, target_ppm=width, water_amplitude=1e6,
+                             **common).meta["water_ratio"]
+        phantoms[width] = build_phantom(
+            truth, target_ppm=width,
+            water_amplitude=ARM1_WATER_RATIO * 1e6 / unit, **common)
+        assert phantoms[width].meta["water_ratio"] >= MIN_WATER_RATIO_FOR_ECC
+        references[width] = float(np.abs(build_phantom(
+            truth, target_ppm=width, water_amplitude=0.0, **common).kspace).max())
+
+    jobs = [(w, s, c, r) for w in linewidths for s in sigmas
+            for c in conditions for r in range(replicates)]
+
+    def one(job) -> list[Cell]:
+        width, sigma, condition, replicate = job
+        phantom = phantoms[width]
+        noisy = replace(phantom, kspace=phantom.kspace + _phase_encode_noise(
+            phantom.kspace.shape, references[width] * sigma, replicate))
+        kwargs = dict(fermi=True, fermi_cutoff=cutoff, fermi_kt=kt)
+        if condition == "fermi+ecc":
+            kwargs["ecc_zf"] = ECCSettings(extrapolation="linear")
+        elif condition == "none":
+            kwargs = dict(fermi=False)
+        volume = noisy.reconstruct(size, **kwargs)
+
+        block = volume[centre - SUM_BLOCK:centre + SUM_BLOCK + 1,
+                       centre - SUM_BLOCK:centre + SUM_BLOCK + 1]
+        stem = f"w{width:.3f}_s{sigma:.1e}_{condition}_r{replicate}"
+        results = []
+        for estimator, fid in (("voxel", volume[centre, centre]),
+                               ("sum5x5", block.reshape(-1, points).sum(axis=0))):
+            ratios, tab = _fit(fid, f"{stem}_{estimator}", out_dir,
+                               basis=basis_path, hzppm=hzppm, dwell=dwell,
+                               points=points, lcmodel=lcmodel)
+            results.append(Cell(width, sigma, condition, estimator, replicate,
+                                tab.snr, tab.fwhm_ppm, tab.n_knots, ratios))
+        return results
+
+    cells: list[Cell] = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for done, batch in enumerate(pool.map(one, jobs), start=1):
+            cells.extend(batch)
+            if progress:
+                progress(done, len(jobs))
+    return cells
+
+
+def write_cells(cells: list[Cell], truth: GroundTruth, path: Path) -> Path:
+    """Long-format CSV: one row per cell per metabolite, plus the totals."""
+    reference = truth_ratios(truth)
+    names = scored_metabolites(truth)
+    path = Path(path)
+    with path.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["linewidth_ppm", "sigma", "condition", "estimator",
+                         "replicate", "snr", "fwhm_ppm", "n_knots",
+                         "metabolite", "truth", "measured", "bias_pct",
+                         "sum_abs_bias_pct"])
+        for cell in cells:
+            total = summed_absolute_bias(cell.ratios, reference, names)
+            for name, want in reference.items():
+                got = cell.ratios.get(name)
+                bias = "" if got is None or not want else round(
+                    100.0 * (got - want) / want, 3)
+                writer.writerow([
+                    cell.linewidth_ppm, cell.sigma, cell.condition,
+                    cell.estimator, cell.replicate, cell.snr, cell.fwhm_ppm,
+                    cell.n_knots, name, round(want, 4),
+                    "" if got is None else round(got, 4), bias, round(total, 2)])
+    return path
