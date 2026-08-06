@@ -84,6 +84,20 @@ class GroundTruth:
                 total += factor * amplitude * self.unit_curves[name]
         return total
 
+    def linewidth_ppm(self, reference: str = "NAA") -> float:
+        """The linewidth the truth curves already carry, in ppm.
+
+        The floor for any linewidth sweep: apodisation broadens, so no arm below
+        this is reachable from this truth. Measured on a singlet rather than
+        taken from LCModel's reported FWHM, which is a different statistic —
+        0.0565 ppm here against a reported 0.048.
+        """
+        from .lineshape import measured_fwhm
+
+        name = reference if reference in self.unit_curves else max(
+            self.amplitudes, key=lambda m: self.amplitudes[m])
+        return abs(measured_fwhm(self.unit_curves[name], self.ppm))
+
     def scaled_amplitudes(self, scale: dict[str, float] | None = None
                           ) -> dict[str, float]:
         """The truth that goes with :meth:`spectrum` under the same ``scale``."""

@@ -78,6 +78,48 @@ def apodisation(n_points: int, dwell: float, *, target_ppm: float, hzppm: float,
     return lorentz * gauss
 
 
+def incremental_gaussian(existing_ppm: float, target_ppm: float, *,
+                         hzppm: float,
+                         lorentzian_hz: float = METABOLITE_T2_HZ) -> float:
+    """Gaussian FWHM (Hz) that broadens an ``existing_ppm`` line to ``target_ppm``.
+
+    The truth curves are not delta functions: they come from a fit and already
+    carry that fit's own linewidth. Applying a full ``target_ppm`` Voigt on top
+    of them convolves the two and lands well past the target — a 0.07 ppm
+    request on this 0.0565 ppm truth gives ~0.093 ppm, a third too broad.
+
+    Both lines are treated as Voigts sharing the same ``lorentzian_hz``, so only
+    their Gaussian parts differ and the increment adds in quadrature. **The
+    Lorentzian is not reapplied** — metabolite T2 is already in the curve, and
+    applying it twice would broaden every line by a further 1.25 Hz.
+    """
+    existing_g = gaussian_for_target(existing_ppm * hzppm, lorentzian_hz)
+    target_g = gaussian_for_target(target_ppm * hzppm, lorentzian_hz)
+    inner = target_g ** 2 - existing_g ** 2
+    if inner <= 0:
+        raise ValueError(
+            f"cannot reach {target_ppm:.3f} ppm from a truth that already "
+            f"measures {existing_ppm:.4f} ppm: apodisation only broadens. A "
+            f"narrower arm needs a truth built at a narrower linewidth."
+        )
+    return float(np.sqrt(inner))
+
+
+def gaussian_weights(n_points: int, dwell: float, *, gaussian_hz: float
+                     ) -> np.ndarray:
+    """The T2\\* term alone, without the metabolite Lorentzian.
+
+    RH: *"MMs and Lips are chemical shift dispersions and T2. T2\\* is the
+    constant between metabolites and MMs and Lips."* So the swept Gaussian is
+    common to everything in the voxel and applies to the non-metabolite
+    composite as well, while the 1.25 Hz Lorentzian does not — the composite
+    carries its own intrinsic width (unresolved chemical-shift dispersion plus
+    macromolecular T2) already, baked into the fitted curve it came from.
+    """
+    t = np.arange(n_points) * dwell
+    return np.exp(-((np.pi * gaussian_hz * t) ** 2) / (4.0 * np.log(2.0)))
+
+
 def measured_fwhm(spectrum: np.ndarray, freqs: np.ndarray) -> float:
     """FWHM (Hz) of the tallest peak, by interpolated half-maximum crossings.
 

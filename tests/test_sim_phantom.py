@@ -17,6 +17,7 @@ from mrsi_pipeline.sim.phantom import (
     LOCALISATION_PPM,
     _analytic_fid,
     build_phantom,
+    truth_fids,
     water_fid,
 )
 from mrsi_pipeline.sim.truth import GroundTruth
@@ -135,3 +136,30 @@ def test_truth_travels_with_the_phantom(truth):
     phantom = _phantom(truth, scale={"NAA": 1.5})
     assert phantom.truth["NAA"] == pytest.approx(3.0)
     assert phantom.truth["Cre"] == pytest.approx(1.0)
+
+
+def test_the_background_gets_the_same_t2_star_as_the_metabolites(truth):
+    """RH: T2* is the constant between metabolites and MMs/Lips.
+
+    Broadening the metabolites while the background stays at the study's width
+    simulates a voxel no scanner can produce. Both must move together.
+    """
+    base_m, base_c = truth_fids(truth, points=POINTS, dwell=DWELL, hzppm=HZPPM)
+    wide_m, wide_c = truth_fids(truth, points=POINTS, dwell=DWELL, hzppm=HZPPM,
+                                target_ppm=truth.linewidth_ppm() * 1.5)
+    assert not np.allclose(base_c, wide_c)          # the background moved
+    # And by exactly the same weighting the metabolites got. Compared only where
+    # both FIDs carry signal: this fixture's composite is flat, so its FID is
+    # nearly a delta and the rest of the ratio is 0/0.
+    live = (np.abs(base_c) > 1e-9 * np.abs(base_c).max()) & (
+        np.abs(base_m["NAA"]) > 1e-9 * np.abs(base_m["NAA"]).max())
+    assert live.sum() > 10
+    ratio_m = np.abs(wide_m["NAA"][live]) / np.abs(base_m["NAA"][live])
+    ratio_c = np.abs(wide_c[live]) / np.abs(base_c[live])
+    assert ratio_c == pytest.approx(ratio_m, rel=1e-9)
+
+
+def test_a_target_below_the_truths_own_linewidth_is_refused(truth):
+    with pytest.raises(ValueError, match="only broadens"):
+        truth_fids(truth, points=POINTS, dwell=DWELL, hzppm=HZPPM,
+                   target_ppm=truth.linewidth_ppm() * 0.5)

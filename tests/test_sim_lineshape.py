@@ -10,6 +10,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from mrsi_pipeline.sim import lineshape
 from mrsi_pipeline.sim.lineshape import (
     METABOLITE_T2_HZ,
     VOIGT_TARGETS_PPM,
@@ -78,3 +79,51 @@ def test_apodisation_starts_at_unity():
     w = apodisation(POINTS, DWELL, target_ppm=0.05, hzppm=HZPPM)
     assert w[0] == pytest.approx(1.0)
     assert np.all(np.diff(w) <= 0)  # decays monotonically
+
+
+# --- T2* is shared between metabolites and the non-metabolite background ---
+#
+# RH: "MMs and Lips are chemical shift dispersions and T2. T2* is the constant
+# between metabolites and MMs and Lips." So the swept Gaussian applies to
+# everything in the voxel; the 1.25 Hz metabolite Lorentzian does not.
+
+def test_gaussian_weights_carry_no_lorentzian():
+    """The background must not be given metabolite T2 on top of its own."""
+    n, dwell = 512, 2e-4
+    g = lineshape.gaussian_weights(n, dwell, gaussian_hz=8.0)
+    full = lineshape.apodisation(n, dwell, target_ppm=0.09, hzppm=127.8)
+    assert g[0] == pytest.approx(1.0)
+    # A pure Gaussian is flat to first order at t=0; a Lorentzian is not.
+    assert g[1] > full[1]
+    assert np.all(np.diff(g) <= 0)
+
+
+def test_incremental_gaussian_reaches_the_target_when_measured():
+    """Not just the formula — broaden a real line and measure what comes out."""
+    n, dwell, hzppm = 4096, 2e-4, 127.8
+    freqs = np.fft.fftshift(np.fft.fftfreq(n, dwell))
+    t = np.arange(n) * dwell
+
+    existing_ppm = 0.0565                      # the testcsi53 truth's own width
+    g0 = lineshape.gaussian_for_target(existing_ppm * hzppm)
+    start = (np.exp(-np.pi * lineshape.METABOLITE_T2_HZ * t)
+             * np.exp(-((np.pi * g0 * t) ** 2) / (4.0 * np.log(2.0))))
+
+    for target in (0.06, 0.07, 0.09):
+        extra = lineshape.incremental_gaussian(existing_ppm, target, hzppm=hzppm)
+        fid = start * lineshape.gaussian_weights(n, dwell, gaussian_hz=extra)
+        got = lineshape.measured_fwhm(np.fft.fftshift(np.fft.fft(fid)).real,
+                                      freqs) / hzppm
+        assert got == pytest.approx(target, rel=0.02)
+
+
+def test_a_target_narrower_than_the_truth_is_refused():
+    """Apodisation only broadens. RH's 0.02-0.05 arm needs a narrower truth.
+
+    The testcsi53 9x9 sum measures 0.0565 ppm, so five of the seven requested
+    sweep points are unreachable from it — a fact that must surface as an error,
+    not as a phantom quietly simulated at the wrong linewidth.
+    """
+    for target in (0.02, 0.03, 0.04, 0.05):
+        with pytest.raises(ValueError, match="only broadens"):
+            lineshape.incremental_gaussian(0.0565, target, hzppm=127.8)

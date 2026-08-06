@@ -33,7 +33,8 @@ from ..recon.ecc import ECCSettings
 from ..recon.fermi import apply_fermi
 from ..recon.recon import apply_spatial_path, combine_coils
 from ..recon.spatial import image_to_kspace, kspace_to_image
-from .lineshape import METABOLITE_T2_HZ, apodisation
+from .lineshape import (METABOLITE_T2_HZ, gaussian_weights,
+                        incremental_gaussian)
 from .selection import metabolite_profiles
 from .truth import GroundTruth
 
@@ -178,6 +179,15 @@ def truth_fids(
     ``target_ppm`` applies extra apodisation to reach that total Voigt width.
     It can only **broaden**: the curves already carry the study's own linewidth,
     so a target below it is refused rather than silently ignored.
+
+    **The Gaussian goes on the composite too, the Lorentzian does not.** RH:
+    *"MMs and Lips are chemical shift dispersions and T2. T2\\* is the constant
+    between metabolites and MMs and Lips."* The swept Gaussian stands for T2\\*
+    — a property of the shim, common to everything in the voxel — so broadening
+    the metabolites while leaving the non-metabolite background at the study's
+    width would simulate a condition no scanner can produce. The 1.25 Hz
+    Lorentzian is metabolite T2 and stays metabolite-only; the composite's own
+    intrinsic width is already in the curve it came from.
     """
     scale = scale or {}
     per_metabolite: dict[str, np.ndarray] = {}
@@ -191,10 +201,15 @@ def truth_fids(
                               dwell=dwell, hzppm=hzppm, taper_ppm=taper_ppm)
 
     if target_ppm is not None:
-        weights = apodisation(points, dwell, target_ppm=target_ppm, hzppm=hzppm,
-                              lorentzian_hz=METABOLITE_T2_HZ)
+        gaussian_hz = incremental_gaussian(truth.linewidth_ppm(), target_ppm,
+                                           hzppm=hzppm,
+                                           lorentzian_hz=METABOLITE_T2_HZ)
+        # One weighting, applied to everything: T2* is a property of the voxel,
+        # not of what is in it.
+        weights = gaussian_weights(points, dwell, gaussian_hz=gaussian_hz)
         for name in per_metabolite:
             per_metabolite[name] = per_metabolite[name] * weights
+        composite = composite * weights
     return per_metabolite, composite
 
 
