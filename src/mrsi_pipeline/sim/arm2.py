@@ -1,0 +1,244 @@
+"""Arm 2 of the §3.11 bias study: the Glu titration.
+
+RH's specification: "a titration of Glu contribution to see any non-linearities
+in fit estimate". Arm 1 measured bias at one composition; this asks whether that
+bias is a *constant offset* or whether the estimator's response to Glu is itself
+curved -- which is the difference between a bias you can correct and one that
+distorts group comparisons.
+
+Three things it has to separate:
+
+* **Slope vs intercept.** A slope below 1 compresses real differences; an
+  intercept only shifts them. A pilot powered to detect a Glu change of a few
+  percent cares far more about the slope.
+* **Curvature.** If the response bends, the same biological difference reads
+  differently depending on where a subject sits, and no single correction works.
+* **Crosstalk.** Scaling Glu must not move anything else. Gln is the one to
+  watch -- it is the near-degenerate partner, unmeasurable per voxel at 48-50
+  %SD, and if Glu is being taken from Gln then Glx is protected while Glu is not.
+
+**The range is physiological, not 0 to 1.** LCModel's soft non-negativity
+misbehaves as a component approaches zero, and including those points would bend
+the fitted line by construction rather than by anything the estimator does.
+
+Only the metabolite being titrated changes; the composite, the water, the B0 map
+and the noise seeds are all held, so a difference across the sweep is the
+titration and nothing else.
+"""
+
+from __future__ import annotations
+
+import csv
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+import numpy as np
+
+from ..recon.ecc import ECCSettings
+from ..recon.fermi import (DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT,
+                           sage_parameters)
+from .arm1 import ARM1_WATER_RATIO, SUM_BLOCK, _fit
+from .phantom import (LOCALISATION_PPM, MIN_WATER_RATIO_FOR_ECC, build_phantom,
+                      eddy_transient, _phase_encode_noise)
+from .truth import GroundTruth
+
+#: Multipliers on the reference Glu. Physiological spread about the measured
+#: composition rather than a 0 -> 1 ramp; see the module docstring.
+DEFAULT_SCALES = (0.6, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5)
+
+#: Metabolites watched for crosstalk. Gln first: it is Glu's near-degenerate
+#: partner, so Glu taken from Gln leaves Glx flat while Glu itself is wrong.
+CROSSTALK = ("Gln", "Glu+Gln", "NAA", "MYO", "GPC", "Tau")
+
+
+@dataclass
+class TitrationPoint:
+    """One (scale, sigma, linewidth, estimator, replicate) measurement."""
+
+    scale: float
+    linewidth_ppm: float
+    sigma: float
+    estimator: str
+    replicate: int
+    snr: float
+    n_knots: int
+    truth_ratios: dict[str, float]
+    ratios: dict[str, float]
+
+
+def run_arm2(
+    truth: GroundTruth,
+    out_dir: Path,
+    *,
+    basis_path: Path,
+    basis,
+    points: int,
+    dwell: float,
+    hzppm: float,
+    metabolite: str = "Glu",
+    scales: tuple[float, ...] = DEFAULT_SCALES,
+    linewidths: tuple[float, ...] = (0.03, 0.05),
+    sigmas: tuple[float, ...] = (4e-4, 1.6e-3),
+    replicates: int = 8,
+    matrix: tuple[int, int] = (16, 16),
+    fov_mm: tuple[float, float] = (160.0, 160.0),
+    box_mm: tuple[float, float] = (45.0, 50.0),
+    b0_sd_hz: float = 3.55,
+    eddy_scale: float = 1.0,
+    b0_seed: int = 11,
+    workers: int = 10,
+    lcmodel: Path | None = None,
+) -> list[TitrationPoint]:
+    """Titrate one metabolite and fit the response."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cutoff, kt = sage_parameters(DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT,
+                                 matrix[0])
+    size, centre = 2 * matrix[0], matrix[0]
+    denominator = truth.amplitudes["Cre"] + truth.amplitudes["PCr"]
+
+    common = dict(matrix=matrix, fov_mm=fov_mm, box_mm=box_mm, points=points,
+                  dwell=dwell, hzppm=hzppm, metabolite_ppm=LOCALISATION_PPM,
+                  basis=basis)
+    if b0_sd_hz:
+        common["b0_offsets"] = np.random.default_rng(b0_seed).normal(
+            0.0, b0_sd_hz, size=matrix)
+    if eddy_scale:
+        common["eddy_phase"] = eddy_transient(matrix, points, dwell,
+                                              seed=b0_seed)
+
+    # One phantom per (scale, linewidth). Water is recalibrated at every point:
+    # titrating a metabolite changes the tallest metabolite peak, and holding a
+    # fixed *amplitude* would let the water ratio drift across the sweep.
+    phantoms, references = {}, {}
+    for scale in scales:
+        for width in linewidths:
+            factors = {metabolite: scale}
+            probe = build_phantom(truth, target_ppm=width, scale=factors,
+                                  water_amplitude=1e6, **common)
+            phantom = build_phantom(
+                truth, target_ppm=width, scale=factors,
+                water_amplitude=ARM1_WATER_RATIO * 1e6 / probe.meta["water_ratio"],
+                **common)
+            assert phantom.meta["water_ratio"] >= MIN_WATER_RATIO_FOR_ECC
+            phantoms[(scale, width)] = phantom
+            references[(scale, width)] = float(np.abs(build_phantom(
+                truth, target_ppm=width, scale=factors, water_amplitude=0.0,
+                **common).kspace).max())
+
+    jobs = [(s, w, g, r) for s in scales for w in linewidths for g in sigmas
+            for r in range(replicates)]
+
+    def one(job) -> list[TitrationPoint]:
+        scale, width, sigma, replicate = job
+        phantom = phantoms[(scale, width)]
+        # Same seed at every scale, so the noise realisation is common along the
+        # titration and the fitted slope is not blurred by resampling it.
+        noisy = replace(phantom, kspace=phantom.kspace + _phase_encode_noise(
+            phantom.kspace.shape, references[(scale, width)] * sigma, replicate))
+        volume = noisy.reconstruct(size, fermi=True, fermi_cutoff=cutoff,
+                                   fermi_kt=kt,
+                                   ecc_zf=ECCSettings(extrapolation="linear"))
+        block = volume[centre - SUM_BLOCK:centre + SUM_BLOCK + 1,
+                       centre - SUM_BLOCK:centre + SUM_BLOCK + 1]
+
+        scaled = truth.scaled_amplitudes({metabolite: scale})
+        want = {m: v / denominator for m, v in scaled.items()}
+        want["Glu+Gln"] = (scaled.get("Glu", 0.0) + scaled.get("Gln", 0.0)) / denominator
+
+        stem = f"{metabolite}{scale:.2f}_w{width:.3f}_s{sigma:.1e}_r{replicate}"
+        results = []
+        for estimator, fid in (("voxel", volume[centre, centre]),
+                               ("sum5x5", block.reshape(-1, points).sum(axis=0))):
+            ratios, tab = _fit(fid, f"{stem}_{estimator}", out_dir,
+                               basis=basis_path, hzppm=hzppm, dwell=dwell,
+                               points=points, lcmodel=lcmodel)
+            results.append(TitrationPoint(scale, width, sigma, estimator,
+                                          replicate, tab.snr, tab.n_knots,
+                                          want, ratios))
+        return results
+
+    points_out: list[TitrationPoint] = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for batch in pool.map(one, jobs):
+            points_out.extend(batch)
+    return points_out
+
+
+def response(points: list[TitrationPoint], metabolite: str = "Glu"
+             ) -> dict[tuple, dict]:
+    """Fit measured-vs-input per (linewidth, sigma, estimator).
+
+    Reports the linear slope and intercept, and the quadratic coefficient from a
+    second-order fit. Curvature is given **relative to the slope over the swept
+    range**, since a bare quadratic coefficient is not comparable across
+    conditions with different slopes.
+    """
+    groups: dict[tuple, list[TitrationPoint]] = {}
+    for point in points:
+        groups.setdefault((point.linewidth_ppm, point.sigma, point.estimator),
+                          []).append(point)
+
+    out = {}
+    for key, group in groups.items():
+        x = np.array([p.truth_ratios[metabolite] for p in group])
+        y = np.array([p.ratios.get(metabolite, np.nan) for p in group])
+        ok = ~np.isnan(y)
+        if ok.sum() < 4:
+            continue
+        x, y = x[ok], y[ok]
+        slope, intercept = np.polyfit(x, y, 1)
+        quad = np.polyfit(x, y, 2)
+        span = x.max() - x.min()
+        residual = y - (slope * x + intercept)
+        out[key] = {
+            "slope": float(slope),
+            "intercept": float(intercept),
+            "r2": float(1 - residual.var() / y.var()) if y.var() else np.nan,
+            # Curvature across the swept range, as a fraction of the linear rise.
+            "curvature": float(quad[0] * span ** 2 / (slope * span))
+            if slope else np.nan,
+            "rms_residual": float(np.sqrt((residual ** 2).mean())),
+            "snr": float(np.mean([p.snr for p in group])),
+            "knots": float(np.mean([p.n_knots for p in group])),
+            "n": int(ok.sum()),
+        }
+    return out
+
+
+def crosstalk(points: list[TitrationPoint], metabolite: str = "Glu",
+              names: tuple[str, ...] = CROSSTALK) -> dict[str, float]:
+    """Slope of each other metabolite against the titrated one, in tCr units.
+
+    Zero is correct: scaling Glu must not move Gln. A negative slope on Gln is
+    the signature of the two trading against each other, which leaves Glx flat
+    while Glu itself is wrong.
+    """
+    x = np.array([p.truth_ratios[metabolite] for p in points])
+    out = {}
+    for name in names:
+        y = np.array([p.ratios.get(name, np.nan) for p in points])
+        ok = ~np.isnan(y)
+        if ok.sum() > 4 and np.ptp(x[ok]) > 0:
+            out[name] = float(np.polyfit(x[ok], y[ok], 1)[0])
+    return out
+
+
+def write_points(points: list[TitrationPoint], path: Path,
+                 metabolite: str = "Glu") -> Path:
+    path = Path(path)
+    with path.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["scale", "linewidth_ppm", "sigma", "estimator",
+                         "replicate", "snr", "n_knots", "metabolite",
+                         "truth", "measured"])
+        for point in points:
+            for name, want in point.truth_ratios.items():
+                got = point.ratios.get(name)
+                writer.writerow([point.scale, point.linewidth_ppm, point.sigma,
+                                 point.estimator, point.replicate, point.snr,
+                                 point.n_knots, name, round(want, 5),
+                                 "" if got is None else round(got, 5)])
+    return path
