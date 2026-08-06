@@ -567,6 +567,230 @@ variation, and see whether `N_eff` moves.
 
 ### 3.11 Bias study (gates the optional final ECC)
 
+> **STATUS: RUN, 2026-08-06.** All three arms complete, ~2500 LCModel fits.
+> Results are below; everything from *"Bias, not CRLB"* onward is the original
+> design, retained because the rationale still governs how the numbers are read.
+> Where a design assumption was overturned by the build it is marked inline.
+
+#### Results
+
+**Reproduce:** `sim/arm1.py` (SNR × linewidth), `sim/arm2.py` (Glu titration),
+`sim/arm3.py` (field map over the nine 3×3 blocks), on a truth from
+`mrsi-truth --data-dir <study> --out-dir <dir>`. `sim/display.py` renders the
+noise-normalised linewidth × SNR panel for visual QC before any of it is
+believed. There is **no `mrsi-bias` CLI yet** — the arms are library functions.
+
+##### What had to be true before any arm was believed
+
+Each of these caught a real defect, and each is now a test:
+
+| check | outcome |
+|---|---|
+| recon transparent to a uniform phantom | +0.00 % — but see below |
+| fit alone returns the input at S/N ≥ 70 | passes (NAA ≤ 2 %, Glu ≤ 3 %) |
+| ECC inert when there is nothing to correct | passes, given realistic water |
+| flat B0 gives arm 3 no trend | passes — and it is what carries arm 3 |
+
+- **The forward transform was wrong.** `image_to_kspace` is not the inverse of
+  `kspace_to_image` — it is a different step in the same chain — so the recon
+  applied `fft` four times instead of cancelling and a point object at (6,6) came
+  back at (7,0). **A uniform phantom structurally cannot detect this**, so the
+  original "+0.00 % transparent" result was true but vacuous. Fixed by
+  `image_to_acquired_kspace`, with the round-trip identity this plan listed as a
+  unit test and that had never been written. **A uniform phantom validates the
+  spectral path only; every spatial claim needs a non-uniform test.**
+- **Never run the null test noiseless.** With no noise the spline overfits and
+  invents a residual (Glu +5.4 %, Gln +42.6 %) that vanishes at the SNR the truth
+  was fitted at. ≥ 8 realisations at a stated S/N, always.
+- **The non-metabolite composite must be scaled into the metabolites' units.**
+  On the basis route the two sources are not commensurate and the composite
+  silently fell to **2 % of peak instead of 35 %** — a phantom with no MM, no
+  baseline and nothing for the fit to trade against, which is where the bias
+  lives. Matched on integrated signal (`fid[0]`), not peak height.
+- **ECC needs both its inputs simulated**, or it is inert by construction:
+  per-voxel static offsets (`b0_offsets`, SD **3.55 Hz** from ECC's own linear
+  term — the phase map's 2.21 Hz is a different statistic and under-estimates the
+  gain) *and* the transient (`eddy_transient`, taken from `ecc_phase` with the
+  linear part removed; **mostly spatial** — 0.96 rad in a typical voxel against
+  0.31 rad common, τ = 40 ms). With both, the phantom reproduces the benchmark:
+  **5×5 sum S/N gain 1.38× against 1.41× measured**, and the gain is on the sum
+  rather than the voxel, which is the real data's signature.
+
+##### Corrections to the design assumptions above
+
+- **Item 4's "5 % residual water" is far too little.** Measured window is
+  **8×–60× the tallest metabolite peak**: below 8× ECC estimates its phase from
+  the composite's 4.3 ppm edge instead of water and the fit collapses (1× → 24 %
+  worst error, 0.3× → 100 %); above 60× the water tail reaches into the fitted
+  range and NAA moves. `testcsi53` runs **11–26×, median 16×** — mid-window, so
+  the by-design residual water is well chosen. 20–50× is the optimum if it is
+  ever a free parameter.
+- **The "non-metabolite shape does not matter" claim held; its amplitude does
+  not.** See the 2 %-vs-35 % defect above.
+- **Water is only 1.6× broader than the metabolites**, not the 3.2× a textbook
+  80 ms T2 implies: measured Lorentzian **2.0 Hz, T2 = 159 ms**. And ECC's usable
+  window tracks the shim, ρ(FWHM, water 1/e) = **−0.91** — water is usable to
+  390 ms below 0.030 ppm against 92 ms above 0.060, i.e. 17 % of the readout
+  today and ~48 % at AC/DC-quality linewidth. **So ECC should work markedly
+  better on AC/DC data**, a prediction the project can test.
+- **The narrow arm cannot come from a `.COORD` truth.** Those curves carry the
+  study's own 0.0565 ppm and apodisation only broadens; selecting the sharpest
+  sub-voxels bottoms out near 0.036 ppm and costs the composition. Metabolites
+  are built from the **`.basis`** instead, so one truth covers 0.02–0.09. The
+  floor is then the **grid**, 0.0187 ppm at 4096 points / 5 kHz — which is also
+  why the sharpest observed sub-voxel sits at 0.019 ppm. That is spectral
+  resolution, not a well-shimmed voxel.
+- **The 5.11-vs-6.13 Hz linewidth acceptance test was superseded**, not passed:
+  linewidth is now set directly by an incremental Gaussian to a measured target
+  (0.06 → 0.0619, 0.07 → 0.0714, 0.09 → 0.0929), so the budget is an input rather
+  than a prediction. **T2\* is shared between metabolites and MM/Lip** (RH) — the
+  swept Gaussian applies to the composite too; broadening metabolites alone was
+  worth −22 % on Glu.
+
+##### Arm 1 — SNR × linewidth, crossed
+
+7 linewidths × 5 noise levels × 2 recon conditions × 8 realisations, two
+estimators per recon. **Three metabolites, three different failure modes:**
+
+- **Glu bias is a function of S/N almost alone.** All seven linewidth curves
+  collapse onto one locus: **+48 to +52 % at S/N 3–7, +15 to +20 % at 12–20,
+  +6 to +9 % at 33–51, −1 % at 100.** Linewidth acts through its SNR cost.
+- **MYO is the opposite — linewidth almost alone.** The 0.09 ppm curve sits at
+  −34 to −46 % at *every* S/N, offset ~35 points from 0.02 ppm.
+- **NAA is robust to both**, within ±6 % everywhere.
+
+**RH's prediction that average-then-fit is less biased holds.** 5×5-sum total
+bias as a fraction of the single voxel's, in tCr units: 0.27 / 0.28 / 0.31 /
+0.32 / 0.56 / 0.58 / 0.71 across 0.02 → 0.09 ppm.
+
+**But not for a reason special to the estimator.** Binned by *achieved* S/N the
+two lie on the same curve (Glu +12.6 % vs +12.9 % at S/N 22; +8.9 vs +10.6 at
+33), so the advantage is entirely *averaging moves you along the bias-vs-SNR
+curve*. That sharpens the prediction into something actionable: **any route to
+higher SNR buys the same reduction, and fit-then-average structurally cannot,
+because averaging after the fit removes variance and not bias.** The phantom is
+uniform, so Jensen's gap is zero by construction and this is the SNR-dependence
+alone — exactly the mechanism RH identified from the single-voxel work.
+
+⚠️ **The summed-bias readout must be in tCr units** (`sum |measured − truth|`),
+not percent-of-own-truth. Everything is already a ratio to Cre+PCr, so an
+absolute difference weights each metabolite by the signal it carries; a
+percentage total divides by each metabolite's own truth and a component at 1 % of
+tCr contributes a hundred times what NAA does for the same spectral error. **Cre
+and PCr are excluded** — their ratios sum to exactly 1.0, so counting both
+double-counts one degree of freedom, and it is the Cre/PCr split that is not an
+endpoint here.
+
+##### Arm 2 — Glu titration
+
+7 scale points × 2 linewidths × 5 noise levels, both estimators, B0 dispersion
+and eddy transient throughout. **Item 3's question answered: there is no
+non-linearity.** Curvature over the swept range is ≤ 0.081 everywhere and
+≤ 0.035 for the 5×5 sum.
+
+**But the slope is SNR-dependent, and that is the finding.** Single voxel at
+0.05 ppm:
+
+| S/N | slope | intercept | R² | bias at reference |
+|---|---|---|---|---|
+| 63 | 1.136 | −0.065 | 0.987 | +5.1 % |
+| 31 | 0.982 | +0.066 | 0.949 | +6.9 % |
+| 16 | 0.894 | +0.123 | 0.897 | +5.5 % |
+| **7** | **0.750** | +0.283 | 0.700 | +12.1 % |
+| **3** | **0.747** | +0.405 | 0.453 | +27.8 % |
+
+**At S/N ≤ 16 a true 10 % group difference in Glu reads as 7.5–8.9 %.** The
+intercept rises to compensate, so the *value* at the reference composition stays
+roughly right while the *differences* shrink — which is the worse failure for a
+comparative pilot, since an offset cancels in a group comparison and a slope does
+not. `testcsi53` runs S/N 6–8 per voxel and `testcsi25` 3–5: **this is the
+operating regime, not the tail.** The 5×5 sum holds 0.831 at S/N 10 where the
+single voxel is down to 0.750 by S/N 7.
+
+This is the design's "constant offset vs concentration-dependent slope" question,
+and the answer is **the slope**, mediated by SNR rather than by concentration.
+
+**Crosstalk is clean except Gln.** Slope of each metabolite against Glu input, in
+tCr per tCr: NAA −0.014, MYO +0.009, GPC +0.003, Tau +0.010, Cre/PCr ±0.005 —
+all negligible. **Gln is −0.024 at S/N 110 worsening to −0.091 at S/N 3** (11 %
+low across the sweep at high SNR, 42 % at low). Glu+Gln tracks Glu at
++1.05/+1.00, so **Glx is protected exactly where Glu is not** — the two are
+trading, which is what the +0.17 correlation in the real data already hinted at
+and which cuts against the "report Glu, not Glx" reasoning below when SNR is low.
+
+##### Arm 3 — bias vs local shim quality
+
+4 map amplitudes × 2 noise levels × 6 realisations × 9 blocks. The phantom gained
+`extra_gaussian_hz` (per-voxel T2\*, from the within-voxel spread) alongside
+`b0_offsets` (the between-voxel spread) — the two statistics doing their two jobs.
+
+✅ **The disqualifying test passes. Bias does not track local shim quality.**
+ρ(local dispersion, summed bias) across the nine blocks ranges **−0.55 to +0.23,
+all p ≥ 0.12**, and the sign is inconsistent and mostly *negative* — more
+dispersion giving less bias, which is not a mechanism. Glu alone: ρ = −0.42,
+p = 0.26, with the two extreme blocks giving +13.8 % (lowest dispersion) and
++0.9 % (highest), opposite to what a shim effect predicts.
+
+🔑 **The flat-field control is what settles it.** At map ×0 the between-block
+bias spread is 0.283 (low noise) and 0.723 (high), against a low-vs-high-shim
+difference at ×1 of only **0.036**. The block-to-block variation is noise and the
+shim contrast does not rise above it — so the effect is *bounded*, not merely
+unmeasured.
+
+⚠️ **The amplitude sweep (×0 / ×0.5 / ×1 / ×2) is knot-confounded** — knots run
+62–100 at ×0, 48–84 at ×1, 25–35 at ×2 — and must not be read as a
+shim-amplitude effect. With n = 9 blocks the power is limited; this bounds the
+effect rather than excluding it.
+
+##### The knot-branch rule, which the study had to learn
+
+**LCModel's knot count tracks linewidth at ρ = −0.96 and the fit is bistable
+across branches, so any recon condition that changes linewidth also moves the
+knot count — and the branch change can swamp the effect under study.** Post-ZF
+ECC narrows the 5×5 sum (FWHM 0.044 → 0.037), pulling knots 41 → 64, and made ECC
+look **39 % worse** on summed bias despite a 1.38× SNR gain. Refit with the
+baseline stiffened until both conditions land on 20 knots and the sign reverses:
+**ECC is 10 % better**, which is what its SNR gain predicts.
+
+The real study is **not** knot-confounded — `testcsi53` gives 35.4 knots without
+ECC against 35.1 with, and the ratio changes are stable across baseline stiffness
+(Glu +2.1 % at `DKNTMN` 0.02, +2.8 % at 0.25). **The §3.11 cheap preliminary
+stands.** It was the phantom's summed spectra, far narrower than any real voxel,
+that crossed a branch. `arm1.knot_branch_check()` flags any pair differing by
+more than 5.
+
+Same run, worth keeping: **absolute Glu/tCr on real data moves 0.859 → 1.184
+(+38 %) between `DKNTMN` 0.02 and 0.25 while the ECC difference stays +2–3 %.**
+Differential comparisons are robust here; absolute concentrations are not.
+
+##### What this means for the pilot
+
+1. **The headline is arm 2's slope compression, not the absolute bias.** Absolute
+   Glu is biased tens of percent at per-voxel SNR, but an offset cancels in a
+   group comparison and a slope of 0.75 does not. This argues for the **regional
+   (average-then-fit) endpoint on bias grounds**, not only on precision.
+2. **Arm 3's null is what the pilot needed** — a shim difference cannot
+   manufacture a group difference in Glu, so §3.11's fatal outcome is excluded to
+   within the bound above.
+3. **Prefer Glx where a robust endpoint is wanted at low SNR.** The Gln crosstalk
+   is what makes Glu fragile, and Glu+Gln absorbs it.
+4. **Report knot count with every condition comparison.** It is the one
+   confound that produced a wrong sign during this study.
+
+##### Not established
+
+- **Net ECC verdict.** The phantom reproduces ECC's SNR gain but its bias effect
+  is only clean at matched knots; the real-data benefit still has to clear the
+  ~4 % cost of applying a noisy phase estimate.
+- **Absolute accuracy.** Everything above is differential. Absolute
+  concentrations move 38 % with a baseline setting.
+- **Gates-on/off and inverse-variance weighting** were specified as arm-1
+  conditions and never run.
+- **0.03 ppm fits sit at 100 knots, apparently a ceiling** — quote the 0.05 ppm
+  rows.
+
+---
+
 **Bias, not CRLB, is the endpoint.** Two reasons: %SD from these treatments is
 not trustworthy (§2.4a, §2.4c), and CRLB thresholding is the wrong instrument for
 studies where a metabolite is genuinely reduced (§3.2, Kreis). Bias also
@@ -594,6 +818,8 @@ The operation under test acts on interpolation *between* voxels, so:
    simulation without it cannot test the thing under test. Its phase must follow
    the same B0 map as the metabolites. **Satisfied at the basis level**: the
    basis in use is primarily experimental and carries residual water by design.
+   ⚠️ **Superseded — 5 % is far too little.** The measured window is 8×–60× the
+   tallest metabolite peak and the studies run 11–26×. See Results.
 
 Conditions: ECC-ZF (reference), ZF-ECC, ECC-ZF-ECC. Measure per-voxel bias and
 ROI-combined bias separately — they can differ, since the combination is where
@@ -612,6 +838,9 @@ The non-metabolite signal (MM + spline baseline) is extracted from the same fit
 and re-added. Its absolute *shape* does not matter under these control
 parameters — `DKNTMN=0.02` holds the spline stiff (measured `alphaB` 0.016, ~2
 inflections either way). That invariance is about shape, not amplitude.
+⚠️ **The amplitude needs underlining**: on the basis route the composite
+silently fell to 2 % of peak instead of 35 %, and a phantom with no
+non-metabolite background cannot show the bias the study is about. See Results.
 
 **Linewidth sweep (arm 1).** Total Voigt FWHM, in ppm:
 
@@ -671,6 +900,9 @@ Lorentzian gives a Voigt FWHM of **5.11 Hz** against the observed **6.13 Hz**
 the phase map is finer-resolution and likely smoothed relative to true
 dephasing, and an experimental basis carries some width of its own. **Reproducing
 6.13 Hz is an acceptance test on the simulator**, not an afterthought.
+⚠️ **Superseded**: linewidth is now set directly by an incremental Gaussian to a
+measured target, so the budget is an input rather than a prediction. And T2\* is
+shared with the MM/Lip composite, which this paragraph does not say. See Results.
 
 **The two B0 statistics do different jobs**, and `imaging/phase_stats.py` already
 returns both: `sd_hz` **within** a voxel drives T2* broadening; `mean_hz`
