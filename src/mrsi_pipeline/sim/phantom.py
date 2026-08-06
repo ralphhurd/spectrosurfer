@@ -487,8 +487,9 @@ def build_phantom(
     basis: "BasisSet | None" = None,
     b0_offsets: np.ndarray | None = None,
     eddy_phase: np.ndarray | None = None,
+    extra_gaussian_hz: np.ndarray | None = None,
 ) -> Phantom:
-    """Assemble one simulated acquisition.
+    r"""Assemble one simulated acquisition.
 
     ``metabolite_ppm`` gives the resonance each metabolite is *localised* by —
     its dominant peak, since that is what the selection pulse sees. Anything
@@ -497,6 +498,12 @@ def build_phantom(
     ``basis`` builds the metabolites from the basis set rather than the truth's
     ``.COORD`` curves, which is what the 0.02-0.03 ppm arm requires — see
     :func:`basis_metabolite_fids`.
+
+    ``extra_gaussian_hz`` broadens each voxel by its own additional Gaussian --
+    **spatially varying T2\***, which is what arm 3 needs and what a single
+    ``target_ppm`` cannot express. It is the *within*-voxel field spread; the
+    *between*-voxel spread is ``b0_offsets``. Different statistics doing
+    different jobs: the first broadens a line, the second dephases a sum.
 
     ``b0_offsets`` is a per-voxel frequency offset in Hz, shaped like ``matrix``
     — the residual the high-order shims leave. **Without it the phantom cannot
@@ -539,6 +546,17 @@ def build_phantom(
         water_ratio = float(np.abs(np.fft.fft(water)).max()
                             / max(metabolite_peak, 1e-30))
         image += flat[:, :, None] * water[None, None, :]
+
+    if extra_gaussian_hz is not None:
+        widths = np.asarray(extra_gaussian_hz, dtype=float)
+        if widths.shape != tuple(matrix):
+            raise ValueError(
+                f"extra_gaussian_hz must be shaped {tuple(matrix)}; "
+                f"got {widths.shape}")
+        t = np.arange(points) * dwell
+        image = image * np.exp(
+            -((np.pi * widths[:, :, None] * t[None, None, :]) ** 2)
+            / (4.0 * np.log(2.0)))
 
     if eddy_phase is not None:
         # The transient ECC exists to remove. Unlike a B0 offset this is not a
@@ -584,7 +602,11 @@ def build_phantom(
                   np.std(np.asarray(b0_offsets, dtype=float))),
               # Zero here means ECC has nothing to *gain*, only its cost to pay.
               "eddy_peak_rad": 0.0 if eddy_phase is None else float(
-                  np.abs(np.asarray(eddy_phase, dtype=float)).max())},
+                  np.abs(np.asarray(eddy_phase, dtype=float)).max()),
+              # Spread of the per-voxel T2* broadening. Zero is the flat-field
+              # control: arm 3 must find no bias-vs-position trend there.
+              "extra_gaussian_sd_hz": 0.0 if extra_gaussian_hz is None else
+              float(np.std(np.asarray(extra_gaussian_hz, dtype=float)))},
     )
 
 
