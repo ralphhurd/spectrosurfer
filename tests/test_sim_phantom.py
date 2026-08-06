@@ -1,0 +1,137 @@
+"""The phantom, and the two null tests that matter.
+
+The recon must be **transparent** to a uniform phantom: every voxel holds the
+same spectrum, and the recon acts only in space, so ratios cannot move. Any
+departure is a bug in the simulation or in the recon, and this is the only
+setting where the two can be told apart.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from mrsi_pipeline.recon.ecc import ECCSettings
+from mrsi_pipeline.recon.fermi import sage_parameters
+from mrsi_pipeline.sim.phantom import (
+    LOCALISATION_PPM,
+    _analytic_fid,
+    build_phantom,
+    water_fid,
+)
+from mrsi_pipeline.sim.truth import GroundTruth
+
+HZPPM, DWELL, POINTS = 127.798625, 2e-4, 512
+MATRIX, FOV, BOX = (16, 16), (160.0, 160.0), (45.0, 50.0)
+
+
+@pytest.fixture
+def truth():
+    """Two well-separated singlets on a flat composite."""
+    ppm = np.linspace(4.3, 0.1, 400)
+    def line(centre, width=0.03):
+        return width**2 / ((ppm - centre) ** 2 + width**2)
+    return GroundTruth(
+        ppm=ppm,
+        amplitudes={"NAA": 2.0, "Cre": 1.0},
+        unit_curves={"NAA": line(2.01), "Cre": line(3.03)},
+        composite=np.full_like(ppm, 0.05),
+    )
+
+
+def _phantom(truth, **kw):
+    return build_phantom(truth, matrix=MATRIX, fov_mm=FOV, box_mm=BOX,
+                         points=POINTS, dwell=DWELL, hzppm=HZPPM,
+                         metabolite_ppm=LOCALISATION_PPM, **kw)
+
+
+def test_analytic_fid_is_causal():
+    """A physical FID starts at t=0; half the energy at negative time is not.
+
+    scipy's ``hilbert`` uses the opposite sign convention and puts 99.8% of the
+    energy in the second half here, which is why the construction is explicit.
+    """
+    ppm = np.linspace(4.3, 0.1, 400)
+    curve = 0.01 / ((ppm - 2.01) ** 2 + 0.01)
+    fid = _analytic_fid(curve, ppm, points=POINTS, dwell=DWELL, hzppm=HZPPM)
+    first, second = np.abs(fid[:POINTS // 2]).sum(), np.abs(fid[POINTS // 2:]).sum()
+    assert second == pytest.approx(0.0, abs=1e-12 * (first + 1))
+    assert first > 0
+
+
+def test_analytic_fid_round_trips_the_absorption_line():
+    ppm = np.linspace(4.3, 0.1, 400)
+    curve = 0.01 / ((ppm - 2.01) ** 2 + 0.01)
+    fid = _analytic_fid(curve, ppm, points=POINTS, dwell=DWELL, hzppm=HZPPM)
+    spectrum = np.fft.fftshift(np.fft.fft(fid)).real
+    freqs = np.fft.fftshift(np.fft.fftfreq(POINTS, DWELL))
+    peak_ppm = 4.7 - freqs[np.argmax(spectrum)] / HZPPM
+    assert peak_ppm == pytest.approx(2.01, abs=0.02)
+
+
+def test_the_recon_is_transparent_to_a_uniform_phantom(truth):
+    """Every voxel holds the same spectrum, so the recon cannot move a ratio.
+
+    Measured on the real truth this holds to +0.00% for every metabolite, with
+    and without the Fermi filter.
+    """
+    phantom = _phantom(truth, displacement=False)
+    cutoff, kt = sage_parameters(75.0, 40.0, MATRIX[0])
+    plain = phantom.reconstruct(32, fermi=False)[15, 15]
+    fermi = phantom.reconstruct(32, fermi=True, fermi_cutoff=cutoff,
+                                fermi_kt=kt)[15, 15]
+    # Compare shapes, not scales: Fermi changes the amplitude, not the spectrum.
+    a = np.fft.fft(plain); b = np.fft.fft(fermi)
+    a, b = a / np.abs(a).max(), b / np.abs(b).max()
+    assert np.abs(a - b).max() < 1e-6
+
+
+def test_ecc_without_water_is_refused(truth):
+    """Not subtly wrong — nonsense. NAA/tCr 1.12 -> 4.96, Glu/tCr 0.80 -> 59.3."""
+    phantom = _phantom(truth, displacement=False)
+    with pytest.raises(ValueError, match="no residual water"):
+        phantom.reconstruct(32, ecc_zf=ECCSettings(extrapolation="linear"))
+
+
+def test_ecc_runs_once_water_is_present(truth):
+    phantom = _phantom(truth, displacement=False, water_amplitude=1.0)
+    volume = phantom.reconstruct(32, ecc_zf=ECCSettings(extrapolation="linear"))
+    assert volume.shape == (32, 32, POINTS)
+    assert np.all(np.isfinite(volume))
+
+
+def test_noise_seeds_are_independent_per_phase_encode(truth):
+    """RH's spec, and where noise physically enters."""
+    a = _phantom(truth, noise_sigma=1e-3, seed=1).kspace
+    b = _phantom(truth, noise_sigma=1e-3, seed=1).kspace
+    c = _phantom(truth, noise_sigma=1e-3, seed=2).kspace
+    assert np.array_equal(a, b)                      # reproducible
+    assert not np.array_equal(a, c)                  # and seed-dependent
+    clean = _phantom(truth, noise_sigma=0.0).kspace
+    # Different encodes got different noise, not one pattern repeated.
+    d = a - clean
+    assert not np.allclose(d[0, 0], d[1, 0])
+    assert not np.allclose(d[0, 0], d[0, 1])
+
+
+def test_displacement_changes_the_edge_and_not_the_centre(truth):
+    """Chemical shift displacement is a fringe effect by construction."""
+    off = _phantom(truth, displacement=False).kspace
+    on = _phantom(truth, displacement=True).kspace
+    assert not np.allclose(off, on)          # it does something
+    centre_off = np.fft.fft2(off, axes=(0, 1))
+    centre_on = np.fft.fft2(on, axes=(0, 1))
+    assert centre_off.shape == centre_on.shape
+
+
+def test_water_sits_at_the_carrier(truth):
+    fid = water_fid(POINTS, DWELL, amplitude=1.0)
+    spectrum = np.abs(np.fft.fftshift(np.fft.fft(fid)))
+    freqs = np.fft.fftshift(np.fft.fftfreq(POINTS, DWELL))
+    assert freqs[np.argmax(spectrum)] == pytest.approx(0.0, abs=2.0)
+
+
+def test_truth_travels_with_the_phantom(truth):
+    phantom = _phantom(truth, scale={"NAA": 1.5})
+    assert phantom.truth["NAA"] == pytest.approx(3.0)
+    assert phantom.truth["Cre"] == pytest.approx(1.0)

@@ -157,6 +157,55 @@ def _combine_prewhitened(coil_images, layout: PfileLayout, hzppm: float):
     return total / norm[:, :, None].astype(dtype), stats
 
 
+def combine_coils(images, *, what: str = "input") -> np.ndarray:
+    """Magnitude-squared weighted, phase-aligned sum over channels.
+
+    Streams: one channel is added and discarded, so peak memory is one image
+    volume however many channels there are.
+    """
+    accumulator: CoilAccumulator | None = None
+    for image in images:
+        if accumulator is None:
+            accumulator = CoilAccumulator(shape=image.shape, dtype=image.dtype)
+        accumulator.add(image)
+    if accumulator is None:
+        raise ValueError(f"{what}: no coil data")
+    return accumulator.result()
+
+
+def apply_spatial_path(
+    combined: np.ndarray,
+    spectral_width: float,
+    size: int,
+    *,
+    ecc: ECCSettings | None = None,
+    ecc_zf: ECCSettings | None = None,
+) -> np.ndarray:
+    """Combined acquired-grid volume -> zero-filled sub-voxel volume.
+
+    Everything after coil combination, factored out so the §3.11 phantom can
+    enter **this** code rather than a reimplementation of it. A simulation that
+    reproduced the recon rather than running it would be measuring the
+    reproduction.
+    """
+    if ecc is not None:
+        # On the acquired grid, after combination and before zero-filling: this
+        # is the physical correction (§3.4). Applying it after interpolation
+        # instead removes a beat artefact between voxels at different water
+        # frequencies, which is a different operation with different bias risk.
+        combined = apply_ecc(combined, spectral_width, ecc)
+
+    volume = zerofill_image(combined, size)
+    if ecc_zf is not None:
+        # A *second*, different correction (§3.4 item 2). What it removes is the
+        # beat phase created by interpolating between voxels at different water
+        # frequencies — an artefact of zero-filling, not a field effect (§2.4b).
+        # This is the variant §2.2 measured at N_eff 21.9 -> 57.4 on a 9x9 block,
+        # and the one §3.11's bias study exists to gate.
+        volume = apply_ecc(volume, spectral_width, ecc_zf)
+    return volume
+
+
 def reconstruct(
     pfile: str | Path,
     *,
@@ -227,29 +276,11 @@ def reconstruct(
         combined, noise_stats = _combine_prewhitened(coil_images, layout, hzppm)
     else:
         noise_stats = None
-        accumulator: CoilAccumulator | None = None
-        for image in coil_images(record_water=True):
-            if accumulator is None:
-                accumulator = CoilAccumulator(shape=image.shape, dtype=image.dtype)
-            accumulator.add(image)
-        if accumulator is None:
-            raise ValueError(f"{pfile.name}: no coil data")
-        combined = accumulator.result()
-    if ecc is not None:
-        # On the acquired grid, after combination and before zero-filling: this
-        # is the physical correction (§3.4). Applying it after interpolation
-        # instead removes a beat artefact between voxels at different water
-        # frequencies, which is a different operation with different bias risk.
-        combined = apply_ecc(combined, layout.spectral_width, ecc)
+        combined = combine_coils(coil_images(record_water=True),
+                                 what=f"{pfile.name}")
 
-    volume = zerofill_image(combined, size)
-    if ecc_zf is not None:
-        # A *second*, different correction (§3.4 item 2). What it removes is the
-        # beat phase created by interpolating between voxels at different water
-        # frequencies — an artefact of zero-filling, not a field effect (§2.4b).
-        # This is the variant §2.2 measured at N_eff 21.9 -> 57.4 on a 9x9 block,
-        # and the one §3.11's bias study exists to gate. Off by default.
-        volume = apply_ecc(volume, layout.spectral_width, ecc_zf)
+    volume = apply_spatial_path(combined, layout.spectral_width, size,
+                                ecc=ecc, ecc_zf=ecc_zf)
 
     return ReconResult(
         volume=volume, geometry=geometry, layout=layout,
