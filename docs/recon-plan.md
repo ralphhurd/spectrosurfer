@@ -820,10 +820,40 @@ Two properties make it useful rather than merely another confound:
   MYO and GPC the other, by known amounts. That is a signature no generic edge
   effect produces, so it can be confirmed rather than assumed.
 
-**For the simulator:** reproducing it requires the forward model to apply a
-*per-metabolite* selection profile, shifted by `Δf / BW`, rather than one box for
-all. Without that the phantom cannot exhibit this bias at all, and an arm 3 that
-found no edge effect would be uninformative about it.
+**Implemented** in `sim/selection.py`, with 12 kHz as the in-plane refocusing
+bandwidth (RH: refocusing defines in-plane; the excitation bandwidth applies to
+the unresolved 10 mm slice, so its displacement is invisible). The forward model
+applies a **per-metabolite** selection profile rather than one box for all —
+without that the phantom cannot exhibit this bias at all, and an arm 3 finding no
+edge effect would be uninformative. Overlaps are computed analytically, not
+sampled: a 0.54 mm shift on a 10 mm acquired voxel is 5 % of a voxel, which a
+binary mask would quantise away entirely.
+
+**The fringe error is far larger than the per-voxel shift suggests**, because the
+relative error scales as `shift / overlap`, and a voxel the box edge merely
+clips has a small overlap. Ratio-to-tCr error from displacement alone, acquired
+grid, this prescription:
+
+| | interior | fringe (worst) |
+|---|---|---|
+| NAA | **0.00 %** | **38 %** |
+| Glu | 0.00 % | 26 % |
+| MYO | 0.00 % | 23 % |
+
+Exactly zero in the interior — the cancellation is not approximate — and 13-38 %
+in the ring the box edge cuts.
+
+**And the analysed grid's outer ring sits on that edge.** The 9x9 analysed grid
+is 45 x 45 mm at 5 mm sub-voxels; the PRESS box is 45 x 50 mm. The analysed
+extent *equals* the box in x. So the outermost ring of reported sub-voxels is
+precisely where this bias is largest — it is not a distant edge effect that the
+analysed region happens to avoid.
+
+This makes **overlap with the PRESS box the one principled gate**: it is pure
+geometry, known before fitting, independent of every measured value, and it
+targets a bias whose size and *sign per metabolite* are both predictable. The
+figures above are on the acquired grid; zero-filling and the Fermi filter will
+redistribute them, which is what the phantom measures through the full recon.
 
 **The open question is whether "edge voxels read low" is composition or
 measurement.** If edge voxels genuinely hold less metabolite, excluding them
