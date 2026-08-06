@@ -58,16 +58,35 @@ LOCALISATION_PPM = {
 #: phantom missing it would show ECC as inert by construction.
 WATER_PPM = 4.7
 
-#: Water's Lorentzian FWHM (Hz), from its T2. RH: water is *slightly* broader
-#: than the metabolites because its T2 is shorter — 80 ms against ~255 ms, so
-#: ``1/(pi*T2)`` gives 4.0 Hz where the metabolites give 1.25 Hz.
+#: Water's own Lorentzian FWHM (Hz), from its T2. RH: water is *slightly*
+#: broader than the metabolites because its T2 is shorter -- "little more T2
+#: exponential". Slightly is the operative word: **1.6x**, not the 3.2x a
+#: textbook 80 ms T2 would give.
 #:
-#: Water then takes **the same T2\* Gaussian as everything else in the voxel**,
-#: exactly as the metabolites and the composite do. The old model was a flat
-#: 12 Hz Lorentzian with no Gaussian at all: far too broad, decaying with
-#: tau = 26 ms against an 819 ms readout, so ECC spent most of the FID
-#: estimating phase from noise (Glu +42.5 %, GPC -100 %, S/N 1833 -> 59).
-WATER_T2_HZ = 4.0
+#: Measured on testcsi53 rather than assumed. For each sub-voxel the metabolite
+#: FWHM gives the shared T2\* Gaussian; the water envelope's 1/e time gives
+#: water's total width; solving the Voigt for the remainder leaves water's own
+#: Lorentzian at a median **2.0 Hz (T2 = 159 ms, IQR 1.4-2.7)** against the
+#: metabolites' 1.25 Hz (255 ms).
+#:
+#: This matters because it sets how much of the FID ECC actually *measures*
+#: rather than extrapolates. On the real data the water is usable to 2% of peak
+#: for a median of 139 ms -- **17% of the 819 ms readout** -- and that fraction
+#: tracks linewidth strongly, rho(FWHM, water 1/e) = **-0.91**:
+#:
+#: ==================  =============  ============
+#: metabolite FWHM     water 1/e      usable to 2%
+#: ==================  =============  ============
+#: < 0.030 ppm (n=7)          86 ms        390 ms
+#: 0.030-0.045 (n=28)         64 ms        182 ms
+#: 0.045-0.060 (n=23)         44 ms        133 ms
+#: > 0.060 (n=23)             40 ms         92 ms
+#: ==================  =============  ============
+#:
+#: So **ECC should work markedly better on AC/DC-quality data**: at 0.03 ppm and
+#: below the water constrains ~390 ms of the readout instead of ~92 ms, a 4x
+#: increase in the fraction that is measured rather than extrapolated.
+WATER_T2_HZ = 2.0
 
 #: Least residual water, as a multiple of the tallest metabolite peak, that ECC
 #: can be trusted on — the lower edge of the measured acceptable window.
