@@ -142,6 +142,8 @@ def run_arm1(
     fov_mm: tuple[float, float] = (160.0, 160.0),
     box_mm: tuple[float, float] = (45.0, 50.0),
     conditions: tuple[str, ...] = ("fermi+ecc", "fermi"),
+    b0_sd_hz: float = 0.0,
+    b0_seed: int = 11,
     workers: int = 10,
     lcmodel: Path | None = None,
     progress=None,
@@ -163,6 +165,14 @@ def run_arm1(
     # One phantom per linewidth, water calibrated to ARM1_WATER_RATIO. Built
     # once and reused across sigma and condition, so every condition sees
     # identical k-space and a difference between them is the processing alone.
+    # Per-voxel B0 offsets, the residual the high-order shims leave. Without
+    # them every voxel carries identical phase, a sum is already coherent, and
+    # ECC has nothing to align — it can then only ever show its cost.
+    offsets = None
+    if b0_sd_hz:
+        offsets = np.random.default_rng(b0_seed).normal(0.0, b0_sd_hz, size=matrix)
+    common["b0_offsets"] = offsets
+
     phantoms, references = {}, {}
     for width in linewidths:
         unit = build_phantom(truth, target_ppm=width, water_amplitude=1e6,

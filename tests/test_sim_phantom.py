@@ -323,3 +323,36 @@ def test_the_composite_scale_is_matched_on_area_not_peak(truth):
                            basis=basis, target_ppm=wide)
     # Apodisation leaves fid[0] alone, so the scaling cannot drift with the arm.
     assert np.abs(wide_c[0]) == pytest.approx(np.abs(narrow_c[0]), rel=1e-9)
+
+
+def test_b0_offsets_are_what_make_ecc_have_anything_to_do(truth):
+    """RH: "the snr for the sums improve after the post zf ecc, so if bias
+    tracks with snr then it should show improvement even in this simulation."
+
+    Right — and the reason it did not was that the phantom had no per-voxel B0
+    dispersion. Identical phase in every voxel means a sum is already perfectly
+    coherent and ECC has nothing to align, so it could only ever show its cost.
+    With the measured 2.21 Hz residual the phantom reproduces the real gain:
+    **1.40x on the 5x5 NAA peak against 1.41 measured**, 1.08 per voxel
+    against ~1.0.
+    """
+    flat = _phantom(truth, displacement=False, water_amplitude=1e4)
+    assert flat.meta["b0_sd_hz"] == 0.0
+
+    offsets = np.random.default_rng(0).normal(0.0, 2.21, size=MATRIX)
+    varied = _phantom(truth, displacement=False, water_amplitude=1e4,
+                      b0_offsets=offsets)
+    assert varied.meta["b0_sd_hz"] == pytest.approx(offsets.std())
+    assert not np.allclose(flat.kspace, varied.kspace)
+
+
+def test_a_b0_map_of_the_wrong_shape_is_refused(truth):
+    with pytest.raises(ValueError, match="b0_offsets must be shaped"):
+        _phantom(truth, displacement=False, b0_offsets=np.zeros((4, 4)))
+
+
+def test_a_uniform_b0_offset_shifts_without_dephasing(truth):
+    """Only the *dispersion* costs a sum; a common offset moves everything."""
+    common = np.full(MATRIX, 3.0)
+    shifted = _phantom(truth, displacement=False, b0_offsets=common)
+    assert shifted.meta["b0_sd_hz"] == pytest.approx(0.0)

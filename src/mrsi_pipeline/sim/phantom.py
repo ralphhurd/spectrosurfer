@@ -376,7 +376,7 @@ def water_fid(points: int, dwell: float, *, amplitude: float,
               lorentzian_hz: float = WATER_T2_HZ,
               gaussian_hz: float = 0.0,
               offset_hz: float = 0.0) -> np.ndarray:
-    """Residual water at the carrier, so ECC has something to correct.
+    r"""Residual water at the carrier, so ECC has something to correct.
 
     A Voigt like everything else in the voxel: its own T2 Lorentzian, plus the
     **shared** T2\* Gaussian passed in by :func:`build_phantom`. Water ends up
@@ -421,6 +421,7 @@ def build_phantom(
     water_amplitude: float = 0.0,
     displacement: bool = True,
     basis: "BasisSet | None" = None,
+    b0_offsets: np.ndarray | None = None,
 ) -> Phantom:
     """Assemble one simulated acquisition.
 
@@ -431,6 +432,16 @@ def build_phantom(
     ``basis`` builds the metabolites from the basis set rather than the truth's
     ``.COORD`` curves, which is what the 0.02-0.03 ppm arm requires — see
     :func:`basis_metabolite_fids`.
+
+    ``b0_offsets`` is a per-voxel frequency offset in Hz, shaped like ``matrix``
+    — the residual the high-order shims leave. **Without it the phantom cannot
+    evaluate ECC at all.** Every voxel would carry identical phase, so a sum over
+    voxels is already perfectly coherent and the correction has nothing to align;
+    ECC could then only ever show its cost. With it, a sum dephases exactly as
+    real data does, and ECC recovers the loss — which is where its measured gain
+    comes from (5x5 average SNR 1.00 -> 1.41 in the SAGE comparison, against
+    ~1.0 per voxel). testcsi53's measured between-sub-voxel SD is 2.21 Hz,
+    peak-to-peak 12.0.
     """
     fids, composite = truth_fids(truth, points=points, dwell=dwell, hzppm=hzppm,
                                  scale=scale, target_ppm=target_ppm,
@@ -464,6 +475,16 @@ def build_phantom(
                             / max(metabolite_peak, 1e-30))
         image += flat[:, :, None] * water[None, None, :]
 
+    if b0_offsets is not None:
+        # A static offset is a phase ramp in time. This is what makes voxels
+        # add incoherently, and what ECC's phase estimate removes.
+        offsets = np.asarray(b0_offsets, dtype=float)
+        if offsets.shape != tuple(matrix):
+            raise ValueError(
+                f"b0_offsets must be shaped {tuple(matrix)}; got {offsets.shape}")
+        t = np.arange(points) * dwell
+        image = image * np.exp(2j * np.pi * offsets[:, :, None] * t[None, None, :])
+
     kspace = image_to_acquired_kspace(image)
     if noise_sigma:
         kspace = kspace + _phase_encode_noise(kspace.shape, noise_sigma, seed)
@@ -479,7 +500,11 @@ def build_phantom(
               # Which lineshape source produced the metabolites. A 0.02 ppm arm
               # can only be the basis route, and mixing the two within a sweep
               # would compare different constructions as if they were conditions.
-              "metabolite_source": "basis" if basis is not None else "coord"},
+              "metabolite_source": "basis" if basis is not None else "coord",
+              # Zero here means ECC has nothing to align and is inert by
+              # construction — a result about the phantom, not the pipeline.
+              "b0_sd_hz": 0.0 if b0_offsets is None else float(
+                  np.std(np.asarray(b0_offsets, dtype=float)))},
     )
 
 
