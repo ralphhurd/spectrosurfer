@@ -488,6 +488,7 @@ def build_phantom(
     b0_offsets: np.ndarray | None = None,
     eddy_phase: np.ndarray | None = None,
     extra_gaussian_hz: np.ndarray | None = None,
+    composition: dict[str, np.ndarray] | None = None,
 ) -> Phantom:
     r"""Assemble one simulated acquisition.
 
@@ -498,6 +499,20 @@ def build_phantom(
     ``basis`` builds the metabolites from the basis set rather than the truth's
     ``.COORD`` curves, which is what the 0.02-0.03 ppm arm requires — see
     :func:`basis_metabolite_fids`.
+
+    ``composition`` makes the phantom **heterogeneous**: a per-voxel multiplier
+    on each metabolite's truth amplitude, shaped like ``matrix``. Two things can
+    only be tested with it, and both are silently null without it:
+
+    * **Chemical shift displacement.** Each metabolite is refocused from a
+      slightly displaced volume, but if every voxel holds the same spectrum it is
+      displaced into identical content and the effect is **exactly zero by
+      construction**. Only a composition gradient turns displacement into bias.
+    * **Averaging over a real ROI.** A uniform phantom isolates the SNR mechanism
+      (arm 1) but removes both Jensen's gap and the competing cost -- summing
+      voxels of differing composition gives the fit one lineshape that matches no
+      single voxel. That cost grows with heterogeneity and the per-voxel path
+      does not pay it.
 
     ``extra_gaussian_hz`` broadens each voxel by its own additional Gaussian --
     **spatially varying T2\***, which is what arm 3 needs and what a single
@@ -528,6 +543,16 @@ def build_phantom(
     image = np.zeros((*matrix, points), dtype=np.complex128)
     for name, fid in fids.items():
         profile = profiles.get(name, flat)
+        if composition is not None and name in composition:
+            weights = np.asarray(composition[name], dtype=float)
+            if weights.shape != tuple(matrix):
+                raise ValueError(
+                    f"composition['{name}'] must be shaped {tuple(matrix)}; "
+                    f"got {weights.shape}")
+            # Scaling the *profile* rather than the FID keeps the displacement
+            # and the composition independent, which is the whole point: the
+            # metabolite is displaced across its own concentration gradient.
+            profile = profile * weights
         image += profile[:, :, None] * fid[None, None, :]
     # The composite and the water are not localised per metabolite: the MMs are
     # broad and their displacement is not resolvable, and water is at the
@@ -606,7 +631,10 @@ def build_phantom(
               # Spread of the per-voxel T2* broadening. Zero is the flat-field
               # control: arm 3 must find no bias-vs-position trend there.
               "extra_gaussian_sd_hz": 0.0 if extra_gaussian_hz is None else
-              float(np.std(np.asarray(extra_gaussian_hz, dtype=float)))},
+              float(np.std(np.asarray(extra_gaussian_hz, dtype=float))),
+              # Zero means displacement and averaging are null by construction.
+              "heterogeneity": 0.0 if not composition else float(max(
+                  np.std(np.asarray(v, dtype=float)) for v in composition.values()))},
     )
 
 
