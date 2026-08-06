@@ -784,6 +784,47 @@ They agree because voxel quality is spatially structured and so is the ratio.
 **Weighting inherits the problem**: weighting by a value-correlated quantity
 pulls the mean exactly as gating on it does.
 
+**A third mechanism at the fringe: chemical shift displacement (RH).** Separate
+from noise dilution, and separate from composition. Each metabolite is selected
+from a volume displaced by `Δf / BW` of the box dimension, so the numerator and
+denominator of a ratio come from **partially non-overlapping volumes**. For this
+prescription (45 x 50 mm box, 5 mm sub-voxels, 127.8 Hz/ppm), relative to
+Cre+PCr at 3.03 ppm:
+
+| | Δppm | Δf | shift @ 8 kHz | @ 12 kHz |
+|---|---|---|---|---|
+| NAA | −1.02 | −130 Hz | 0.81 mm (**16 % of a sub-voxel**) | 0.54 mm (11 %) |
+| Glu | −0.68 | −87 Hz | 0.54 mm (11 %) | 0.36 mm (7 %) |
+| Gln | −0.59 | −75 Hz | 0.47 mm (9 %) | 0.31 mm (6 %) |
+| MYO | +0.53 | +68 Hz | 0.42 mm (8 %) | 0.28 mm (6 %) |
+| GPC | +0.18 | +23 Hz | 0.14 mm (3 %) | 0.10 mm (2 %) |
+
+(The bandwidth is not confirmed: `rhi_user20`/`user21` hold 8000 and 12000, which
+are plausible excitation/refocusing values but unverified. sLASER's adiabatic
+refocusing is why this is small at 3 T — with PRESS it would be several times
+worse.)
+
+**In the interior it cancels**: a uniform region displaced by 0.8 mm looks the
+same. **At the box edge it does not** — one of the two volumes extends past the
+selected box, so the ratio is biased by up to the displacement fraction, 10-16 %
+for NAA/tCr and Glu/tCr. That is the same order as the effects being chased, and
+it applies to exactly the fringe voxels the gate question is about.
+
+Two properties make it useful rather than merely another confound:
+
+* **It is pure geometry.** Distance from the PRESS boundary is independent of
+  every measured value — the property `%SD`, S/N, sigma and FWHM all lacked. If
+  a gate is wanted, *this* is the defensible one, and
+  `recon/recon.py::press_mask` plus `MRSIGeometry` already have what it needs.
+* **It is directional and metabolite-specific.** NAA and Glu displace one way,
+  MYO and GPC the other, by known amounts. That is a signature no generic edge
+  effect produces, so it can be confirmed rather than assumed.
+
+**For the simulator:** reproducing it requires the forward model to apply a
+*per-metabolite* selection profile, shifted by `Δf / BW`, rather than one box for
+all. Without that the phantom cannot exhibit this bias at all, and an arm 3 that
+found no edge effect would be uninformative about it.
+
 **The open question is whether "edge voxels read low" is composition or
 measurement.** If edge voxels genuinely hold less metabolite, excluding them
 redefines the ROI; if broad lines and low SNR make LCModel *underestimate*,
