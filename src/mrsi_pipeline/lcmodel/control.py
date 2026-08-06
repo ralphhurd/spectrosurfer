@@ -126,6 +126,11 @@ class LCModelControl:
     tab: Path | None = None
     csv: Path | None = None
     ps: Path | None = None
+    #: ``.COORD`` output — the ppm axis, the phased data, LCModel's own fit and
+    #: its baseline, as numbers rather than a picture. The bias study needs it
+    #: to separate the modelled signal from the spline baseline; it is also the
+    #: only way to check a phantom against what LCModel actually fitted.
+    coord: Path | None = None
 
     # --- acquisition ------------------------------------------------------
     #: MHz/ppm of **this acquisition** — read it from the P-file header
@@ -159,7 +164,7 @@ class LCModelControl:
     def __post_init__(self) -> None:
         self.basis = Path(self.basis).expanduser()
         self.raw = Path(self.raw).expanduser()
-        for name in ("tab", "csv", "ps"):
+        for name in ("tab", "csv", "ps", "coord"):
             value = getattr(self, name)
             if value is not None:
                 setattr(self, name, Path(value).expanduser())
@@ -218,11 +223,15 @@ class LCModelControl:
             out.append(f" FILTAB='{self.tab}'\n")
         if self.csv is not None:
             out.append(f" FILCSV='{self.csv}'\n")
-        # Fortran unit numbers: these are what actually enable the two tables.
+        if self.coord is not None:
+            out.append(f" FILCOO='{self.coord}'\n")
+        # Fortran unit numbers: these are what actually enable the outputs.
         if self.tab is not None:
             out.append(" LTABLE=7\n")
         if self.csv is not None:
             out.append(" LCSV=11\n")
+        if self.coord is not None:
+            out.append(" LCOORD=9\n")
 
         out.append(" $END\n")
         return "".join(out)
