@@ -15,6 +15,7 @@ from mrsi_pipeline.recon.ecc import ECCSettings
 from mrsi_pipeline.recon.fermi import sage_parameters
 from mrsi_pipeline.sim.phantom import (
     LOCALISATION_PPM,
+    MIN_WATER_RATIO_FOR_ECC,
     _analytic_fid,
     build_phantom,
     truth_fids,
@@ -113,12 +114,24 @@ def test_the_recon_is_transparent_to_a_uniform_phantom(truth):
 def test_ecc_without_water_is_refused(truth):
     """Not subtly wrong — nonsense. NAA/tCr 1.12 -> 4.96, Glu/tCr 0.80 -> 59.3."""
     phantom = _phantom(truth, displacement=False)
-    with pytest.raises(ValueError, match="no residual water"):
+    with pytest.raises(ValueError, match="residual water"):
         phantom.reconstruct(32, ecc_zf=ECCSettings(extrapolation="linear"))
 
 
-def test_ecc_runs_once_water_is_present(truth):
-    phantom = _phantom(truth, displacement=False, water_amplitude=1.0)
+def test_ecc_is_refused_when_the_water_is_merely_present(truth):
+    """The real trap: water at 1x the metabolites passes a "> 0" check and
+    destroys the fit. Measured at 0.03 ppm: S/N 1826 -> 10, GPC -100%."""
+    phantom = _phantom(truth, displacement=False, water_amplitude=1e-3)
+    assert 0 < phantom.meta["water_ratio"] < MIN_WATER_RATIO_FOR_ECC
+    with pytest.raises(ValueError, match="tallest metabolite peak"):
+        phantom.reconstruct(32, ecc_zf=ECCSettings(extrapolation="linear"))
+
+
+def test_ecc_runs_once_the_water_is_realistic(truth):
+    """At 30x and above ECC is inert on a phantom whose water has no
+    eddy-current phase, which is the only correct behaviour."""
+    phantom = _phantom(truth, displacement=False, water_amplitude=1e4)
+    assert phantom.meta["water_ratio"] >= MIN_WATER_RATIO_FOR_ECC
     volume = phantom.reconstruct(32, ecc_zf=ECCSettings(extrapolation="linear"))
     assert volume.shape == (32, 32, POINTS)
     assert np.all(np.isfinite(volume))
@@ -146,6 +159,35 @@ def test_displacement_changes_the_edge_and_not_the_centre(truth):
     centre_off = np.fft.fft2(off, axes=(0, 1))
     centre_on = np.fft.fft2(on, axes=(0, 1))
     assert centre_off.shape == centre_on.shape
+
+
+def test_water_is_slightly_broader_than_the_metabolites(truth):
+    """RH: water's T2 is shorter (80 ms vs ~255 ms), so its line is wider.
+
+    Not *much* wider — the old model was a flat 12 Hz Lorentzian, decaying with
+    tau = 26 ms against an 819 ms readout, which left ECC estimating phase from
+    noise over most of the FID.
+    """
+    from mrsi_pipeline.sim.lineshape import METABOLITE_T2_HZ
+    from mrsi_pipeline.sim.phantom import WATER_T2_HZ
+
+    assert WATER_T2_HZ > METABOLITE_T2_HZ
+    assert WATER_T2_HZ < 4 * METABOLITE_T2_HZ          # slightly, not hugely
+
+    water = water_fid(POINTS, DWELL, amplitude=1.0)
+    metab = np.exp(-np.pi * METABOLITE_T2_HZ * np.arange(POINTS) * DWELL)
+    # Broader line <=> faster decay, at every time.
+    assert np.all(np.abs(water)[1:] <= metab[1:] + 1e-12)
+    # But it must still be alive late in the readout, or ECC has nothing to use.
+    assert np.abs(water)[-1] / np.abs(water)[0] > 0.05
+
+
+def test_water_takes_the_same_t2_star_as_everything_else(truth):
+    """T2* is a property of the voxel, not of what is in it."""
+    plain = water_fid(POINTS, DWELL, amplitude=1.0)
+    broadened = water_fid(POINTS, DWELL, amplitude=1.0, gaussian_hz=6.0)
+    assert np.abs(broadened)[-1] < np.abs(plain)[-1]
+    assert broadened[0] == pytest.approx(plain[0])
 
 
 def test_water_sits_at_the_carrier(truth):

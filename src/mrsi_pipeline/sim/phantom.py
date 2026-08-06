@@ -53,11 +53,35 @@ LOCALISATION_PPM = {
     "SCY": 3.34, "Suc": 2.39, "Tau": 3.42,
 }
 
-#: Where residual water sits, and how wide. The ``.COORD`` stops at 0.1 ppm so
-#: it carries none, and without water the eddy-current correction has nothing to
-#: act on — a phantom missing it would show ECC as inert by construction.
+#: Where residual water sits. The ``.COORD`` stops at 0.1 ppm so it carries
+#: none, and without water the eddy-current correction has nothing to act on — a
+#: phantom missing it would show ECC as inert by construction.
 WATER_PPM = 4.7
-DEFAULT_WATER_FWHM_HZ = 12.0
+
+#: Water's Lorentzian FWHM (Hz), from its T2. RH: water is *slightly* broader
+#: than the metabolites because its T2 is shorter — 80 ms against ~255 ms, so
+#: ``1/(pi*T2)`` gives 4.0 Hz where the metabolites give 1.25 Hz.
+#:
+#: Water then takes **the same T2\* Gaussian as everything else in the voxel**,
+#: exactly as the metabolites and the composite do. The old model was a flat
+#: 12 Hz Lorentzian with no Gaussian at all: far too broad, decaying with
+#: tau = 26 ms against an 819 ms readout, so ECC spent most of the FID
+#: estimating phase from noise (Glu +42.5 %, GPC -100 %, S/N 1833 -> 59).
+WATER_T2_HZ = 4.0
+
+#: Least residual water, as a multiple of the tallest metabolite peak, that ECC
+#: can be trusted on. ECC estimates its phase from a low-pass window around the
+#: carrier; if the water there does not dominate, the estimate is taken from the
+#: composite's 4.3 ppm edge instead and a spurious phase is applied to
+#: everything. It is phase-only (``fid * exp(-1j*phi)``, unit modulus to 3.6e-7
+#: against SAGE), so it cannot amplify noise — but a time-varying phase error
+#: smears the peaks, which shows up as collapsing S/N.
+#:
+#: Measured at 0.03 ppm: **1x is catastrophic** (S/N 1826 -> 10, GPC -100 %),
+#: **30x is inert** (S/N 1553, every metabolite within 1.2 %), and 300x/3000x
+#: likewise. Real residual water after suppression is orders of magnitude above
+#: this, so the threshold only ever catches an under-watered *phantom*.
+MIN_WATER_RATIO_FOR_ECC = 30.0
 
 
 @dataclass
@@ -84,17 +108,20 @@ class Phantom:
         here reimplements a transform, because a simulation that did would be
         measuring the reimplementation.
         """
-        if (ecc is not None or ecc_zf is not None) and not self.meta.get(
-                "water_amplitude"):
-            # ECC derives its phase correction from residual water. With none in
-            # the phantom it is estimating from nothing, and the result is not
-            # subtly wrong but nonsense — measured NAA/tCr 1.12 -> 4.96 and
-            # Glu/tCr 0.80 -> 59.3. Refuse rather than return that.
-            raise ValueError(
-                "this phantom has no residual water, so ECC has nothing to "
-                "estimate its correction from; rebuild with water_amplitude > 0 "
-                "(the .COORD stops at 0.1 ppm and carries no water)"
-            )
+        if ecc is not None or ecc_zf is not None:
+            ratio = self.meta.get("water_ratio", 0.0)
+            if ratio < MIN_WATER_RATIO_FOR_ECC:
+                # Not "a bit noisy" — the phase is then estimated from whatever
+                # else sits near the carrier and applied to the whole FID.
+                raise ValueError(
+                    f"this phantom's residual water is {ratio:.2g}x the tallest "
+                    f"metabolite peak; ECC needs at least "
+                    f"{MIN_WATER_RATIO_FOR_ECC:g}x or it estimates its phase "
+                    f"from the composite's 4.3 ppm edge and applies it to "
+                    f"everything (measured at 1x: S/N 1826 -> 10, GPC -100%). "
+                    f"Raise water_amplitude. The .COORD stops at 0.1 ppm and "
+                    f"carries no water at all, so it must be supplied here."
+                )
         kspace = self.kspace
         if fermi:
             kspace = apply_fermi(kspace, cutoff=fermi_cutoff, legacy=fermi_legacy,
@@ -287,12 +314,35 @@ def basis_metabolite_fids(
 
 
 def water_fid(points: int, dwell: float, *, amplitude: float,
-              fwhm_hz: float = DEFAULT_WATER_FWHM_HZ,
+              lorentzian_hz: float = WATER_T2_HZ,
+              gaussian_hz: float = 0.0,
               offset_hz: float = 0.0) -> np.ndarray:
-    """Residual water at the carrier, so ECC has something to correct."""
+    """Residual water at the carrier, so ECC has something to correct.
+
+    A Voigt like everything else in the voxel: its own T2 Lorentzian, plus the
+    **shared** T2\* Gaussian passed in by :func:`build_phantom`. Water ends up
+    slightly broader than the metabolites, which is what a shorter T2 means.
+    """
     t = np.arange(points) * dwell
-    return amplitude * np.exp(2j * np.pi * offset_hz * t
-                              - np.pi * fwhm_hz * t)
+    envelope = np.exp(-np.pi * lorentzian_hz * t)
+    if gaussian_hz:
+        envelope = envelope * np.exp(
+            -((np.pi * gaussian_hz * t) ** 2) / (4.0 * np.log(2.0)))
+    return amplitude * np.exp(2j * np.pi * offset_hz * t) * envelope
+
+
+def shared_gaussian_hz(truth: GroundTruth, *, target_ppm: float | None,
+                       hzppm: float, points: int, dwell: float,
+                       basis: "BasisSet | None" = None) -> float:
+    r"""The T2\* increment this phantom applies — to metabolites, background and
+    water alike, since T2\* is a property of the voxel rather than its contents.
+    """
+    if target_ppm is None:
+        return 0.0
+    floor = (basis.linewidth_ppm(dwell=dwell, points=points, hzppm=hzppm)
+             if basis is not None else truth.linewidth_ppm())
+    return incremental_gaussian(floor, target_ppm, hzppm=hzppm,
+                                lorentzian_hz=METABOLITE_T2_HZ)
 
 
 def build_phantom(
@@ -341,9 +391,19 @@ def build_phantom(
     # broad and their displacement is not resolvable, and water is at the
     # carrier so it does not move at all.
     image += flat[:, :, None] * composite[None, None, :]
+    water_ratio = 0.0
     if water_amplitude:
-        image += flat[:, :, None] * water_fid(points, dwell,
-                                              amplitude=water_amplitude)[None, None, :]
+        water = water_fid(points, dwell, amplitude=water_amplitude,
+                          gaussian_hz=shared_gaussian_hz(
+                              truth, target_ppm=target_ppm, hzppm=hzppm,
+                              points=points, dwell=dwell, basis=basis))
+        # Measured before the spatial transform, where every voxel inside the
+        # box holds the same spectrum, so this is the ratio ECC will see.
+        metabolite_peak = np.abs(np.fft.fft(
+            sum(fids.values()) + composite)).max()
+        water_ratio = float(np.abs(np.fft.fft(water)).max()
+                            / max(metabolite_peak, 1e-30))
+        image += flat[:, :, None] * water[None, None, :]
 
     kspace = image_to_acquired_kspace(image)
     if noise_sigma:
@@ -355,6 +415,8 @@ def build_phantom(
         dwell=dwell, hzppm=hzppm, noise_sigma=noise_sigma,
         meta={"target_ppm": target_ppm, "seed": seed,
               "displacement": displacement, "water_amplitude": water_amplitude,
+              # What ECC actually cares about — see MIN_WATER_RATIO_FOR_ECC.
+              "water_ratio": water_ratio,
               # Which lineshape source produced the metabolites. A 0.02 ppm arm
               # can only be the basis route, and mixing the two within a sweep
               # would compare different constructions as if they were conditions.
