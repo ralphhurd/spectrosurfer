@@ -123,6 +123,37 @@ def _to_acquired(sub: np.ndarray, matrix, analysed, fov_mm, subvoxel_mm):
     return out / out.mean()
 
 
+def stripe_composition(matrix: tuple[int, int], *, period_subvoxels: int,
+                       delta: float = BLOCK_DELTA,
+                       metabolites: tuple[str, ...] = BLOCK_METABOLITES,
+                       analysed: int = 9, fov_mm: float = 160.0,
+                       subvoxel_mm: float = 5.0
+                       ) -> tuple[dict[str, np.ndarray], np.ndarray]:
+    """A square-wave composition along one axis, at a chosen spatial period.
+
+    Returns ``(acquired_maps, given)`` where ``given`` is the multiplier applied
+    to each of the ``analysed`` rows -- the truth a per-row fit is scored against.
+
+    **This is what separates filter blur from sampling loss**, which the 3x3
+    block phantom could not. Block contrast there was recovered at only ~60 %
+    with no apodisation at all, because a 15 mm block is 1.5 acquired voxels; the
+    filter's effect sat on top of a much larger sampling loss and could not be
+    read off. Sweeping the *period* makes that an MTF: the acquisition sets where
+    the curve falls off, and the filter lowers the whole curve. Where the two
+    separate, the filter choice is measurable.
+
+    One axis only, so the other can be summed over for SNR without touching the
+    pattern.
+    """
+    rows = np.arange(analysed)
+    half = period_subvoxels / 2.0
+    given = 1.0 + delta * np.where(np.floor(rows / half) % 2 == 0, 1.0, -1.0)
+    grid = np.repeat(given[:, None], analysed, axis=1)
+    maps = {name: _to_acquired(grid, matrix, analysed, fov_mm, subvoxel_mm)
+            for name in metabolites}
+    return maps, given
+
+
 def read_tissue_fraction(path: str | Path, grid_shape: tuple[int, int]
                          ) -> np.ndarray:
     """A ``<scan>_percentages_*.txt`` file as a dense ``grid_shape`` array.

@@ -87,20 +87,32 @@ def resample_map(values: np.ndarray, matrix: tuple[int, int], *,
     """
     grid = np.asarray(values, dtype=float).reshape(analysed, analysed)
     acquired_mm = fov_mm / matrix[0]
-    span = acquired_mm / subvoxel_mm / 2.0        # half-width in sub-voxels
-    half = (analysed - 1) / 2.0
+
+    # Work in millimetres from the FOV centre, not in index arithmetic. An
+    # acquired voxel averages the sub-voxels whose *centres* lie inside it.
+    sub_centres = (np.arange(analysed) - (analysed - 1) / 2.0) * subvoxel_mm
+
+    def covered(index: int, count: int) -> np.ndarray:
+        centre = (index - (count - 1) / 2.0) * acquired_mm
+        # Half-open, so a sub-voxel sitting exactly on the boundary between two
+        # acquired voxels is counted once. With an even matrix the two grids are
+        # offset by half an acquired voxel and this happens for every other one,
+        # so a strict comparison drops them from both.
+        offset = sub_centres - centre
+        inside = np.flatnonzero((offset >= -acquired_mm / 2.0)
+                                & (offset < acquired_mm / 2.0))
+        if inside.size:
+            return inside
+        # Outside the analysed extent: hold the nearest edge rather than
+        # extrapolate, since nothing was measured out there.
+        return np.array([int(np.argmin(np.abs(sub_centres - centre)))])
+
+    rows_for = [covered(i, matrix[0]) for i in range(matrix[0])]
+    cols_for = [covered(j, matrix[1]) for j in range(matrix[1])]
     out = np.empty(matrix, dtype=float)
     for i in range(matrix[0]):
         for j in range(matrix[1]):
-            di = (i - (matrix[0] - 1) / 2.0) * acquired_mm / subvoxel_mm + half
-            dj = (j - (matrix[1] - 1) / 2.0) * acquired_mm / subvoxel_mm + half
-            rows = np.clip(np.arange(int(np.floor(di - span + 0.5)),
-                                     int(np.ceil(di + span - 0.5)) + 1),
-                           0, analysed - 1)
-            cols = np.clip(np.arange(int(np.floor(dj - span + 0.5)),
-                                     int(np.ceil(dj + span - 0.5)) + 1),
-                           0, analysed - 1)
-            out[i, j] = grid[np.ix_(rows, cols)].mean()
+            out[i, j] = grid[np.ix_(rows_for[i], cols_for[j])].mean()
     return out
 
 
