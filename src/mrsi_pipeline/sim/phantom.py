@@ -26,6 +26,7 @@ k-space, so a difference between conditions is the processing and nothing else.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -37,6 +38,9 @@ from .lineshape import (METABOLITE_T2_HZ, gaussian_weights,
                         incremental_gaussian)
 from .selection import metabolite_profiles
 from .truth import GroundTruth
+
+if TYPE_CHECKING:  # pragma: no cover
+    from .basis import BasisSet
 
 #: The resonance each metabolite is **localised** by — its dominant peak, since
 #: that is what the selection pulse sees. Only used for chemical shift
@@ -173,6 +177,7 @@ def truth_fids(
     scale: dict[str, float] | None = None,
     target_ppm: float | None = None,
     taper_ppm: float = DEFAULT_TAPER_PPM,
+    basis: "BasisSet | None" = None,
 ) -> tuple[dict[str, np.ndarray], np.ndarray]:
     """Per-metabolite FIDs and the composite FID, on the acquisition grid.
 
@@ -188,8 +193,21 @@ def truth_fids(
     width would simulate a condition no scanner can produce. The 1.25 Hz
     Lorentzian is metabolite T2 and stays metabolite-only; the composite's own
     intrinsic width is already in the curve it came from.
+
+    ``basis`` switches the metabolites to the basis set's own lineshapes instead
+    of the ``.COORD``'s. See :func:`basis_metabolite_fids` — it is the only way
+    to reach the narrow arm, since the ``.COORD`` curves carry the study's own
+    linewidth and apodisation cannot take it back off.
     """
     scale = scale or {}
+    composite = _analytic_fid(truth.composite, truth.ppm, points=points,
+                              dwell=dwell, hzppm=hzppm, taper_ppm=taper_ppm)
+
+    if basis is not None:
+        return basis_metabolite_fids(
+            basis, truth, points=points, dwell=dwell, hzppm=hzppm,
+            scale=scale, target_ppm=target_ppm), composite
+
     per_metabolite: dict[str, np.ndarray] = {}
     for name, amplitude in truth.amplitudes.items():
         factor = scale.get(name, 1.0)
@@ -197,8 +215,6 @@ def truth_fids(
         per_metabolite[name] = _analytic_fid(curve, truth.ppm, points=points,
                                              dwell=dwell, hzppm=hzppm,
                                              taper_ppm=taper_ppm)
-    composite = _analytic_fid(truth.composite, truth.ppm, points=points,
-                              dwell=dwell, hzppm=hzppm, taper_ppm=taper_ppm)
 
     if target_ppm is not None:
         gaussian_hz = incremental_gaussian(truth.linewidth_ppm(), target_ppm,
@@ -211,6 +227,63 @@ def truth_fids(
             per_metabolite[name] = per_metabolite[name] * weights
         composite = composite * weights
     return per_metabolite, composite
+
+
+def basis_metabolite_fids(
+    basis: "BasisSet",
+    truth: GroundTruth,
+    *,
+    points: int,
+    dwell: float,
+    hzppm: float,
+    scale: dict[str, float] | None = None,
+    target_ppm: float | None = None,
+) -> dict[str, np.ndarray]:
+    r"""Metabolite FIDs from the ``.basis``, at any linewidth down to the grid's.
+
+    **The narrow arm of the sweep — AC/DC's target condition — needs this.** The
+    ``.COORD`` curves carry the study's own linewidth (0.0565 ppm on the 9x9
+    sum) and apodisation only broadens, so 0.02 and 0.03 ppm are unreachable
+    from them. Selecting the sharpest sub-voxels does not get there either: it
+    bottoms out near 0.036 ppm and costs the composition, since sharp voxels are
+    a different part of the slab. The basis carries only its intrinsic
+    lineshape, so the whole 0.02-0.09 range comes from **one** truth with the
+    well-determined whole-grid composition.
+
+    Amplitudes are the truth's own, and they come back: fitted at 0.02 ppm the
+    input ratios return NAA -0.5 %, Glu +4.5 %, MYO -1.9 %, GPC -4.9 %. So the
+    basis' ``CONC``/``TRAMP`` scaling is consistent with LCModel's reported
+    concentrations and needs no per-metabolite calibration.
+
+    **The composite is not narrowed with them**, because MM/Lip shapes exist
+    only in the ``.COORD``. RH: their width is chemical-shift dispersion plus
+    T2, with T2\* a shared increment on top — and measured off the ``.COORD``
+    those components run 12.7-33.6 Hz, so removing a 6.53 Hz T2\* Gaussian
+    would change them by only -2 % (at 30 Hz) to -5 % (at 20 Hz). A bounded
+    approximation, and the only one in this route.
+    """
+    scale = scale or {}
+    fids = basis.resample(dwell=dwell, points=points)
+    missing = [m for m in truth.amplitudes if m not in fids]
+    if missing:
+        raise ValueError(
+            f"the truth names metabolites absent from the basis: {missing}. "
+            f"MM and Lip components are LCModel NSIMUL terms and are only ever "
+            f"in the composite, never here."
+        )
+
+    weights = None
+    if target_ppm is not None:
+        floor = basis.linewidth_ppm(dwell=dwell, points=points, hzppm=hzppm)
+        gaussian_hz = incremental_gaussian(floor, target_ppm, hzppm=hzppm,
+                                           lorentzian_hz=METABOLITE_T2_HZ)
+        weights = gaussian_weights(points, dwell, gaussian_hz=gaussian_hz)
+
+    out: dict[str, np.ndarray] = {}
+    for name, amplitude in truth.amplitudes.items():
+        fid = scale.get(name, 1.0) * amplitude * fids[name]
+        out[name] = fid if weights is None else fid * weights
+    return out
 
 
 def water_fid(points: int, dwell: float, *, amplitude: float,
@@ -238,15 +311,21 @@ def build_phantom(
     seed: int = 0,
     water_amplitude: float = 0.0,
     displacement: bool = True,
+    basis: "BasisSet | None" = None,
 ) -> Phantom:
     """Assemble one simulated acquisition.
 
     ``metabolite_ppm`` gives the resonance each metabolite is *localised* by —
     its dominant peak, since that is what the selection pulse sees. Anything
     absent gets no displacement.
+
+    ``basis`` builds the metabolites from the basis set rather than the truth's
+    ``.COORD`` curves, which is what the 0.02-0.03 ppm arm requires — see
+    :func:`basis_metabolite_fids`.
     """
     fids, composite = truth_fids(truth, points=points, dwell=dwell, hzppm=hzppm,
-                                 scale=scale, target_ppm=target_ppm)
+                                 scale=scale, target_ppm=target_ppm,
+                                 basis=basis)
 
     profiles = metabolite_profiles(
         {k: v for k, v in metabolite_ppm.items() if k in fids} if displacement
@@ -275,7 +354,11 @@ def build_phantom(
         truth=truth.scaled_amplitudes(scale),
         dwell=dwell, hzppm=hzppm, noise_sigma=noise_sigma,
         meta={"target_ppm": target_ppm, "seed": seed,
-              "displacement": displacement, "water_amplitude": water_amplitude},
+              "displacement": displacement, "water_amplitude": water_amplitude,
+              # Which lineshape source produced the metabolites. A 0.02 ppm arm
+              # can only be the basis route, and mixing the two within a sweep
+              # would compare different constructions as if they were conditions.
+              "metabolite_source": "basis" if basis is not None else "coord"},
     )
 
 

@@ -26,6 +26,29 @@ HZPPM, DWELL, POINTS = 127.798625, 2e-4, 512
 MATRIX, FOV, BOX = (16, 16), (160.0, 160.0), (45.0, 50.0)
 
 
+class _FakeBasis:
+    """A two-metabolite stand-in: narrow lines on the acquisition grid.
+
+    The real `.basis` is a 40 MB fixture the test suite does not ship; what is
+    being tested here is the routing and scaling, not the file format (which
+    `test_sim_basis.py` covers).
+    """
+
+    def __init__(self, drop: str | None = None):
+        self._drop = drop
+
+    def resample(self, *, dwell, points):
+        t = np.arange(points) * dwell
+        out = {}
+        for name, hz in (("NAA", 344.0), ("Cre", 213.0)):
+            if name != self._drop:
+                out[name] = np.exp(2j * np.pi * hz * t - np.pi * 1.0 * t)
+        return out
+
+    def linewidth_ppm(self, *, dwell, points, hzppm, reference="NAA"):
+        return 0.0187
+
+
 @pytest.fixture
 def truth():
     """Two well-separated singlets on a flat composite."""
@@ -163,3 +186,44 @@ def test_a_target_below_the_truths_own_linewidth_is_refused(truth):
     with pytest.raises(ValueError, match="only broadens"):
         truth_fids(truth, points=POINTS, dwell=DWELL, hzppm=HZPPM,
                    target_ppm=truth.linewidth_ppm() * 0.5)
+
+
+# --- the basis route: the narrow arm, which is AC/DC's target condition ---
+
+def test_the_basis_route_reaches_linewidths_the_coord_cannot(truth):
+    """0.02-0.03 ppm is unreachable from a .COORD truth and is the arm that matters.
+
+    The `.COORD` curves carry the study's own 0.0565 ppm and apodisation only
+    broadens; the basis carries its intrinsic lineshape, so one truth covers the
+    whole 0.02-0.09 sweep.
+    """
+    basis = _FakeBasis()
+    narrow = truth.linewidth_ppm() * 0.4
+    with pytest.raises(ValueError, match="only broadens"):
+        truth_fids(truth, points=POINTS, dwell=DWELL, hzppm=HZPPM,
+                   target_ppm=narrow)
+    fids, _ = truth_fids(truth, points=POINTS, dwell=DWELL, hzppm=HZPPM,
+                         target_ppm=narrow, basis=basis)
+    assert set(fids) == set(truth.amplitudes)
+
+
+def test_the_basis_route_scales_by_the_truths_own_amplitudes(truth):
+    """Verified against LCModel: input ratios return to within a few percent."""
+    fids, _ = truth_fids(truth, points=POINTS, dwell=DWELL, hzppm=HZPPM,
+                         basis=_FakeBasis())
+    ratio = np.abs(fids["NAA"]).max() / np.abs(fids["Cre"]).max()
+    assert ratio == pytest.approx(truth.amplitudes["NAA"] / truth.amplitudes["Cre"])
+
+
+def test_the_composite_still_comes_from_the_coord_on_the_basis_route(truth):
+    """MM/Lip exist in no basis file — they are LCModel NSIMUL components."""
+    _, plain = truth_fids(truth, points=POINTS, dwell=DWELL, hzppm=HZPPM)
+    _, viabasis = truth_fids(truth, points=POINTS, dwell=DWELL, hzppm=HZPPM,
+                             basis=_FakeBasis())
+    assert viabasis == pytest.approx(plain)
+
+
+def test_a_truth_naming_metabolites_the_basis_lacks_is_refused(truth):
+    basis = _FakeBasis(drop="Cre")
+    with pytest.raises(ValueError, match="absent from the basis"):
+        truth_fids(truth, points=POINTS, dwell=DWELL, hzppm=HZPPM, basis=basis)
