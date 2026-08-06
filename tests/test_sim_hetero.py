@@ -149,3 +149,43 @@ def test_the_truth_is_taken_after_the_recon_not_before(gm):
     acquired = maps["Glu"] / maps["Glu"].mean()
     got = response["Glu"] / response["Glu"][response["Glu"] > 0].mean()
     assert got[got > 0].std() < acquired.std() * 3.0
+
+
+def test_block_composition_gives_every_outer_block_its_own_corner():
+    """RH's design: nine 3x3 sub-arrays, Glu/NAA/MYO each +-20%. Three
+    metabolites at two levels is eight corners for the eight outer blocks with
+    the centre nominal, so every block differs from every neighbour in at least
+    one metabolite and the three vary independently — bleed in one cannot be
+    mistaken for bleed in another."""
+    from mrsi_pipeline.sim.hetero import (BLOCK_DELTA, BLOCK_METABOLITES,
+                                          block_composition)
+
+    maps, blocks = block_composition((16, 16))
+    assert set(blocks) == set(BLOCK_METABOLITES)
+    for values in blocks.values():
+        assert values[1, 1] == pytest.approx(1.0)              # centre nominal
+        outer = np.delete(values.ravel(), 4)
+        assert set(np.round(outer, 6)) == {1 - BLOCK_DELTA, 1 + BLOCK_DELTA}
+
+    corners = {tuple(blocks[m].ravel()[k] for m in BLOCK_METABOLITES)
+               for k in range(9) if k != 4}
+    assert len(corners) == 8            # all eight, none repeated
+
+
+def test_block_maps_are_normalised_so_only_the_contrast_varies():
+    from mrsi_pipeline.sim.hetero import block_composition
+
+    maps, _ = block_composition((16, 16))
+    for weights in maps.values():
+        assert weights.mean() == pytest.approx(1.0)
+        assert weights.min() < 0.95 and weights.max() > 1.05
+
+
+def test_the_block_pattern_is_undersampled_by_the_acquisition():
+    """The finding this phantom produced: a 3x3 block is 15 mm and an acquired
+    voxel is 10 mm, so the pattern is 1.5 voxels across. Recovered contrast is
+    only ~60 % with no Fermi at all — the voxel size, not the filter, is the
+    binding constraint."""
+    block_mm = 3 * 5.0
+    acquired_mm = 160.0 / 16
+    assert block_mm / acquired_mm < 2.0

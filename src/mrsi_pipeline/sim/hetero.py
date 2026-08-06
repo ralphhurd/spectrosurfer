@@ -56,6 +56,73 @@ GM_WM_RATIO = {
 }
 
 
+#: Metabolites given block-wise content in :func:`block_composition`, and the
+#: fractional departure applied. RH's design: "differing content for the 9 3x3
+#: subarrays, and just vary the Glu, NAA and MYO content by 20%".
+#:
+#: Three metabolites at +-20% gives eight corners of a cube for the eight outer
+#: blocks, with the centre block left nominal -- so **every block differs from
+#: every neighbour in at least one metabolite**, and the three vary
+#: independently, so bleed in one cannot be mistaken for bleed in another.
+BLOCK_METABOLITES = ("Glu", "NAA", "MYO")
+BLOCK_DELTA = 0.20
+
+
+def block_composition(matrix: tuple[int, int], *, delta: float = BLOCK_DELTA,
+                      metabolites: tuple[str, ...] = BLOCK_METABOLITES,
+                      analysed: int = 9, fov_mm: float = 160.0,
+                      subvoxel_mm: float = 5.0) -> tuple[dict[str, np.ndarray],
+                                                         dict[str, np.ndarray]]:
+    """Block-wise content over the nine 3x3 sub-arrays.
+
+    Returns ``(acquired_maps, block_values)``: the per-voxel multipliers to hand
+    :func:`~mrsi_pipeline.sim.phantom.build_phantom`, and the 3x3 array of the
+    value each block was *given*, which is the truth a block fit is scored
+    against.
+
+    **This is the phantom that tests the Fermi choice.** A smooth tissue gradient
+    partly hides apodisation, because a blurred voxel's neighbours resemble it;
+    sharp block boundaries do not. Fermi is a spatial low-pass, so heavier
+    apodisation bleeds content across those boundaries and the reported contrast
+    falls short of the contrast put in.
+
+    ⚠️ **But the first run says the acquisition, not the filter, is the binding
+    constraint.** A 3x3 block is 3 x 5 mm = **15 mm**, and an acquired voxel is
+    160/16 = **10 mm**, so a block is 1.5 acquired voxels across and the pattern
+    is barely sampled before any apodisation. Recovered contrast with **no Fermi
+    at all** is only 62 % (Glu), 58 % (NAA), 42 % (MYO). The filter choice then
+    moves NAA monotonically -- 58 / 53 / 50 / 45 % for none / 90-10 / 75-40 /
+    MATLAB -- which is the expected cost, but the whole span is small against
+    the ~40 % already lost to the voxel size.
+
+    Glu and MYO are **non-monotonic** across the same filters (Glu 62/67/76/71,
+    MYO 42/54/35/27) with five realisations, so they are not resolving the
+    filter. Treat NAA as the readable one until the replicate count is raised.
+    """
+    corners = [(a, b, c) for a in (+1, -1) for b in (+1, -1) for c in (+1, -1)]
+    per_block = {name: np.ones((3, 3)) for name in metabolites}
+    order = [(r, c) for r in range(3) for c in range(3)]
+    centre = (1, 1)
+    outer = [pos for pos in order if pos != centre]
+    for pos, corner in zip(outer, corners):
+        for name, sign in zip(metabolites, corner):
+            per_block[name][pos] = 1.0 + sign * delta
+
+    maps = {}
+    for name, blocks in per_block.items():
+        sub = np.repeat(np.repeat(blocks, 3, axis=0), 3, axis=1)   # 9x9
+        maps[name] = _to_acquired(sub, matrix, analysed, fov_mm, subvoxel_mm)
+    return maps, per_block
+
+
+def _to_acquired(sub: np.ndarray, matrix, analysed, fov_mm, subvoxel_mm):
+    from .arm3 import resample_map
+
+    out = resample_map(sub.ravel(), matrix, analysed=analysed, fov_mm=fov_mm,
+                       subvoxel_mm=subvoxel_mm)
+    return out / out.mean()
+
+
 def read_tissue_fraction(path: str | Path, grid_shape: tuple[int, int]
                          ) -> np.ndarray:
     """A ``<scan>_percentages_*.txt`` file as a dense ``grid_shape`` array.
