@@ -33,7 +33,7 @@ import numpy as np
 from ..recon.ecc import ECCSettings
 from ..recon.fermi import apply_fermi
 from ..recon.recon import apply_spatial_path, combine_coils
-from ..recon.spatial import image_to_kspace, kspace_to_image
+from ..recon.spatial import image_to_acquired_kspace, kspace_to_image
 from .lineshape import (METABOLITE_T2_HZ, gaussian_weights,
                         incremental_gaussian)
 from .selection import metabolite_profiles
@@ -345,7 +345,7 @@ def build_phantom(
         image += flat[:, :, None] * water_fid(points, dwell,
                                               amplitude=water_amplitude)[None, None, :]
 
-    kspace = image_to_kspace(image)
+    kspace = image_to_acquired_kspace(image)
     if noise_sigma:
         kspace = kspace + _phase_encode_noise(kspace.shape, noise_sigma, seed)
 

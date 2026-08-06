@@ -34,6 +34,29 @@ def kspace_to_image(kspace: np.ndarray) -> np.ndarray:
     return np.fft.fftshift(out, axes=1)
 
 
+def image_to_acquired_kspace(image: np.ndarray) -> np.ndarray:
+    """Image-space FIDs -> k-space **as the scanner would have sampled it**.
+
+    The exact inverse of :func:`kspace_to_image`, and the transform a simulation
+    needs: it produces k-space that the recon will turn back into the image it
+    was given.
+
+    Not to be confused with :func:`image_to_kspace`, which is a *different step*
+    in the same chain — that one re-grids an already-reconstructed image before
+    the zerofill and is paired with :func:`kspace_to_image_inverse`. Using it as
+    a forward model instead applies ``fft`` four times rather than cancelling,
+    which relocates the object and scales it by ``nx * ny``. A uniform phantom
+    cannot detect that (every voxel holds the same spectrum, so any spatial
+    scrambling looks identical), which is exactly why the round-trip identity
+    below is a test rather than an assumption.
+    """
+    if image.ndim != 3:
+        raise ValueError(f"expected (nx, ny, t); got {image.shape}")
+    out = np.fft.ifftshift(image, axes=1)
+    out = np.fft.ifft(out, axis=1)
+    return np.fft.ifft(out, axis=0)
+
+
 def image_to_kspace(image: np.ndarray) -> np.ndarray:
     """Image-space FIDs -> k-space, for re-gridding before the zerofill.
 
