@@ -144,6 +144,7 @@ def run_arm1(
     conditions: tuple[str, ...] = ("fermi+ecc", "fermi"),
     b0_sd_hz: float = 0.0,
     b0_seed: int = 11,
+    eddy_scale: float = 0.0,
     workers: int = 10,
     lcmodel: Path | None = None,
     progress=None,
@@ -172,6 +173,15 @@ def run_arm1(
     if b0_sd_hz:
         offsets = np.random.default_rng(b0_seed).normal(0.0, b0_sd_hz, size=matrix)
     common["b0_offsets"] = offsets
+    # The transient ECC exists to remove. With b0_sd_hz alone the phantom has
+    # only the half of ECC's job that it *pays* for -- aligning static offsets,
+    # at the cost of applying a noisy phase estimate -- and none of the half it
+    # is paid for, so a net loss is the expected outcome rather than a result.
+    if eddy_scale:
+        from .phantom import EDDY_SPREAD_RAD, eddy_transient
+        common["eddy_phase"] = eddy_transient(
+            matrix, points, dwell, spread_rad=eddy_scale * EDDY_SPREAD_RAD,
+            seed=b0_seed)
 
     phantoms, references = {}, {}
     for width in linewidths:

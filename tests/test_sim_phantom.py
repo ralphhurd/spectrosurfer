@@ -356,3 +356,45 @@ def test_a_uniform_b0_offset_shifts_without_dephasing(truth):
     common = np.full(MATRIX, 3.0)
     shifted = _phantom(truth, displacement=False, b0_offsets=common)
     assert shifted.meta["b0_sd_hz"] == pytest.approx(0.0)
+
+
+def test_the_eddy_transient_is_mostly_spatial(truth):
+    """Measured on testcsi53: the part common to every voxel peaks at 0.31 rad
+    while a typical voxel reaches 0.96 (55 deg), spread 0.61. So it is the
+    *dispersion* that dephases a sum, not a global phase."""
+    from mrsi_pipeline.sim.phantom import (EDDY_COMMON_RAD, EDDY_SPREAD_RAD,
+                                           eddy_transient)
+    phase = eddy_transient(MATRIX, POINTS, DWELL, seed=0)
+    assert phase.shape == (*MATRIX, POINTS)
+    assert EDDY_SPREAD_RAD > 5 * EDDY_COMMON_RAD
+    start = phase[..., 0]
+    assert start.std() == pytest.approx(EDDY_SPREAD_RAD, rel=0.35)
+    # And it decays: 0.648 -> 0.203 rad over 48 ms in the data, tau ~40 ms.
+    early, late = phase[..., 10].std(), phase[..., int(0.05 / DWELL)].std()
+    assert late < early / 2
+
+
+def test_the_eddy_transient_distorts_rather_than_shifts(truth):
+    """Unlike a B0 offset this is not linear in t, so it deforms the lineshape.
+    That is the half of ECC's job the phantom lacked, and what it is paid for."""
+    from mrsi_pipeline.sim.phantom import eddy_transient
+    phase = eddy_transient(MATRIX, POINTS, DWELL, seed=0)
+    plain = _phantom(truth, displacement=False, water_amplitude=1e4)
+    eddied = _phantom(truth, displacement=False, water_amplitude=1e4,
+                      eddy_phase=phase)
+    assert eddied.meta["eddy_peak_rad"] > 0
+    assert plain.meta["eddy_peak_rad"] == 0.0
+    assert not np.allclose(plain.kspace, eddied.kspace)
+
+
+def test_a_transient_of_the_wrong_shape_is_refused(truth):
+    with pytest.raises(ValueError, match="eddy_phase must be shaped"):
+        _phantom(truth, displacement=False, eddy_phase=np.zeros((3, 3, 7)))
+
+
+def test_a_one_dimensional_transient_is_common_to_every_voxel(truth):
+    """The control arm: a global transient, which dephases nothing spatially."""
+    from mrsi_pipeline.sim.phantom import eddy_transient
+    common = eddy_transient((1, 1), POINTS, DWELL, spread_rad=0.0, seed=0)[0, 0]
+    phantom = _phantom(truth, displacement=False, eddy_phase=common)
+    assert phantom.meta["eddy_peak_rad"] == pytest.approx(np.abs(common).max())

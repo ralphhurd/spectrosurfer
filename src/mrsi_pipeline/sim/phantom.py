@@ -124,6 +124,51 @@ WATER_T2_HZ = 2.0
 MIN_WATER_RATIO_FOR_ECC = 8.0
 
 
+#: Eddy-current transient, measured on testcsi53 rather than assumed.
+#:
+#: Taken from ``ecc_phase`` on the real study with its linear-in-t part (the
+#: static B0 offset, handled separately by ``b0_offsets``) removed. What is left
+#: is the genuine transient, and the striking thing is that it is **mostly
+#: spatial**: the part common to every voxel peaks at 0.31 rad, while a typical
+#: voxel reaches 0.96 rad (55 deg) and the voxel-to-voxel spread is 0.61 rad.
+#:
+#: Spread against time, over the window where water is reliable:
+#:
+#: ====== ============ ==========
+#: t      common       spread
+#: ====== ============ ==========
+#: 2 ms   +0.071 rad   0.648 rad
+#: 10 ms  +0.026 rad   0.509 rad
+#: 20 ms  +0.004 rad   0.353 rad
+#: 50 ms  -0.051 rad   0.203 rad
+#: ====== ============ ==========
+#:
+#: 0.648 -> 0.203 rad over 48 ms is a 40 ms decay, which is what ``EDDY_TAU_S``
+#: encodes. **This is the half of ECC's job the phantom was missing** -- a phase
+#: error that distorts every lineshape and dephases any sum, and the thing ECC
+#: exists to remove.
+EDDY_SPREAD_RAD = 0.65
+EDDY_COMMON_RAD = 0.07
+EDDY_TAU_S = 0.040
+
+
+def eddy_transient(matrix: tuple[int, int], points: int, dwell: float, *,
+                   spread_rad: float = EDDY_SPREAD_RAD,
+                   common_rad: float = EDDY_COMMON_RAD,
+                   tau_s: float = EDDY_TAU_S,
+                   seed: int = 0) -> np.ndarray:
+    """A realistic per-voxel eddy-current phase, shaped ``(nx, ny, points)``.
+
+    One decaying exponential per voxel with a Gaussian spread of amplitudes,
+    plus the small part common to the whole slab. Scale ``spread_rad`` to 0 for
+    a control arm, or above 1 to ask what a worse gradient chain would cost.
+    """
+    t = np.arange(points) * dwell
+    decay = np.exp(-t / tau_s)
+    amplitudes = np.random.default_rng(seed).normal(0.0, spread_rad, size=matrix)
+    return (amplitudes[:, :, None] + common_rad) * decay[None, None, :]
+
+
 @dataclass
 class Phantom:
     """A simulated acquisition: k-space plus the truth that produced it."""
@@ -441,6 +486,7 @@ def build_phantom(
     displacement: bool = True,
     basis: "BasisSet | None" = None,
     b0_offsets: np.ndarray | None = None,
+    eddy_phase: np.ndarray | None = None,
 ) -> Phantom:
     """Assemble one simulated acquisition.
 
@@ -494,6 +540,18 @@ def build_phantom(
                             / max(metabolite_peak, 1e-30))
         image += flat[:, :, None] * water[None, None, :]
 
+    if eddy_phase is not None:
+        # The transient ECC exists to remove. Unlike a B0 offset this is not a
+        # linear ramp, so it distorts the lineshape rather than just shifting it.
+        phase = np.asarray(eddy_phase, dtype=float)
+        if phase.ndim == 1:
+            phase = np.broadcast_to(phase, (*matrix, points))
+        if phase.shape != (*matrix, points):
+            raise ValueError(
+                f"eddy_phase must be shaped {(*matrix, points)} or ({points},); "
+                f"got {phase.shape}")
+        image = image * np.exp(1j * phase)
+
     if b0_offsets is not None:
         # A static offset is a phase ramp in time. This is what makes voxels
         # add incoherently, and what ECC's phase estimate removes.
@@ -523,7 +581,10 @@ def build_phantom(
               # Zero here means ECC has nothing to align and is inert by
               # construction — a result about the phantom, not the pipeline.
               "b0_sd_hz": 0.0 if b0_offsets is None else float(
-                  np.std(np.asarray(b0_offsets, dtype=float)))},
+                  np.std(np.asarray(b0_offsets, dtype=float))),
+              # Zero here means ECC has nothing to *gain*, only its cost to pay.
+              "eddy_peak_rad": 0.0 if eddy_phase is None else float(
+                  np.abs(np.asarray(eddy_phase, dtype=float)).max())},
     )
 
 
