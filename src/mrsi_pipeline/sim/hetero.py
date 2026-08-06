@@ -123,6 +123,56 @@ def _to_acquired(sub: np.ndarray, matrix, analysed, fov_mm, subvoxel_mm):
     return out / out.mean()
 
 
+def acquired_stripes(matrix: tuple[int, int], *, period_voxels: int,
+                     delta: float = BLOCK_DELTA,
+                     metabolites: tuple[str, ...] = BLOCK_METABOLITES,
+                     axis: int = 0) -> tuple[dict[str, np.ndarray], np.ndarray]:
+    """A square-wave composition defined **on the acquired grid**.
+
+    Returns ``(maps, given)`` with ``given`` the per-acquired-voxel multiplier.
+    No resampling is involved, which is the entire point: a pattern specified per
+    *sub-voxel* has structure finer than the acquisition and aliases, so the
+    recovered contrast is not a measurement of anything. Nine 5 mm analysed rows
+    come from 4.5 acquired voxels and collapse onto five distinct reconstructed
+    rows; regressing nine given values against five independent measurements
+    returned slopes as high as 278 %.
+
+    Defined at the acquired resolution the pattern is sampled by construction, so
+    the recovered contrast separates what the **filter** costs from what the
+    **voxel size** costs -- which is the question a block phantom was meant to
+    answer and could not.
+
+    ⚠️ **AND IT STILL CANNOT MEASURE THE FILTER, for a reason no phantom fixes.**
+    The box is 45x50 mm against 10 mm voxels: **4.5 x 5.0 independent samples in
+    total**. An MTF needs several cycles of a pattern inside the object; 4.5
+    samples holds one to two. Measured contrast recovery is then dominated by
+    where the pattern happens to sit relative to the box edge, and comes out
+    erratic across periods even in a purely geometric calculation with no noise
+    at all (none 54/74/79/90 %, 90-10 31/18/42/36 %, MATLAB 5/62/40/103 %).
+
+    The normalisation is not the problem -- dividing by the uniform-object
+    response is exact, a flat pattern giving ``max |r/u - 1| = 0``. The object
+    is the problem.
+
+    **Use the PSF metrics instead**, which is what set the 75/40 default in the
+    first place: PSF FWHM, sidelobe level and energy beyond +-1 acquired voxel,
+    computed analytically from the k-space window. Those need no object at all,
+    so they are not limited by its 4.5 samples. This function is kept because a
+    pattern at the acquired resolution is the right *construction* -- it is worth
+    having if the geometry ever changes -- but on this acquisition the question
+    it was built for is already answered by §3.6's PSF table.
+    """
+    index = np.arange(matrix[axis])
+    centre = (matrix[axis] - 1) / 2.0
+    half = period_voxels / 2.0
+    given = 1.0 + delta * np.where(
+        np.floor((index - centre) / half) % 2 == 0, 1.0, -1.0)
+    shape = [1, 1]
+    shape[axis] = matrix[axis]
+    pattern = np.broadcast_to(given.reshape(shape), matrix).astype(float)
+    return {name: pattern / pattern.mean() for name in metabolites}, given
+
+
 def stripe_composition(matrix: tuple[int, int], *, period_subvoxels: int,
                        delta: float = BLOCK_DELTA,
                        metabolites: tuple[str, ...] = BLOCK_METABOLITES,

@@ -189,3 +189,30 @@ def test_the_block_pattern_is_undersampled_by_the_acquisition():
     block_mm = 3 * 5.0
     acquired_mm = 160.0 / 16
     assert block_mm / acquired_mm < 2.0
+
+
+def test_acquired_stripes_need_no_resampling():
+    """The point of defining the pattern on the acquired grid: a pattern
+    specified per 5 mm sub-voxel has structure finer than the 10 mm acquisition
+    and aliases, which returned recovered contrasts as high as 278 %."""
+    from mrsi_pipeline.sim.hetero import BLOCK_DELTA, acquired_stripes
+
+    maps, given = acquired_stripes((16, 16), period_voxels=4)
+    assert given.shape == (16,)
+    assert set(np.round(given, 6)) == {1 - BLOCK_DELTA, 1 + BLOCK_DELTA}
+    for weights in maps.values():
+        assert weights.shape == (16, 16)
+        assert weights.mean() == pytest.approx(1.0)
+        # Varies along axis 0 only, so the other can be summed for SNR.
+        assert weights.std(axis=1).max() == pytest.approx(0.0)
+
+
+def test_the_object_holds_too_few_samples_to_measure_an_mtf():
+    """Why the filter's spatial cost cannot be read off any block phantom here:
+    a 45x50 mm box on 10 mm voxels is 4.5 x 5.0 independent samples, and an MTF
+    needs several cycles inside the object. Use the analytic PSF metrics."""
+    box_mm, voxel_mm = 45.0, 160.0 / 16
+    samples = box_mm / voxel_mm
+    assert samples < 5.0
+    # At best one to two cycles fit, which is not an MTF.
+    assert samples / 2.0 < 3.0
