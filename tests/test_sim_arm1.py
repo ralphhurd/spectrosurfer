@@ -7,6 +7,7 @@ import pytest
 
 from mrsi_pipeline.sim.arm1 import (ARM1_WATER_RATIO, DENOMINATOR_COMPONENTS,
                                     Cell, scored_metabolites,
+                                    knot_branch_check,
                                     summed_absolute_bias, summed_percent_bias,
                                     truth_ratios, write_cells)
 from mrsi_pipeline.sim.phantom import MIN_WATER_RATIO_FOR_ECC
@@ -126,3 +127,36 @@ def test_the_denominator_halves_are_excluded_from_the_total(truth):
     measured["Cre"] = reference["Cre"] + 0.05
     measured["PCr"] = reference["PCr"] - 0.05
     assert summed_absolute_bias(measured, reference, names) == pytest.approx(0.0)
+
+
+def _cell(condition, knots, estimator="sum5x5", width=0.05, sigma=8e-4):
+    return Cell(width, sigma, condition, estimator, 0, 100.0, width, knots, {})
+
+
+def test_a_knot_branch_difference_between_conditions_is_flagged():
+    """The ECC "anomaly" in one line: post-ZF ECC narrowed the 5x5 sum, which
+    pulled the knot count 41 -> 64, and the branch change made ECC look 39%
+    worse despite a 1.38x SNR gain. Matched at 20 knots it is 10% better."""
+    warnings = knot_branch_check([_cell("fermi", 41), _cell("fermi+ecc", 64)])
+    assert len(warnings) == 1
+    assert "different spline branches" in warnings[0]
+    assert "confounded" in warnings[0]
+
+
+def test_matched_knot_counts_pass():
+    assert knot_branch_check([_cell("fermi", 20), _cell("fermi+ecc", 20)]) == []
+    # Small differences are noise, not a branch.
+    assert knot_branch_check([_cell("fermi", 35), _cell("fermi+ecc", 37)]) == []
+
+
+def test_a_single_condition_cannot_be_confounded_with_itself():
+    assert knot_branch_check([_cell("fermi", 41), _cell("fermi", 64)]) == []
+
+
+def test_estimators_are_checked_separately():
+    """The voxel fits were fine (75 vs 76 knots) while the sums were not."""
+    cells = [_cell("fermi", 75, "voxel"), _cell("fermi+ecc", 76, "voxel"),
+             _cell("fermi", 41, "sum5x5"), _cell("fermi+ecc", 64, "sum5x5")]
+    warnings = knot_branch_check(cells)
+    assert len(warnings) == 1
+    assert warnings[0].startswith("sum5x5")

@@ -276,6 +276,54 @@ def run_arm1(
     return cells
 
 
+#: Knot-count difference between two conditions above which their fits are on
+#: different spline branches and a comparison between them is confounded.
+#:
+#: LCModel's knot count follows linewidth (rho = -0.96), and the fit is bistable
+#: across branches -- a ~7% step in every concentration from a change that does
+#: not move the data. So **any recon condition that changes linewidth also moves
+#: the knot count**, and the branch change can swamp the effect under study.
+#:
+#: This is not hypothetical. In the phantom, post-ZF ECC narrows the 5x5 sum
+#: (FWHM 0.044 -> 0.037), which pulls the knot count 41 -> 64 and made ECC look
+#: **39% worse** on summed bias despite a 1.38x SNR gain. Refit with the
+#: baseline stiffened until both conditions land on 20 knots and the sign
+#: reverses: ECC is **10% better**, which is what its SNR gain predicts.
+#:
+#: Checked on the real study and it is clean there -- testcsi53 gives 35.4 knots
+#: without ECC and 35.1 with, and the ratio changes are stable across baseline
+#: stiffness (+2.1% Glu at DKNTMN 0.02, +2.8% at 0.25). So the real ECC
+#: preliminary stands; it was the phantom's summed spectra that crossed a branch.
+KNOT_BRANCH_TOLERANCE = 5
+
+
+def knot_branch_check(cells: list[Cell]) -> list[str]:
+    """Conditions whose fits landed on different spline branches.
+
+    Returns a human-readable warning per (linewidth, sigma, estimator) where the
+    knot counts diverge by more than :data:`KNOT_BRANCH_TOLERANCE`. A comparison
+    across such a pair is measuring the baseline parameterisation, not the recon.
+    """
+    groups: dict[tuple, dict[str, list[int]]] = {}
+    for cell in cells:
+        key = (cell.linewidth_ppm, cell.sigma, cell.estimator)
+        groups.setdefault(key, {}).setdefault(cell.condition, []).append(
+            cell.n_knots)
+    warnings = []
+    for (width, sigma, estimator), by_condition in sorted(groups.items()):
+        if len(by_condition) < 2:
+            continue
+        means = {c: sum(v) / len(v) for c, v in by_condition.items()}
+        spread = max(means.values()) - min(means.values())
+        if spread > KNOT_BRANCH_TOLERANCE:
+            detail = ", ".join(f"{c} {k:.0f}" for c, k in sorted(means.items()))
+            warnings.append(
+                f"{estimator} at {width:.3f} ppm, sigma {sigma:.1e}: knots "
+                f"differ by {spread:.0f} ({detail}) — different spline branches, "
+                f"so this comparison is confounded")
+    return warnings
+
+
 def write_cells(cells: list[Cell], truth: GroundTruth, path: Path) -> Path:
     """Long-format CSV: one row per cell per metabolite, plus the totals."""
     reference = truth_ratios(truth)
