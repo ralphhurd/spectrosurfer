@@ -70,18 +70,39 @@ WATER_PPM = 4.7
 WATER_T2_HZ = 4.0
 
 #: Least residual water, as a multiple of the tallest metabolite peak, that ECC
-#: can be trusted on. ECC estimates its phase from a low-pass window around the
-#: carrier; if the water there does not dominate, the estimate is taken from the
-#: composite's 4.3 ppm edge instead and a spurious phase is applied to
-#: everything. It is phase-only (``fid * exp(-1j*phi)``, unit modulus to 3.6e-7
-#: against SAGE), so it cannot amplify noise — but a time-varying phase error
-#: smears the peaks, which shows up as collapsing S/N.
+#: can be trusted on — the lower edge of the measured acceptable window.
 #:
-#: Measured at 0.03 ppm: **1x is catastrophic** (S/N 1826 -> 10, GPC -100 %),
-#: **30x is inert** (S/N 1553, every metabolite within 1.2 %), and 300x/3000x
-#: likewise. Real residual water after suppression is orders of magnitude above
-#: this, so the threshold only ever catches an under-watered *phantom*.
-MIN_WATER_RATIO_FOR_ECC = 30.0
+#: ECC estimates its phase from a low-pass window at the carrier. If the water
+#: there does not dominate, the estimate comes from the composite's 4.3 ppm edge
+#: instead and a spurious phase goes onto the whole FID. It is phase-only
+#: (``fid * exp(-1j*phi)``, unit modulus to 3.6e-7 against SAGE) so it cannot
+#: amplify noise; what collapses is the *peak*, smeared by a time-varying phase
+#: error. Measured at 0.03 ppm, worst metabolite error over NAA/Glu/MYO/GPC:
+#:
+#: === ========== ============= =========
+#: x   worst      worst + ECC   S/N + ECC
+#: === ========== ============= =========
+#: 0.3       1.2%        100.0%        36
+#: 1         1.2%         23.8%       107
+#: 3         1.2%          6.8%       388
+#: 8         1.2%          1.2%       826
+#: 16        1.2%          1.2%      1249
+#: 30        1.2%          1.2%      1550
+#: 60        1.4%          1.4%      1769
+#: 150       2.4%          2.1%      1872
+#: 1000      3.1%          3.3%      1905
+#: === ========== ============= =========
+#:
+#: **The window is ~8x to ~60x.** Below 8 the ECC phase estimate degrades; above
+#: 60 the *fit* degrades whether or not ECC runs, as the water tail reaches into
+#: the fitted range (it is NAA that moves, +2.1% at 150x and +3.3% at 1000x).
+#:
+#: **testcsi53 measures 11-26x, median 16x** across its 81 sub-voxels, i.e. the
+#: middle of the window — the "residual water by design" is well chosen. ECC's
+#: phase estimate does keep improving with more water (S/N 826 -> 1550 from 8x
+#: to 30x) at no cost to the fit, so 20-50x is the sweet spot if it is ever a
+#: free parameter.
+MIN_WATER_RATIO_FOR_ECC = 8.0
 
 
 @dataclass
@@ -118,7 +139,8 @@ class Phantom:
                     f"metabolite peak; ECC needs at least "
                     f"{MIN_WATER_RATIO_FOR_ECC:g}x or it estimates its phase "
                     f"from the composite's 4.3 ppm edge and applies it to "
-                    f"everything (measured at 1x: S/N 1826 -> 10, GPC -100%). "
+                    f"everything (measured: 3x -> 6.8% worst error, 1x -> 24%, "
+                    f"0.3x -> 100%; real data runs 11-26x). "
                     f"Raise water_amplitude. The .COORD stops at 0.1 ppm and "
                     f"carries no water at all, so it must be supplied here."
                 )

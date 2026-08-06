@@ -120,7 +120,7 @@ def test_ecc_without_water_is_refused(truth):
 
 def test_ecc_is_refused_when_the_water_is_merely_present(truth):
     """The real trap: water at 1x the metabolites passes a "> 0" check and
-    destroys the fit. Measured at 0.03 ppm: S/N 1826 -> 10, GPC -100%."""
+    still wrecks the fit — 24% worst error at 1x, 100% at 0.3x."""
     phantom = _phantom(truth, displacement=False, water_amplitude=1e-3)
     assert 0 < phantom.meta["water_ratio"] < MIN_WATER_RATIO_FOR_ECC
     with pytest.raises(ValueError, match="tallest metabolite peak"):
@@ -128,8 +128,8 @@ def test_ecc_is_refused_when_the_water_is_merely_present(truth):
 
 
 def test_ecc_runs_once_the_water_is_realistic(truth):
-    """At 30x and above ECC is inert on a phantom whose water has no
-    eddy-current phase, which is the only correct behaviour."""
+    """From 8x up, ECC is inert on a phantom whose water has no eddy-current
+    phase — the only correct behaviour. Real data runs 11-26x."""
     phantom = _phantom(truth, displacement=False, water_amplitude=1e4)
     assert phantom.meta["water_ratio"] >= MIN_WATER_RATIO_FOR_ECC
     volume = phantom.reconstruct(32, ecc_zf=ECCSettings(extrapolation="linear"))
@@ -188,6 +188,12 @@ def test_water_takes_the_same_t2_star_as_everything_else(truth):
     broadened = water_fid(POINTS, DWELL, amplitude=1.0, gaussian_hz=6.0)
     assert np.abs(broadened)[-1] < np.abs(plain)[-1]
     assert broadened[0] == pytest.approx(plain[0])
+
+
+def test_the_ecc_threshold_admits_the_real_studies(truth):
+    """testcsi53 measures 11-26x (median 16). A threshold above that would
+    refuse phantoms built to match the data it is meant to simulate."""
+    assert MIN_WATER_RATIO_FOR_ECC <= 11.0
 
 
 def test_water_sits_at_the_carrier(truth):
