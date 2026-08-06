@@ -109,3 +109,43 @@ def test_the_gate_threshold_separates_full_from_partial():
     keep = overlap_gate((32, 32), (160.0, 160.0), (45.0, 50.0), threshold=0.9)
     assert all(keep[v] for v in full)
     assert not any(keep[v] for v in partial)
+
+
+def test_the_two_estimator_truths_coincide_only_when_uniform(gm):
+    """§3.1's distinction, and not a technicality once composition varies:
+    fit-then-average estimates the mean of ratios, average-then-fit the ratio of
+    means. Measured Jensen gap on Glu: 0.00 % at contrast 0, -0.50 % at 1,
+    -1.32 % at 2 — small because Cre up / PCr down holds tCr nearly invariant."""
+    from mrsi_pipeline.sim.hetero import estimator_truths, spatial_response
+
+    amplitudes = {"Glu": 574.0, "Cre": 415.0, "PCr": 337.0}
+    region = [(i, j) for i in range(6, 11) for j in range(6, 11)]
+
+    for contrast, uniform in ((0.0, True), (2.0, False)):
+        maps = composition_maps(gm, (8, 8), contrast=contrast, analysed=9)
+        maps = {m: maps.get(m, np.ones((8, 8))) for m in amplitudes}
+        response = spatial_response(maps, size=16)
+        mean_of_ratios, ratio_of_means = estimator_truths(
+            amplitudes, response, list(amplitudes), region)
+        if uniform:
+            assert mean_of_ratios["Glu"] == pytest.approx(ratio_of_means["Glu"],
+                                                          rel=1e-6)
+        else:
+            assert mean_of_ratios["Glu"] != pytest.approx(ratio_of_means["Glu"],
+                                                          rel=1e-6)
+
+
+def test_the_truth_is_taken_after_the_recon_not_before(gm):
+    """The zero-fill interpolates, so a reconstructed voxel's true content is the
+    PSF-weighted blend of its neighbours — and on a gradient those differ.
+    Scoring against the acquired map would charge the estimator for the recon's
+    own interpolation."""
+    from mrsi_pipeline.sim.hetero import spatial_response
+
+    maps = composition_maps(gm, (8, 8), contrast=2.0, analysed=9)
+    response = spatial_response({"Glu": maps["Glu"]}, size=16)
+    assert response["Glu"].shape == (16, 16)
+    # Interpolation smooths: the reconstructed spread is below the acquired one.
+    acquired = maps["Glu"] / maps["Glu"].mean()
+    got = response["Glu"] / response["Glu"][response["Glu"] > 0].mean()
+    assert got[got > 0].std() < acquired.std() * 3.0

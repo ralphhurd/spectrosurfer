@@ -107,6 +107,74 @@ def composition_maps(gm_fraction: np.ndarray, matrix: tuple[int, int], *,
     return out
 
 
+def spatial_response(maps: dict[str, np.ndarray], *, size: int,
+                     fermi_cutoff: float | None = None,
+                     fermi_kt: float | None = None) -> dict[str, np.ndarray]:
+    """Push each metabolite's spatial distribution through the recon's own path.
+
+    **This is what makes a per-voxel truth possible on a heterogeneous phantom.**
+    The zero-fill interpolates, so a reconstructed voxel's true content is not
+    the acquired voxel's -- it is the PSF-weighted blend of its neighbours, and
+    on a composition gradient those neighbours differ. Scoring against the
+    acquired map would charge the estimator for the recon's own interpolation.
+
+    The recon is linear in the spatial coordinate, so a metabolite's amplitude
+    per reconstructed voxel is its distribution put through the same transforms.
+    ECC is omitted: it is phase-only and unit-modulus, so it cannot change an
+    amplitude.
+    """
+    from ..recon.fermi import apply_fermi
+    from ..recon.recon import apply_spatial_path, combine_coils
+    from ..recon.spatial import image_to_acquired_kspace, kspace_to_image
+
+    out = {}
+    for name, weights in maps.items():
+        volume = np.repeat(np.asarray(weights, dtype=complex)[:, :, None], 2,
+                           axis=2)
+        kspace = image_to_acquired_kspace(volume)
+        if fermi_cutoff is not None:
+            kspace = apply_fermi(kspace, cutoff=fermi_cutoff, kt=fermi_kt)
+        combined = combine_coils(iter([kspace_to_image(kspace)]), what="truth")
+        out[name] = np.abs(apply_spatial_path(combined, 1.0, size)[:, :, 0])
+    return out
+
+
+def voxel_truth_ratios(amplitudes: dict[str, float],
+                       response: dict[str, np.ndarray],
+                       names: list[str]) -> dict[str, np.ndarray]:
+    """Per-reconstructed-voxel true ratio to Cre+PCr, as a map."""
+    denominator = (amplitudes["Cre"] * response["Cre"]
+                   + amplitudes["PCr"] * response["PCr"])
+    safe = np.where(denominator > 0, denominator, np.nan)
+    return {m: amplitudes[m] * response[m] / safe for m in names
+            if m in response}
+
+
+def estimator_truths(amplitudes: dict[str, float],
+                     response: dict[str, np.ndarray],
+                     names: list[str],
+                     region: list[tuple[int, int]]) -> tuple[dict, dict]:
+    """The two truths the two estimators are actually estimating.
+
+    §3.1's distinction, and it is **not** a technicality on a heterogeneous
+    phantom: fit-then-average estimates the **mean of ratios** over the region,
+    average-then-fit the **ratio of means**. They coincide only where the
+    denominator is uniform. Scoring both against one number would charge one
+    estimator for a difference that is definitional rather than an error.
+    """
+    rows = np.array([v[0] for v in region])
+    cols = np.array([v[1] for v in region])
+    per_voxel = voxel_truth_ratios(amplitudes, response, names)
+    mean_of_ratios = {m: float(np.nanmean(v[rows, cols]))
+                      for m, v in per_voxel.items()}
+    denominator = float((amplitudes["Cre"] * response["Cre"][rows, cols]
+                         + amplitudes["PCr"] * response["PCr"][rows, cols]).sum())
+    ratio_of_means = {m: float(amplitudes[m] * response[m][rows, cols].sum()
+                               / denominator)
+                      for m in names if m in response}
+    return mean_of_ratios, ratio_of_means
+
+
 def region_truth(truth_amplitudes: dict[str, float],
                  composition: dict[str, np.ndarray],
                  mask: np.ndarray | None = None) -> dict[str, float]:
