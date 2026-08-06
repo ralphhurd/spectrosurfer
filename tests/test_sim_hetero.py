@@ -85,3 +85,27 @@ def test_the_overlap_gate_is_geometry_only():
     # Stricter thresholds keep fewer voxels, monotonically.
     loose = overlap_gate((32, 32), (160.0, 160.0), (45.0, 50.0), threshold=0.5)
     assert loose.sum() > keep.sum()
+
+
+def test_the_box_extent_is_split_symmetrically():
+    """A fixed analysed window is not safe: the box centre lands at 15.5 on a
+    32 grid, so no 9x9 window is centred on it and one edge gets classified as
+    fringe while the opposite edge does not. Measured against the profile, the
+    45x50 mm box holds 100 voxels — 80 full and 20 at exactly half overlap."""
+    from mrsi_pipeline.sim.hetero import classify_overlap
+
+    full, partial = classify_overlap((32, 32), (160.0, 160.0), (45.0, 50.0))
+    assert len(full) == 80
+    assert len(partial) == 20
+    rows = [v[0] for v in partial]
+    # Both edges of the 45 mm axis, not one.
+    assert len(set(rows)) == 2 and max(rows) - min(rows) == 9
+
+
+def test_the_gate_threshold_separates_full_from_partial():
+    from mrsi_pipeline.sim.hetero import classify_overlap
+
+    full, partial = classify_overlap((32, 32), (160.0, 160.0), (45.0, 50.0))
+    keep = overlap_gate((32, 32), (160.0, 160.0), (45.0, 50.0), threshold=0.9)
+    assert all(keep[v] for v in full)
+    assert not any(keep[v] for v in partial)

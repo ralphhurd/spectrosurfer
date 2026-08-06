@@ -129,6 +129,25 @@ def region_truth(truth_amplitudes: dict[str, float],
     return out
 
 
+def classify_overlap(matrix: tuple[int, int], fov_mm: tuple[float, float],
+                     box_mm: tuple[float, float]
+                     ) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """``(full_overlap, partial_overlap)`` voxel lists over the box's own extent.
+
+    Use this rather than a fixed analysed window. The box centre need not fall on
+    a voxel centre -- on a 32 grid with a 160 mm FOV it lands at 15.5 -- so no
+    9x9 window is centred on it, and picking one silently makes the "fringe" a
+    single asymmetric edge instead of both.
+    """
+    from .selection import selection_profile
+
+    profile = selection_profile(matrix, fov_mm, box_mm)
+    inside = profile > 0
+    full = profile >= 0.999
+    return ([tuple(v) for v in np.argwhere(full)],
+            [tuple(v) for v in np.argwhere(inside & ~full)])
+
+
 def overlap_gate(matrix: tuple[int, int], fov_mm: tuple[float, float],
                  box_mm: tuple[float, float], *, threshold: float = 0.9
                  ) -> np.ndarray:
@@ -139,16 +158,23 @@ def overlap_gate(matrix: tuple[int, int], fov_mm: tuple[float, float],
     FWHM all failed, since each of those correlates with the ratio being
     measured and so selects on it.
 
-    ⚠️ **The first measurement says it does not help, and may hurt.** Fringe
-    voxels showed *less* Glu bias than interior ones at every contrast level
-    (+3.5 % vs +4.7 % at contrast 0; +8.3 % vs +11.8 % at contrast 1), so
-    excluding them would move the mean the wrong way. **Do not act on that yet**:
-    fringe and interior voxels also differ in SNR, which arm 1 showed drives Glu
-    bias on its own, so the comparison is confounded. And at ``threshold=0.9``
-    only 9 of the analysed 81 voxels are excluded, which is fewer than the
-    geometry implies -- the analysed 9x9 is 45 mm across and the box is 45 mm in
-    x, so the whole outer column should be clipped. Check the threshold and the
-    grid alignment before drawing a conclusion.
+    ⚠️ **Measured with the box's own extent and SNR matched: it does not earn
+    its place.** Classify by :func:`classify_overlap` rather than by a fixed
+    analysed window -- the box holds **100 voxels, 80 at full overlap and 20 at
+    exactly 0.50**, and an earlier run that used a 9x9 window offset from the
+    box centre (11-20) compared against only 9 asymmetric edge voxels.
+
+    Binned by *achieved* S/N, so the SNR difference between edge and interior
+    that arm 1 showed drives Glu bias is removed, fringe voxels are **not more
+    biased**: at zero contrast, interior +10.2 % against fringe +5.5 % in the
+    S/N 12-25 bin, and +3.9 % against +4.0 % at 25-45. Excluding them would
+    remove voxels that are no worse and sometimes better.
+
+    ⚠️ Contrast > 0 needs :func:`region_truth` **per voxel**: with composition
+    varying, each voxel's own truth differs from the phantom mean, and scoring
+    against the mean charges a voxel for its tissue rather than for the fit.
+    That was not done in the first run, so only the zero-contrast rows above are
+    quotable.
     """
     from .selection import selection_profile
 
