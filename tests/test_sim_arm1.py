@@ -5,9 +5,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from mrsi_pipeline.sim.arm1 import (ARM1_WATER_RATIO, Cell, scored_metabolites,
-                                    summed_absolute_bias, truth_ratios,
-                                    write_cells)
+from mrsi_pipeline.sim.arm1 import (ARM1_WATER_RATIO, DENOMINATOR_COMPONENTS,
+                                    Cell, scored_metabolites,
+                                    summed_absolute_bias, summed_percent_bias,
+                                    truth_ratios, write_cells)
 from mrsi_pipeline.sim.phantom import MIN_WATER_RATIO_FOR_ECC
 from mrsi_pipeline.sim.truth import ARTEFACT_COMPONENTS, GroundTruth
 
@@ -51,14 +52,17 @@ def test_summed_bias_is_absolute_so_redistribution_cannot_cancel(truth):
     measured = dict(reference)
     measured["Glu"] = reference["Glu"] * 1.20
     measured["MYO"] = reference["MYO"] * 0.80
-    assert summed_absolute_bias(measured, reference, names) == pytest.approx(40.0)
+    expected = 0.20 * reference["Glu"] + 0.20 * reference["MYO"]
+    assert summed_absolute_bias(measured, reference, names) == pytest.approx(expected)
+    assert summed_percent_bias(measured, reference, names) == pytest.approx(40.0)
 
 
 def test_a_missing_metabolite_contributes_nothing_rather_than_crashing(truth):
     reference = truth_ratios(truth)
     names = scored_metabolites(truth)
     partial = {"Glu": reference["Glu"] * 1.1}
-    assert summed_absolute_bias(partial, reference, names) == pytest.approx(10.0)
+    assert summed_absolute_bias(partial, reference, names) == pytest.approx(
+        0.1 * reference["Glu"])
 
 
 def test_the_water_level_lets_ecc_run(truth):
@@ -76,3 +80,49 @@ def test_the_csv_carries_truth_measurement_and_bias(tmp_path, truth):
     glu = next(r for r in rows if ",Glu," in r)
     # truth 0.75, measured 0.9 -> +20%
     assert ",0.75,0.9,20.0," in glu
+    assert "sum_abs_bias_tcr" in rows[0]
+
+
+def test_the_total_is_in_units_of_the_denominator_not_percent(truth):
+    """RH: "if absolute bias for each metabolite is scaled by the cre+pcr
+    denominator, doesn't that properly weight the effects in the sum".
+
+    It does. Everything is already a ratio to Cre+PCr, so an absolute
+    difference is one common unit and each metabolite enters in proportion to
+    the signal it carries. A percentage total divides by each metabolite's own
+    truth, so a component at 1% of tCr contributes a hundred times what NAA
+    does for the same error in the spectrum.
+    """
+    reference = truth_ratios(truth)
+    names = scored_metabolites(truth)
+    big, small = "NAA", "Gln"
+    assert reference[big] > 5 * reference[small]
+
+    delta = 0.02
+    for name in (big, small):
+        measured = dict(reference)
+        measured[name] = reference[name] + delta
+        # Same error in the spectrum -> same contribution to the total.
+        assert summed_absolute_bias(measured, reference, names) == pytest.approx(delta)
+    # Whereas the percentage version weights them by 1/truth.
+    a = dict(reference); a[big] = reference[big] + delta
+    b = dict(reference); b[small] = reference[small] + delta
+    assert (summed_percent_bias(b, reference, names)
+            > 5 * summed_percent_bias(a, reference, names))
+
+
+def test_the_denominator_halves_are_excluded_from_the_total(truth):
+    """Cre/tCr + PCr/tCr == 1 exactly, so their errors are anti-correlated and
+    counting both double-counts one degree of freedom — the Cre/PCr split, which
+    RH has ruled out as an endpoint. It drove the whole 'ECC makes the 5x5 sum
+    45% worse' reading before it was removed."""
+    reference = truth_ratios(truth)
+    assert reference["Cre"] + reference["PCr"] == pytest.approx(1.0)
+    names = scored_metabolites(truth)
+    assert all(m not in names for m in DENOMINATOR_COMPONENTS)
+
+    # A pure split error must not register in the total at all.
+    measured = dict(reference)
+    measured["Cre"] = reference["Cre"] + 0.05
+    measured["PCr"] = reference["PCr"] - 0.05
+    assert summed_absolute_bias(measured, reference, names) == pytest.approx(0.0)

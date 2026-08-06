@@ -70,22 +70,41 @@ class Cell:
     ratios: dict[str, float]
 
 
+#: Excluded from the total because their ratios to Cre+PCr sum to **exactly
+#: 1.0 by construction**. Their errors are therefore perfectly anti-correlated,
+#: so including both counts one degree of freedom twice -- and that degree of
+#: freedom is the Cre/PCr split, which RH has ruled out as an endpoint here
+#: ("PCr/Cre separation is not the primary goal in these subcortical studies").
+#: Left in the per-metabolite rows as a diagnostic; never in the sum.
+DENOMINATOR_COMPONENTS = ("Cre", "PCr")
+
+
 def scored_metabolites(truth: GroundTruth) -> list[str]:
     """The metabolites the summed-absolute-bias runs over.
 
     ``truth.measured`` already drops the artefact terms -- RH: ``-CrCH2`` is
     "really a fudge factor for poor water suppression slop, and should be zero,
-    as will Crn". Anything the truth puts at zero is dropped too: a percentage
-    bias against zero is undefined, and those components are reported separately
-    as diagnostics rather than folded into a total.
+    as will Crn". Anything the truth puts at zero is dropped too: a bias against
+    zero is not meaningful, and those components are reported separately as
+    diagnostics rather than folded into a total. So are the two halves of the
+    denominator; see :data:`DENOMINATOR_COMPONENTS`.
     """
-    return [m for m in truth.measured if truth.amplitudes.get(m, 0.0) > 0]
+    return [m for m in truth.measured
+            if truth.amplitudes.get(m, 0.0) > 0
+            and m not in DENOMINATOR_COMPONENTS]
 
 
 def truth_ratios(truth: GroundTruth) -> dict[str, float]:
-    """Ground-truth concentration ratios to Cre+PCr, as LCModel reports them."""
+    """Ground-truth concentration ratios to Cre+PCr, as LCModel reports them.
+
+    Covers every reported metabolite, **including** the two denominator halves:
+    they are excluded from the *total* (see :data:`DENOMINATOR_COMPONENTS`) but
+    still reported per metabolite, since the Cre/PCr split is a diagnostic worth
+    watching even when it is not an endpoint.
+    """
     denominator = truth.amplitudes["Cre"] + truth.amplitudes["PCr"]
-    ratios = {m: truth.amplitudes[m] / denominator for m in scored_metabolites(truth)}
+    reported = [m for m in truth.measured if truth.amplitudes.get(m, 0.0) > 0]
+    ratios = {m: truth.amplitudes[m] / denominator for m in reported}
     if "Glu" in truth.amplitudes and "Gln" in truth.amplitudes:
         ratios["Glu+Gln"] = (truth.amplitudes["Glu"]
                              + truth.amplitudes["Gln"]) / denominator
@@ -94,11 +113,37 @@ def truth_ratios(truth: GroundTruth) -> dict[str, float]:
 
 def summed_absolute_bias(measured: dict[str, float], truth: dict[str, float],
                          names: list[str]) -> float:
-    """RH's readout (b): total |bias| over the measured metabolites, in percent.
+    """RH's readout (b), in **units of Cre+PCr**: ``sum |measured - truth|``.
 
-    Summed rather than averaged, so adding a metabolite cannot dilute the score,
-    and absolute so cancellation between over- and under-estimates -- which is
-    exactly what redistribution between components looks like -- does not hide.
+    RH: "if absolute bias for each metabolite is scaled by the cre+pcr
+    denominator, doesn't that properly weight the effects in the sum over all
+    metabolites". It does, and it is the fix for the percentage version below.
+
+    Everything is already a ratio to Cre+PCr, so an absolute difference is
+    per-metabolite bias expressed in one common unit. Each metabolite then
+    enters the total in proportion to **how much signal it actually carries**.
+
+    Summing a *percentage* instead divides each term by that metabolite's own
+    truth, so a component at 1 % of tCr contributes a hundred times what NAA
+    does for the same error in the spectrum -- which is why the percentage total
+    was driven by the smallest components and moved opposite to every large
+    metabolite in the same fit (5x5 sum "45 % worse" while Glu, Glu+Gln and MYO
+    all improved). Absolute so that redistribution between components, which is
+    the effect under study, cannot cancel itself out.
+    """
+    total = 0.0
+    for name in names:
+        value = measured.get(name)
+        if value is not None and name in truth:
+            total += abs(value - truth[name])
+    return total
+
+
+def summed_percent_bias(measured: dict[str, float], truth: dict[str, float],
+                        names: list[str]) -> float:
+    """The same sum in percent-of-own-truth. Answers a different question --
+    relative accuracy per metabolite regardless of size -- and is dominated by
+    the components that carry least signal. Kept as a diagnostic, not a total.
     """
     total = 0.0
     for name in names:
@@ -241,9 +286,10 @@ def write_cells(cells: list[Cell], truth: GroundTruth, path: Path) -> Path:
         writer.writerow(["linewidth_ppm", "sigma", "condition", "estimator",
                          "replicate", "snr", "fwhm_ppm", "n_knots",
                          "metabolite", "truth", "measured", "bias_pct",
-                         "sum_abs_bias_pct"])
+                         "sum_abs_bias_tcr", "sum_abs_bias_pct"])
         for cell in cells:
             total = summed_absolute_bias(cell.ratios, reference, names)
+            percent = summed_percent_bias(cell.ratios, reference, names)
             for name, want in reference.items():
                 got = cell.ratios.get(name)
                 bias = "" if got is None or not want else round(
@@ -252,5 +298,6 @@ def write_cells(cells: list[Cell], truth: GroundTruth, path: Path) -> Path:
                     cell.linewidth_ppm, cell.sigma, cell.condition,
                     cell.estimator, cell.replicate, cell.snr, cell.fwhm_ppm,
                     cell.n_knots, name, round(want, 4),
-                    "" if got is None else round(got, 4), bias, round(total, 2)])
+                    "" if got is None else round(got, 4), bias,
+                    round(total, 5), round(percent, 2)])
     return path
