@@ -319,21 +319,38 @@ regional CRLB explicitly before the quadrature sum.
 
 ## 6. Spatial phase gradient effects
 
-**The disqualifying test passes: bias does not track local shim quality.** Over
-the nine 3×3 blocks of the measured `testcsi53` field map,
-ρ(local dispersion, summed bias) runs **−0.55 to +0.23, all p ≥ 0.12**, with the
-sign inconsistent and mostly *negative* — not a mechanism. Glu alone: ρ = −0.42,
-p = 0.26, and the two extreme blocks by dispersion give +13.8 % (lowest) and
-+0.9 % (highest), opposite to what a shim effect predicts.
+**Re-run at ×2 and ×4** after the calibration problem below was found, so the
+simulated blocks now bracket the observed linewidth:
 
-🔑 **The flat-field control settles it.** At map ×0 the between-block bias spread
-is 0.283 (low noise) and 0.723 (high), against a low-vs-high-shim difference at
-×1 of only **0.036**. Block-to-block variation is noise and the shim contrast
-does not rise above it, so the effect is **bounded**, not merely unmeasured.
+| map | FWHM min | median | max | spread | knots |
+|---|---|---|---|---|---|
+| **in vivo** | 0.033 | **0.048** | 0.076 | 0.043 | 34 |
+| ×0 (flat control) | 0.010 | 0.010 | 0.019 | 0.009 | 94 |
+| **×2** | 0.038 | **0.043** | 0.067 | 0.029 | 36 |
+| **×4** | 0.076 | **0.096** | 0.129 | 0.053 | 17 |
 
-**This is what the AC/DC comparison needed.** A group difference in Glu cannot
-be manufactured by a difference in shim quality at the residual amplitudes these
-studies carry.
+✅ **At the in vivo-matching ×2 the disqualifying test passes.**
+rho(local dispersion, summed bias) = **−0.03 (p 0.93)** and **−0.07 (p 0.86)**,
+low- vs high-dispersion thirds 0.815/1.074 and 1.261/1.294 — against a
+flat-field control whose own between-block spread is **0.283 and 0.723**. The
+shim contrast does not rise above that noise, so the effect is bounded rather
+than merely unmeasured.
+
+⚠️ **At ×4 — twice the observed dispersion — there is a hint, and it is the
+first consistent one.** rho = **+0.47 (p 0.21)** and +0.12 (p 0.77); the
+low-to-high thirds go **1.393 → 1.971, +41 %**, a difference of 0.578 against
+the control's 0.283. Not significant at n = 9, but **positive-signed at both
+noise levels, and on Glu alone at both scales** (rho +0.28 at ×2, +0.35 at ×4)
+where every earlier run had an inconsistent, mostly negative sign.
+
+**Read together this is more useful than a flat null: the pilot is safe at the
+shim quality it actually has, the effect plausibly becomes real at about twice
+the residual, and improving the shim moves further into the safe regime rather
+than out of it.**
+
+**This is what the AC/DC comparison needed**, with the bound stated properly: a
+group difference in Glu cannot be manufactured by a difference in shim quality
+**at the residual amplitudes these studies carry**.
 
 The two field statistics do different jobs and must not be conflated: the
 **within**-voxel spread (0.73-3.87 Hz, median 1.83) broadens each line —
@@ -342,7 +359,8 @@ map, 3.55 Hz by ECC's own linear term) dephases any sum over voxels. One costs
 linewidth, the other coherence.
 
 ⚠️ **Two limits.** With n = 9 blocks the power is limited, so this bounds rather
-than excludes. And the ×0/×0.5/×1/×2 amplitude sweep is **knot-confounded**
+than excludes — the ×4 hint in particular would need more blocks or more
+replicates to settle. And the ×0/×0.5/×1/×2 amplitude sweep is **knot-confounded**
 (knots 62-100 / 48-84 / 25-35) and is not separable, because scaling the map
 changes linewidth which moves the knots — holding them fixed would undo the
 manipulation. The result above rests on the *within*-scale block comparison,
