@@ -105,6 +105,63 @@ class GroundTruth:
         return {n: a * scale.get(n, 1.0) for n, a in self.amplitudes.items()}
 
 
+#: The creatine study's non-metabolite background: a single broad Gaussian.
+#: RH: "a simple non-metabolite background of a 25 Hz Gaussian at 3.85 ppm".
+#: Deliberately *not* realistic — the point is that it is one clean shape whose
+#: fit quality can be reasoned about, against the measured composite which is
+#: baseline + MM + Lip + residual water + model mismatch all at once.
+GAUSSIAN_BACKGROUND_PPM = 3.85
+GAUSSIAN_BACKGROUND_FWHM_HZ = 25.0
+
+
+def gaussian_background(ppm: np.ndarray, *, hzppm: float,
+                        centre_ppm: float = GAUSSIAN_BACKGROUND_PPM,
+                        fwhm_hz: float = GAUSSIAN_BACKGROUND_FWHM_HZ,
+                        amplitude: float = 1.0) -> np.ndarray:
+    """A single broad Gaussian standing in for the non-metabolite background.
+
+    **Why swap the background at all.** Everything is reported as a ratio to
+    Cre+PCr, so a background the fit handles badly moves **tCr** — and that
+    shifts *every* metabolite ratio in common mode, not just the ones near the
+    background. RH's creatine work found the largest effect on PCr/tCr. With a
+    single fixed composite the study cannot separate "this metabolite is hard"
+    from "the background is hard"; swapping the background does.
+    """
+    fwhm_ppm = fwhm_hz / hzppm
+    sigma = fwhm_ppm / (2.0 * np.sqrt(2.0 * np.log(2.0)))
+    return amplitude * np.exp(-((np.asarray(ppm) - centre_ppm) ** 2)
+                              / (2.0 * sigma ** 2))
+
+
+def with_background(truth: "GroundTruth", background: np.ndarray, *,
+                    match: str | None = "area") -> "GroundTruth":
+    """Copy of ``truth`` with a different non-metabolite background.
+
+    ``match`` rescales the replacement against the original so the comparison is
+    about *shape* rather than amount:
+
+    * ``"area"`` (default) — same total non-metabolite signal. This is the
+      meaningful one, since what the background does is compete with the
+      metabolites for signal.
+    * ``"peak"`` — same peak height. Note these are very different: the
+      creatine study's 25 Hz Gaussian is 0.196 ppm wide against a composite
+      spanning the whole fitted range, so peak-matched it carries only **11 %**
+      of the measured area.
+    * ``None`` — use the supplied amplitude as given.
+    """
+    background = np.asarray(background, dtype=float)
+    if truth.composite is not None and background.max() > 0:
+        if match == "area":
+            total = background.sum()
+            if total:
+                background = background * (truth.composite.sum() / total)
+        elif match == "peak":
+            background = background * (truth.composite.max() / background.max())
+    return GroundTruth(ppm=truth.ppm, amplitudes=dict(truth.amplitudes),
+                       unit_curves=dict(truth.unit_curves),
+                       composite=background, source=truth.source)
+
+
 def truth_from_coord(coord: Coord) -> GroundTruth:
     """Build ground truth from a parsed ``.COORD``."""
     amplitudes: dict[str, float] = {}

@@ -11,7 +11,8 @@ import numpy as np
 import pytest
 
 from mrsi_pipeline.sim.coord import Coord, read_coord
-from mrsi_pipeline.sim.truth import ARTEFACT_COMPONENTS, truth_from_coord
+from mrsi_pipeline.sim.truth import (ARTEFACT_COMPONENTS, GroundTruth,
+                                     truth_from_coord)
 
 NY = 6
 
@@ -130,3 +131,57 @@ def test_a_coord_without_a_fit_section_is_refused(tmp_path):
     bad.write_text(text)
     with pytest.raises(ValueError, match="fit"):
         read_coord(bad)
+
+
+# --- alternative non-metabolite backgrounds (RH's creatine-study construction) ---
+
+def test_the_gaussian_background_sits_on_the_creatine_ch2_pair():
+    """RH's 25 Hz Gaussian at 3.85 ppm is the *adversarial* position for the
+    Cre/PCr split, and the numbers say why: its half-max spans 3.75-3.95, which
+    covers the CH2 pair at 3.913/3.930 — the resonances carrying 0.017 ppm of
+    separation against CH3's 0.005. The fit trades CH2 against the background."""
+    from mrsi_pipeline.sim.truth import (GAUSSIAN_BACKGROUND_FWHM_HZ,
+                                         GAUSSIAN_BACKGROUND_PPM,
+                                         gaussian_background)
+
+    hzppm = 127.798625
+    ppm = np.linspace(4.3, 0.1, 800)
+    curve = gaussian_background(ppm, hzppm=hzppm)
+    half = ppm[curve >= 0.5 * curve.max()]
+    assert half.min() < 3.913 and half.max() > 3.930    # covers both CH2 lines
+    assert half.min() > 3.10                             # and neither CH3 line
+    fwhm_ppm = GAUSSIAN_BACKGROUND_FWHM_HZ / hzppm
+    assert abs(half.max() - half.min()) == pytest.approx(fwhm_ppm, rel=0.05)
+    assert curve.argmax() == abs(ppm - GAUSSIAN_BACKGROUND_PPM).argmin()
+
+
+def test_area_matching_a_narrow_background_is_not_physical(tmp_path):
+    """Matching a 0.196 ppm Gaussian's *area* to a composite spanning the whole
+    fitted range makes it ~9x the composite's peak, which swamps the spectrum —
+    measured knots collapsed to 9 and every metabolite read -100 %. Peak
+    matching is the usable normalisation; the ratio is the warning."""
+    from mrsi_pipeline.sim.truth import gaussian_background, with_background
+
+    path, _ = _synthetic_coord(tmp_path)
+    truth = truth_from_coord(read_coord(path))
+    curve = gaussian_background(truth.ppm, hzppm=127.798625)
+    by_area = with_background(truth, curve, match="area")
+    by_peak = with_background(truth, curve, match="peak")
+    assert by_peak.composite.max() == pytest.approx(truth.composite.max())
+    assert by_area.composite.sum() == pytest.approx(truth.composite.sum())
+    assert by_area.composite.max() > 3 * by_peak.composite.max()
+
+
+def test_swapping_the_background_leaves_the_metabolites_alone():
+    """Only the non-metabolite term changes, so any bias difference is the
+    background — which is the whole point of swapping it."""
+    ppm = np.linspace(4.3, 0.1, 200)
+    truth = GroundTruth(ppm=ppm, amplitudes={"NAA": 2.0},
+                        unit_curves={"NAA": np.ones_like(ppm)},
+                        composite=np.full_like(ppm, 0.5))
+    from mrsi_pipeline.sim.truth import with_background
+
+    swapped = with_background(truth, np.linspace(0.0, 1.0, 200))
+    assert swapped.amplitudes == truth.amplitudes
+    assert swapped.unit_curves["NAA"] is not None
+    assert not np.allclose(swapped.composite, truth.composite)
