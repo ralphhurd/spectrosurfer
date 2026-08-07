@@ -4,11 +4,15 @@ A standalone summary of the forward-model study and the recon decisions it
 supports. Numbers here are measured; `docs/recon-plan.md` §3.11 carries the
 detail and the caveats, and every result is reproducible with `mrsi-bias`.
 
-Two framing points before anything else. **Everything below is differential** —
-absolute concentrations move 38 % with a baseline setting alone, so the study
-speaks to *comparisons between conditions*, not to absolute accuracy. And the
-phantom is built from the study's own data, so it measures **recon- and
-fit-induced** bias, not acquisition or basis error.
+One framing point before anything else. **The truth is defined, not inherited.**
+The in vivo fit supplies plausible numbers for a ground truth; it is not a
+reference the phantom is trying to agree with. So every bias below **is** an
+absolute measurement against a known input, and the study can be run across a
+range of baseline settings to measure absolute error — which §7 does. What the
+phantom cannot do is validate the in vivo numbers themselves. The 38 % swing in
+Glu/tCr between `DKNTMN` 0.02 and 0.25 on real data is not a limitation of the
+method; it says the in vivo numbers we started from are themselves a biased
+measurement, which is exactly why the phantom is needed.
 
 ---
 
@@ -42,9 +46,10 @@ rebuild *is* LCModel's own fit — truth is exact by construction.
 - **`image_to_kspace` is not the inverse of `kspace_to_image`.** The forward
   transform relocated the object (a point at (6,6) returned at (7,0)). **A
   uniform phantom structurally cannot detect this**, so an earlier "recon is
-  +0.00 % transparent" null test was true but vacuous. General rule: a uniform
-  phantom validates the spectral path only; every spatial claim needs a
-  non-uniform test.
+  +0.00 % transparent" null test was true but vacuous. The rule needs care,
+  though: a uniform phantom **can** test spatial *coherence* — post-ZF ECC's
+  benefit is exactly a spatial-averaging claim, and the 5×5 sum tests it — but
+  not spatial *registration or structure*, which is what slipped through here.
 - **A noiseless null test is the spline overfitting, not a null test.** It
   invented a residual (Glu +5.4 %, Gln +42.6 %) that vanishes at the SNR the
   truth was fitted at. Always ≥ 8 realisations at a stated S/N.
@@ -80,12 +85,19 @@ with matrix size.
 
 **The as-written form is itself an exact Fermi**, which is why it went unnoticed:
 
-    1/(1 + e^((f-c)/kt))  ==  1/(1 + e^((f-(c + ln kt))/1))     to 5.6e-17
+    legacy, as written        correct Fermi, shifted cutoff
+    1/(1 + e^(f-c)/kt)   ==   1/(1 + e^((f-(c + ln kt))/1))     to 1.1e-16
 
-so the slip is a scale of 1 with the cutoff shifted out by `ln kt` — **58.7 %
-diameter, 27.5 % transition**. Wider *and* twice as sharp as intended, which is
-what costs signal at the grid edge. `--fermi-legacy` reproduces it byte-exactly
-for comparison with old results; it is not a comparison arm.
+**Note where `kt` sits.** On the left it divides the *exponential*; in the
+correct Fermi it divides the *exponent*, `1/(1 + e^((f-c)/kt))`. That one
+difference is the whole bug, and the identity says the slip is a scale of 1 with
+the cutoff shifted out by `ln kt` — **58.7 % diameter, 27.5 % transition**.
+The legacy filter is therefore **wider and twice as sharp** as intended, which
+is what costs signal at the grid edge. `--fermi-legacy` reproduces it
+byte-exactly for comparison with old results; it is not a comparison arm.
+
+(An earlier draft of this document printed the left side in the *correct* form,
+which makes the identity false — those two differ by 0.22 at the transition.)
 
 **Why 75/40**, on `testcsi53` (PSF in units of the acquired voxel):
 
@@ -326,11 +338,49 @@ SNR-driven total bias on top of what they report.
 
 ---
 
+## Open questions from review, not yet answered
+
+These came out of RH's read and each needs a measurement rather than an
+argument. The scratchpad from the original runs has been cleared, so all of
+them need a re-run via `mrsi-bias`.
+
+1. **Is the narrow arm out of range?** LCModel's own knot rule is a minimum
+   spacing of **2.6 × FWHM**, so over the 4.2 ppm fit range the count is capped
+   near `4.2/(2.6 × FWHM)` — **80 knots at FWHM 0.0202 ppm**. The 0.02 ppm arm
+   reported FWHM ~0.017 and **90-100 knots**, i.e. above that ceiling and below
+   the in vivo minimum of 0.019. The rule is not violated — 4.2/(2.6×0.017) = 95
+   against 90-100 observed — but **the 0.02 arm is simulating a linewidth the
+   study never sees**, and should probably be dropped or relabelled. Needs: the
+   phantom's per-voxel FWHM distribution against the in vivo 81 (0.019-0.096,
+   median 0.048).
+2. **Is `alphaB` the real mechanism behind the ECC knot shift, not a noisy
+   phase?** RH: with strong water and smooth extrapolation the phase estimate
+   should be good, ECC should move knots only via improved linewidth, and the
+   larger effect should be on the SNR-sensitive regularisation constant. That is
+   directly testable — `alpha_b` is already parsed onto `TabResult` — and if it
+   holds, §3's "residual structure the spline must follow" explanation is wrong.
+3. **Is the water-floor threshold well chosen?** `DEFAULT_WATER_FLOOR = 0.02`
+   sets where the phase estimate stops being trusted and extrapolation takes
+   over. Sweep it and see whether the ECC results move.
+4. **Does arm 2's slope compression improve when the SNR gain comes from ECC**
+   rather than from lower noise? If bias tracks S/N alone it should; if it does
+   not, ECC's gain is not equivalent to a real SNR gain.
+5. **Is there an SNR below which Glx is the only usable Glu-family readout**,
+   and does ECC-derived SNR count toward it? Arm 2 has the Gln crosstalk numbers
+   to place that boundary.
+6. **Do the arm-3 field-map manipulations produce realistic per-block LCModel
+   FWHM?** If the simulated 3×3 blocks do not span the observed range, the
+   disqualifying test was run over the wrong interval.
+
+---
+
 ## What this study does not establish
 
-- **Absolute accuracy.** Everything is differential; absolute Glu/tCr moves
-  0.859 → 1.184 (+38 %) between `DKNTMN` 0.02 and 0.25 while the ECC
-  *difference* stays at +2-3 %.
+- **Validation of the in vivo numbers.** The phantom measures absolute bias
+  against a *defined* truth, so absolute accuracy is in scope (see the framing
+  note above and §7). What it cannot do is confirm that the in vivo fit those
+  numbers came from was itself unbiased — the 38 % swing in real Glu/tCr between
+  `DKNTMN` 0.02 and 0.25 is evidence that it was not.
 - **PCr/Cre.** Out of reach and marked do-not-read: the phantom's split comes
   from a `.COORD` fit at 0.048 ppm where it is not identifiable, so it puts in an
   arbitrary split and measures that it does not come back. Ruled out by
