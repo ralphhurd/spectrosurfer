@@ -470,6 +470,29 @@ every stiffening experiment in this study has come out worse.
 knot count is a symptom worth monitoring, not a fault worth correcting, and the
 available lever makes it worse.
 
+**Re-run against a second background to close the "one composite" caveat.**
+Summed bias, measured composite vs the creatine study's 25 Hz Gaussian:
+
+| linewidth | background | `DKNTMN` 0.02 | 0.03 | 0.05 |
+|---|---|---|---|---|
+| 0.02 | measured | **0.385** | 0.435 | 0.489 |
+| 0.02 | gauss @3.85 | **0.326** | 0.337 | 0.387 |
+| 0.05 | measured | **0.952** | 0.983 | 1.094 |
+| 0.05 | gauss @3.85 | **0.914** | 0.930 | 1.226 |
+
+**0.02 wins in all four**, so the conclusion is not an artefact of the
+composite. Two things the swap adds:
+
+- **`alphaB` is ~10× lower on the simple background** (0.0004 against 0.0047 at
+  0.02 ppm), which is the mechanism made visible: the regularisation tracks how
+  hard the background is to fit, and a single Gaussian is easy. It is also why
+  the knot count is identical (100) while the *effective* flexibility is not —
+  the point that knots are a bound and `alphaB` is the variable.
+- ⚠️ **One exception.** At the Gaussian background and 0.02 ppm the §7
+  SNR-immunity span slightly favours `DKNTMN` 0.05 (0.5 against 1.7 at 0.02) —
+  but all three spans are ≤ 1.7 there, so it is inside the noise, and summed
+  bias still picks 0.02.
+
 ---
 
 ## 7. `DKNTMN` 0.02 is optimal against noise-dependent bias
