@@ -1,0 +1,341 @@
+# The §3.11 bias study: what it establishes
+
+A standalone summary of the forward-model study and the recon decisions it
+supports. Numbers here are measured; `docs/recon-plan.md` §3.11 carries the
+detail and the caveats, and every result is reproducible with `mrsi-bias`.
+
+Two framing points before anything else. **Everything below is differential** —
+absolute concentrations move 38 % with a baseline setting alone, so the study
+speaks to *comparisons between conditions*, not to absolute accuracy. And the
+phantom is built from the study's own data, so it measures **recon- and
+fit-induced** bias, not acquisition or basis error.
+
+---
+
+## 1. The simulated phantom
+
+Synthetic k-space pushed through the **real** recon — `apply_fermi`,
+`kspace_to_image`, `combine_coils`, `apply_spatial_path` — as a single synthetic
+channel, so `phase_align` runs exactly as on real data. Nothing is
+reimplemented, because a simulation that reproduced the recon would be measuring
+the reproduction.
+
+| ingredient | source |
+|---|---|
+| metabolite amplitudes | LCModel's fit to the summed 9×9 analysed grid (`mrsi-truth`) |
+| metabolite lineshapes | the `.basis`, so any linewidth from 0.0187 ppm up is reachable |
+| non-metabolite composite | the `.COORD`'s baseline + MM + Lip curves, **35 % of peak** |
+| linewidth | 1.25 Hz Lorentzian (metabolite T2) ⊗ a swept Gaussian (T2\*) |
+| residual water | 2.0 Hz Lorentzian (T2 = 159 ms, measured) at **16×** the tallest metabolite |
+| B0 dispersion | per-voxel offsets, SD **3.55 Hz** from ECC's own linear term |
+| eddy currents | measured transient, 0.96 rad in a typical voxel, τ = 40 ms |
+| chemical shift displacement | per-metabolite selected volumes at 12 kHz refocusing |
+| noise | per phase encode, own seed, added in k-space |
+
+**The `.COORD` was the unlock.** It carries one curve per component *including*
+the MMs and lipids, which are LCModel `NSIMUL` terms present in no basis file.
+So the non-metabolite background needs no reconstruction, and an unscaled
+rebuild *is* LCModel's own fit — truth is exact by construction.
+
+**What the phantom caught in itself**, each now a regression test:
+
+- **`image_to_kspace` is not the inverse of `kspace_to_image`.** The forward
+  transform relocated the object (a point at (6,6) returned at (7,0)). **A
+  uniform phantom structurally cannot detect this**, so an earlier "recon is
+  +0.00 % transparent" null test was true but vacuous. General rule: a uniform
+  phantom validates the spectral path only; every spatial claim needs a
+  non-uniform test.
+- **A noiseless null test is the spline overfitting, not a null test.** It
+  invented a residual (Glu +5.4 %, Gln +42.6 %) that vanishes at the SNR the
+  truth was fitted at. Always ≥ 8 realisations at a stated S/N.
+- **The composite silently fell to 2 % of peak instead of 35 %** on the basis
+  route, because the two sources are not commensurate. With no background there
+  is nothing for the fit to trade against and **no bias appears at all** — the
+  whole study depends on getting this right.
+- **ECC needs both its inputs simulated** or it is inert by construction.
+
+---
+
+## 2. The MATLAB Fermi formula error, and the 75/40 default
+
+> ⚠️ **The shipped default is 75/40, not 70/40.** 70/40 is where N_eff happened
+> to peak on `testcsi25` (71.5), but that study runs S/N 3-5 and tail-derived
+> N_eff is noisy there. 75/40 sits in the middle of the measured basin and is
+> what `DEFAULT_DIAMETER_PCT` / `DEFAULT_TRANSITION_PCT` set.
+
+**Two separate errors, and only one of them was the lab's.**
+
+**The label was wrong.** The MATLAB's fixed parameters are
+`fermi_cutoff = matrix_size/4`, `kt = 2`, and **`cutoff` is a radius**. In
+SAGE's diameter convention that is a **50 % diameter, 54.9 % transition** filter
+at a 16 matrix — soft and wide. Everything up to now called it "25 % diameter",
+mistaking the radius for a diameter and making it look far more aggressive than
+the lab ever specified. The N_eff numbers recorded for that arm were always the
+correct form; only the name was wrong.
+
+**The transition percentage is not matrix-independent.** `kt = 2` is a fixed
+number of *samples*, so as a percentage it goes as 1/N: **54.9 % at a 16 matrix,
+62.8 % at 14**. The MATLAB never applied one filter — it applied one that drifts
+with matrix size.
+
+**The as-written form is itself an exact Fermi**, which is why it went unnoticed:
+
+    1/(1 + e^((f-c)/kt))  ==  1/(1 + e^((f-(c + ln kt))/1))     to 5.6e-17
+
+so the slip is a scale of 1 with the cutoff shifted out by `ln kt` — **58.7 %
+diameter, 27.5 % transition**. Wider *and* twice as sharp as intended, which is
+what costs signal at the grid edge. `--fermi-legacy` reproduces it byte-exactly
+for comparison with old results; it is not a comparison arm.
+
+**Why 75/40**, on `testcsi53` (PSF in units of the acquired voxel):
+
+| geometry | PSF FWHM | sidelobe | energy > 1 voxel | Cre+PCr %SD | pass < 7 | S/N | N_eff |
+|---|---|---|---|---|---|---|---|
+| none (boxcar) | 1.20 | 22.0 % | 9.6 % | 8.0 | 28 % | 6 | 49.8 |
+| 90/10 (old default) | 1.33 | 20.4 % | 6.3 % | 7.0 | 37 % | 6 | 47.2 |
+| **75/40** | 1.48 | 9.6 % | **2.1 %** | 6.0 | 58 % | 8 | 40.3 |
+| MATLAB 50/54.9 | 1.64 | 3.6 % | 3.4 % | 5.0 | 73 % | 10 | 46.9 |
+
+- **90/10 was dominated on both studies.** A 10 % transition is nearly a boxcar:
+  it paid 11 % of PSF width and bought almost nothing in sidelobes (20.4 % vs
+  22.0 % unfiltered). On `testcsi25` it is *worse than no filter* on N_eff.
+- **75/40 sits at the minimum of distant contamination.** Energy beyond ±1
+  acquired voxel bottoms out near 2 % across a broad basin (diameter 72-80,
+  transition 40-60) **and rises again** for the MATLAB's heavier filter, whose
+  main lobe is itself wider than a voxel. Heavier apodisation is not
+  monotonically cleaner.
+- The right mental model: apodisation converts **distant** leakage (skull lipid
+  reaching mid-brain) into **local** blur, which the tissue-fraction weighting
+  partly absorbs since a neighbour is usually the same structure.
+
+⚠️ **The phantom cannot refine this further.** A block or stripe phantom would
+measure the filter's spatial cost directly, but the PRESS box is 45 × 50 mm on
+10 mm voxels — **4.5 × 5.0 independent samples**. An MTF needs several cycles
+inside the object; 4.5 holds one to two, and recovered contrast comes out
+erratic across periods *even with no noise*. The analytic PSF metrics above need
+no object and remain the right instrument.
+
+---
+
+## 3. Post-ZF ECC, and its use alongside LCModel
+
+**The SNR case is solid and the phantom reproduces it.** Given both of ECC's
+inputs — per-voxel static offsets and the measured transient — the 5×5 summed
+NAA peak gains **1.38-1.52×** against the **1.41×** measured on the SAGE export,
+and the gain is on the *sum* rather than the voxel in every arm, which is the
+real data's signature. At zero B0 dispersion both are 1.00: ECC is inert by
+construction when there is nothing to align, which is why an earlier "ECC is
+inert" reading said nothing at all.
+
+**Its use with LCModel is now justified rather than assumed.** The reference
+control ships `ECCDON=.TRUE.` while specifying no `FILH2O` water reference, so
+it was either inert or an unaudited second correction on top of the recon's.
+**Measured: it is inert.** Refitting the same spectra with `ECCDON` true and
+false gives identical S/N, knot count and every concentration to all reported
+digits. There is no double correction, and the recon's ECC is the only one
+operating.
+
+⚠️ **The bias case is not clean, and the two numbers travel together.** At the
+shipped `DKNTMN` 0.02 the summed fit is **+39 % worse** on summed bias with no
+eddy transient present, and **+1 %** with the measured one — i.e. the cost is
+real and the gain roughly offsets it. The cost appears as baseline complexity:
+ECC adds knots in **100 % of 72 no-ECC/+ECC pairs, mean +12.5**, and does so
+whether or not it narrows the line (within-pair ρ(ΔFWHM, Δknots) = +0.82, the
+*opposite* sign to the global ρ = −0.96 that would explain it). The mechanism
+that fits: ECC's phase estimate is noisy — water constrains only 17 % of the
+readout — so applying it leaves residual structure the spline must follow.
+
+**That knot shift is caused by ECC and cannot be matched away**, so an earlier
+"at matched knots ECC is 10 % better" is withdrawn: it was obtained by making
+the spline too stiff to respond to the effect being measured.
+
+**Forward-looking:** ECC's usable water window tracks the shim,
+ρ(FWHM, water 1/e) = **−0.91**. Water is usable to 390 ms below 0.030 ppm
+against 92 ms above 0.060 — 17 % of the readout today, ~48 % at AC/DC-quality
+linewidth. **ECC should work markedly better on AC/DC data**, which is a
+prediction the project can test.
+
+---
+
+## 4. Average-then-fit is superior in our SNR realm
+
+Measured against each estimator's **own** truth — fit-then-average estimates the
+mean of ratios, average-then-fit the ratio of means, and they are the same
+quantity only where the denominator is uniform. Glu, centre 5×5:
+
+| heterogeneity | per-voxel S/N 24 / 9 / 4 | fit-then-average | average-then-fit |
+|---|---|---|---|
+| uniform | | +6.4 / +16.5 / +33.5 % | **+2.2 / +7.5 / +15.4 %** |
+| ×1 (real GM/WM) | | +2.1 / +10.7 / +25.8 % | **−0.5 / +3.6 / +10.9 %** |
+| ×2 | | −0.8 / +6.8 / +20.6 % | −2.7 / **+0.5 / +7.1 %** |
+
+**At the SNR these studies run — 3-8 per voxel — average-then-fit wins at every
+heterogeneity level tested, roughly halving the bias.** The competing cost is
+real (summing voxels of differing composition gives the fit one lineshape that
+matches no single voxel) but only overtakes the SNR benefit at per-voxel S/N
+~25, which is out of regime.
+
+🔑 **But not for a reason special to the estimator.** Binned by *achieved* S/N
+the two lie on the same bias-vs-SNR curve (Glu +12.6 % vs +12.9 % at S/N 22;
++8.9 vs +10.6 at 33). The advantage is entirely **averaging moves you along that
+curve**. That makes it actionable rather than mysterious: any other route to
+higher SNR buys the same reduction, and fit-then-average structurally cannot,
+because averaging *after* the fit removes variance and not bias.
+
+**The related result for study design** is arm 2's, and it is the one with most
+bearing on the pilot's power. The Glu response is **linear** — curvature ≤ 0.081
+over the physiological range, so there is no non-linearity — **but the slope is
+SNR-dependent**: 1.14 at S/N 63, 0.98 at 31, 0.89 at 16, **0.75 at 7**. At
+S/N ≤ 16 a true 10 % group difference reads as 7.5-8.9 %. The intercept rises to
+compensate, so the *value* stays roughly right while the *differences* shrink —
+the worse failure for a comparative study, since an offset cancels in a group
+comparison and a slope does not.
+
+**Crosstalk is clean except Gln** (NAA −0.014, MYO +0.009, GPC +0.003 tCr/tCr),
+which runs **−0.024 at S/N 110 worsening to −0.091 at S/N 3**. Glu+Gln tracks
+Glu at ~1.00, so **Glx is protected exactly where Glu is not** — they trade.
+
+---
+
+## 5. Gates: which to drop, which to keep
+
+On a uniform phantom every voxel has the same truth, so **gated minus ungated is
+the gate alone** — a separation real data cannot make, since there the kept and
+dropped voxels genuinely differ.
+
+| gate | S/N 3 | S/N 6 | S/N 18 | verdict |
+|---|---|---|---|---|
+| metabolite %SD ≤ 30 | **+6.3 %** | +0.8 % | +0.1 % | **drop** |
+| metabolite %SD ≤ 20 | **+16.4 %** | −1.3 % | +0.0 % | **drop** |
+| denominator %SD ≤ 10 | −14.2 % | −4.7 % | +0.2 % | **keep** |
+| S/N floor ≥ 8 | — | −6.1 % | −1.0 % | helps |
+
+**Drop the metabolite %SD gate.** `%SD = SD/value`, so a voxel that reads high
+gets a low %SD and survives — the gate selects on the quantity being measured,
+and it pushes bias **up**, the same direction as the fit's own error. At S/N 3 a
+20 % limit adds 16.4 points on top of an already +43 % bias while keeping 9 % of
+the grid. Already off by default.
+
+**Drop the chemical-shift-displacement (PRESS-overlap) gate.** With the box's
+own extent (100 voxels: 80 at full overlap, 20 at exactly 0.50) and **SNR
+matched**, fringe voxels are **not more biased** — interior +10.2 % against
+fringe +5.5 % at S/N 12-25, +3.9 % against +4.0 % at 25-45. The gate would
+remove voxels no worse than the ones it keeps. Displacement itself is ≤ 3 points
+in the interior and ≤ 6 at the fringe, and *negative*.
+
+> ⚠️ **A premise correction.** Displacement is *not* null on a uniform phantom —
+> **the box edge is itself a gradient**, so a fringe voxel's ratio moves even
+> with identical content inside. Composition contrast does **not** add to it
+> (fringe effect −3.50 → −2.69 → −2.37 points as contrast goes 0 → 1 → 2). The
+> mechanism is geometric, and heterogeneity is not what a gate would protect
+> against.
+
+**Keep tissue fraction and grey/white.** Both are known before any fit and are
+independent of the fitted value — the property that `%SD`, S/N, measured sigma
+and FWHM all fail (they correlate −0.53 to −0.91, +0.10 to +0.45, +0.31 to
++0.72 and −0.45 to −0.71 with the ratio respectively). Aggregation weights are
+tissue fraction, which is why the pipeline is safe by construction.
+
+⚠️ **The denominator %SD gate should stay, but not for the reason previously
+given.** It *helps* (Glu +25.5 % → +18.0 % at S/N 6) — but it is **not
+selection-free**: a voxel with a low Cre+PCr %SD has a **high** fitted
+denominator, so its ratio reads low. It is independent of the *metabolite*, not
+of the *ratio*. It survives on being biased opposite to the fit, which is a
+property of this fit's bias direction rather than a guarantee.
+
+**Weighting dominates gating.** Inverse-variance weighting achieves a comparable
+improvement (+44.0 % → +34.1 % at S/N 3) **without discarding anything**, where
+gates keep only 12-31 % of the grid at that SNR. One trap: LCModel reports
+**%SD, a relative uncertainty**, so `1/%SD²` is `value²` weighting and was the
+only scheme that made accuracy *worse* (+4.1 points). Use the absolute
+`ratio × %SD/100`. Verified the pipeline is safe here: `weighted_se` is the
+empirical SD of ratio values over √N (absolute), and `compare.py` converts the
+regional CRLB explicitly before the quadrature sum.
+
+---
+
+## 6. Spatial phase gradient effects
+
+**The disqualifying test passes: bias does not track local shim quality.** Over
+the nine 3×3 blocks of the measured `testcsi53` field map,
+ρ(local dispersion, summed bias) runs **−0.55 to +0.23, all p ≥ 0.12**, with the
+sign inconsistent and mostly *negative* — not a mechanism. Glu alone: ρ = −0.42,
+p = 0.26, and the two extreme blocks by dispersion give +13.8 % (lowest) and
++0.9 % (highest), opposite to what a shim effect predicts.
+
+🔑 **The flat-field control settles it.** At map ×0 the between-block bias spread
+is 0.283 (low noise) and 0.723 (high), against a low-vs-high-shim difference at
+×1 of only **0.036**. Block-to-block variation is noise and the shim contrast
+does not rise above it, so the effect is **bounded**, not merely unmeasured.
+
+**This is what the AC/DC comparison needed.** A group difference in Glu cannot
+be manufactured by a difference in shim quality at the residual amplitudes these
+studies carry.
+
+The two field statistics do different jobs and must not be conflated: the
+**within**-voxel spread (0.73-3.87 Hz, median 1.83) broadens each line —
+spatially varying T2\*; the **between**-voxel spread (SD 2.27 Hz by the phase
+map, 3.55 Hz by ECC's own linear term) dephases any sum over voxels. One costs
+linewidth, the other coherence.
+
+⚠️ **Two limits.** With n = 9 blocks the power is limited, so this bounds rather
+than excludes. And the ×0/×0.5/×1/×2 amplitude sweep is **knot-confounded**
+(knots 62-100 / 48-84 / 25-35) and is not separable, because scaling the map
+changes linewidth which moves the knots — holding them fixed would undo the
+manipulation. The result above rests on the *within*-scale block comparison,
+which is unaffected. Separately, a 3×3 block is 15 mm against a 10 mm acquired
+voxel — 1.5 voxels across — so the per-block readout is barely resolved.
+
+---
+
+## 7. `DKNTMN` 0.02 is optimal against noise-dependent bias
+
+**Confirms the single-voxel finding.** Single-voxel spectra at 0.05 ppm refitted
+at six stiffnesses, so the only variable is the baseline parameterisation.
+Signed total metabolite bias, `(Σ measured − Σ truth)/Σ truth`:
+
+| `DKNTMN` | knots | S/N ≤5 | 5-9 | 9-15 | 25-45 | 45+ | **span** |
+|---|---|---|---|---|---|---|---|
+| **0.02** | 38 | **+5.4** | **−1.1** | **−1.8** | **−1.7** | **−1.2** | **7.2** |
+| 0.05 | 38 | +20.4 | +16.6 | +13.3 | +4.0 | −0.9 | 21.3 |
+| 0.10 | 38 | +26.9 | +21.6 | +14.4 | +4.9 | −0.8 | 27.7 |
+| 0.15 | 31 | +27.9 | +22.6 | +15.5 | +6.5 | −0.2 | 28.1 |
+| 0.25 | 20 | +28.2 | +23.4 | +17.9 | +8.9 | +1.1 | 27.1 |
+| 0.50 | 11 | +24.3 | +21.2 | +17.9 | +12.1 | +7.5 | 16.8 |
+
+**At 0.02 the total metabolite bias is essentially flat in SNR — a 7.2-point
+span against 21-28 for every stiffer setting, about 4× more immune.** That
+reproduces **Figure 7** of the creatine study, and it is a property of 0.02
+specifically rather than of LCModel. The accuracy readout agrees independently:
+Σ|bias| is lowest at 0.02 in *every* SNR bin (2.367 / 1.759 / 1.257 / 0.813 /
+0.490 in tCr units, against 2.8 / 2.2 / 1.8 / 1.4 / 1.2 at 0.25) — that is
+**Figure S3**.
+
+🔑 **The mechanism runs opposite to the intuition that a flexible spline steals
+signal.** Bias at stiff settings is **positive** and grows as SNR falls: a
+spline that cannot follow the baseline leaves the **metabolites** to absorb it,
+and how much they absorb depends on the noise. At 0.02 the spline takes the
+baseline properly and the metabolites are left alone. This is consistent with
+Figure S2's conclusion that high `dknmtn` values are not recommended absent a
+near-ideal non-metabolite background in the basis.
+
+**`DKNTMN` 0.02 is therefore load-bearing for every SNR-dependence result in
+this study, not a formatting detail.** All the arm-1 and arm-2 curves above are
+at 0.02; at any stiffer setting they would carry an extra 20-28 points of
+SNR-driven total bias on top of what they report.
+
+---
+
+## What this study does not establish
+
+- **Absolute accuracy.** Everything is differential; absolute Glu/tCr moves
+  0.859 → 1.184 (+38 %) between `DKNTMN` 0.02 and 0.25 while the ECC
+  *difference* stays at +2-3 %.
+- **PCr/Cre.** Out of reach and marked do-not-read: the phantom's split comes
+  from a `.COORD` fit at 0.048 ppm where it is not identifiable, so it puts in an
+  arbitrary split and measures that it does not come back. Ruled out by
+  measurement as explanations: the MM30 prior, linewidth, and the shift priors.
+  No conflict with the creatine study, which establishes the split with a
+  single-voxel acquisition and its own basis.
+- **A net ECC verdict on bias**, for the reasons in §3.
+- **The Fermi choice beyond the PSF metrics**, for the sampling reason in §2.

@@ -568,6 +568,8 @@ variation, and see whether `N_eff` moves.
 ### 3.11 Bias study (gates the optional final ECC)
 
 > **STATUS: RUN, 2026-08-06.** All three arms complete, ~2500 LCModel fits.
+> **`docs/bias-study-summary.md` is the readable summary** — start there; this
+> section is the detail and the caveats.
 > Results are below; everything from *"Bias, not CRLB"* onward is the original
 > design, retained because the rationale still governs how the numbers are read.
 > Where a design assumption was overturned by the build it is marked inline.
