@@ -392,9 +392,17 @@ is ×6.5 overall** (5.5-7.0× across noise levels). So every result in this
 document that depends on SNR is also a result about shim quality:
 
 - **Glu (§4)** — bias falls from +16.5 % to +6.6 % on a 0.09 → 0.05 improvement,
-  purely from shim. ⚠️ **And it crosses zero near 0.04 ppm**, going slightly
-  negative below (−9.0 % at 0.03), so "narrower is better" is not monotone —
-  there is an optimum, not a limit.
+  purely from shim, and crosses zero near 0.04 ppm.
+
+  ⚠️ **Do not read that crossing as a property of Glu.** Glu's bias is set by
+  what it trades against, i.e. the non-metabolite background, and **this sweep
+  changes the background fraction at the same time**: the composite is not
+  narrowed with the metabolites (MM/Lip width is chemical-shift dispersion plus
+  T2, not shim), so it runs **0.50 of peak at 0.09 ppm down to 0.24 at 0.02**.
+  Part of the trend along the diagonal is therefore the background share
+  falling, not the shim. The crossing point is specific to this composite and
+  would move with a different MM/baseline; only the *direction* — narrower and
+  higher-SNR reduces the positive bias — is safe to carry over.
 - **Arm 2's slope compression** — the 0.75 slope at S/N 7 is a 0.09 ppm voxel's
   problem; at 0.05 the same voxel sits near S/N 31 where the slope is ~0.98.
   **A shim improvement recovers group-difference sensitivity directly.**
@@ -407,11 +415,29 @@ document that depends on SNR is also a result about shim quality:
 - **Arm 3 (§6)** — reducing the residual reduces inter-voxel dispersion as well,
   moving away from the ×4 condition where the shim-vs-bias hint appears.
 
-⚠️ **One thing to watch, not a reason against.** Knot count follows
-`2.6 × FWHM`, so narrower lines pull in more knots — at 0.02 ppm the fits ran
-90-100, above the ~80 that the fit range allows. If AC/DC reaches 0.02-0.03 ppm
-the baseline parameterisation should be re-checked at that linewidth rather than
-assumed to carry over.
+⚠️ **The 90-100 knots at 0.02 ppm are an LCModel FWHM error, and they do risk
+overfitting.** Comparing the *true* linewidth — measured on the noiseless NAA
+line — against LCModel's report:
+
+| target | TRUE FWHM | LCModel | under-report | knots obs | pred from TRUE | pred from LCM |
+|---|---|---|---|---|---|---|
+| **0.02** | 0.0205 | **0.0100** | **−51 %** | **100** | **79** | 162 |
+| 0.03 | 0.0307 | 0.0190 | −38 % | 72 | 53 | 85 |
+| 0.04 | 0.0402 | 0.0330 | −18 % | 49 | 40 | 49 |
+| 0.05 | 0.0501 | 0.0430 | −14 % | 37 | 32 | 38 |
+| 0.06 | 0.0600 | 0.0570 | −5 % | 30 | 27 | 28 |
+| 0.09 | 0.0901 | 0.0760 | −16 % | 19 | 18 | 21 |
+
+**LCModel under-reports by a median 18 %, and by 38-51 % at the narrow end**
+where its reported value appears to floor near 0.010. **The knot count follows
+LCModel's own estimate, not the true linewidth** — knots/pred(LCM) = 0.92
+against knots/pred(TRUE) = 1.15. So at 0.02 ppm the true linewidth warrants
+**79 knots, the ceiling the fit range allows**, and the spline is handed 100.
+
+**That is a real overfitting risk at exactly the linewidth AC/DC is aiming for**,
+and it is not a phantom artefact — it is how LCModel sets its own knot spacing.
+If AC/DC reaches 0.02-0.03 ppm, `DKNTMN` should be raised to impose the spacing
+the *true* linewidth implies rather than left to an estimate that is half of it.
 
 ---
 
