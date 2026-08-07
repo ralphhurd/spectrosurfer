@@ -147,50 +147,50 @@ false gives identical S/N, knot count and every concentration to all reported
 digits. There is no double correction, and the recon's ECC is the only one
 operating.
 
-⚠️ **The bias case is weaker than the SNR case, but the earlier "+39 % worse"
-was measured on an unphysical phantom and is withdrawn.** That number came from
-a phantom with **no eddy-current transient** — ECC with nothing to correct, only
-its cost to pay. Re-run with both of its inputs present (B0 dispersion 3.55 Hz
-and the measured transient), summed |bias| in tCr units:
+⚠️ **Everything previously reported about ECC and bias was measured on an
+eddy-free phantom and is withdrawn.** That condition is ECC with nothing to
+correct — all of its cost, none of its benefit — and it is not a control, it is
+a different experiment. Re-run with both inputs present (B0 dispersion 3.55 Hz
+and the measured transient), full arm 1, 7 linewidths × 5 noise levels × 8
+realisations:
 
-| estimator | S/N | no ECC | + ECC |
-|---|---|---|---|
-| voxel | 6 | 1.574 | 1.577 |
-| voxel | 16 | 1.057 | 1.055 |
-| voxel | 51 | 0.564 | 0.682 |
-| 5×5 sum | 14 → 15 | 1.020 | 1.110 |
-| 5×5 sum | 38 → 54 | 0.820 | 0.796 |
-| 5×5 sum | 77 → 103 | 0.653 | 0.627 |
+| estimator | S/N gain from ECC | summed bias change |
+|---|---|---|
+| single voxel | ×1.05 | **+1 %** |
+| **5×5 sum** | **×1.34** | **+3 %** |
 
-**ECC's effect on bias is ±4-9 %, not +39 %** — roughly neutral, slightly
-favourable on the sum at the two higher SNRs.
+**ECC is bias-neutral and delivers its SNR gain** — ×1.34 on the sum against the
+×1.41 measured on the SAGE export, and ×1.05 on the voxel, which is the real
+data's signature. Per-linewidth the bias changes scatter −41 % to +56 % around
+that mean with no consistent direction, so the effect is within this
+measurement's noise; the SNR gain is not.
 
-🔑 **And RH's proposed mechanism is the right one: `alphaB`, not a noisy phase.**
-The regularisation constant is strongly SNR-sensitive — on the single voxel it
-falls **0.0160 → 0.0004, a factor of 40, from S/N 6 to 51** — and **ECC lowers
-it** on the sum (0.0095 → 0.0021 at the middle level), which is exactly what a
-real SNR gain should do. The knot shift is the smaller, secondary effect:
+**The `DKNTMN` table is likewise overturned**, and the knot confound turns out
+not to need a stiff spline to remove. Same 5×5 sums, refitted:
 
-- **On the single voxel ECC does not move knots at all** (66.4/65.4, 66.6/66.6,
-  67.1/67.1).
-- **On the 5×5 sum it adds ~7** (45.9→52.6, 46.1→52.8, 46.0→53.0) while
-  consistently narrowing the line (0.0417→0.0380, 0.0392→0.0355, 0.0405→0.0374).
-  About half of that is what the 2.6 × FWHM rule predicts from the narrowing
-  alone; the remainder is unexplained but small.
-- **The knots differ by 7 while the bias barely moves**, which directly
-  contradicts the earlier claim that the knot shift drives a large bias change.
+| `DKNTMN` | knots no | knots ECC | bias no | bias ECC | ECC effect | alphaB no | alphaB ECC |
+|---|---|---|---|---|---|---|---|
+| **0.02** | 46.0 | 53.0 | **0.693** | **0.666** | **−4 %** | 0.0055 | 0.0016 |
+| 0.10 | 45.0 | 45.0 | 0.808 | 0.881 | +9 % | 0.0115 | 0.0072 |
+| 0.15 | 31.0 | 31.0 | 0.873 | 0.925 | +6 % | 0.0398 | 0.0307 |
+| 0.25 | 20.0 | 20.0 | 0.859 | 0.905 | +5 % | 0.1852 | 0.1390 |
 
-**Withdrawn as a result:** "ECC adds knots whether or not it narrows the line,
-in 100 % of pairs, mean +12.5". That was measured on the eddy-free phantom, and
-with a realistic transient ECC narrows the line every time and the knot change
-follows it in part.
+- **At the shipped 0.02, ECC is −4 %** — slightly better, not +39 % worse.
+- **The knots match exactly from `DKNTMN` 0.10 upward** (45/45, 31/31, 20/20),
+  so the branch difference disappears at moderate stiffness. The earlier claim
+  that only 0.25 could match them was an artefact of the eddy-free phantom.
+- **At matched knots ECC is +5 to +9 % *worse*, not 10 % better.** Both of the
+  earlier matched-knot readings were wrong, in opposite directions.
+- **`DKNTMN` 0.02 remains the best absolute setting** (0.666-0.693 against
+  0.808-0.925), consistent with §7.
 
-⚠️ **The 2.6 × FWHM rule does not fully predict the count here.** On the truth
-fit it is nearly exact (FWHM 0.048, 33 knots observed against 33.7 predicted),
-but across this run the observed count runs **1.24× the prediction** with
-rho = +0.72. So the rule sets the scale but something else — plausibly the
-reported FWHM differing from the one LCModel uses internally — moves it. Worth
-resolving before the rule is used as a ceiling.
+🔑 **`alphaB` is the mechanism, as RH proposed, and it shows both effects at
+once.** It is **lower with ECC at every stiffness** (0.0055 → 0.0016 at 0.02, a
+factor of 3.4), which is what a real SNR gain does to a regularisation constant.
+And it **rises 34× from `DKNTMN` 0.02 to 0.25** (0.0055 → 0.1852) — the
+regularisation blowing up as the spline is stiffened, which is what makes the
+stiff settings both more biased and more SNR-sensitive. The knot count is the
+visible symptom; alphaB is the variable doing the work.
 
 **Forward-looking:** ECC's usable water window tracks the shim,
 ρ(FWHM, water 1/e) = **−0.91**. Water is usable to 390 ms below 0.030 ppm
