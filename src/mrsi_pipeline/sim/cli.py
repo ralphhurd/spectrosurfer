@@ -68,6 +68,13 @@ def build_parser() -> argparse.ArgumentParser:
     common(arm2, replicates=8)
     arm2.add_argument("--metabolite", default="Glu")
 
+    gates = subs.add_parser("gates", help="Gate selection bias on a uniform "
+                                          "phantom: gated minus ungated is the "
+                                          "gate's own contribution.")
+    common(gates, replicates=8)
+    gates.add_argument("--metabolite", default="Glu")
+    gates.add_argument("--n-voxels", type=int, default=20)
+
     arm3 = subs.add_parser("arm3", help="Bias vs local shim quality over the "
                                         "nine 3x3 blocks.")
     common(arm3, replicates=6)
@@ -154,6 +161,17 @@ def main(argv: list[str] | None = None) -> int:
                           replicates=args.replicates, workers=args.workers,
                           lcmodel=args.lcmodel, **shared)
         path = write_points(points, out / "arm2_results.csv", args.metabolite)
+
+    elif args.arm == "gates":
+        from .arm1 import truth_ratios
+        from .gates import run_gates, write_gate_table
+
+        fits = run_gates(truth, out / "fits", basis_path=basis_path,
+                         basis=basis, metabolite=args.metabolite,
+                         replicates=args.replicates, n_voxels=args.n_voxels,
+                         workers=args.workers, lcmodel=args.lcmodel, **shared)
+        path = write_gate_table(fits, truth_ratios(truth)[args.metabolite],
+                                out / "gate_selection.csv")
 
     else:
         from .arm3 import run_arm3, write_blocks
