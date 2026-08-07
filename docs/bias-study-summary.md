@@ -434,10 +434,41 @@ LCModel's own estimate, not the true linewidth** — knots/pred(LCM) = 0.92
 against knots/pred(TRUE) = 1.15. So at 0.02 ppm the true linewidth warrants
 **79 knots, the ceiling the fit range allows**, and the spline is handed 100.
 
-**That is a real overfitting risk at exactly the linewidth AC/DC is aiming for**,
-and it is not a phantom artefact — it is how LCModel sets its own knot spacing.
-If AC/DC reaches 0.02-0.03 ppm, `DKNTMN` should be raised to impose the spacing
-the *true* linewidth implies rather than left to an estimate that is half of it.
+**That is not a phantom artefact — it is how LCModel sets its own knot
+spacing.** But raising `DKNTMN` to guard it was tested and **does not work**,
+which is worth knowing before anyone tries it. Run at true linewidths 0.0205 /
+0.0307 / 0.0501 ppm, three noise levels each:
+
+| true FWHM | true-FWHM ceiling | knots at `DKNTMN` 0.02 / 0.03 / 0.05 |
+|---|---|---|
+| 0.0205 | 79 | **100 / 100 / 87** |
+| 0.0307 | 53 | **100 / 100 / 87** |
+| 0.0501 | 32 | 67 / 67 / 67 |
+
+- **`DKNTMN` 0.03 does not bind at all** — identical knot counts to 0.02
+  everywhere. Max knots is `range/DKNTMN` = 4.2/0.03 = **140**, above the ~100
+  actually used, so the setting never engages.
+- **It still costs.** `alphaB` rises even where the knot count is unchanged
+  (0.0137 → 0.0461 at 0.0205 ppm, S/N 22 — a factor of 3.4), and the §7
+  SNR-immunity span worsens at **every** linewidth: 4.1 → 8.7 → 11.4 at
+  0.0205 ppm, 13.1 → 14.6 → 17.5 at 0.0307, 3.5 → 3.8 → 7.1 at 0.0501.
+- **Even 0.05, which does bind, does not reach the ceiling** (87 against 79 and
+  53) and its bias is worse. Reaching 53 at 0.0307 ppm would need `DKNTMN` 0.079.
+
+🔑 **The decisive point: the extra knots are not causing measurable harm.** At
+every linewidth `DKNTMN` 0.02 — with its 100 knots — gives the **lowest** summed
+bias (0.246 against 0.252 and 0.371 at the highest SNR, 0.0205 ppm). Restricting
+the spline makes accuracy worse, not better.
+
+**Because knot count is an upper bound on flexibility, not the flexibility
+itself — `alphaB` is.** LCModel regularises the spline, so having 100 knots
+available does not mean it uses them to overfit; the regularisation decides. That
+is the same variable §3 identified behind the ECC knot shift, and it is why
+every stiffening experiment in this study has come out worse.
+
+**So: keep `DKNTMN` 0.02, including at AC/DC resolution.** The over-reported
+knot count is a symptom worth monitoring, not a fault worth correcting, and the
+available lever makes it worse.
 
 ---
 
