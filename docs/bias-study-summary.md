@@ -369,6 +369,52 @@ voxel — 1.5 voxels across — so the per-block readout is barely resolved.
 
 ---
 
+## 6b. What an AC/DC shim improvement actually buys
+
+**A shim improvement is not a move along one axis.** Narrowing the line
+concentrates the same signal energy into fewer points, so the peak rises against
+unchanged noise — SNR and linewidth improve **together**, and the realisable
+path is a diagonal across arm 1's grid rather than a step along either edge.
+Measured at fixed k-space noise, so this is the shim acting alone:
+
+| linewidth | S/N (fixed noise) | Glu bias |
+|---|---|---|
+| 0.09 ppm | 13 | **+16.5 %** |
+| 0.07 | 17 | +8.8 % |
+| 0.06 | 22 | +8.6 % |
+| 0.05 | 31 | +6.6 % |
+| 0.04 | 43 | −4.9 % |
+| 0.03 | 56 | −9.0 % |
+| 0.02 | 76 | −5.2 % |
+
+**0.09 → 0.05 ppm is ×2.70 in SNR, 0.05 → 0.03 another ×2.33, and 0.09 → 0.02
+is ×6.5 overall** (5.5-7.0× across noise levels). So every result in this
+document that depends on SNR is also a result about shim quality:
+
+- **Glu (§4)** — bias falls from +16.5 % to +6.6 % on a 0.09 → 0.05 improvement,
+  purely from shim. ⚠️ **And it crosses zero near 0.04 ppm**, going slightly
+  negative below (−9.0 % at 0.03), so "narrower is better" is not monotone —
+  there is an optimum, not a limit.
+- **Arm 2's slope compression** — the 0.75 slope at S/N 7 is a 0.09 ppm voxel's
+  problem; at 0.05 the same voxel sits near S/N 31 where the slope is ~0.98.
+  **A shim improvement recovers group-difference sensitivity directly.**
+- **MYO (§4)** improves through the *other* mechanism, since its bias tracks
+  linewidth rather than SNR. So the two dominant metabolites are helped by the
+  two halves of the same change.
+- **ECC (§3)** — the usable water window tracks the shim at rho = −0.91, so a
+  narrower line both raises SNR *and* lengthens the interval ECC measures rather
+  than extrapolates.
+- **Arm 3 (§6)** — reducing the residual reduces inter-voxel dispersion as well,
+  moving away from the ×4 condition where the shim-vs-bias hint appears.
+
+⚠️ **One thing to watch, not a reason against.** Knot count follows
+`2.6 × FWHM`, so narrower lines pull in more knots — at 0.02 ppm the fits ran
+90-100, above the ~80 that the fit range allows. If AC/DC reaches 0.02-0.03 ppm
+the baseline parameterisation should be re-checked at that linewidth rather than
+assumed to carry over.
+
+---
+
 ## 7. `DKNTMN` 0.02 is optimal against noise-dependent bias
 
 **Confirms the single-voxel finding.** Single-voxel spectra at 0.05 ppm refitted
