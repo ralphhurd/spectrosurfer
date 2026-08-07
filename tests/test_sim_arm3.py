@@ -122,3 +122,42 @@ def test_the_analysed_grid_oversamples_the_acquisition():
         row[k, :] = 1.0
         peaks.append(int(np.argmax(resample_map(row.ravel(), (16, 16)).mean(axis=1))))
     assert len(set(peaks)) < 9
+
+
+def test_the_field_is_sampled_over_the_acquired_voxel_not_the_cell():
+    """phase_stats samples geom.voxel_size — the analysed 5 mm cell — but the
+    phantom broadens acquired 10 mm voxels, and a gradient spreads further over
+    10 mm than 5. Measured on testcsi53: 1.83 Hz over the cell against 2.22 Hz
+    over the voxel, which carries the simulated linewidth 0.0415 -> 0.0483 ppm."""
+    from mrsi_pipeline.sim.arm3 import acquired_field_stats
+
+    class _Geom:
+        voxel_size = (5.0, 5.0)
+        slice_thickness = 10.0
+        row_dir = np.array([1.0, 0.0, 0.0])
+        col_dir = np.array([0.0, 1.0, 0.0])
+        normal = np.array([0.0, 0.0, 1.0])
+        def analyzed_indices(self, n_cols, n_rows):
+            return [(i, j) for i in range(n_cols) for j in range(n_rows)]
+        def cell_center(self, ix, iy):
+            return np.array([ix * 5.0, iy * 5.0, 0.0])
+
+    captured = []
+
+    class _Phase:
+        data = np.zeros((4, 4, 4))
+        def __getattr__(self, name):
+            raise AttributeError(name)
+
+    import mrsi_pipeline.imaging.phase_stats as ps
+    original = ps._sample_box
+    ps._sample_box = lambda *a, **k: (captured.append(a[5]), np.zeros(27))[1]
+    try:
+        acquired_field_stats(_Geom(), _Phase(), None, analysed=2)
+    finally:
+        ps._sample_box = original
+    # Every call must ask for the 10 mm box, with the slice thickness intact.
+    assert captured, "no sampling happened"
+    for size in captured:
+        assert size[0] == pytest.approx(10.0) and size[1] == pytest.approx(10.0)
+        assert size[2] == pytest.approx(10.0)

@@ -117,7 +117,12 @@ def _field_map(args):
     phase, magnitude = load_b0map(inputs.phase)
     table = phase_stats(geometry, phase, magnitude=magnitude)
     rows = table[table.level != "3x3"]
-    return rows.mean_hz.values, rows.sd_hz.values
+    # sd_hz from phase_stats is sampled over the *analysed* 5 mm cell; the
+    # phantom broadens acquired 10 mm voxels, over which a gradient spreads
+    # further. See acquired_field_stats — worth 1.21x on this study.
+    from .arm3 import acquired_field_stats
+
+    return rows.mean_hz.values, acquired_field_stats(geometry, phase, magnitude)
 
 
 def main(argv: list[str] | None = None) -> int:

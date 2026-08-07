@@ -78,6 +78,48 @@ class BlockResult:
     ratios: dict[str, float]
 
 
+def acquired_field_stats(geometry, phase, magnitude=None, *, mask_frac=0.08,
+                         analysed: int = 9):
+    """Within-voxel field SD sampled over the **acquired** voxel, not the cell.
+
+    ⚠️ **`phase_stats` samples `geom.voxel_size`, which is the analysed 5 mm
+    cell** — but the phantom broadens *acquired* 10 mm voxels, and a field
+    gradient spreads further across 10 mm than across 5. Feeding the cell-sized
+    SD to the phantom therefore under-broadens it. Measured on testcsi53: median
+    within-box SD **1.83 Hz over the 5 mm cell against 2.22 Hz over the 10 mm
+    voxel**, a factor of 1.21, which carries the simulated linewidth from
+    0.0415 to 0.0483 ppm.
+
+    Slice thickness is included either way — that was not the omission.
+
+    ⚠️ **This does not fully close the gap.** The in vivo per-block linewidth is
+    0.048 ppm as LCModel reports it, i.e. ~0.0585 true at its ~18 % under-report,
+    so ~1.2x remains. `resample_map`'s averaging of the 9x9 map onto the 16x16
+    grid smooths the SD further and is the likely remainder; the plan's original
+    linewidth budget also predicted the phase map under-representing true
+    dephasing (5.11 Hz against an observed 6.13).
+    """
+    import numpy as np
+
+    from ..imaging.phase_stats import _sample_box
+
+    threshold = None
+    if magnitude is not None:
+        positive = magnitude.data[magnitude.data > 0]
+        if positive.size:
+            threshold = mask_frac * float(np.percentile(positive, 95))
+    vx, vy = geometry.voxel_size
+    # The acquired voxel is two analysed cells across in each direction.
+    size = (2.0 * vx, 2.0 * vy, geometry.slice_thickness)
+    out = []
+    for ix, iy in geometry.analyzed_indices(analysed, analysed):
+        values = _sample_box(phase, geometry.cell_center(ix, iy), geometry.row_dir,
+                             geometry.col_dir, geometry.normal, size,
+                             magnitude=magnitude, mag_thr=threshold)
+        out.append(float(np.std(values)) if values.size > 8 else np.nan)
+    return np.array(out)
+
+
 def resample_map(values: np.ndarray, matrix: tuple[int, int], *,
                  analysed: int = 9, fov_mm: float = 160.0,
                  subvoxel_mm: float = 5.0) -> np.ndarray:
