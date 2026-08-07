@@ -41,7 +41,13 @@ from .phantom import (LOCALISATION_PPM, MIN_WATER_RATIO_FOR_ECC, build_phantom,
 from .truth import GroundTruth
 
 #: Amplitude multipliers on the measured field map. 0 is the control.
-DEFAULT_MAP_SCALES = (0.0, 0.5, 1.0, 2.0)
+DEFAULT_MAP_SCALES = (0.0, 2.0, 4.0)
+#: ⚠️ x1 is NOT the in vivo condition. Per-block LCModel FWHM: x1 gives a median
+#: of 0.024 ppm against the observed 0.048, because ``extra_gaussian_hz`` is
+#: built from the phase map's *within-voxel* SD alone, which is smoothed
+#: relative to true dephasing. **x2 matches** (0.043, knots 35 vs 34) and x4
+#: overshoots, so the pair brackets the observed spread. x0 is kept as the
+#: flat-field control; x0.5 and x1 are dropped as unphysical.
 
 #: A Gaussian's FWHM is 2*sqrt(2 ln2) times its SD. The within-voxel field
 #: spread is quoted as an SD, the apodisation wants a FWHM.
@@ -65,6 +71,10 @@ class BlockResult:
     local_mean_hz: float
     snr: float
     n_knots: int
+    #: LCModel's own FWHM. Recorded because arm 3's whole premise is that the
+    #: simulated blocks span the observed linewidth range, and the x1 map turned
+    #: out to run at half of it — x2 is the condition that matches in vivo.
+    fwhm_ppm: float
     ratios: dict[str, float]
 
 
@@ -222,7 +232,8 @@ def run_arm3(
             local_sd, local_mean = stats[label]
             results.append(BlockResult(label, scale, sigma, replicate,
                                        local_sd * scale, local_mean * scale,
-                                       tab.snr, tab.n_knots, ratios))
+                                       tab.snr, tab.n_knots, tab.fwhm_ppm,
+                                       ratios))
         return results
 
     out: list[BlockResult] = []
@@ -241,6 +252,7 @@ def write_blocks(results: list[BlockResult], truth: GroundTruth, path: Path
         writer = csv.writer(handle)
         writer.writerow(["block", "map_scale", "sigma", "replicate",
                          "local_sd_hz", "local_mean_hz", "snr", "n_knots",
+                         "fwhm_ppm",
                          "metabolite", "truth", "measured", "bias_pct",
                          "sum_abs_bias_tcr"])
         for r in results:
@@ -252,6 +264,6 @@ def write_blocks(results: list[BlockResult], truth: GroundTruth, path: Path
                 writer.writerow([
                     r.label, r.map_scale, r.sigma, r.replicate,
                     round(r.local_sd_hz, 3), round(r.local_mean_hz, 3),
-                    r.snr, r.n_knots, name, round(want, 5),
+                    r.snr, r.n_knots, r.fwhm_ppm, name, round(want, 5),
                     "" if got is None else round(got, 5), bias, round(total, 5)])
     return path

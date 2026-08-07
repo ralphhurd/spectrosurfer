@@ -10,12 +10,16 @@ from mrsi_pipeline.sim.arm3 import (BLOCK_LABELS, DEFAULT_MAP_SCALES,
                                     block_indices, resample_map)
 
 
-def test_the_flat_field_control_is_included():
-    """x0 must be run: if it shows the same between-block spread as x1, the
-    spread is noise and the disqualifying test has nothing to disqualify."""
-    assert 0.0 in DEFAULT_MAP_SCALES
-    assert 1.0 in DEFAULT_MAP_SCALES
-    assert max(DEFAULT_MAP_SCALES) > 1.0        # a degraded arm too
+def test_the_scales_bracket_the_observed_linewidth():
+    """x1 is NOT the in vivo condition — it runs at half the observed linewidth
+    (per-block median 0.024 against 0.048), because extra_gaussian_hz uses the
+    phase map's within-voxel SD alone. x2 matches and x4 overshoots, so the two
+    bracket the observed spread; x0 stays as the flat-field control, which is
+    what carries the disqualifying test."""
+    assert 0.0 in DEFAULT_MAP_SCALES            # flat-field control
+    assert 2.0 in DEFAULT_MAP_SCALES            # matches in vivo
+    assert max(DEFAULT_MAP_SCALES) >= 4.0       # brackets from above
+    assert 1.0 not in DEFAULT_MAP_SCALES        # dropped as unphysical
 
 
 def test_blocks_tile_the_analysed_grid_without_overlap():
