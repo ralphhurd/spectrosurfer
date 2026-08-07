@@ -1,0 +1,173 @@
+"""``mrsi-bias``: run the §3.11 arms as commands rather than as scratch scripts.
+
+Every arm was developed against a truth built by ``mrsi-truth``, so that comes
+first::
+
+    mrsi-truth --data-dir ~/Desktop/mrsi_data/testcsi_test --out-dir ~/Desktop/truth
+    mrsi-bias grid  --truth ~/Desktop/truth/testcsi53_sum.COORD --out-dir ~/bias
+    mrsi-bias arm1  --truth ... --out-dir ~/bias
+    mrsi-bias arm2  --truth ... --out-dir ~/bias
+    mrsi-bias arm3  --truth ... --out-dir ~/bias --data-dir <study>
+
+``arm3`` needs the study as well, because its independent variable is the
+measured field map.
+
+**Defaults reproduce the runs the results in §3.11 come from.** Where an arm's
+conclusion depends on a setting the flag exists and the default is the one that
+was used, so a re-run reproduces rather than re-explores.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+DESCRIPTION = "Run an arm of the §3.11 bias study."
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="mrsi-bias", description=DESCRIPTION)
+    subs = parser.add_subparsers(dest="arm", required=True)
+
+    def common(sub, *, replicates: int) -> None:
+        sub.add_argument("--truth", required=True, type=Path,
+                         help="A .COORD from mrsi-truth.")
+        sub.add_argument("--out-dir", required=True, type=Path)
+        sub.add_argument("--basis", type=Path)
+        sub.add_argument("--lcmodel", type=Path)
+        sub.add_argument("--workers", type=int, default=10)
+        sub.add_argument("--replicates", type=int, default=replicates,
+                         help="Fits per cell. Never run this at 0: a noiseless "
+                              "fit lets the spline overfit and invents a "
+                              "residual that vanishes at realistic SNR.")
+        sub.add_argument("--points", type=int, default=4096)
+        sub.add_argument("--spectral-width", type=float, default=5000.0)
+        sub.add_argument("--hzppm", type=float, default=127.798625,
+                         help="This acquisition's field, not the basis'. ppm is "
+                              "the link between the two.")
+
+    grid = subs.add_parser("grid", help="Noise-normalised linewidth x SNR panel "
+                                        "for visual QC. Run before believing "
+                                        "any arm.")
+    common(grid, replicates=1)
+
+    arm1 = subs.add_parser("arm1", help="SNR x linewidth, crossed, two "
+                                        "estimators.")
+    common(arm1, replicates=8)
+    arm1.add_argument("--b0-sd-hz", type=float, default=0.0,
+                      help="Per-voxel B0 dispersion. 0 reproduces the published "
+                           "arm-1 run; 3.55 (from ECC's own linear term) is "
+                           "needed for any ECC comparison to mean anything.")
+    arm1.add_argument("--eddy-scale", type=float, default=0.0,
+                      help="Eddy-current transient, 1.0 = as measured. Without "
+                           "it ECC has nothing to gain and only its cost to pay.")
+
+    arm2 = subs.add_parser("arm2", help="Glu titration: slope, curvature, "
+                                        "crosstalk.")
+    common(arm2, replicates=8)
+    arm2.add_argument("--metabolite", default="Glu")
+
+    arm3 = subs.add_parser("arm3", help="Bias vs local shim quality over the "
+                                        "nine 3x3 blocks.")
+    common(arm3, replicates=6)
+    arm3.add_argument("--data-dir", required=True, type=Path,
+                      help="The study, for its field map.")
+    arm3.add_argument("--exam", help="Exam number, e.g. 32599. Auto-detected "
+                                     "when omitted. Not the scan id.")
+    return parser
+
+
+def _load(args):
+    from ..recon.cli import _default_basis
+    from .basis import read_basis
+    from .coord import read_coord
+    from .truth import truth_from_coord
+
+    truth = truth_from_coord(read_coord(args.truth.expanduser()))
+    basis_path = (args.basis or _default_basis()).expanduser()
+    return truth, basis_path, read_basis(basis_path)
+
+
+def _field_map(args):
+    """The measured map, on the analysed sub-voxel grid."""
+    from ..imaging.dicom import load_b0map
+    from ..imaging.discover import detect_exam, discover_exam_inputs
+    from ..imaging.pfile import read_mrsi_geometry
+    from ..imaging.phase_stats import phase_stats
+
+    data_dir = args.data_dir.expanduser()
+    # The *exam number* (32599), not the scan id (testcsi53) — different things,
+    # and detect_scan_id returns the wrong one for this lookup.
+    exam = args.exam or detect_exam(data_dir)
+    if not exam:
+        raise SystemExit(
+            f"error: could not detect an exam number in {data_dir}; pass --exam")
+    inputs = discover_exam_inputs(data_dir, exam)
+    if not inputs.phase:
+        raise SystemExit(f"error: no phase map found under {data_dir}")
+    geometry = read_mrsi_geometry(inputs.pfile)
+    phase, magnitude = load_b0map(inputs.phase)
+    table = phase_stats(geometry, phase, magnitude=magnitude)
+    rows = table[table.level != "3x3"]
+    return rows.mean_hz.values, rows.sd_hz.values
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if getattr(args, "replicates", 1) < 1:
+        print("error: --replicates must be at least 1; a noiseless fit is not "
+              "a null test, it is the spline overfitting", file=sys.stderr)
+        return 2
+
+    truth, basis_path, basis = _load(args)
+    out = args.out_dir.expanduser()
+    out.mkdir(parents=True, exist_ok=True)
+    shared = dict(points=args.points, dwell=1.0 / args.spectral_width,
+                  hzppm=args.hzppm)
+
+    if args.arm == "grid":
+        from .display import phantom_grid, render_phantom_grid
+
+        data = phantom_grid(truth, basis=basis, **shared)
+        path = render_phantom_grid(data, out / "phantom_grid.png")
+        print(f"wrote {path}", file=sys.stderr)
+        return 0
+
+    if args.arm == "arm1":
+        from .arm1 import knot_branch_check, run_arm1, write_cells
+
+        cells = run_arm1(truth, out / "fits", basis_path=basis_path,
+                         basis=basis, replicates=args.replicates,
+                         workers=args.workers, lcmodel=args.lcmodel,
+                         b0_sd_hz=args.b0_sd_hz, eddy_scale=args.eddy_scale,
+                         **shared)
+        path = write_cells(cells, truth, out / "arm1_results.csv")
+        for warning in knot_branch_check(cells):
+            print(f"warning: {warning}", file=sys.stderr)
+
+    elif args.arm == "arm2":
+        from .arm2 import run_arm2, write_points
+
+        points = run_arm2(truth, out / "fits", basis_path=basis_path,
+                          basis=basis, metabolite=args.metabolite,
+                          replicates=args.replicates, workers=args.workers,
+                          lcmodel=args.lcmodel, **shared)
+        path = write_points(points, out / "arm2_results.csv", args.metabolite)
+
+    else:
+        from .arm3 import run_arm3, write_blocks
+
+        mean_hz, sd_hz = _field_map(args)
+        results = run_arm3(truth, out / "fits", basis_path=basis_path,
+                           basis=basis, mean_hz=mean_hz, sd_hz=sd_hz,
+                           replicates=args.replicates, workers=args.workers,
+                           lcmodel=args.lcmodel, **shared)
+        path = write_blocks(results, truth, out / "arm3_results.csv")
+
+    print(f"wrote {path}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

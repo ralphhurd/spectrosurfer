@@ -574,11 +574,21 @@ variation, and see whether `N_eff` moves.
 
 #### Results
 
-**Reproduce:** `sim/arm1.py` (SNR × linewidth), `sim/arm2.py` (Glu titration),
-`sim/arm3.py` (field map over the nine 3×3 blocks), on a truth from
-`mrsi-truth --data-dir <study> --out-dir <dir>`. `sim/display.py` renders the
-noise-normalised linewidth × SNR panel for visual QC before any of it is
-believed. There is **no `mrsi-bias` CLI yet** — the arms are library functions.
+**Reproduce:**
+
+```bash
+mrsi-truth --data-dir <study> --out-dir <dir>
+mrsi-bias grid --truth <dir>/<scan>_sum.COORD --out-dir <bias>   # visual QC first
+mrsi-bias arm1 --truth ... --out-dir <bias>
+mrsi-bias arm2 --truth ... --out-dir <bias>
+mrsi-bias arm3 --truth ... --out-dir <bias> --data-dir <study>
+```
+
+`arm3` needs the study as well, since its independent variable is the measured
+field map. **Defaults reproduce the runs these results come from** — where a
+conclusion depends on a setting the flag exists and its default is the one that
+was used, so a re-run reproduces rather than re-explores. `--replicates 0` is
+refused: a noiseless fit is not a null test.
 
 ##### What had to be true before any arm was believed
 
