@@ -762,6 +762,46 @@ look **39 % worse** on summed bias despite a 1.38× SNR gain. Refit with the
 baseline stiffened until both conditions land on 20 knots and the sign reverses:
 **ECC is 10 % better**, which is what its SNR gain predicts.
 
+##### The ECC knot shift is caused by ECC and cannot be matched away
+
+The obvious repair — refit both conditions at a `DKNTMN` that lands them on one
+knot count — was tried and **should not be used**, for two reasons.
+
+**It costs more than it fixes.** The only setting where the counts agreed was
+`DKNTMN` 0.25, which the table below shows is the worst of the six for absolute
+bias and which carries 27 points of SNR-driven total bias against 7 at 0.02.
+Matching there trades a branch confound for a larger one.
+
+**And the shift is not a nuisance to be held fixed — it is part of what ECC
+does.** Apodising the narrower condition up to a common width (so both are
+fitted at `DKNTMN` 0.02, no spline stiffening) leaves the counts still apart:
+over 72 no-ECC/+ECC pairs of 5×5 sums, **`knots(ECC) − knots(no-ECC)` is
+positive in 100 % of pairs, mean +12.5**, while only 65 % of those pairs are
+actually narrower with ECC. The knot difference therefore does not follow the
+linewidth difference — within pairs the correlation is **+0.82**, the *opposite*
+sign to the global rho(FWHM, knots) = −0.96 that would explain it. ECC adds
+knots whether or not it narrows the line.
+
+The mechanism that fits: ECC's phase estimate is itself noisy (§ the water
+window is 17 % of the readout), so applying it leaves residual structure the
+spline must follow. That is a real consequence of the correction, not an
+artefact of how it was fitted.
+
+**So the honest reading of the ECC arm is the unmatched one at `DKNTMN` 0.02:
+post-ZF ECC makes the summed fit worse (+39 % on summed bias) when there is no
+eddy-current transient for it to remove, and the cost shows up as baseline
+complexity.** With a measured transient present the same comparison is +1 %,
+i.e. the gain offsets the cost. Neither number should be quoted without the
+other, and the earlier "at matched knots ECC is 10 % better" is withdrawn — it
+was obtained by making the spline too stiff to respond to the very effect.
+
+**The same argument applies to arm 3's amplitude sweep** (knots 62-100 at ×0,
+48-84 at ×1, 25-35 at ×2). Scaling the field map changes the linewidth, which
+moves the knots; holding them fixed would undo the manipulation. That sweep is
+**not separable** and stays unquotable, which does not affect arm 3's actual
+result — the disqualifying test is the *within*-scale comparison across blocks,
+carried by the flat-field control.
+
 ⚠️ **`DKNTMN` 0.25 is diagnostic scaffolding, NOT a recommendation.** Read the
 no-ECC column of that same refit: summed bias is **0.579 / 0.673 / 0.700 /
 1.072** at `DKNTMN` 0.02 / 0.10 / 0.15 / 0.25 — **monotonically worse as the
