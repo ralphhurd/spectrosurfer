@@ -764,38 +764,32 @@ look **39 % worse** on summed bias despite a 1.38× SNR gain. Refit with the
 baseline stiffened until both conditions land on 20 knots and the sign reverses:
 **ECC is 10 % better**, which is what its SNR gain predicts.
 
-##### The ECC knot shift is caused by ECC and cannot be matched away
+##### ⚠️ SUPERSEDED — the whole ECC/knot analysis below was eddy-free
 
-The obvious repair — refit both conditions at a `DKNTMN` that lands them on one
-knot count — was tried and **should not be used**, for two reasons.
+**Everything in this subsection and the "matched knots" claim above was measured
+on a phantom with no eddy-current transient**, i.e. ECC with nothing to correct:
+all of its cost, none of its benefit. That is not a control, it is a different
+experiment. `docs/bias-study-summary.md` §3 carries the replacement. In brief,
+re-run with B0 dispersion 3.55 Hz **and** the measured transient:
 
-**It costs more than it fixes.** The only setting where the counts agreed was
-`DKNTMN` 0.25, which the table below shows is the worst of the six for absolute
-bias and which carries 27 points of SNR-driven total bias against 7 at 0.02.
-Matching there trades a branch confound for a larger one.
+* **ECC is bias-neutral and delivers its SNR gain** — ×1.34 on the 5×5 sum
+  against ×1.41 measured, ×1.05 on the voxel; summed bias +3 % and +1 %, with
+  the per-linewidth scatter (−41 % to +56 %) showing that is inside the noise.
+* **At the shipped `DKNTMN` 0.02, ECC is −4 %**, not +39 % worse.
+* **Knots match exactly from `DKNTMN` 0.10 upward** (45/45, 31/31, 20/20), so
+  the claim that only 0.25 could match them was also an eddy-free artefact —
+  and **at matched knots ECC is +5 to +9 % worse, not 10 % better.** Both
+  earlier matched-knot readings were wrong, in opposite directions.
+* **`alphaB` is the mechanism, not a noisy phase** (RH). It is lower with ECC at
+  every stiffness (0.0055 → 0.0016 at 0.02) as a real SNR gain should make it,
+  and rises **34× from `DKNTMN` 0.02 to 0.25** — the regularisation blowing up
+  as the spline stiffens. Knot count is the symptom; alphaB does the work.
+* On the single voxel **ECC does not move knots at all** (66.4/65.4, 66.6/66.6,
+  67.1/67.1), which the eddy-free run had reported as +12.5 in 100 % of pairs.
 
-**And the shift is not a nuisance to be held fixed — it is part of what ECC
-does.** Apodising the narrower condition up to a common width (so both are
-fitted at `DKNTMN` 0.02, no spline stiffening) leaves the counts still apart:
-over 72 no-ECC/+ECC pairs of 5×5 sums, **`knots(ECC) − knots(no-ECC)` is
-positive in 100 % of pairs, mean +12.5**, while only 65 % of those pairs are
-actually narrower with ECC. The knot difference therefore does not follow the
-linewidth difference — within pairs the correlation is **+0.82**, the *opposite*
-sign to the global rho(FWHM, knots) = −0.96 that would explain it. ECC adds
-knots whether or not it narrows the line.
-
-The mechanism that fits: ECC's phase estimate is itself noisy (§ the water
-window is 17 % of the readout), so applying it leaves residual structure the
-spline must follow. That is a real consequence of the correction, not an
-artefact of how it was fitted.
-
-**So the honest reading of the ECC arm is the unmatched one at `DKNTMN` 0.02:
-post-ZF ECC makes the summed fit worse (+39 % on summed bias) when there is no
-eddy-current transient for it to remove, and the cost shows up as baseline
-complexity.** With a measured transient present the same comparison is +1 %,
-i.e. the gain offsets the cost. Neither number should be quoted without the
-other, and the earlier "at matched knots ECC is 10 % better" is withdrawn — it
-was obtained by making the spline too stiff to respond to the very effect.
+**Method note worth keeping:** "ECC appears harmful" should have been read as a
+signal that the phantom was missing one of ECC's two inputs, not as a result.
+Three separate conclusions were drawn from the same incomplete condition.
 
 **The same argument applies to arm 3's amplitude sweep** (knots 62-100 at ×0,
 48-84 at ×1, 25-35 at ×2). Scaling the field map changes the linewidth, which
