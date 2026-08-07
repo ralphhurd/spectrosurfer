@@ -147,19 +147,50 @@ false gives identical S/N, knot count and every concentration to all reported
 digits. There is no double correction, and the recon's ECC is the only one
 operating.
 
-⚠️ **The bias case is not clean, and the two numbers travel together.** At the
-shipped `DKNTMN` 0.02 the summed fit is **+39 % worse** on summed bias with no
-eddy transient present, and **+1 %** with the measured one — i.e. the cost is
-real and the gain roughly offsets it. The cost appears as baseline complexity:
-ECC adds knots in **100 % of 72 no-ECC/+ECC pairs, mean +12.5**, and does so
-whether or not it narrows the line (within-pair ρ(ΔFWHM, Δknots) = +0.82, the
-*opposite* sign to the global ρ = −0.96 that would explain it). The mechanism
-that fits: ECC's phase estimate is noisy — water constrains only 17 % of the
-readout — so applying it leaves residual structure the spline must follow.
+⚠️ **The bias case is weaker than the SNR case, but the earlier "+39 % worse"
+was measured on an unphysical phantom and is withdrawn.** That number came from
+a phantom with **no eddy-current transient** — ECC with nothing to correct, only
+its cost to pay. Re-run with both of its inputs present (B0 dispersion 3.55 Hz
+and the measured transient), summed |bias| in tCr units:
 
-**That knot shift is caused by ECC and cannot be matched away**, so an earlier
-"at matched knots ECC is 10 % better" is withdrawn: it was obtained by making
-the spline too stiff to respond to the effect being measured.
+| estimator | S/N | no ECC | + ECC |
+|---|---|---|---|
+| voxel | 6 | 1.574 | 1.577 |
+| voxel | 16 | 1.057 | 1.055 |
+| voxel | 51 | 0.564 | 0.682 |
+| 5×5 sum | 14 → 15 | 1.020 | 1.110 |
+| 5×5 sum | 38 → 54 | 0.820 | 0.796 |
+| 5×5 sum | 77 → 103 | 0.653 | 0.627 |
+
+**ECC's effect on bias is ±4-9 %, not +39 %** — roughly neutral, slightly
+favourable on the sum at the two higher SNRs.
+
+🔑 **And RH's proposed mechanism is the right one: `alphaB`, not a noisy phase.**
+The regularisation constant is strongly SNR-sensitive — on the single voxel it
+falls **0.0160 → 0.0004, a factor of 40, from S/N 6 to 51** — and **ECC lowers
+it** on the sum (0.0095 → 0.0021 at the middle level), which is exactly what a
+real SNR gain should do. The knot shift is the smaller, secondary effect:
+
+- **On the single voxel ECC does not move knots at all** (66.4/65.4, 66.6/66.6,
+  67.1/67.1).
+- **On the 5×5 sum it adds ~7** (45.9→52.6, 46.1→52.8, 46.0→53.0) while
+  consistently narrowing the line (0.0417→0.0380, 0.0392→0.0355, 0.0405→0.0374).
+  About half of that is what the 2.6 × FWHM rule predicts from the narrowing
+  alone; the remainder is unexplained but small.
+- **The knots differ by 7 while the bias barely moves**, which directly
+  contradicts the earlier claim that the knot shift drives a large bias change.
+
+**Withdrawn as a result:** "ECC adds knots whether or not it narrows the line,
+in 100 % of pairs, mean +12.5". That was measured on the eddy-free phantom, and
+with a realistic transient ECC narrows the line every time and the knot change
+follows it in part.
+
+⚠️ **The 2.6 × FWHM rule does not fully predict the count here.** On the truth
+fit it is nearly exact (FWHM 0.048, 33 knots observed against 33.7 predicted),
+but across this run the observed count runs **1.24× the prediction** with
+rho = +0.72. So the rule sets the scale but something else — plausibly the
+reported FWHM differing from the one LCModel uses internally — moves it. Worth
+resolving before the rule is used as a ceiling.
 
 **Forward-looking:** ECC's usable water window tracks the shim,
 ρ(FWHM, water 1/e) = **−0.91**. Water is usable to 390 ms below 0.030 ppm
@@ -353,12 +384,11 @@ them need a re-run via `mrsi-bias`.
    study never sees**, and should probably be dropped or relabelled. Needs: the
    phantom's per-voxel FWHM distribution against the in vivo 81 (0.019-0.096,
    median 0.048).
-2. **Is `alphaB` the real mechanism behind the ECC knot shift, not a noisy
-   phase?** RH: with strong water and smooth extrapolation the phase estimate
-   should be good, ECC should move knots only via improved linewidth, and the
-   larger effect should be on the SNR-sensitive regularisation constant. That is
-   directly testable — `alpha_b` is already parsed onto `TabResult` — and if it
-   holds, §3's "residual structure the spline must follow" explanation is wrong.
+2. ✅ **`alphaB`, not a noisy phase — ANSWERED, RH was right.** See §3: alphaB
+   falls 40× from S/N 6 to 51 and ECC lowers it; the knot shift is secondary and
+   zero on the single voxel; the "+39 % worse" came from an eddy-free phantom
+   and is withdrawn. §3's "residual structure the spline must follow"
+   explanation was wrong.
 3. **Is the water-floor threshold well chosen?** `DEFAULT_WATER_FLOOR = 0.02`
    sets where the phase estimate stops being trusted and extrapolation takes
    over. Sweep it and see whether the ECC results move.
