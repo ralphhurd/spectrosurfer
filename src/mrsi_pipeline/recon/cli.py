@@ -1,0 +1,598 @@
+"""``mrsi-recon``: GE P-file to per-ROI results, without an external LCModel CSV.
+
+Runs the whole chain in one command::
+
+    P-file -> recon -> per-sub-voxel .RAW -> LCModel -> study CSV -> ROI results
+
+The study CSV it writes is the same file the legacy path consumes, so a study
+processed this way drops into the rest of the pipeline unchanged. What it adds is
+provenance: every recon parameter is recorded, and the ROI results carry a
+**measured** independent-sample count rather than one inferred from the zero-fill
+ratio (see :mod:`mrsi_pipeline.recon.neff`).
+
+The legacy path stays available — ``mrsi-pipeline`` still reads an existing CSV —
+which is what makes the two comparable (``docs/recon-plan.md`` §3.9).
+
+**On Col/Row labels.** They are cosmetic. ``mask_value`` — the key everything
+joins on — is ``(row - row_min) * n_cols + (col - col_min) + 1``, so it depends
+only on the raster *order*, not on where the labels start. Writing 12..20 or
+13..21 gives byte-identical ROI results (verified). The output therefore uses the
+acquisition's own isocenter, 16, and ``--label-center`` exists only to match some
+other export's numbering. What must match the segmentation is the ordering, and
+that is guarded by the grid-shape cross-check against the P-file.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+
+from .fermi import DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="mrsi-recon",
+        description="Reconstruct and fit a study from its GE P-file.",
+    )
+    src = p.add_argument_group("inputs")
+    src.add_argument("--data-dir", required=True, type=Path,
+                     help="Study directory: the P-file and segmentation .txt files.")
+    src.add_argument("--pfile", type=Path,
+                     help="GE P-file. Auto-discovered from --data-dir when omitted.")
+    src.add_argument("--scan-id", help="Scan id prefix. Auto-detected when omitted.")
+    src.add_argument("--out-dir", type=Path,
+                     help="Output root (default: a GUI_out sibling of the study).")
+
+    rc = p.add_argument_group("recon")
+    rc.add_argument("--no-fermi", dest="fermi", action="store_false",
+                    help=f"Disable the k-space Fermi filter (on by default at "
+                         f"{DEFAULT_DIAMETER_PCT:.0f}/{DEFAULT_TRANSITION_PCT:.0f}). "
+                         f"It trades spatial resolution for SNR; see the module "
+                         f"docs for the measured trade.")
+    rc.add_argument("--fermi-diameter", type=float, default=DEFAULT_DIAMETER_PCT,
+                    help=f"Fermi diameter as %% of the acquired matrix (SAGE "
+                         f"convention; the 50%% point). Default "
+                         f"{DEFAULT_DIAMETER_PCT:.0f}.")
+    rc.add_argument("--fermi-transition", type=float,
+                    default=DEFAULT_TRANSITION_PCT,
+                    help=f"Fermi transition width as %% of the matrix, measured "
+                         f"90%%->10%%. Default {DEFAULT_TRANSITION_PCT:.0f} — a "
+                         f"sharp transition barely suppresses the sidelobes that "
+                         f"cause distant bleed.")
+    rc.add_argument("--fermi-legacy", action="store_true",
+                    help="Reproduce the MATLAB's as-written filter, which divides "
+                         "by kt outside the exponential. Byte-exact reproduction "
+                         "of prior analyses only — it is a different filter from "
+                         "the one the MATLAB's parameters describe (see "
+                         "--fermi-matlab), so do not use it as a comparison arm.")
+    rc.add_argument("--fermi-matlab", action="store_true",
+                    help="Set the Fermi geometry from the MATLAB's own fixed "
+                         "parameters (cutoff = matrix/4, kt = 2) applied in the "
+                         "CORRECT form: diameter 50%%, transition 54.9%% at a 16 "
+                         "matrix. This is the like-for-like comparison against "
+                         "the legacy recon; --fermi-legacy reproduces its "
+                         "arithmetic slip instead. Overrides --fermi-diameter "
+                         "and --fermi-transition.")
+    rc.add_argument("--ecc", action="store_true",
+                    help="Water-referenced ECC on the acquired grid (physical).")
+    rc.add_argument("--no-ecc-zf", dest="ecc_zf", action="store_false",
+                    help="Disable post-zerofill ECC (on by default). It removes an "
+                         "interpolation beat and roughly doubles the "
+                         "independent-sample count at no lineshape cost. Switch it "
+                         "off to run the §3.11 bias study, which has not yet been "
+                         "done.")
+    rc.add_argument("--ecc-extrapolation", default="linear",
+                    choices=("linear", "hold", "none"),
+                    help="Phase treatment past water decay. Default linear.")
+    rc.add_argument("--prewhiten", action="store_true",
+                    help="Roemer coil combination using the measured noise "
+                         "covariance. Loses SNR when --fermi is on; see the module "
+                         "docs before enabling.")
+
+    fit = p.add_argument_group("fitting")
+    fit.add_argument("--basis", type=Path, help="LCModel .basis (overrides the default).")
+    fit.add_argument("--lcmodel", type=Path, help="LCModel binary (overrides $LCMODEL_BINARY).")
+    fit.add_argument("--workers", type=int, default=6,
+                     help="Concurrent LCModel fits. Results are independent of this.")
+    fit.add_argument("--label-center", type=int,
+                     help="Relabel the CSV's Col/Row about this isocenter, e.g. 17. "
+                          "Cosmetic only: mask_value is derived from the raster "
+                          "order, which is offset-invariant, so the ROI results are "
+                          "identical either way (verified). Defaults to the physical "
+                          "index, i.e. isocenter 16.")
+    fit.add_argument("--reuse", action="store_true",
+                     help="Reuse per-voxel fits already on disk (resumes a run).")
+    fit.add_argument("--plot-voxels", nargs="+", metavar="COL,ROW",
+                     help="Also render per-sub-voxel plots for these voxels, e.g. "
+                          "--plot-voxels 17,17 18,17. Per-voxel plotting is off by "
+                          "default (§3.7) — this is the escape hatch for chasing a "
+                          "gate failure or a divergence between the estimators.")
+    fit.add_argument("--no-regions", dest="regions", action="store_false",
+                     help="Skip the per-anatomy regional fits. They are on by "
+                          "default: the regional .PS is the artefact worth "
+                          "looking at, and the diagnostic for whether the "
+                          "combination worked (§3.7).")
+    fit.add_argument("--no-aggregate", action="store_true",
+                     help="Stop after writing the study CSV; skip the ROI join.")
+    fit.add_argument("--no-spectra-png", dest="spectra_png", action="store_false",
+                     help="Skip Figure 2's panel C — the analysed sub-voxel "
+                          "spectra on a shared, noise-normalised scale. It is "
+                          "the qualitative check the numbers do not give: water "
+                          "suppression across the slab, lipid bleed, which "
+                          "corner of the grid is worth fitting.")
+
+    # Same names and defaults as `mrsi-analyze`: the two entry points must not
+    # disagree about which sub-voxels count, and the GUI passes the Segmentation
+    # tab's values straight through.
+    g = p.add_argument_group("gates")
+    g.add_argument("--tissue-threshold", type=float, default=0.1)
+    g.add_argument("--metab-crlb", type=float, default=None,
+                   help="CRLB limit on the metabolite under study. OFF by default: it selects on the value, not the quality (rho(ratio,%%SD) -0.5 to -0.9; kept sub-voxels average 94-205%% higher than rejected ones). Give a number, e.g. 30, to reproduce prior work.")
+    g.add_argument("--denom-crlb", type=float, default=10.0)
+    g.add_argument("--gm-gate", action="store_true", help="Enable gm/(gm+wm) gate.")
+    g.add_argument("--gm-min", type=float, default=0.5)
+    return p
+
+
+def default_output_root(data_dir: Path) -> Path:
+    """Where a run writes when ``--out-dir`` is not given: a ``GUI_out`` sibling.
+
+    Shared with the GUI, which looks here for the study CSV: if the two computed
+    it separately, a defaulted run would write where the Results page does not
+    look, and the page would report no fits for a study it had just fitted.
+    """
+    return data_dir.parent.parent / "GUI_out"
+
+
+def _gates_from(args):
+    from ..io.config import Gates
+
+    return Gates(
+        tissue_threshold=args.tissue_threshold,
+        metab_crlb_limit=args.metab_crlb,
+        denom_crlb_limit=args.denom_crlb,
+        gm_gate_enabled=args.gm_gate,
+        gm_min=args.gm_min,
+    )
+
+
+def _fermi_params(diameter_pct: float, transition_pct: float, matrix: int):
+    """SAGE's (diameter %, transition %) -> our (cutoff radius, kt).
+
+    Thin alias for :func:`~mrsi_pipeline.recon.fermi.sage_parameters`, which owns
+    the conversion in both directions — one definition, or a filter ends up
+    quoted in a convention it was not measured in.
+    """
+    from .fermi import sage_parameters
+
+    return sage_parameters(diameter_pct, transition_pct, matrix)
+
+
+#: Where a run's wall clock goes, measured (testcsi_legacy, 99 sub-voxels, 4
+#: regions, 18 workers, ~25s total): recon 0.7s, per-voxel fits 21.5s, ROI join
+#: <0.1s, regional fits and their plots 3.3s. Both fit stages are parallel, and
+#: a study has far fewer regions than sub-voxels, so the regional stage is one
+#: round of LCModel-plus-Ghostscript whatever the region count — it does not
+#: grow the way the grid does.
+_STAGE_RECON = 0.03
+_STAGE_FITS = 0.84
+_STAGE_REGIONS = 0.13
+
+
+def main(argv: list[str] | None = None,
+         progress: Callable[[float, str], None] | None = None) -> int:
+    """Run the recon and fit. ``progress`` is called with ``(fraction, stage)``.
+
+    The callback exists for the GUI: fitting a grid is minutes, and a frozen
+    window is indistinguishable from a hung one.
+    """
+    from ..io.config import detect_scan_id, discover_pfile
+    from ..lcmodel.assemble import write_assembled_csv
+    from ..lcmodel.control import LCModelControl, basis_hzpppm
+    from ..lcmodel.study import fit_grid, summarize
+    from ..pipeline import run_pipeline
+    from ..reporting.writer import results_to_string, write_results
+    from .ecc import ECCSettings
+    from .neff import spatial_noise
+    from .recon import reconstruct
+
+    args = build_parser().parse_args(argv)
+    report = progress or (lambda fraction, stage: None)
+    report(0.0, "reading the P-file")
+    data_dir = args.data_dir.expanduser()
+
+    pfile = args.pfile or discover_pfile(data_dir)
+    if not pfile:
+        print(f"error: no P-file found in {data_dir}", file=sys.stderr)
+        return 1
+    scan_id = args.scan_id or detect_scan_id(data_dir) or "scan"
+    out_root = (args.out_dir or default_output_root(data_dir)).expanduser()
+    out_root.mkdir(parents=True, exist_ok=True)
+
+    ecc = ECCSettings(extrapolation=args.ecc_extrapolation)
+    started = time.time()
+    result = reconstruct(
+        pfile,
+        fermi=args.fermi, fermi_legacy=args.fermi_legacy,
+        ecc=ecc if args.ecc else None,
+        ecc_zf=ecc if args.ecc_zf else None,
+        prewhiten=args.prewhiten,
+        **_fermi_kwargs(args, pfile),
+    )
+    print(f"# recon: {result.layout.n_coils} coils, {result.layout.matrix[0]}x"
+          f"{result.layout.matrix[1]} -> {result.zerofill}x{result.zerofill}, "
+          f"{time.time() - started:.0f}s", file=sys.stderr)
+    if result.water is not None:
+        print(f"# water QC: {result.water.summary()}", file=sys.stderr)
+
+    report(_STAGE_RECON, "measuring noise")
+    fids = result.fids()
+    grid = result.label_grid(args.label_center)
+    noise = spatial_noise(fids, result.layout.spectral_width)
+
+    # HZPPPM describes THIS acquisition's field, from the P-file header. The
+    # basis was collected on a different scanner and carries its own HZPPPM;
+    # ppm is the link between them, which is exactly what LCModel needs each
+    # value for. The nominal 127.765093 that used to be hardcoded happened to
+    # match the basis, not the data.
+    basis_path = args.basis or _default_basis()
+    template = LCModelControl(
+        basis=basis_path, raw=Path("/dev/null"), title=scan_id,
+        hzpppm=result.hzppm,
+        deltat=1.0 / result.layout.spectral_width, nunfil=result.layout.points)
+    started = time.time()
+    def on_voxel(p) -> None:
+        report(_STAGE_RECON + _STAGE_FITS * p.done / max(p.total, 1),
+               f"fitting sub-voxel {p.done}/{p.total}")
+
+    fits = fit_grid(fids, grid, template, out_root, scan_id=scan_id,
+                    binary=args.lcmodel, workers=args.workers,
+                    reuse_existing=args.reuse, progress=on_voxel)
+    print(f"# fitted {len(fits)} sub-voxels in {time.time() - started:.0f}s | "
+          f"{summarize(fits)}", file=sys.stderr)
+
+    if args.spectra_png:
+        report(_STAGE_RECON + _STAGE_FITS, "drawing panel C")
+        _render_spectra(args, result, fids, grid, noise, out_root, scan_id,
+                        template.hzpppm)
+
+    csv_path = write_assembled_csv(fits, out_root / f"{scan_id}_r_subcort.csv")
+    print(f"wrote {csv_path}", file=sys.stderr)
+    _write_manifest(out_root / f"{scan_id}_recon_manifest.json", args, pfile,
+                    result, noise, csv_path)
+
+    if args.no_aggregate:
+        report(1.0, "done")
+        return 0
+    report(_STAGE_RECON + _STAGE_FITS, "joining ROIs")
+    joined = _STAGE_RECON + _STAGE_FITS
+
+    # The ROI join, with the measured independent count rather than the estimate.
+    # Built explicitly rather than via from_scan_dir: segmentation lives with the
+    # study while the CSV we just wrote lives in the output root, and
+    # from_scan_dir would also insist on finding an existing CSV — the very thing
+    # this path exists to stop needing.
+    config = _config_for(data_dir, scan_id, csv_path, pfile, _gates_from(args))
+    pipeline = run_pipeline(config, spatial_noise=noise)
+    _write_gate_report(pipeline, config.gates, out_root, scan_id)
+
+    if args.regions:
+        def on_region(done: int, total: int, region: str) -> None:
+            report(joined + _STAGE_REGIONS * done / max(total, 1),
+                   f"fitting region {done}/{total} ({region})")
+
+        report(joined, "combining regions")
+        regional = _fit_regions(args, pipeline, config.gates, fids, template,
+                                out_root, scan_id, progress=on_region)
+        if regional is not None:
+            _compare_estimators(pipeline, config, noise, regional, out_root,
+                                scan_id)
+
+    if args.plot_voxels:
+        _plot_voxels(args, fids, grid, template, out_root, scan_id)
+    report(0.98, "writing results")
+    print(f"# N_independent measured from the FIDs "
+          f"(median {pipeline.results['n_independent'].median():.1f})",
+          file=sys.stderr)
+    print(results_to_string(pipeline.results))
+    out = write_results(pipeline.results, out_root / f"{scan_id}_recon_results.csv")
+    print(f"wrote {out}", file=sys.stderr)
+    report(1.0, "done")
+    return 0
+
+
+
+
+def _settings_caption(args) -> str:
+    """The recon settings, as a reader of the panel needs them."""
+    if args.fermi:
+        fermi = (f"Fermi {args.fermi_diameter:g}/{args.fermi_transition:g}"
+                 + (" (legacy)" if args.fermi_legacy else ""))
+    else:
+        fermi = "Fermi OFF"
+    ecc = []
+    if args.ecc:
+        ecc.append(f"ECC before ZF (acquired grid, {args.ecc_extrapolation})")
+    if args.ecc_zf:
+        ecc.append(f"post-ZF ECC ({args.ecc_extrapolation})")
+    return " — ".join([fermi, *(ecc or ["ECC OFF"])])
+
+
+def _render_spectra(args, result, fids, grid, noise, out_root: Path, scan_id: str,
+                    hzppm: float):
+    """Panel C. Best-effort: a missing matplotlib must not fail a fitted run."""
+    from .spectra import MatplotlibMissing, render_spectral_grid
+
+    out = out_root / f"{scan_id}_panelC_spectra.png"
+    try:
+        render_spectral_grid(
+            fids, grid, out,
+            sw=result.layout.spectral_width, hzppm=hzppm,
+            noise_sd=np.sqrt(noise.variance),
+            title=f"{scan_id} — {_settings_caption(args)}",
+        )
+    except MatplotlibMissing as exc:
+        print(f"# panel C skipped: {exc}", file=sys.stderr)
+        return
+    print(f"wrote {out}", file=sys.stderr)
+
+
+def _write_gate_report(pipeline, gates, out_root: Path, scan_id: str) -> Path:
+    """Which sub-voxels passed the gates, and why the rest did not.
+
+    The ROI table says a structure lost 18 of 22 sub-voxels; this says which 18
+    and to which gate. Written before the regional fits, because it is also the
+    explanation for a region that produces no fit at all.
+    """
+    from ..analysis.gate_report import gate_summary, voxel_gate_report
+    from ..metabolites.table import metabolite_frame
+    from ..reporting.writer import format_frame
+
+    denom_sd = metabolite_frame(pipeline.long, "Cre+PCr")["sd"]
+    frame = voxel_gate_report(pipeline.long, pipeline.segmentation, denom_sd,
+                              pipeline.metabolites, gates, pipeline.grid)
+    out = out_root / f"{scan_id}_voxel_gates.csv"
+    format_frame(frame).to_csv(out, index=False)
+    print(gate_summary(frame), file=sys.stderr)
+    print(f"wrote {out}", file=sys.stderr)
+    return out
+
+
+def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id: str,
+                 progress=None):
+    """Per-anatomy average-then-fit, with plots (§3.1, §3.7)."""
+    from ..lcmodel.regional import (
+        combine_regions, fit_regions, summary_frame, write_manifest,
+    )
+    from ..metabolites.table import metabolite_frame
+    from ..reporting.writer import decimals_for
+
+    denom_sd = metabolite_frame(pipeline.long, "Cre+PCr")["sd"]
+    combos = combine_regions(fids, pipeline.segmentation, gates, denom_sd)
+    # Its own directory. A study's anatomy fits are the handful of plots worth
+    # looking at; sharing <scan>_fits with ~100 per-sub-voxel fits buried them.
+    regions_dir = out_root / f"{scan_id}_regions"
+
+    note = "fermi" if args.fermi else "nofermi"
+    if args.ecc_zf:
+        note += "+zfecc"
+    results = fit_regions(combos, template, regions_dir, scan_id=scan_id,
+                          binary=args.lcmodel, note=note, workers=args.workers,
+                          progress=progress)
+    if not results:
+        print("# no region had sub-voxels passing the gates", file=sys.stderr)
+        return
+
+    write_manifest(regions_dir / f"{scan_id}_regions.csv", combos, results)
+    frame = summary_frame(combos, results, pipeline.metabolites)
+    frame = frame.assign(
+        effective_voxels=frame["effective_voxels"].round(
+            decimals_for("effective_voxels"))
+    )
+    frame.to_csv(out_root / f"{scan_id}_regional_results.csv", index=False)
+    rendered = len(list(regions_dir.glob(f"{scan_id}_*.png")))
+    print(f"# regional fits: {len(results)} regions, {rendered} plots -> {regions_dir}",
+          file=sys.stderr)
+    print(frame.to_string(index=False))
+    return frame
+
+
+
+def _compare_estimators(pipeline, config, noise, regional, out_root: Path,
+                        scan_id: str) -> None:
+    """Divergence between mean-of-ratios and ratio-of-means (§3.3).
+
+    **Both sides are selected the same way.** The regional path never gates on
+    the metabolite under study (§3.2's Kreis caveat, enforced in
+    ``combine_regions``), so if the per-voxel side did, the comparison would be
+    measuring the selection rule as much as the estimator. Measured on
+    `testcsi53` that confound accounted for the whole apparent difference:
+    +2.9 % with the metabolite gate on, −0.9 % with it matched, and the fraction
+    of rows where mean-of-ratios was larger fell from 56 % to a coin-flip 47 %.
+    (On `testcsi25` the gap survived matching, so the effect is real there.)
+
+    The metabolite gate is off by default, so this normally costs nothing — but
+    it re-aggregates rather than trusting the default, so re-enabling the gate
+    for a study cannot silently confound the comparison.
+    """
+    import dataclasses
+
+    from ..lcmodel.compare import compare_estimators, summary
+    from ..pipeline import run_pipeline
+    from ..reporting.writer import format_frame
+
+    per_voxel = pipeline.results
+    if config.gates.metab_crlb_limit is not None:
+        matched = dataclasses.replace(config.gates, metab_crlb_limit=None)
+        per_voxel = run_pipeline(
+            dataclasses.replace(config, gates=matched), spatial_noise=noise
+        ).results
+        print("# estimator comparison re-aggregated without the metabolite gate, "
+              "to match the regional path's selection", file=sys.stderr)
+
+    comparison = compare_estimators(per_voxel, regional)
+    if comparison.empty:
+        return
+    out = out_root / f"{scan_id}_estimator_comparison.csv"
+    # 3 dp: these are differences between two estimates of the same ratio, and
+    # the raw floats carry 16 places of arithmetic noise (0.010500000000000065).
+    format_frame(comparison, decimals=3).to_csv(out, index=False)
+    print(f"# estimators: {summary(comparison)}", file=sys.stderr)
+    print(f"wrote {out}", file=sys.stderr)
+
+
+def _plot_voxels(args, fids, grid, template, out_root: Path, scan_id: str) -> None:
+    """Re-fit named sub-voxels with plotting on (§3.7's escape hatch).
+
+    Deliberately a separate pass: the main loop suppresses plots with LPS=0, and
+    re-running 81 fits to see one of them would be wasteful.
+    """
+    import dataclasses
+
+    from ..lcmodel.plots import ps_to_png
+    from ..lcmodel.raw import write_raw
+    from ..lcmodel.runner import run_control
+    from ..lcmodel.study import positions
+
+    coords = positions(grid)
+    fits_dir = out_root / f"{scan_id}_fits"
+    fits_dir.mkdir(parents=True, exist_ok=True)
+
+    wanted = []
+    for item in args.plot_voxels:
+        col, _, row = item.partition(",")
+        try:
+            wanted.append((int(col), int(row)))
+        except ValueError:
+            print(f"error: '{item}' is not COL,ROW", file=sys.stderr)
+            return
+
+    for col, row in wanted:
+        if (col, row) not in coords:
+            print(f"error: ({col},{row}) is outside the grid "
+                  f"(Col {grid.col_min}-{grid.col_max}, "
+                  f"Row {grid.row_min}-{grid.row_max})", file=sys.stderr)
+            continue
+        index = coords.index((col, row))
+        stem = f"{scan_id}_c{col:02d}_r{row:02d}"
+        raw = write_raw(fits_dir / f"{stem}.RAW", fids[index], stem)
+        control = dataclasses.replace(
+            template, raw=raw,
+            tab=fits_dir / f"{stem}.tab", csv=fits_dir / f"{stem}.csv",
+            ps=fits_dir / f"{stem}.PS",
+            title=f"{scan_id} sub-voxel col={col} row={row}",
+        )
+        run_control(control, binary=args.lcmodel)
+        try:
+            ps_to_png(control.ps, fits_dir / f"{stem}.png")
+        except Exception:
+            pass
+        print(f"# plotted sub-voxel ({col},{row}) -> {stem}.png", file=sys.stderr)
+
+
+def _config_for(data_dir: Path, scan_id: str, csv_path: Path, pfile: Path,
+                gates=None):
+    """Segmentation from the study directory, CSV from what we just wrote.
+
+    A thin wrapper over :meth:`PipelineConfig.from_recon` so the GUI and this
+    CLI cannot drift on where a study's two halves live; the only difference is
+    that a missing region file exits rather than raises.
+    """
+    from ..io.config import PipelineConfig
+
+    kwargs = {"gates": gates} if gates is not None else {}
+    try:
+        return PipelineConfig.from_recon(
+            data_dir, scan_id, csv_path, pfile_path=pfile, **kwargs)
+    except ValueError as exc:
+        raise SystemExit(f"error: {exc}") from exc
+
+
+def _fermi_kwargs(args, pfile) -> dict:
+    if not args.fermi:
+        return {}
+    from .fermi import matlab_percentages
+    from .pfile_data import read_layout
+
+    matrix = read_layout(pfile).matrix[0]
+    if getattr(args, "fermi_matlab", False):
+        # Resolved against this study's own matrix: the MATLAB fixes the cutoff
+        # as a fraction of it, so the percentages are matrix-independent but the
+        # radius is not.
+        diameter, transition = matlab_percentages(matrix)
+        args.fermi_diameter, args.fermi_transition = diameter, transition
+        print(f"# Fermi from the MATLAB's fixed parameters: diameter "
+              f"{diameter:.1f}%, transition {transition:.1f}% (correct form)",
+              file=sys.stderr)
+    cutoff, kt = _fermi_params(args.fermi_diameter, args.fermi_transition, matrix)
+    return {"fermi_cutoff": cutoff, "fermi_kt": kt}
+
+
+def _default_basis() -> Path:
+    return (Path.home() / "Desktop/local_lcmodel/basis-sets"
+            / "slaser_30ms_37c_no_mm_pol_Oct_22.basis")
+
+
+def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path) -> Path:
+    from ..lcmodel.control import basis_hzpppm
+
+    """Record what produced this output.
+
+    §3.7: a result copied out of context otherwise loses its provenance — and
+    with recon parameters that change the numbers (Fermi strength, ECC placement,
+    the extrapolation rule), "which settings produced this?" is a question that
+    will be asked. Written next to the CSV so the two travel together.
+    """
+    payload = {
+        "pfile": str(pfile),
+        "csv": str(csv_path),
+        "acquisition": {
+            "coils": result.layout.n_coils,
+            "matrix": list(result.layout.matrix),
+            "points": result.layout.points,
+            "zerofill": result.zerofill,
+            "spectral_width_hz": result.layout.spectral_width,
+            # Both fields, because ppm is the link between them: the data's
+            # own frequency (used as HZPPPM) and the basis', which was
+            # collected on a different scanner.
+            "center_frequency_mhz": round(result.hzppm, 6),
+            "basis_center_frequency_mhz": round(
+                basis_hzpppm(args.basis or _default_basis()), 6),
+        },
+        "recon": {
+            "fermi": bool(args.fermi),
+            "fermi_diameter_pct": args.fermi_diameter if args.fermi else None,
+            "fermi_transition_pct": args.fermi_transition if args.fermi else None,
+            "fermi_legacy": bool(args.fermi_legacy) if args.fermi else None,
+            "ecc_acquired_grid": args.ecc_extrapolation if args.ecc else None,
+            "ecc_post_zerofill": args.ecc_extrapolation if args.ecc_zf else None,
+            "prewhiten": bool(args.prewhiten),
+        },
+        "n_independent": {
+            "source": "measured",
+            "whole_grid": round(noise.effective_n(), 3),
+            "n_subvoxels": noise.n_voxels,
+            "tail_samples": noise.n_samples,
+        },
+        "water_qc": (
+            None if result.water is None
+            else {
+                "out_over_in_median": round(result.water.median_ratio, 4),
+                "out_over_in_max": round(float(result.water.ratio.max()), 4),
+                "flagged_channels": result.water.flagged,
+            }
+        ),
+    }
+    path.write_text(json.dumps(payload, indent=2) + "\n")
+    return path
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

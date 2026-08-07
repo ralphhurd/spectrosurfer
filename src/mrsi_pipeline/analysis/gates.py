@@ -23,7 +23,11 @@ def quality_pass(
 
     NaN CRLB values fail the gate (comparison with NaN is False).
     """
-    mask = (metab_sd < gates.metab_crlb_limit) & (denom_sd < gates.denom_crlb_limit)
+    mask = denom_sd < gates.denom_crlb_limit
+    if gates.metab_crlb_limit is not None:
+        # Selection on the metabolite under study — off by default, because it
+        # selects on the value rather than the quality. See Gates.
+        mask = mask & (metab_sd < gates.metab_crlb_limit)
     if gates.gm_gate_enabled:
         if gm_fraction is None:
             raise ValueError("gm gate enabled but no gm/(gm+wm) fraction was provided")

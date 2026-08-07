@@ -37,9 +37,32 @@ def test_write_results_rounds_floats_but_not_counts(tmp_path):
     assert values["weighted_sd"] == "0.99"
     assert values["snr"] == "5.42"
     assert values["snr_roi_effective"] == "7.42"
-    assert values["effective_voxels"] == "9.81"
+    # A tissue-weighted count gets one place, here and in the regional and
+    # estimator-comparison exports: the second was arithmetic, not measurement.
+    assert values["effective_voxels"] == "9.8"
     # Counts are integers and must not gain a decimal point.
     assert values["n_voxels"] == "17"
+
+
+def test_format_frame_caps_precision_but_keeps_column_rules(tmp_path):
+    """The estimator comparison exports at 3 dp — the raw floats carry 16 places
+    of arithmetic noise — without disagreeing with the ROI table about the
+    columns that have a precision of their own."""
+    import pandas as pd
+
+    from mrsi_pipeline.reporting.writer import format_frame
+
+    df = pd.DataFrame({
+        "delta": [0.010500000000000065],
+        "ratio_of_means": [0.9704999999999999],
+        "effective_voxels": [2.302],
+        "n_voxels": [2],
+    })
+    got = format_frame(df, decimals=3)
+    assert got.loc[0, "delta"] == "0.011"
+    assert got.loc[0, "ratio_of_means"] == "0.970"
+    assert got.loc[0, "effective_voxels"] == "2.3"  # a weighted count, not 2.302
+    assert got.loc[0, "n_voxels"] == 2  # untouched: counts are integers
 
 
 def test_trailing_zeros_are_kept(tmp_path):

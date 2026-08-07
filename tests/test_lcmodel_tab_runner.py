@@ -108,6 +108,114 @@ def test_malformed_conc_row_raises(tmp_path):
         parse_tab(p)
 
 
+def test_name_abutting_the_ratio_is_parsed(tmp_path):
+    """LCModel does not reliably put a space between the ratio and the name.
+
+    A short ratio leaves the fixed-width field's last column holding a `+`, so
+    the row reads `4.588+-CrCH2`. Both spellings below name the same
+    metabolite. Requiring whitespace there aborted an entire study on the one
+    sub-voxel where the Cr-CH2 subtraction came out large.
+    """
+    p = tmp_path / "a.tab"
+    p.write_text(_tab(
+        "$$CONC 4 lines\n"
+        "    Conc.  %SD /Cre+PC  Metabolite\n"
+        "    0.189 659% 1.6E-02 -CrCH2\n"
+        "    3.276  16%   4.588+-CrCH2\n"
+        "    1.337  27%   1.872 NAA+NAAG\n"
+    ))
+    conc = {c.metabolite: c for c in parse_tab(p).concentrations}
+    assert set(conc) == {"-CrCH2", "NAA+NAAG"}  # not '+-CrCH2'
+    assert conc["-CrCH2"].ratio == pytest.approx(4.588)  # the later row wins
+    assert conc["-CrCH2"].pct_sd == pytest.approx(16.0)
+    # A '+' *inside* a name is a real combination and must survive.
+    assert conc["NAA+NAAG"].ratio == pytest.approx(1.872)
+
+
+def test_baseline_parameterisation_is_recorded(tmp_path):
+    """Knot count decides which solution branch a fit landed on.
+
+    On testcsi53's centre voxel a 0.026% HZPPPM change flipped 29 -> 28 knots
+    and moved every concentration ~7%. A fit that does not record it cannot be
+    compared with another, because a branch flip looks exactly like an effect.
+    """
+    p = tmp_path / "a.tab"
+    p.write_text(_tab(
+        "$$CONC 2 lines\n"
+        "    Conc.  %SD /Cre+PC  Metabolite\n"
+        "    0.517   8%   1.000 NAA\n"
+        "$$MISC 5 lines\n"
+        "  FWHM = 0.057 ppm    S/N =  12\n"
+        "  Data shift = 0.029 ppm\n"
+        "  Ph:   0 deg      -1.5 deg/ppm\n"
+        "  alphaB,S = 1.6E-02,   1.0E+02\n"
+        "   29 spline knots.   Ns = 6(2)\n"
+    ))
+    r = parse_tab(p)
+    assert r.n_knots == 29
+    assert r.ns == 6
+    assert r.alpha_b == pytest.approx(0.016)
+    assert r.alpha_s == pytest.approx(100.0)
+    assert r.data_shift_ppm == pytest.approx(0.029)
+    assert r.phase0_deg == pytest.approx(0.0)
+    assert r.phase1_deg_per_ppm == pytest.approx(-1.5)
+
+
+def test_a_tab_without_the_extra_misc_lines_still_parses(tmp_path):
+    """Older reports carry only FWHM/SNR; the extras must be optional."""
+    p = tmp_path / "a.tab"
+    p.write_text(_tab(
+        "$$CONC 2 lines\n"
+        "    Conc.  %SD /Cre+PC  Metabolite\n"
+        "    0.517   8%   1.000 NAA\n"
+        "$$MISC 1 lines\n"
+        "  FWHM = 0.057 ppm    S/N =  12\n"
+    ))
+    r = parse_tab(p)
+    assert r.n_knots is None and math.isnan(r.alpha_b)
+    assert r.fwhm_ppm == pytest.approx(0.057)
+
+
+def test_hzpppm_follows_the_basis_not_the_scanner(tmp_path):
+    """The control's ppm frame must be the basis', or every peak misaligns.
+
+    Substituting the P-file header's measured 127.798625 for the basis'
+    127.765091 — 0.026%, which reads as negligible — moved testcsi53's centre
+    voxel by +7 to +13% and broadened FWHM 0.057 -> 0.067 ppm.
+    """
+    from mrsi_pipeline.lcmodel.control import DEFAULT_HZPPPM, basis_hzpppm
+
+    b = tmp_path / "fake.basis"
+    b.write_text(" $SEQPAR\n FWHMBA = 0.013,\n HZPPPM =  123.456789,\n $END\n")
+    assert basis_hzpppm(b) == pytest.approx(123.456789)
+
+    # A basis without the field, and a missing file, both fall back rather than
+    # stopping a study from fitting.
+    bare = tmp_path / "bare.basis"
+    bare.write_text(" $SEQPAR\n SEQ = 'sLase'\n $END\n")
+    assert basis_hzpppm(bare) == DEFAULT_HZPPPM
+    assert basis_hzpppm(tmp_path / "nope.basis") == DEFAULT_HZPPPM
+
+
+def test_overflowed_snr_field_is_not_an_error(tmp_path):
+    """A noiseless spectrum overflows Fortran's S/N field into asterisks.
+
+    That is precisely what the bias study's null test feeds in, so raising
+    would make the one case with no noise the one case that cannot be read.
+    """
+    p = tmp_path / "a.tab"
+    p.write_text(_tab(
+        "$$CONC 2 lines\n"
+        "    Conc.  %SD /Cre+PC  Metabolite\n"
+        "    0.517   0%   1.000 NAA\n"
+        "$$MISC 1 lines\n"
+        "  FWHM = 0.014 ppm    S/N =****\n"
+    ))
+    result = parse_tab(p)
+    assert result.fwhm_ppm == pytest.approx(0.014)
+    assert math.isnan(result.snr)
+
+
 def test_missing_conc_section_raises(tmp_path):
     p = tmp_path / "a.tab"
     p.write_text(_tab("$$MISC 1 lines\n  FWHM = 0.05 ppm    S/N = 10\n"))
@@ -169,9 +277,14 @@ def test_fit_reproduces_the_reference_result(tmp_path):
     Same binary, same basis, same input, so this is exact — any drift is a bug
     in our control writer, not a version difference.
     """
+    from mrsi_pipeline.lcmodel.control import MM30_CHRATO, MM30_CHSIMU, MM30_NSIMUL
+
     ctl = LCModelControl(
         basis=BASIS, raw=REF_RAW, title="P88064.7_16_16.out Calib= 1.00",
         tab=tmp_path / "r.tab", csv=tmp_path / "r.csv", ps=tmp_path / "r.PS",
+        # The reference predates dropping the MM30 simulation, so reinstate it
+        # here — this must stay a test of the driver, not of that decision.
+        nsimul=MM30_NSIMUL, chsimu=MM30_CHSIMU, chrato=MM30_CHRATO,
     )
     got = fit(ctl)
     ref = parse_tab(REF_TAB)

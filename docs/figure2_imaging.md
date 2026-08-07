@@ -20,6 +20,10 @@ HOSpatch"), and the **P-file** (`<exam>_*pfile.7/P*.7`) — and produces:
 - **Panel A** — sagittal and axial T1 localizers with the PRESS prescription box.
 - **Panel B** — the higher-order-shim (HOS) B0 phase map in the 16-color LUT
   (±219 Hz), brain-masked, on sagittal and axial T1.
+- **Panel C** — the analyzed sub-voxel spectra, one small plot per sub-voxel,
+  laid out as the grid sits. Produced by the **Recon + fit** tab (`mrsi-recon`),
+  not by this tool, because it needs the FIDs rather than the images; it appears
+  here as a sub-tab once that step has run. See below.
 - **Panel D** — the analyzed voxel grid over the anatomical T1 slice, with a
   central 3×3 color-coded macro grid (labelled `UL … BR`) and RAS orientation
   markers.
@@ -28,6 +32,31 @@ HOSpatch"), and the **P-file** (`<exam>_*pfile.7/P*.7`) — and produces:
 
 All MRSI geometry (plane, FOV, grid size, PRESS box, oblique angle) comes from the
 P-file header, so oblique and orthogonal acquisitions are handled automatically.
+
+### Panel C — the spectral array
+
+Panels A, B and D need images; panel C needs spectra, so it comes out of a recon
+run as `<scan_id>_panelC_spectra.png` alongside the results CSV. In the GUI it is
+picked up automatically after the Recon tab finishes. Disable it with
+`mrsi-recon --no-spectra-png`.
+
+Each sub-voxel is divided by **its own** measured noise SD, so the y axis is in
+units of noise and the shared scale compares SNR across the grid directly. On a
+common arbitrary scale the central voxels merely look bigger, which tells you
+nothing the geometry did not. The title records the recon settings, so two
+panels can be compared:
+
+```bash
+mrsi-recon --data-dir ~/Desktop/mrsi_data/testcsi_test --no-fermi --ecc --no-ecc-zf
+```
+
+Two caveats worth knowing when reading it:
+
+- Noise is **not** uniform across a reconned grid — Fermi apodisation and
+  post-zerofill ECC both reshape it (see `recon/neff.py`) — and per-voxel
+  normalisation deliberately hides that structure.
+- The trace is the real part **after the recon's own phasing**, i.e. exactly what
+  LCModel is handed in the `.RAW` files, not a re-phased-for-display version.
 
 ## Launching the GUI
 

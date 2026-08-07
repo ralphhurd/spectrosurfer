@@ -28,11 +28,60 @@ DEFAULT_KEY = 210387309
 
 #: Simulated MM30 resonance and its ratio constraint (Table S2). The index is
 #: the basis slot the constraint applies to, hence the awkward ``(n, text)`` form.
-DEFAULT_NSIMUL = 15
-DEFAULT_CHSIMU: tuple[int, str] = (
+#:
+#: **Not applied by default.** MM30 sits at 3.00 ppm, directly beneath Cre at
+#: 3.03, so including it spends precision on exactly the separation the AC/DC
+#: endpoints depend on. Measured on the reference voxel, removing it improves
+#: Cre 29 → 28 %SD, PCr 20 → 19, Cre+PCr 5 → 4, and leaves FWHM and S/N
+#: unchanged. Omitting it also yields the 40-component set the lab's own
+#: analyses use, rather than 42.
+#:
+#: Pass all three explicitly to reproduce a run that did include it.
+MM30_NSIMUL = 15
+MM30_CHSIMU: tuple[int, str] = (
     15, "MM30 @ 3.00 +- .02 FWHM= .14 < .17 +- .015 AMP= 3."
 )
-DEFAULT_CHRATO: tuple[int, str] = (14, "MM30/MM09= 0.5 +- 0.55")
+MM30_CHRATO: tuple[int, str] = (14, "MM30/MM09= 0.5 +- 0.55")
+
+#: MHz/ppm of the lab's TE30 sLASER basis. A fallback only — the basis file
+#: carries its own value and :func:`basis_hzpppm` reads it.
+DEFAULT_HZPPPM = 127.765093
+
+
+def basis_hzpppm(basis: "str | Path", default: float = DEFAULT_HZPPPM) -> float:
+    """``HZPPPM`` from a ``.basis`` file's ``$SEQPAR`` header.
+
+    **This is the basis' field, not the data's.** The lab's basis was collected
+    on a different scanner, so its ``HZPPPM`` (127.765091) differs from the
+    acquisition's (127.798625 on `testcsi53`). ``LCModelControl.hzpppm`` must
+    carry the *data's* value — ppm is the link between the two frames, and that
+    is what each ``HZPPPM`` exists to define. Use this function to record the
+    basis' field for provenance, or to check the two are plausibly consistent.
+
+    Beware how much rides on it: on `testcsi53`'s centre voxel the two values
+    put LCModel in **different local optima** — FWHM 0.057 with NAA 9.15 versus
+    FWHM 0.067 with NAA 9.80, a 7 % step. Sweeping HZPPPM shows plateaus with
+    abrupt transitions rather than a gradient, and the spline knot count changes
+    across them (29 vs 28). Concentrations are discretely sensitive to the
+    baseline parameterisation, which is worth knowing before quoting any
+    absolute number to better than ~10 %.
+
+    Reads only the header, so it is cheap enough to call per run. Falls back to
+    ``default`` if the file is unreadable or has no HZPPPM: a missing header
+    field should not stop a study fitting.
+    """
+    try:
+        with open(basis, errors="replace") as handle:
+            for _ in range(40):  # $SEQPAR is the first block
+                line = handle.readline()
+                if not line:
+                    break
+                if "HZPPPM" in line.upper():
+                    return float(line.split("=")[1].strip().rstrip(",").strip())
+    except (OSError, ValueError, IndexError):
+        return default
+    return default
+
 
 #: Minimum spline knot spacing (ppm) — constrains baseline flexibility.
 DEFAULT_DKNTMN = 0.02
@@ -77,9 +126,17 @@ class LCModelControl:
     tab: Path | None = None
     csv: Path | None = None
     ps: Path | None = None
+    #: ``.COORD`` output — the ppm axis, the phased data, LCModel's own fit and
+    #: its baseline, as numbers rather than a picture. The bias study needs it
+    #: to separate the modelled signal from the spline baseline; it is also the
+    #: only way to check a phantom against what LCModel actually fitted.
+    coord: Path | None = None
 
     # --- acquisition ------------------------------------------------------
-    hzpppm: float = 127.765093  # MHz/ppm (field strength)
+    #: MHz/ppm of **this acquisition** — read it from the P-file header
+    #: (``PfileLayout.hzppm``), not from the basis, which was collected on a
+    #: different scanner and carries its own. See :func:`basis_hzpppm`.
+    hzpppm: float = DEFAULT_HZPPPM
     deltat: float = 0.0002  # dwell time (s)
     nunfil: int = 4096  # points in the FID
 
@@ -92,9 +149,11 @@ class LCModelControl:
     sddegp: float = DEFAULT_SDDEGP
 
     # --- priors -----------------------------------------------------------
-    nsimul: int = DEFAULT_NSIMUL
-    chsimu: tuple[int, str] | None = DEFAULT_CHSIMU
-    chrato: tuple[int, str] | None = DEFAULT_CHRATO
+    #: Simulated components. Default: none — see MM30_CHSIMU above for why the
+    #: MM30 resonance is not applied.
+    nsimul: int | None = None
+    chsimu: tuple[int, str] | None = None
+    chrato: tuple[int, str] | None = None
     shift_damping: tuple[ShiftDamping, ...] = DEFAULT_SHIFT_DAMPING
 
     # --- flags ------------------------------------------------------------
@@ -105,7 +164,7 @@ class LCModelControl:
     def __post_init__(self) -> None:
         self.basis = Path(self.basis).expanduser()
         self.raw = Path(self.raw).expanduser()
-        for name in ("tab", "csv", "ps"):
+        for name in ("tab", "csv", "ps", "coord"):
             value = getattr(self, name)
             if value is not None:
                 setattr(self, name, Path(value).expanduser())
@@ -164,11 +223,15 @@ class LCModelControl:
             out.append(f" FILTAB='{self.tab}'\n")
         if self.csv is not None:
             out.append(f" FILCSV='{self.csv}'\n")
-        # Fortran unit numbers: these are what actually enable the two tables.
+        if self.coord is not None:
+            out.append(f" FILCOO='{self.coord}'\n")
+        # Fortran unit numbers: these are what actually enable the outputs.
         if self.tab is not None:
             out.append(" LTABLE=7\n")
         if self.csv is not None:
             out.append(" LCSV=11\n")
+        if self.coord is not None:
+            out.append(" LCOORD=9\n")
 
         out.append(" $END\n")
         return "".join(out)

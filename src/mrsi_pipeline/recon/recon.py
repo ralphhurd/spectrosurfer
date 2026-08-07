@@ -1,0 +1,291 @@
+"""End-to-end recon: GE P-file to per-sub-voxel FIDs.
+
+Chain, in the MATLAB's order::
+
+    per coil:  read k-space -> Fermi -> spatial FFT -> phase-align, weight
+    combined:  -> back to k-space -> quadrant zerofill -> inverse FFT
+    output:    -> extract the analysed grid, in raster order
+
+Coils are streamed. The combination accumulates, so memory stays at roughly one
+channel's image volume no matter how many channels the file holds.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from ..grid.reconcile import GridSpec
+from ..imaging.pfile import MRSIGeometry, read_mrsi_geometry
+from .combine import CoilAccumulator
+from .ecc import ECCSettings, apply_ecc
+from .fermi import apply_fermi
+from .pfile_data import PfileLayout, iter_coil_kspace, read_layout
+from .qc import WaterContainment, press_mask, water_band_energy, water_containment
+from .prewhiten import (
+    NoiseStats, covariance_from_samples, noise_samples, roemer_weights,
+    sensitivity_map,
+)
+from .spatial import kspace_to_image, zerofill_image
+
+
+@dataclass
+class ReconResult:
+    """Recon output plus the provenance needed to interpret it."""
+
+    #: Full zero-filled volume, ``(size, size, points)``.
+    volume: np.ndarray
+    geometry: MRSIGeometry
+    layout: PfileLayout
+    fermi: bool
+    fermi_legacy: bool
+    ecc: ECCSettings | None = None
+    ecc_zf: ECCSettings | None = None
+    #: The ppm<->Hz scale this recon used, from the P-file header.
+    hzppm: float = 0.0
+    noise_stats: NoiseStats | None = None
+    water: WaterContainment | None = None
+
+    @property
+    def zerofill(self) -> int:
+        return self.volume.shape[0]
+
+    def physical_grid(self) -> GridSpec:
+        """Where the analysed sub-voxels actually sit in the volume.
+
+        Centred on the acquisition's own isocenter (``center_index``, i.e.
+        ``zerofill // 2`` = 16 for a 32x32 grid) and sized from the PRESS box.
+        For the ACPC studies this is 12..20 in both axes.
+
+        **This is not the CSV labelling** — see :meth:`label_grid`.
+        """
+        n_cols, n_rows = self.geometry.analyzed_shape()
+        ci = self.geometry.center_index
+        return GridSpec(
+            col_min=ci - n_cols // 2, col_max=ci + n_cols // 2,
+            row_min=ci - n_rows // 2, row_max=ci + n_rows // 2,
+        )
+
+    def label_grid(self, center: int | None = None) -> GridSpec:
+        """The Col/Row labels a study's CSV carries, which need not match physics.
+
+        The 2026-07-24 recon-numbering change relabelled the isocenter 16 -> 17
+        **without moving any voxel**, so `testcsi53`'s CSV reads 13..21 for the
+        physical voxels at 12..20. Pass ``center`` to match the export being
+        reproduced; it defaults to the physical grid, i.e. no relabelling.
+
+        Conflating this with :meth:`physical_grid` shifts the analysed window by
+        a voxel and yields entirely plausible numbers for the wrong anatomy —
+        which is exactly what §3.5 warns about.
+        """
+        if center is None:
+            return self.physical_grid()
+        n_cols, n_rows = self.geometry.analyzed_shape()
+        return GridSpec(
+            col_min=center - n_cols // 2, col_max=center + n_cols // 2,
+            row_min=center - n_rows // 2, row_max=center + n_rows // 2,
+        )
+
+    def voxel(self, col: int, row: int) -> np.ndarray:
+        """One sub-voxel's FID by 1-based **physical** ``(col, row)``.
+
+        **Row is the volume's first axis, column its second** — matching the
+        MATLAB, which writes ``csi_3d_2x_fid(row, col, :)`` into a file named
+        ``<col>_<row>.out``. Note that it *builds* k-space the other way round
+        (``fid_4d(kx, …)`` puts kx first), so the transpose is real and lives in
+        its output loop, not in ours.
+
+        ``voxel(16, 16)`` is the isocenter and reproduces ``*_16_16.out``
+        exactly — but being on the diagonal it is invariant under this
+        transpose, so that gate alone cannot detect the axis order. See
+        ``tests/test_recon.py::test_voxel_axis_order_matches_the_matlab``.
+        """
+        return self.volume[row - 1, col - 1]
+
+    def fids(self) -> np.ndarray:
+        """Analysed sub-voxel FIDs as ``(n_voxels, points)``, raster order.
+
+        Always drawn from :meth:`physical_grid`; columns vary fastest, which is
+        the order :func:`mrsi_pipeline.lcmodel.study.fit_grid` expects and the
+        same convention as ``mask_value``. Labelling is a separate concern —
+        pass :meth:`label_grid` to ``fit_grid`` when the two differ.
+        """
+        grid = self.physical_grid()
+        return np.array([
+            self.voxel(col, row)
+            for row in range(grid.row_min, grid.row_max + 1)
+            for col in range(grid.col_min, grid.col_max + 1)
+        ])
+
+
+
+def _combine_prewhitened(coil_images, layout: PfileLayout, hzppm: float):
+    """Roemer combination with the inter-channel noise covariance folded in.
+
+    Two passes over the channels. The first collects what is small — the noise
+    covariance and the per-voxel sensitivity — and the second streams the
+    channels again applying a scalar weight per voxel. Peak memory therefore
+    stays at one channel, as in the unwhitened path.
+    """
+    samples, images, shape, dtype = [], [], None, None
+    for image in coil_images(record_water=True):
+        if shape is None:
+            shape, dtype = image.shape, image.dtype
+        # Subsample the off-resonance band: 10^4 samples is ample for a 32x32
+        # covariance and keeps this pass cheap.
+        samples.append(noise_samples(image, layout.spectral_width, hzppm)[::37])
+        images.append(image)
+    if shape is None:
+        raise ValueError("no coil data")
+
+    stats = covariance_from_samples(np.array(samples))
+    # From a metabolite peak, NOT the first FID point: that is residual water,
+    # whose phase does not match the metabolites' and wrecks the combination.
+    sensitivity = sensitivity_map(np.array(images), layout.spectral_width, hzppm)
+    weights, norm = roemer_weights(sensitivity, stats)
+
+    total = np.zeros(shape, dtype=dtype)
+    for index, image in enumerate(images):
+        total += (weights[index].conj()[:, :, None] * image).astype(dtype)
+    # No further phase rotation. The Roemer estimate already carries the phase
+    # of the sensitivity reference (the NAA peak), so the metabolites are
+    # correctly aligned in the real spectrum. Rotating to make the *first point*
+    # real — the unwhitened path's convention — would impose residual water's
+    # phase instead and undo exactly that.
+    return total / norm[:, :, None].astype(dtype), stats
+
+
+def combine_coils(images, *, what: str = "input") -> np.ndarray:
+    """Magnitude-squared weighted, phase-aligned sum over channels.
+
+    Streams: one channel is added and discarded, so peak memory is one image
+    volume however many channels there are.
+    """
+    accumulator: CoilAccumulator | None = None
+    for image in images:
+        if accumulator is None:
+            accumulator = CoilAccumulator(shape=image.shape, dtype=image.dtype)
+        accumulator.add(image)
+    if accumulator is None:
+        raise ValueError(f"{what}: no coil data")
+    return accumulator.result()
+
+
+def apply_spatial_path(
+    combined: np.ndarray,
+    spectral_width: float,
+    size: int,
+    *,
+    ecc: ECCSettings | None = None,
+    ecc_zf: ECCSettings | None = None,
+) -> np.ndarray:
+    """Combined acquired-grid volume -> zero-filled sub-voxel volume.
+
+    Everything after coil combination, factored out so the §3.11 phantom can
+    enter **this** code rather than a reimplementation of it. A simulation that
+    reproduced the recon rather than running it would be measuring the
+    reproduction.
+    """
+    if ecc is not None:
+        # On the acquired grid, after combination and before zero-filling: this
+        # is the physical correction (§3.4). Applying it after interpolation
+        # instead removes a beat artefact between voxels at different water
+        # frequencies, which is a different operation with different bias risk.
+        combined = apply_ecc(combined, spectral_width, ecc)
+
+    volume = zerofill_image(combined, size)
+    if ecc_zf is not None:
+        # A *second*, different correction (§3.4 item 2). What it removes is the
+        # beat phase created by interpolating between voxels at different water
+        # frequencies — an artefact of zero-filling, not a field effect (§2.4b).
+        # This is the variant §2.2 measured at N_eff 21.9 -> 57.4 on a 9x9 block,
+        # and the one §3.11's bias study exists to gate.
+        volume = apply_ecc(volume, spectral_width, ecc_zf)
+    return volume
+
+
+def reconstruct(
+    pfile: str | Path,
+    *,
+    fermi: bool = True,
+    fermi_legacy: bool = False,
+    fermi_cutoff: float | None = None,
+    fermi_kt: float | None = None,
+    zerofill: int | None = None,
+    ecc: ECCSettings | None = None,
+    ecc_zf: ECCSettings | None = None,
+    prewhiten: bool = False,
+    hzppm: float | None = None,
+) -> ReconResult:
+    """Reconstruct a P-file into a zero-filled sub-voxel volume.
+
+    ``fermi`` defaults **on**, at the mild 90/10 setting the CLI supplies.
+    §3.4 set it off on the strength of a 3.7x cost in effective independent
+    samples — but that was measured on the MATLAB's 25%-diameter filter, which is
+    far harsher than anything you would choose. Measured at 9x9 on `testcsi53`:
+
+    ====================  =============  ==================
+    filter                N_eff, no ECC  N_eff + post-ZF ECC
+    ====================  =============  ==================
+    none                           21.3                49.8
+    90/10 (default)                17.2                47.2
+    75/10                          13.1                43.7
+    MATLAB 25%                      5.7                46.9
+    ====================  =============  ==================
+
+    The 3.7x reproduces for the MATLAB filter, so §3.4 was right about it. But a
+    mild filter costs 1.24x alone and only **1.05x once ECC is on** — ECC largely
+    cancels the independence cost — while still buying the per-voxel gain
+    (NAA 7 -> 6 %SD).
+
+    ``fermi_cutoff``/``fermi_kt`` are in samples; use
+    :func:`mrsi_pipeline.recon.cli._fermi_params` to convert from SAGE's
+    diameter/transition percentages. ``fermi_legacy=True`` reproduces the
+    as-written MATLAB form for legacy studies.
+    """
+    pfile = Path(pfile)
+    layout = read_layout(pfile)
+    # None means "ask the scanner": the nominal 3 T constant is 0.026 % off the
+    # measured frequency on this system, which shifts every ppm axis derived
+    # from the recon. An explicit value still wins, for reproducing an export
+    # that was made under the old assumption.
+    hzppm = layout.hzppm if hzppm is None else hzppm
+    geometry = read_mrsi_geometry(pfile)
+    size = zerofill or geometry.zerofill
+
+    mask = press_mask(geometry, layout.matrix)
+    water_in: list[float] = []
+    water_out: list[float] = []
+
+    def coil_images(record_water: bool = False):
+        for _, kspace in iter_coil_kspace(pfile, layout):
+            if fermi:
+                kspace = apply_fermi(kspace, cutoff=fermi_cutoff, legacy=fermi_legacy,
+                                     **({} if fermi_kt is None else {'kt': fermi_kt}))
+            image = kspace_to_image(kspace)
+            if record_water:
+                inside, outside = water_band_energy(
+                    image, layout.spectral_width, hzppm, mask)
+                water_in.append(inside)
+                water_out.append(outside)
+            yield image
+
+    if prewhiten:
+        combined, noise_stats = _combine_prewhitened(coil_images, layout, hzppm)
+    else:
+        noise_stats = None
+        combined = combine_coils(coil_images(record_water=True),
+                                 what=f"{pfile.name}")
+
+    volume = apply_spatial_path(combined, layout.spectral_width, size,
+                                ecc=ecc, ecc_zf=ecc_zf)
+
+    return ReconResult(
+        volume=volume, geometry=geometry, layout=layout,
+        fermi=fermi, fermi_legacy=fermi_legacy, ecc=ecc, ecc_zf=ecc_zf,
+        hzppm=hzppm,
+        noise_stats=noise_stats,
+        water=water_containment(water_in, water_out) if water_in else None,
+    )

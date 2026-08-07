@@ -1,0 +1,659 @@
+"""Build synthetic k-space from a ground truth and push it through the recon.
+
+The chain, matching what the scanner and the pipeline actually do:
+
+1. a **spectrum per metabolite** from the truth, at the requested linewidth;
+2. each one placed in space by **its own selected volume**, so chemical shift
+   displacement is present rather than assumed away (:mod:`.selection`);
+3. the non-metabolite composite added, plus residual water if ECC is under test;
+4. forward-transformed to **k-space on the acquired matrix**;
+5. **noise per phase encode, each with its own seed** — where noise physically
+   enters, so the recon's spatial correlation emerges instead of being imposed;
+6. through :func:`~mrsi_pipeline.recon.recon.combine_coils` and
+   :func:`~mrsi_pipeline.recon.recon.apply_spatial_path` — the **real** recon,
+   not a copy of it.
+
+Step 6 is the point of the whole module. A simulation that reimplemented Fermi,
+the FFT conventions, ECC and the zero-fill would be measuring the
+reimplementation; the bias study needs the code that processes real studies.
+Feeding a single synthetic channel through ``combine_coils`` also runs
+``phase_align`` exactly as on real data.
+
+**Noise level is set once and held.** Every recon condition sees identical
+k-space, so a difference between conditions is the processing and nothing else.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+from ..recon.ecc import ECCSettings
+from ..recon.fermi import apply_fermi
+from ..recon.recon import apply_spatial_path, combine_coils
+from ..recon.spatial import image_to_acquired_kspace, kspace_to_image
+from .lineshape import (METABOLITE_T2_HZ, gaussian_weights,
+                        incremental_gaussian)
+from .selection import metabolite_profiles
+from .truth import GroundTruth
+
+if TYPE_CHECKING:  # pragma: no cover
+    from .basis import BasisSet
+
+#: The resonance each metabolite is **localised** by — its dominant peak, since
+#: that is what the selection pulse sees. Only used for chemical shift
+#: displacement; a metabolite absent from this table simply does not move.
+LOCALISATION_PPM = {
+    "Ala": 1.47, "ASC": 3.73, "ASP": 2.65, "Cre": 3.03, "Crn": 3.04,
+    "GABA": 3.01, "Glc": 3.43, "Gln": 2.44, "Glu": 2.35, "Gly": 3.55,
+    "GPC": 3.21, "GSH": 2.93, "GSSG": 3.00, "Lac": 1.31, "MYO": 3.56,
+    "NAA": 2.01, "NAAG": 2.04, "Pch": 3.21, "PCr": 3.03, "PE": 3.98,
+    "SCY": 3.34, "Suc": 2.39, "Tau": 3.42,
+}
+
+#: Where residual water sits. The ``.COORD`` stops at 0.1 ppm so it carries
+#: none, and without water the eddy-current correction has nothing to act on — a
+#: phantom missing it would show ECC as inert by construction.
+WATER_PPM = 4.7
+
+#: Water's own Lorentzian FWHM (Hz), from its T2. RH: water is *slightly*
+#: broader than the metabolites because its T2 is shorter -- "little more T2
+#: exponential". Slightly is the operative word: **1.6x**, not the 3.2x a
+#: textbook 80 ms T2 would give.
+#:
+#: Measured on testcsi53 rather than assumed. For each sub-voxel the metabolite
+#: FWHM gives the shared T2\* Gaussian; the water envelope's 1/e time gives
+#: water's total width; solving the Voigt for the remainder leaves water's own
+#: Lorentzian at a median **2.0 Hz (T2 = 159 ms, IQR 1.4-2.7)** against the
+#: metabolites' 1.25 Hz (255 ms).
+#:
+#: This matters because it sets how much of the FID ECC actually *measures*
+#: rather than extrapolates. On the real data the water is usable to 2% of peak
+#: for a median of 139 ms -- **17% of the 819 ms readout** -- and that fraction
+#: tracks linewidth strongly, rho(FWHM, water 1/e) = **-0.91**:
+#:
+#: ==================  =============  ============
+#: metabolite FWHM     water 1/e      usable to 2%
+#: ==================  =============  ============
+#: < 0.030 ppm (n=7)          86 ms        390 ms
+#: 0.030-0.045 (n=28)         64 ms        182 ms
+#: 0.045-0.060 (n=23)         44 ms        133 ms
+#: > 0.060 (n=23)             40 ms         92 ms
+#: ==================  =============  ============
+#:
+#: So **ECC should work markedly better on AC/DC-quality data**: at 0.03 ppm and
+#: below the water constrains ~390 ms of the readout instead of ~92 ms, a 4x
+#: increase in the fraction that is measured rather than extrapolated.
+WATER_T2_HZ = 2.0
+
+#: Least residual water, as a multiple of the tallest metabolite peak, that ECC
+#: can be trusted on — the lower edge of the measured acceptable window.
+#:
+#: ECC estimates its phase from a low-pass window at the carrier. If the water
+#: there does not dominate, the estimate comes from the composite's 4.3 ppm edge
+#: instead and a spurious phase goes onto the whole FID. It is phase-only
+#: (``fid * exp(-1j*phi)``, unit modulus to 3.6e-7 against SAGE) so it cannot
+#: amplify noise; what collapses is the *peak*, smeared by a time-varying phase
+#: error. Measured at 0.03 ppm, worst metabolite error over NAA/Glu/MYO/GPC:
+#:
+#: === ========== ============= =========
+#: x   worst      worst + ECC   S/N + ECC
+#: === ========== ============= =========
+#: 0.3       1.2%        100.0%        36
+#: 1         1.2%         23.8%       107
+#: 3         1.2%          6.8%       388
+#: 8         1.2%          1.2%       826
+#: 16        1.2%          1.2%      1249
+#: 30        1.2%          1.2%      1550
+#: 60        1.4%          1.4%      1769
+#: 150       2.4%          2.1%      1872
+#: 1000      3.1%          3.3%      1905
+#: === ========== ============= =========
+#:
+#: **The window is ~8x to ~60x.** Below 8 the ECC phase estimate degrades; above
+#: 60 the *fit* degrades whether or not ECC runs, as the water tail reaches into
+#: the fitted range (it is NAA that moves, +2.1% at 150x and +3.3% at 1000x).
+#:
+#: **testcsi53 measures 11-26x, median 16x** across its 81 sub-voxels, i.e. the
+#: middle of the window — the "residual water by design" is well chosen. ECC's
+#: phase estimate does keep improving with more water (S/N 826 -> 1550 from 8x
+#: to 30x) at no cost to the fit, so 20-50x is the sweet spot if it is ever a
+#: free parameter.
+MIN_WATER_RATIO_FOR_ECC = 8.0
+
+
+#: Eddy-current transient, measured on testcsi53 rather than assumed.
+#:
+#: Taken from ``ecc_phase`` on the real study with its linear-in-t part (the
+#: static B0 offset, handled separately by ``b0_offsets``) removed. What is left
+#: is the genuine transient, and the striking thing is that it is **mostly
+#: spatial**: the part common to every voxel peaks at 0.31 rad, while a typical
+#: voxel reaches 0.96 rad (55 deg) and the voxel-to-voxel spread is 0.61 rad.
+#:
+#: Spread against time, over the window where water is reliable:
+#:
+#: ====== ============ ==========
+#: t      common       spread
+#: ====== ============ ==========
+#: 2 ms   +0.071 rad   0.648 rad
+#: 10 ms  +0.026 rad   0.509 rad
+#: 20 ms  +0.004 rad   0.353 rad
+#: 50 ms  -0.051 rad   0.203 rad
+#: ====== ============ ==========
+#:
+#: 0.648 -> 0.203 rad over 48 ms is a 40 ms decay, which is what ``EDDY_TAU_S``
+#: encodes. **This is the half of ECC's job the phantom was missing** -- a phase
+#: error that distorts every lineshape and dephases any sum, and the thing ECC
+#: exists to remove.
+EDDY_SPREAD_RAD = 0.65
+EDDY_COMMON_RAD = 0.07
+EDDY_TAU_S = 0.040
+
+
+def eddy_transient(matrix: tuple[int, int], points: int, dwell: float, *,
+                   spread_rad: float = EDDY_SPREAD_RAD,
+                   common_rad: float = EDDY_COMMON_RAD,
+                   tau_s: float = EDDY_TAU_S,
+                   seed: int = 0) -> np.ndarray:
+    """A realistic per-voxel eddy-current phase, shaped ``(nx, ny, points)``.
+
+    One decaying exponential per voxel with a Gaussian spread of amplitudes,
+    plus the small part common to the whole slab. Scale ``spread_rad`` to 0 for
+    a control arm, or above 1 to ask what a worse gradient chain would cost.
+    """
+    t = np.arange(points) * dwell
+    decay = np.exp(-t / tau_s)
+    amplitudes = np.random.default_rng(seed).normal(0.0, spread_rad, size=matrix)
+    return (amplitudes[:, :, None] + common_rad) * decay[None, None, :]
+
+
+@dataclass
+class Phantom:
+    """A simulated acquisition: k-space plus the truth that produced it."""
+
+    kspace: np.ndarray                       # (nx, ny, points), complex
+    truth: dict[str, float]                  # metabolite -> true amplitude
+    dwell: float
+    hzppm: float
+    noise_sigma: float = 0.0
+    meta: dict = field(default_factory=dict)
+
+    def reconstruct(self, size: int, *, fermi: bool = True,
+                    fermi_cutoff: float | None = None,
+                    fermi_kt: float | None = None,
+                    fermi_legacy: bool = False,
+                    ecc: ECCSettings | None = None,
+                    ecc_zf: ECCSettings | None = None) -> np.ndarray:
+        """Run the **real** recon path. Returns the zero-filled volume.
+
+        Every step is the pipeline's own function — ``apply_fermi``,
+        ``kspace_to_image``, ``combine_coils``, ``apply_spatial_path``. Nothing
+        here reimplements a transform, because a simulation that did would be
+        measuring the reimplementation.
+        """
+        if ecc is not None or ecc_zf is not None:
+            ratio = self.meta.get("water_ratio", 0.0)
+            if ratio < MIN_WATER_RATIO_FOR_ECC:
+                # Not "a bit noisy" — the phase is then estimated from whatever
+                # else sits near the carrier and applied to the whole FID.
+                raise ValueError(
+                    f"this phantom's residual water is {ratio:.2g}x the tallest "
+                    f"metabolite peak; ECC needs at least "
+                    f"{MIN_WATER_RATIO_FOR_ECC:g}x or it estimates its phase "
+                    f"from the composite's 4.3 ppm edge and applies it to "
+                    f"everything (measured: 3x -> 6.8% worst error, 1x -> 24%, "
+                    f"0.3x -> 100%; real data runs 11-26x). "
+                    f"Raise water_amplitude. The .COORD stops at 0.1 ppm and "
+                    f"carries no water at all, so it must be supplied here."
+                )
+        kspace = self.kspace
+        if fermi:
+            kspace = apply_fermi(kspace, cutoff=fermi_cutoff, legacy=fermi_legacy,
+                                 **({} if fermi_kt is None else {"kt": fermi_kt}))
+        image = kspace_to_image(kspace)
+        combined = combine_coils(iter([image]), what="phantom")
+        return apply_spatial_path(combined, 1.0 / self.dwell, size,
+                                  ecc=ecc, ecc_zf=ecc_zf)
+
+
+#: Width of the raised-cosine roll-off applied at each end of the fitted range
+#: before the spectrum is transformed, in ppm.
+#:
+#: The ``.COORD`` stops at the fit limits, where the curve is still at the
+#: baseline level — **13 % of the peak on the low-field edge here**, not zero.
+#: Simply zeroing beyond it is a step of that size, and because the Hilbert
+#: transform is non-local the resulting dispersion is wrong *everywhere*, not
+#: only near the edge. Measured cost of leaving it in: Glu +5.4 %, Glu+Gln
+#: +11.2 %, Gln +42.6 % in a noiseless fit that should have returned the truth
+#: exactly. Metabolite signal at those edges is only 1.8 % and 0.8 % of peak, so
+#: the taper costs almost nothing where it is applied.
+DEFAULT_TAPER_PPM = 0.0
+
+
+def _taper(values: np.ndarray, ppm: np.ndarray, width_ppm: float) -> np.ndarray:
+    """Raised-cosine roll-off to zero at both ends of the ppm range."""
+    if width_ppm <= 0:
+        return values
+    lo, hi = min(ppm[0], ppm[-1]), max(ppm[0], ppm[-1])
+    window = np.ones_like(values, dtype=float)
+    rising = (ppm - lo) / width_ppm
+    falling = (hi - ppm) / width_ppm
+    for ramp in (rising, falling):
+        edge = ramp < 1.0
+        window[edge] *= 0.5 * (1.0 - np.cos(np.pi * np.clip(ramp[edge], 0.0, 1.0)))
+    return values * window
+
+
+def _analytic_fid(spectrum_real: np.ndarray, ppm: np.ndarray, *, points: int,
+                  dwell: float, hzppm: float,
+                  taper_ppm: float = DEFAULT_TAPER_PPM) -> np.ndarray:
+    """A real absorption spectrum on a ppm axis -> a complex FID on the data grid.
+
+    The ``.COORD`` curves are the **real, absorption-mode** line. Its dispersion
+    partner is the Hilbert transform of it — Kramers-Kronig — and making the
+    spectrum analytic in frequency is exactly the statement that the FID is
+    one-sided in time, i.e. a physical FID starting at t=0. Inverse-transforming
+    the bare real curve instead gives a two-sided signal: half the energy lands
+    at negative time, which is not something an acquisition can produce.
+
+    The curves cover only the fitted range, so they are interpolated into a
+    full-bandwidth spectrum and left empty elsewhere. That is where the water
+    goes, added separately.
+    """
+    tapered = _taper(np.asarray(spectrum_real, dtype=float), ppm, taper_ppm)
+    freqs = np.fft.fftshift(np.fft.fftfreq(points, dwell))
+    offset_hz = (WATER_PPM - ppm) * hzppm          # ppm axis -> offset from carrier
+    order = np.argsort(offset_hz)
+    resampled = np.interp(freqs, offset_hz[order], tapered[order],
+                          left=0.0, right=0.0)
+
+    # Build the analytic signal in *our* transform convention rather than
+    # borrowing one: after ``ifft`` index 0 is t=0, 1..N/2-1 are positive times
+    # and N/2.. are negative. Zeroing the negative half and doubling the
+    # positive one is the analytic construction, and it is what makes the FID
+    # causal. scipy's ``hilbert`` assumes the opposite sign and puts 99.8 % of
+    # the energy at negative time here — verified, not guessed.
+    fid = np.fft.ifft(np.fft.ifftshift(resampled))
+    fid[1:points // 2] *= 2.0
+    fid[points // 2:] = 0.0
+    return fid
+
+
+def truth_fids(
+    truth: GroundTruth,
+    *,
+    points: int,
+    dwell: float,
+    hzppm: float,
+    scale: dict[str, float] | None = None,
+    target_ppm: float | None = None,
+    taper_ppm: float = DEFAULT_TAPER_PPM,
+    basis: "BasisSet | None" = None,
+) -> tuple[dict[str, np.ndarray], np.ndarray]:
+    """Per-metabolite FIDs and the composite FID, on the acquisition grid.
+
+    ``target_ppm`` applies extra apodisation to reach that total Voigt width.
+    It can only **broaden**: the curves already carry the study's own linewidth,
+    so a target below it is refused rather than silently ignored.
+
+    **The Gaussian goes on the composite too, the Lorentzian does not.** RH:
+    *"MMs and Lips are chemical shift dispersions and T2. T2\\* is the constant
+    between metabolites and MMs and Lips."* The swept Gaussian stands for T2\\*
+    — a property of the shim, common to everything in the voxel — so broadening
+    the metabolites while leaving the non-metabolite background at the study's
+    width would simulate a condition no scanner can produce. The 1.25 Hz
+    Lorentzian is metabolite T2 and stays metabolite-only; the composite's own
+    intrinsic width is already in the curve it came from.
+
+    ``basis`` switches the metabolites to the basis set's own lineshapes instead
+    of the ``.COORD``'s. See :func:`basis_metabolite_fids` — it is the only way
+    to reach the narrow arm, since the ``.COORD`` curves carry the study's own
+    linewidth and apodisation cannot take it back off.
+    """
+    scale = scale or {}
+    composite = _analytic_fid(truth.composite, truth.ppm, points=points,
+                              dwell=dwell, hzppm=hzppm, taper_ppm=taper_ppm)
+
+    if basis is not None:
+        metabolites = basis_metabolite_fids(
+            basis, truth, points=points, dwell=dwell, hzppm=hzppm,
+            scale=scale, target_ppm=target_ppm)
+        composite = composite * _composite_scale(
+            truth, metabolites, scale=scale, points=points, dwell=dwell,
+            hzppm=hzppm, taper_ppm=taper_ppm)
+        return metabolites, composite
+
+    per_metabolite: dict[str, np.ndarray] = {}
+    for name, amplitude in truth.amplitudes.items():
+        factor = scale.get(name, 1.0)
+        curve = factor * amplitude * truth.unit_curves[name]
+        per_metabolite[name] = _analytic_fid(curve, truth.ppm, points=points,
+                                             dwell=dwell, hzppm=hzppm,
+                                             taper_ppm=taper_ppm)
+
+    if target_ppm is not None:
+        gaussian_hz = incremental_gaussian(truth.linewidth_ppm(), target_ppm,
+                                           hzppm=hzppm,
+                                           lorentzian_hz=METABOLITE_T2_HZ)
+        # One weighting, applied to everything: T2* is a property of the voxel,
+        # not of what is in it.
+        weights = gaussian_weights(points, dwell, gaussian_hz=gaussian_hz)
+        for name in per_metabolite:
+            per_metabolite[name] = per_metabolite[name] * weights
+        composite = composite * weights
+    return per_metabolite, composite
+
+
+def _composite_scale(truth: GroundTruth, metabolites: dict[str, np.ndarray], *,
+                     scale: dict[str, float], points: int, dwell: float,
+                     hzppm: float, taper_ppm: float) -> float:
+    """Put the ``.COORD`` composite into the basis' amplitude convention.
+
+    The two sources are not commensurate. On the ``.COORD`` route the
+    metabolites and the composite come from the same file, so their ratio is
+    whatever LCModel fitted — **34.6 % of peak here**, against the file's own
+    35.4 %. On the basis route the metabolites carry the basis' arbitrary
+    scaling instead, and the composite silently drops to **2.0 %**: a phantom
+    with no macromolecular background, spline baseline or model mismatch for
+    LCModel to solve, which is not the thing the study is about.
+
+    Matched on the **integrated** metabolite signal rather than on peak height,
+    since the two routes sit at different linewidths and only the integral is
+    invariant to that. ``fid[0]`` is exactly that integral, and apodisation
+    leaves it untouched.
+    """
+    total = np.zeros(len(truth.ppm), dtype=float)
+    for name, amplitude in truth.amplitudes.items():
+        total = total + scale.get(name, 1.0) * amplitude * truth.unit_curves[name]
+    reference = _analytic_fid(total, truth.ppm, points=points, dwell=dwell,
+                              hzppm=hzppm, taper_ppm=taper_ppm)
+    built = sum(metabolites.values())
+    if not np.abs(reference[0]):
+        return 1.0
+    return float(np.abs(built[0]) / np.abs(reference[0]))
+
+
+def basis_metabolite_fids(
+    basis: "BasisSet",
+    truth: GroundTruth,
+    *,
+    points: int,
+    dwell: float,
+    hzppm: float,
+    scale: dict[str, float] | None = None,
+    target_ppm: float | None = None,
+) -> dict[str, np.ndarray]:
+    r"""Metabolite FIDs from the ``.basis``, at any linewidth down to the grid's.
+
+    **The narrow arm of the sweep — AC/DC's target condition — needs this.** The
+    ``.COORD`` curves carry the study's own linewidth (0.0565 ppm on the 9x9
+    sum) and apodisation only broadens, so 0.02 and 0.03 ppm are unreachable
+    from them. Selecting the sharpest sub-voxels does not get there either: it
+    bottoms out near 0.036 ppm and costs the composition, since sharp voxels are
+    a different part of the slab. The basis carries only its intrinsic
+    lineshape, so the whole 0.02-0.09 range comes from **one** truth with the
+    well-determined whole-grid composition.
+
+    Amplitudes are the truth's own, and they come back: fitted at 0.02 ppm the
+    input ratios return NAA -0.5 %, Glu +4.5 %, MYO -1.9 %, GPC -4.9 %. So the
+    basis' ``CONC``/``TRAMP`` scaling is consistent with LCModel's reported
+    concentrations and needs no per-metabolite calibration.
+
+    The composite comes back from :func:`truth_fids` **rescaled** into this
+    convention — see :func:`_composite_scale`, without which the phantom has
+    almost no non-metabolite background at all.
+
+    **The composite is not narrowed with them**, because MM/Lip shapes exist
+    only in the ``.COORD``. RH: their width is chemical-shift dispersion plus
+    T2, with T2\* a shared increment on top — and measured off the ``.COORD``
+    those components run 12.7-33.6 Hz, so removing a 6.53 Hz T2\* Gaussian
+    would change them by only -2 % (at 30 Hz) to -5 % (at 20 Hz). A bounded
+    approximation, and the only one in this route.
+    """
+    scale = scale or {}
+    fids = basis.resample(dwell=dwell, points=points)
+    missing = [m for m in truth.amplitudes if m not in fids]
+    if missing:
+        raise ValueError(
+            f"the truth names metabolites absent from the basis: {missing}. "
+            f"MM and Lip components are LCModel NSIMUL terms and are only ever "
+            f"in the composite, never here."
+        )
+
+    weights = None
+    if target_ppm is not None:
+        floor = basis.linewidth_ppm(dwell=dwell, points=points, hzppm=hzppm)
+        gaussian_hz = incremental_gaussian(floor, target_ppm, hzppm=hzppm,
+                                           lorentzian_hz=METABOLITE_T2_HZ)
+        weights = gaussian_weights(points, dwell, gaussian_hz=gaussian_hz)
+
+    out: dict[str, np.ndarray] = {}
+    for name, amplitude in truth.amplitudes.items():
+        fid = scale.get(name, 1.0) * amplitude * fids[name]
+        out[name] = fid if weights is None else fid * weights
+    return out
+
+
+def water_fid(points: int, dwell: float, *, amplitude: float,
+              lorentzian_hz: float = WATER_T2_HZ,
+              gaussian_hz: float = 0.0,
+              offset_hz: float = 0.0) -> np.ndarray:
+    r"""Residual water at the carrier, so ECC has something to correct.
+
+    A Voigt like everything else in the voxel: its own T2 Lorentzian, plus the
+    **shared** T2\* Gaussian passed in by :func:`build_phantom`. Water ends up
+    slightly broader than the metabolites, which is what a shorter T2 means.
+    """
+    t = np.arange(points) * dwell
+    envelope = np.exp(-np.pi * lorentzian_hz * t)
+    if gaussian_hz:
+        envelope = envelope * np.exp(
+            -((np.pi * gaussian_hz * t) ** 2) / (4.0 * np.log(2.0)))
+    return amplitude * np.exp(2j * np.pi * offset_hz * t) * envelope
+
+
+def shared_gaussian_hz(truth: GroundTruth, *, target_ppm: float | None,
+                       hzppm: float, points: int, dwell: float,
+                       basis: "BasisSet | None" = None) -> float:
+    r"""The T2\* increment this phantom applies — to metabolites, background and
+    water alike, since T2\* is a property of the voxel rather than its contents.
+    """
+    if target_ppm is None:
+        return 0.0
+    floor = (basis.linewidth_ppm(dwell=dwell, points=points, hzppm=hzppm)
+             if basis is not None else truth.linewidth_ppm())
+    return incremental_gaussian(floor, target_ppm, hzppm=hzppm,
+                                lorentzian_hz=METABOLITE_T2_HZ)
+
+
+def build_phantom(
+    truth: GroundTruth,
+    *,
+    matrix: tuple[int, int],
+    fov_mm: tuple[float, float],
+    box_mm: tuple[float, float],
+    points: int,
+    dwell: float,
+    hzppm: float,
+    metabolite_ppm: dict[str, float],
+    scale: dict[str, float] | None = None,
+    target_ppm: float | None = None,
+    noise_sigma: float = 0.0,
+    seed: int = 0,
+    water_amplitude: float = 0.0,
+    displacement: bool = True,
+    basis: "BasisSet | None" = None,
+    b0_offsets: np.ndarray | None = None,
+    eddy_phase: np.ndarray | None = None,
+    extra_gaussian_hz: np.ndarray | None = None,
+    composition: dict[str, np.ndarray] | None = None,
+) -> Phantom:
+    r"""Assemble one simulated acquisition.
+
+    ``metabolite_ppm`` gives the resonance each metabolite is *localised* by —
+    its dominant peak, since that is what the selection pulse sees. Anything
+    absent gets no displacement.
+
+    ``basis`` builds the metabolites from the basis set rather than the truth's
+    ``.COORD`` curves, which is what the 0.02-0.03 ppm arm requires — see
+    :func:`basis_metabolite_fids`.
+
+    ``composition`` makes the phantom **heterogeneous**: a per-voxel multiplier
+    on each metabolite's truth amplitude, shaped like ``matrix``. Two things can
+    only be tested with it, and both are silently null without it:
+
+    * **Chemical shift displacement.** Each metabolite is refocused from a
+      slightly displaced volume, but if every voxel holds the same spectrum it is
+      displaced into identical content and the effect is **exactly zero by
+      construction**. Only a composition gradient turns displacement into bias.
+    * **Averaging over a real ROI.** A uniform phantom isolates the SNR mechanism
+      (arm 1) but removes both Jensen's gap and the competing cost -- summing
+      voxels of differing composition gives the fit one lineshape that matches no
+      single voxel. That cost grows with heterogeneity and the per-voxel path
+      does not pay it.
+
+    ``extra_gaussian_hz`` broadens each voxel by its own additional Gaussian --
+    **spatially varying T2\***, which is what arm 3 needs and what a single
+    ``target_ppm`` cannot express. It is the *within*-voxel field spread; the
+    *between*-voxel spread is ``b0_offsets``. Different statistics doing
+    different jobs: the first broadens a line, the second dephases a sum.
+
+    ``b0_offsets`` is a per-voxel frequency offset in Hz, shaped like ``matrix``
+    — the residual the high-order shims leave. **Without it the phantom cannot
+    evaluate ECC at all.** Every voxel would carry identical phase, so a sum over
+    voxels is already perfectly coherent and the correction has nothing to align;
+    ECC could then only ever show its cost. With it, a sum dephases exactly as
+    real data does, and ECC recovers the loss — which is where its measured gain
+    comes from (5x5 average SNR 1.00 -> 1.41 in the SAGE comparison, against
+    ~1.0 per voxel). testcsi53's measured between-sub-voxel SD is 2.21 Hz,
+    peak-to-peak 12.0.
+    """
+    fids, composite = truth_fids(truth, points=points, dwell=dwell, hzppm=hzppm,
+                                 scale=scale, target_ppm=target_ppm,
+                                 basis=basis)
+
+    profiles = metabolite_profiles(
+        {k: v for k, v in metabolite_ppm.items() if k in fids} if displacement
+        else {}, matrix, fov_mm, box_mm, hzppm=hzppm)
+    from .selection import selection_profile
+    flat = selection_profile(matrix, fov_mm, box_mm)
+
+    image = np.zeros((*matrix, points), dtype=np.complex128)
+    for name, fid in fids.items():
+        profile = profiles.get(name, flat)
+        if composition is not None and name in composition:
+            weights = np.asarray(composition[name], dtype=float)
+            if weights.shape != tuple(matrix):
+                raise ValueError(
+                    f"composition['{name}'] must be shaped {tuple(matrix)}; "
+                    f"got {weights.shape}")
+            # Scaling the *profile* rather than the FID keeps the displacement
+            # and the composition independent, which is the whole point: the
+            # metabolite is displaced across its own concentration gradient.
+            profile = profile * weights
+        image += profile[:, :, None] * fid[None, None, :]
+    # The composite and the water are not localised per metabolite: the MMs are
+    # broad and their displacement is not resolvable, and water is at the
+    # carrier so it does not move at all.
+    image += flat[:, :, None] * composite[None, None, :]
+    water_ratio = 0.0
+    if water_amplitude:
+        water = water_fid(points, dwell, amplitude=water_amplitude,
+                          gaussian_hz=shared_gaussian_hz(
+                              truth, target_ppm=target_ppm, hzppm=hzppm,
+                              points=points, dwell=dwell, basis=basis))
+        # Measured before the spatial transform, where every voxel inside the
+        # box holds the same spectrum, so this is the ratio ECC will see.
+        metabolite_peak = np.abs(np.fft.fft(
+            sum(fids.values()) + composite)).max()
+        water_ratio = float(np.abs(np.fft.fft(water)).max()
+                            / max(metabolite_peak, 1e-30))
+        image += flat[:, :, None] * water[None, None, :]
+
+    if extra_gaussian_hz is not None:
+        widths = np.asarray(extra_gaussian_hz, dtype=float)
+        if widths.shape != tuple(matrix):
+            raise ValueError(
+                f"extra_gaussian_hz must be shaped {tuple(matrix)}; "
+                f"got {widths.shape}")
+        t = np.arange(points) * dwell
+        image = image * np.exp(
+            -((np.pi * widths[:, :, None] * t[None, None, :]) ** 2)
+            / (4.0 * np.log(2.0)))
+
+    if eddy_phase is not None:
+        # The transient ECC exists to remove. Unlike a B0 offset this is not a
+        # linear ramp, so it distorts the lineshape rather than just shifting it.
+        phase = np.asarray(eddy_phase, dtype=float)
+        if phase.ndim == 1:
+            phase = np.broadcast_to(phase, (*matrix, points))
+        if phase.shape != (*matrix, points):
+            raise ValueError(
+                f"eddy_phase must be shaped {(*matrix, points)} or ({points},); "
+                f"got {phase.shape}")
+        image = image * np.exp(1j * phase)
+
+    if b0_offsets is not None:
+        # A static offset is a phase ramp in time. This is what makes voxels
+        # add incoherently, and what ECC's phase estimate removes.
+        offsets = np.asarray(b0_offsets, dtype=float)
+        if offsets.shape != tuple(matrix):
+            raise ValueError(
+                f"b0_offsets must be shaped {tuple(matrix)}; got {offsets.shape}")
+        t = np.arange(points) * dwell
+        image = image * np.exp(2j * np.pi * offsets[:, :, None] * t[None, None, :])
+
+    kspace = image_to_acquired_kspace(image)
+    if noise_sigma:
+        kspace = kspace + _phase_encode_noise(kspace.shape, noise_sigma, seed)
+
+    return Phantom(
+        kspace=kspace,
+        truth=truth.scaled_amplitudes(scale),
+        dwell=dwell, hzppm=hzppm, noise_sigma=noise_sigma,
+        meta={"target_ppm": target_ppm, "seed": seed,
+              "displacement": displacement, "water_amplitude": water_amplitude,
+              # What ECC actually cares about — see MIN_WATER_RATIO_FOR_ECC.
+              "water_ratio": water_ratio,
+              # Which lineshape source produced the metabolites. A 0.02 ppm arm
+              # can only be the basis route, and mixing the two within a sweep
+              # would compare different constructions as if they were conditions.
+              "metabolite_source": "basis" if basis is not None else "coord",
+              # Zero here means ECC has nothing to align and is inert by
+              # construction — a result about the phantom, not the pipeline.
+              "b0_sd_hz": 0.0 if b0_offsets is None else float(
+                  np.std(np.asarray(b0_offsets, dtype=float))),
+              # Zero here means ECC has nothing to *gain*, only its cost to pay.
+              "eddy_peak_rad": 0.0 if eddy_phase is None else float(
+                  np.abs(np.asarray(eddy_phase, dtype=float)).max()),
+              # Spread of the per-voxel T2* broadening. Zero is the flat-field
+              # control: arm 3 must find no bias-vs-position trend there.
+              "extra_gaussian_sd_hz": 0.0 if extra_gaussian_hz is None else
+              float(np.std(np.asarray(extra_gaussian_hz, dtype=float))),
+              # Zero means displacement and averaging are null by construction.
+              "heterogeneity": 0.0 if not composition else float(max(
+                  np.std(np.asarray(v, dtype=float)) for v in composition.values()))},
+    )
+
+
+def _phase_encode_noise(shape: tuple[int, int, int], sigma: float,
+                        seed: int) -> np.ndarray:
+    """Complex noise, **one independent seed per phase encode**.
+
+    RH's specification, and where noise physically enters. Drawing it in k-space
+    rather than in the image lets the recon's own spatial correlation emerge —
+    Fermi weighting and the zero-fill interpolation both shape it, and that
+    shaping is exactly what §2.2 and `recon/neff.py` are about. Per-encode seeds
+    make a given phantom reproducible encode by encode, so two conditions can be
+    compared on identical noise.
+    """
+    nx, ny, nt = shape
+    noise = np.empty(shape, dtype=np.complex128)
+    for kx in range(nx):
+        for ky in range(ny):
+            rng = np.random.default_rng((seed, kx, ky))
+            noise[kx, ky] = (rng.normal(0.0, sigma, nt)
+                             + 1j * rng.normal(0.0, sigma, nt))
+    return noise

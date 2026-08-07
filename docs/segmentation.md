@@ -68,8 +68,8 @@ are carried from the lab workbook; all are adjustable.
 | Control (GUI label) | Default | Meaning |
 |---|---|---|
 | **tissue% >** | `0.1` | Include the sub-voxel if its structure tissue fraction exceeds this (its fraction is also the aggregation weight). |
-| **metab %SD <** | `30` | Metabolite CRLB limit. The LCModel `999` "undefined fit" sentinel fails this automatically. |
-| **Cre+PCr %SD <** | `7` | CRLB limit on the denominator fit. |
+| **metab %SD <** | `off` | CRLB limit on the metabolite **under study**. Off since 2026-08-05: it selects on the value rather than the quality — `%SD = SD/value`, so a larger fitted value passes more easily. Measured rho(ratio, %SD) −0.53 to −0.91, and the sub-voxels it kept averaged **94–205 % higher** than those it rejected. Set a number to reproduce prior work. |
+| **Cre+PCr %SD <** | `10` | CRLB limit on the denominator fit. Was `7` (the workbook's value) until 2026-08-04: on reconned data that sat at the median of the grid, so it decided roughly half the sub-voxels. |
 | **Enable gm/(gm+wm) gate** | off | Optional gray-matter restriction (partial-volume handling is already covered by tissue-fraction weighting, so this is off by default). |
 | **gm/(gm+wm) >** | `0.5` | Threshold used only when the gm gate is enabled. |
 
@@ -210,9 +210,34 @@ metabolite_set = "core"
 
 [gates]
 tissue_threshold = 0.1
-metab_crlb = 30
-denom_crlb = 7
+# metab_crlb = 30   # off by default; see below
+denom_crlb = 10
 ```
 
 See also [`figure2_imaging.md`](figure2_imaging.md) for the imaging (Figure 2)
 tab, and [`../data/README.md`](../data/README.md) for the expected input files.
+
+## Where the fits come from
+
+The Results tab consumes the fits the **Recon + fit** tab produced — a study CSV
+named `<scan_id>_r_subcort.csv` in the recon's output root. Until that step has
+run the page says so rather than reporting an error: a folder holding only a
+P-file, a T1 and a phase map is the normal starting point, not a broken study.
+
+The GUI does not accept an externally produced LCModel CSV. A P-file is required
+in any case, so the fits originate in the pipeline; `mrsi-pipeline` on the
+command line keeps that path for legacy studies.
+
+## Sub-voxel gates
+
+Beside the ROI table is a **Sub-voxel gates** tab: one row per (structure,
+sub-voxel) with its tissue fraction, its `Cre+PCr` and per-metabolite `%SD`,
+whether it passed, and — when it did not — which gate stopped it, in the order
+the gates apply (tissue%, gm fraction, denominator `%SD`, metabolite `%SD`).
+
+It answers the question the ROI table raises but cannot settle: `n_excluded_
+quality` says a structure lost 18 of 22 sub-voxels; this says which 18 and why.
+The same table is written by a recon run as `<scan_id>_voxel_gates.csv`.
+
+It is derived from the same gate functions the aggregation uses, so the counts
+cannot disagree — that equivalence is asserted in `tests/test_gate_report.py`.

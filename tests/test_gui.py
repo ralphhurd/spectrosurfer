@@ -67,11 +67,34 @@ def test_gui_table_precision_matches_export(qtbot, synthetic_scan):
     assert "nan" not in texts
 
 
-def test_gui_reports_error_without_crashing(qtbot, tmp_path):
+def test_gui_before_the_recon_has_run_is_not_an_error(qtbot, tmp_path):
+    """A study with only a P-file, a T1 and a phase map is the normal start.
+
+    It used to open on 'no LCModel CSV found in …', which read as a broken
+    study rather than as the first step not being done yet.
+    """
     win = MainWindow()
     qtbot.addWidget(win)
-    win.set_inputs(tmp_path, "does_not_exist")
-    win.run()  # missing files -> handled, not raised
+    win.set_inputs(tmp_path, "not_fitted_yet")
+    win.run()
+    assert win.result is None
+    assert "Recon" in win.status.text()
+    assert not win.status.text().startswith("Error")
+
+
+def test_gui_reports_a_real_error_without_crashing(
+    qtbot, tmp_path, write_lcmodel_csv
+):
+    """Fits present but no segmentation: that *is* an error, and must surface."""
+    win = MainWindow()
+    qtbot.addWidget(win)
+    write_lcmodel_csv(
+        tmp_path / "s01_r_subcort.csv",
+        [(12, 12, {"NAA": (1, 5, 1), "Cre+PCr": (1, 5, 1)})],
+        ["NAA", "Cre+PCr"],
+    )
+    win.set_inputs(tmp_path, "s01")
+    win.run()  # missing region files -> handled, not raised
     assert win.result is None
     assert win.status.text().startswith("Error")
 
@@ -134,3 +157,58 @@ def test_gui_load_invalid_config(qtbot, tmp_path):
         pass
     else:  # pragma: no cover
         raise AssertionError("expected ValueError from invalid config")
+
+
+def test_tabs_run_in_the_order_the_work_happens(qtbot):
+    """Recon, then Results, then figures — the flow, not the history."""
+    from mrsi_pipeline.ui.app import AppWindow
+
+    win = AppWindow()
+    qtbot.addWidget(win)
+    labels = [win.tabs.tabText(i) for i in range(win.tabs.count())]
+    assert labels[0].endswith("Recon + fit")
+    assert labels[1].endswith("Results")
+    assert win.tabs.indexOf(win.recon) < win.tabs.indexOf(win.segmentation)
+
+
+def test_recon_hands_its_csv_to_the_results_page(qtbot, tmp_path, monkeypatch):
+    """Stage 1's output is stage 2's input, without the user finding the file."""
+    from mrsi_pipeline.ui.app import AppWindow
+
+    win = AppWindow()
+    qtbot.addWidget(win)
+    out = tmp_path / "GUI_out"
+    out.mkdir()
+    csv = out / "s01_r_subcort.csv"
+    csv.write_text("Col , Row , NAA, NAA %SD, NAA/Cre+PCr\n12,12,1.0,5,1.0\n")
+
+    win.recon.data_dir_edit.setText(str(tmp_path / "study"))
+    win.recon.out_dir_edit.setText(str(out))
+    win.recon.scan_id_edit.setText("s01")
+    win._on_recon_finished(0)
+
+    assert win.segmentation.csv_path == csv
+    assert win.segmentation.recon_csv() == csv
+
+
+def test_a_failed_recon_hands_over_nothing(qtbot, tmp_path):
+    from mrsi_pipeline.ui.app import AppWindow
+
+    win = AppWindow()
+    qtbot.addWidget(win)
+    win.recon.data_dir_edit.setText(str(tmp_path))
+    win.recon.scan_id_edit.setText("s01")
+    win._on_recon_finished(1)  # non-zero exit
+    assert win.segmentation.csv_path is None
+
+
+def test_output_root_matches_the_cli_default(qtbot, tmp_path):
+    """The page must look where a defaulted run actually writes."""
+    from mrsi_pipeline.recon.cli import default_output_root
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    study = tmp_path / "mrsi_data" / "study"
+    tab.data_dir_edit.setText(str(study))
+    assert tab.output_root() == default_output_root(study)

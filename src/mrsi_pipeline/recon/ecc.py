@@ -1,0 +1,160 @@
+"""Eddy-current correction from the voxel's own residual water.
+
+Klose/Webb internal water referencing: the residual water in each voxel carries
+the same time-dependent phase that eddy currents and B0 drift impose on the
+metabolites, so removing its phase removes theirs.
+
+::
+
+    W(t)      = lowpass(FID)              # residual water, at the carrier
+    phi(t)    = unwrap(arg W)
+    corrected = FID * exp(-i phi)
+
+The correction is **phase-only** — unit modulus, so it cannot change the
+envelope and therefore cannot change per-voxel linewidth. Verified against the
+SAGE reference: ``|FID_ecc / FID_noecc| = 1.0000000`` to 3.6e-07.
+
+**Step three is a free parameter, and it matters more than the rest.** Residual
+water falls ~40x between 20 ms and 200 ms, so past that ``arg W`` is tracking
+noise, not field. Whatever is done there — hold, extrapolate, or follow the
+noise — is where the tail behaviour (and any denoising effect) comes from, which
+is why it is exposed rather than hardcoded (``docs/recon-plan.md`` §3.4).
+
+Applied on the **acquired grid**, after coil combination and before zero-filling:
+that is the physical correction. The optional second pass on the zero-filled
+array is a different thing entirely — it removes an interpolation artefact, not
+a field effect — and stays off until the §3.11 bias study clears it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+import numpy as np
+
+#: Half-width of the water low-pass (Hz). Metabolites sit >300 Hz from water
+#: (NAA is 2.69 ppm away, ~345 Hz at 3 T), so anything well under that isolates
+#: water. 40 Hz is the measured optimum against the SAGE reference — swept over
+#: 10-200 Hz, brick-wall and Gaussian, with and without zero-padding.
+DEFAULT_LOWPASS_HZ = 40.0
+
+#: Water is considered lost once its magnitude falls this far below its peak.
+#: Past that point ``arg W`` is noise.
+DEFAULT_WATER_FLOOR = 0.02
+
+Extrapolation = Literal["hold", "linear", "none"]
+
+
+def water_reference(
+    fid: np.ndarray, sw: float, lowpass_hz: float = DEFAULT_LOWPASS_HZ
+) -> np.ndarray:
+    """Isolate residual water by low-passing about the carrier.
+
+    ``fid`` may be any shape with time last. Residual water sits at the carrier
+    in this acquisition (measured: +1.2 Hz), so no demodulation is needed.
+    """
+    n = fid.shape[-1]
+    freqs = np.fft.fftfreq(n, 1.0 / sw)
+    spectrum = np.fft.fft(fid, axis=-1)
+    return np.fft.ifft(np.where(np.abs(freqs) < lowpass_hz, spectrum, 0.0), axis=-1)
+
+
+def water_hold_index(
+    water: np.ndarray, floor: float = DEFAULT_WATER_FLOOR
+) -> int:
+    """First sample where the water magnitude has decayed below ``floor``.
+
+    Measured from the peak rather than from ``t=0``: the water envelope often
+    rises for the first millisecond or two.
+    """
+    magnitude = np.abs(water)
+    if magnitude.ndim > 1:
+        magnitude = magnitude.reshape(-1, magnitude.shape[-1]).mean(axis=0)
+    peak = magnitude.max()
+    if peak <= 0:
+        return magnitude.size
+    below = np.flatnonzero(magnitude < floor * peak)
+    return int(below[0]) if below.size else magnitude.size
+
+
+def ecc_phase(
+    fid: np.ndarray,
+    sw: float,
+    *,
+    lowpass_hz: float = DEFAULT_LOWPASS_HZ,
+    extrapolation: Extrapolation = "linear",
+    hold_index: int | None = None,
+    floor: float = DEFAULT_WATER_FLOOR,
+) -> np.ndarray:
+    """The phase to remove, shaped like ``fid``.
+
+    ``extrapolation`` governs behaviour once water has decayed:
+
+    * ``"hold"`` — freeze the phase at ``hold_index``. Conservative: adds no
+      structure where there is no measurement.
+    * ``"linear"`` — **the default.** Continue at the average slope measured over
+      the reliable stretch, i.e. treat the residual as a constant frequency
+      offset, which is what an off-resonance voxel actually does. Measured
+      against the SAGE reference matrix this is decisively the best of the three
+      (see the table below); ``hold`` under-delivers and ``none`` is worse than
+      no correction at all.
+    * ``"none"`` — follow ``arg W`` throughout, noise included. This is closest
+      to what SAGE appears to do late in the FID, and is what produces the
+      pseudo-random tail phase behind the decorrelation in §2.3.
+    """
+    water = water_reference(fid, sw, lowpass_hz)
+    phase = np.unwrap(np.angle(water), axis=-1)
+
+    if extrapolation == "none":
+        return phase
+
+    index = water_hold_index(water, floor) if hold_index is None else hold_index
+    index = int(np.clip(index, 1, phase.shape[-1]))
+    if index >= phase.shape[-1]:
+        return phase
+
+    held = phase[..., index - 1][..., None]
+    if extrapolation == "hold":
+        tail = np.broadcast_to(held, phase[..., index:].shape)
+    elif extrapolation == "linear":
+        # Average slope over the reliable stretch, continued forward.
+        span = max(index // 2, 1)
+        slope = (
+            (phase[..., index - 1] - phase[..., index - 1 - span]) / span
+        )[..., None]
+        steps = np.arange(1, phase.shape[-1] - index + 1, dtype=float)
+        tail = held + slope * steps
+    else:
+        raise ValueError(f"unknown extrapolation {extrapolation!r}")
+
+    return np.concatenate([phase[..., :index], tail], axis=-1)
+
+
+@dataclass
+class ECCSettings:
+    """How the correction is applied; round-trips through the config."""
+
+    lowpass_hz: float = DEFAULT_LOWPASS_HZ
+    extrapolation: Extrapolation = "linear"
+    floor: float = DEFAULT_WATER_FLOOR
+
+
+def apply_ecc(
+    fid: np.ndarray,
+    sw: float,
+    settings: ECCSettings | None = None,
+    **kwargs,
+) -> np.ndarray:
+    """Remove the water-referenced phase from ``fid``.
+
+    Phase-only by construction, so ``|corrected| == |fid|`` exactly.
+    """
+    settings = settings or ECCSettings(**kwargs)
+    phase = ecc_phase(
+        fid, sw,
+        lowpass_hz=settings.lowpass_hz,
+        extrapolation=settings.extrapolation,
+        floor=settings.floor,
+    )
+    return fid * np.exp(-1j * phase)

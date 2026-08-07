@@ -28,6 +28,8 @@ class PipelineResult:
     #: value, or one auto-derived from the pfile), and where it came from.
     interp_factor: float | None = None
     interp_factor_source: str = "unset"  # "manual" | "pfile" | "unset"
+    #: True when N_independent was measured from FIDs rather than modelled.
+    n_independent_measured: bool = False
 
 
 def _load_geometry(pfile_path: Path | None):
@@ -65,8 +67,16 @@ def _assert_grid_matches_pfile(grid: GridSpec, geom) -> None:
         )
 
 
-def run_pipeline(config: PipelineConfig) -> PipelineResult:
-    """Run one scan end-to-end and return the per-ROI weighted summary."""
+def run_pipeline(config: PipelineConfig, spatial_noise=None) -> PipelineResult:
+    """Run one scan end-to-end and return the per-ROI weighted summary.
+
+    ``spatial_noise`` is an optional measured inter-sub-voxel noise covariance
+    (:class:`mrsi_pipeline.recon.neff.SpatialNoise`). Supplied by the recon path,
+    where the FIDs are in hand, it replaces the geometric
+    ``effective_voxels / interp_factor²`` estimate with a per-ROI measurement.
+    Absent — the legacy CSV path — the estimate is used, which is correct there
+    because nothing acted on the noise after zero-filling.
+    """
     table = parse_lcmodel_csv(config.csv_path)
     grid = derive_grid(table.coords)
     long = attach_mask_values(table.long, grid)
@@ -101,7 +111,8 @@ def run_pipeline(config: PipelineConfig) -> PipelineResult:
         extras = extras.drop(columns=["Col", "Row"]).sort_index()
 
     results = aggregate(long, segmentation, denom_sd, metabolites, config.gates,
-                        extras=extras, interp_factor=interp_factor)
+                        extras=extras, interp_factor=interp_factor,
+                        spatial_noise=spatial_noise)
     return PipelineResult(
         results=results,
         grid=grid,
@@ -111,4 +122,5 @@ def run_pipeline(config: PipelineConfig) -> PipelineResult:
         extras=extras,
         interp_factor=interp_factor,
         interp_factor_source=interp_source,
+        n_independent_measured=spatial_noise is not None,
     )

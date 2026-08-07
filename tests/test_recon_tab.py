@@ -1,0 +1,165 @@
+"""Recon tab: defaults, and that they reflect what was measured.
+
+The defaults are not conventional — Fermi and post-zerofill ECC are both ON —
+so they are pinned here. A silent flip would change every number the tab
+produces.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+pytest.importorskip("pytestqt")
+pytest.importorskip("PySide6")
+
+from mrsi_pipeline.recon.fermi import (
+    DEFAULT_DIAMETER_PCT,
+    DEFAULT_TRANSITION_PCT,
+)
+from mrsi_pipeline.ui.recon_tab import ReconTab
+
+
+def test_defaults_match_the_measured_recommendation(qtbot):
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    s = tab.settings()
+
+    # Fermi on at 75/40 — the SNR / spatial-blurring trade. Sits at the minimum
+    # of energy landing beyond one acquired voxel (2.1%); the old 90/10 was
+    # dominated, paying PSF width for almost no sidelobe suppression.
+    assert s["fermi"] is True
+    assert (s["fermi_diameter"], s["fermi_transition"]) == (75.0, 40.0)
+    assert s["fermi_legacy"] is False  # corrected form; legacy is for reproduction
+
+    # The tab and the CLI must ship the same filter under the same name.
+    assert (s["fermi_diameter"], s["fermi_transition"]) == (
+        DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT)
+
+    # The MATLAB's own geometry must be reachable from the controls, since it is
+    # the comparison arm: 54.9% transition at a 16 matrix, 62.8% at 14.
+    assert tab.fermi_transition.maximum() >= 62.8
+    assert tab.fermi_diameter.minimum() <= 50.0
+
+    # Post-zerofill ECC on, linear: ~2x N_eff at no lineshape cost.
+    assert s["ecc_zf"] is True
+    assert s["ecc_extrapolation"] == "linear"
+
+    # Measured inert / a documented negative respectively.
+    assert s["ecc"] is False
+    assert s["prewhiten"] is False
+
+
+def test_workers_defaults_to_the_core_count(qtbot):
+    """Fits scale near-linearly with cores (measured 10.7x on 18), so the
+    default should saturate the machine — and the range must be able to reach
+    it: the old max of 16 was below this host's core count."""
+    import os
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    assert tab.settings()["workers"] == (os.cpu_count() or 6)
+    assert tab.workers_spin.maximum() >= (os.cpu_count() or 6)
+
+
+def test_bias_study_switch_is_reachable(qtbot):
+    """§3.11 needs post-ZF ECC off — it must be a visible control, not a rebuild."""
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.ecc_zf_check.setChecked(False)
+    assert tab.settings()["ecc_zf"] is False
+
+
+def test_dependent_controls_grey_out(qtbot):
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+
+    tab.fermi_check.setChecked(False)
+    assert not tab.fermi_diameter.isEnabled()
+    assert not tab.fermi_transition.isEnabled()
+    assert not tab.fermi_legacy.isEnabled()
+
+    tab.fermi_check.setChecked(True)
+    assert tab.fermi_diameter.isEnabled()
+
+    tab.ecc_zf_check.setChecked(False)
+    assert not tab.ecc_extrapolation.isEnabled()
+
+
+def test_settings_round_trip(qtbot):
+    """Recon settings must survive save/load — §3.8: two studies months apart
+    are only comparable if their recon parameters are known."""
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    wanted = {
+        "fermi": True, "fermi_diameter": 75.0, "fermi_transition": 12.0,
+        "fermi_legacy": True, "ecc_zf": False, "ecc": True,
+        "ecc_extrapolation": "hold", "prewhiten": True, "workers": 3,
+        "reuse": False,
+    }
+    tab.apply_settings(wanted)
+    got = tab.settings()
+    for key, value in wanted.items():
+        assert got[key] == value, key
+
+
+def test_argv_reflects_the_controls(qtbot, monkeypatch):
+    """The tab drives the same CLI the terminal does — no parallel code path."""
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.data_dir_edit.setText("/tmp/study")
+    tab.ecc_zf_check.setChecked(False)
+    tab.fermi_check.setChecked(False)
+
+    captured = {}
+
+    def fake_main(argv, progress=None):
+        captured["argv"] = argv
+        if progress:
+            progress(0.5, "fitting")
+        return 0
+
+    monkeypatch.setattr("mrsi_pipeline.recon.cli.main", fake_main)
+    with qtbot.waitSignal(tab.run_finished, timeout=5000):
+        tab.run()
+
+    argv = captured["argv"]
+    assert "--no-fermi" in argv and "--no-ecc-zf" in argv
+    assert "--data-dir" in argv and "/tmp/study" in argv
+    # Fermi geometry is not passed when the filter is off.
+    assert "--fermi-diameter" not in argv
+    # The bar actually moved, and the run is marked finished.
+    assert tab.progress.value() == 100
+    assert tab.run_btn.isEnabled()
+
+
+def test_gates_come_from_the_segmentation_tab(qtbot):
+    """A gate change on the other page must reach the fit, not be silently lost."""
+    from mrsi_pipeline.io.config import Gates
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.data_dir_edit.setText("/tmp/study")
+    tab.gates_getter = lambda: Gates(
+        tissue_threshold=0.25, metab_crlb_limit=20.0, denom_crlb_limit=5.0,
+        gm_gate_enabled=True, gm_min=0.6,
+    )
+
+    argv = tab.build_argv()
+    assert argv[argv.index("--tissue-threshold") + 1] == "0.25"
+    assert argv[argv.index("--metab-crlb") + 1] == "20.0"
+    assert argv[argv.index("--denom-crlb") + 1] == "5.0"
+    assert "--gm-gate" in argv and argv[argv.index("--gm-min") + 1] == "0.6"
+    assert "0.25" in tab.gates_summary()
+
+
+def test_gates_default_when_the_tab_stands_alone(qtbot):
+    from mrsi_pipeline.io.config import Gates
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.data_dir_edit.setText("/tmp/study")
+    argv = tab.build_argv()
+    # Whatever the default is, the tab must pass the *shared* one — a tab with
+    # its own copy would fit to different gates than the rest of the pipeline.
+    assert argv[argv.index("--denom-crlb") + 1] == str(Gates().denom_crlb_limit)
+    assert "--gm-gate" not in argv

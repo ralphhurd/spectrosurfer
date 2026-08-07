@@ -28,10 +28,12 @@ and :func:`write_assembled_csv` refuses to emit a header it did not build itself
 from __future__ import annotations
 
 import csv
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
+from ..io.config import DENOMINATOR
 from .tab import TabResult
 
 #: What LCModel's own per-voxel CSV starts with, in this order.
@@ -102,6 +104,52 @@ class VoxelFit:
         )
 
 
+
+def _metabolites_of(columns: Sequence[str]) -> list[str]:
+    """Metabolite names from a header, ignoring the ratio reference.
+
+    Columns arrive as ``<m>, <m> %SD, <m>/<reference>`` triplets. The reference
+    is *not* fixed: when a voxel's Cre+PCr fit fails outright, LCModel forms
+    ratios against something else and labels them accordingly (``/Cr``). The
+    basis is unchanged — only the denominator is — so identity has to be judged
+    on the metabolite names alone.
+    """
+    return [c for i, c in enumerate(columns) if i % 3 == 0]
+
+
+def _reference_columns(fits: Sequence["VoxelFit"]) -> list[str]:
+    """Header to write, preferring one whose ratios are against Cre+PCr."""
+    for fit in fits:
+        if any(c.endswith(f"/{DENOMINATOR}") for c in fit.columns):
+            return list(fit.columns)
+    return list(fits[0].columns)
+
+
+def _harmonise(fit: "VoxelFit", reference: Sequence[str]) -> int:
+    """Reconcile one voxel against the study header. Returns 1 if it was rescoped.
+
+    A differing ratio *reference* means this voxel's ratios measure a different
+    quantity, so they are blanked rather than written under a header that would
+    misdescribe them. Concentrations and %SD are kept: they are still this
+    voxel's own numbers, and the 999 %SD on the failed denominator is what makes
+    the downstream gate exclude it.
+
+    A differing metabolite *set* is a genuine basis mismatch and still raises.
+    """
+    if _metabolites_of(fit.columns) != _metabolites_of(reference):
+        raise ValueError(
+            f"voxel ({fit.col},{fit.row}) reports different metabolites than the "
+            f"rest of the study; every voxel must be fitted against the same "
+            f"basis set"
+        )
+    values = list(fit.values)
+    for index in range(2, len(values), 3):  # the ratio slot of each triplet
+        values[index] = ""
+    fit.values = values
+    fit.columns = list(reference)
+    return 1
+
+
 def write_assembled_csv(fits: Sequence[VoxelFit], path: str | Path) -> Path:
     """Write the study CSV that :func:`parse_lcmodel_csv` consumes.
 
@@ -113,14 +161,17 @@ def write_assembled_csv(fits: Sequence[VoxelFit], path: str | Path) -> Path:
     if not fits:
         raise ValueError("no fits to assemble")
 
-    reference = list(fits[0].columns)
+    reference = _reference_columns(fits)
+    rescaled = 0
     for fit in fits:
         if list(fit.columns) != reference:
-            raise ValueError(
-                f"voxel ({fit.col},{fit.row}) has different metabolite columns "
-                f"than ({fits[0].col},{fits[0].row}); all voxels in a study must "
-                f"be fitted against the same basis set"
-            )
+            rescaled += _harmonise(fit, reference)
+
+    if rescaled:
+        # Loud enough to notice, not an error: these voxels fail the denominator
+        # gate anyway, but silently blanking numbers would be worse.
+        print(f"note: {rescaled} sub-voxel(s) had no usable {DENOMINATOR} fit; "
+              f"their ratio columns are blank", file=sys.stderr)
 
     seen = {(f.col, f.row) for f in fits}
     if len(seen) != len(fits):

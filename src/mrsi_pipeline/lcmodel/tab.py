@@ -34,20 +34,58 @@ from pathlib import Path
 #: ``$$CONC 43 lines in following concentration table = NCONC+1``
 _SECTION = re.compile(r"^\$\$(?P<name>[A-Z]+)\s+(?P<count>\d+)\s+lines")
 
+_NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
+
 #: `` 3.50E-03 170% 3.4E-02 Ala`` — metabolite names carry ``+`` but no spaces.
+#:
+#: The name is **not** reliably separated from the ratio. LCModel writes the
+#: ratio right-justified in a fixed-width field, and a short value leaves that
+#: field's last column holding a ``+`` which then abuts the name::
+#:
+#:     0.189 659% 1.6E-02 -CrCH2     <- 7-char ratio, space before the name
+#:     3.276  16%   4.588+-CrCH2     <- 5-char ratio, no space at all
+#:
+#: Both rows name the same metabolite, ``-CrCH2``. Requiring whitespace there
+#: aborted a whole study on the one sub-voxel where the basis's Cr-CH2
+#: subtraction came out large. The optional ``\+`` absorbs it; a leading ``+`` is
+#: never part of a name, since LCModel uses it only *between* components as in
+#: ``NAA+NAAG``.
 _CONC_ROW = re.compile(
-    r"^\s*(?P<conc>[-+0-9.]+(?:[eE][-+]?\d+)?)"
-    r"\s+(?P<sd>\d+)%"
-    r"\s+(?P<ratio>[-+0-9.]+(?:[eE][-+]?\d+)?)"
-    r"\s+(?P<name>\S+)\s*$"
+    rf"^\s*(?P<conc>{_NUMBER})"
+    rf"\s+(?P<sd>\d+)%"
+    rf"\s+(?P<ratio>{_NUMBER})"
+    rf"\+?\s*(?P<name>\S+)\s*$"
 )
 
 #: ``  FWHM = 0.053 ppm    S/N =  19``
+#:
+#: ``****`` is accepted for either field. Fortran fills a fixed-width field with
+#: asterisks when the value does not fit, and a **noiseless** spectrum overflows
+#: the S/N field — which is exactly what the bias study's null test feeds in.
+#: Raising there would make the one case with no noise the one case that cannot
+#: be parsed.
 _FWHM_SNR = re.compile(
-    r"FWHM\s*=\s*(?P<fwhm>[-+0-9.]+(?:[eE][-+]?\d+)?|NaN)\s*ppm"
-    r"\s+S/N\s*=\s*(?P<snr>[-+0-9.]+(?:[eE][-+]?\d+)?|NaN)",
+    r"FWHM\s*=\s*(?P<fwhm>[-+0-9.]+(?:[eE][-+]?\d+)?|NaN|\*+)\s*ppm"
+    r"\s+S/N\s*=\s*(?P<snr>[-+0-9.]+(?:[eE][-+]?\d+)?|NaN|\*+)",
     re.IGNORECASE,
 )
+
+#: The rest of the ``$$MISC`` block. These describe the **baseline
+#: parameterisation**, and they are not cosmetic: on `testcsi53`'s centre voxel a
+#: 0.026 % change in HZPPPM flipped the fit between 29 and 28 spline knots, and
+#: every concentration moved ~7 % with it. RH's single-voxel bias study found the
+#: same — knot count was the key variable. A fit whose knot count is not recorded
+#: cannot be compared with another, because a branch flip is indistinguishable
+#: from a real effect.
+#:
+#: ``  Data shift = 0.029 ppm``
+_DATA_SHIFT = re.compile(r"Data\s+shift\s*=\s*(" + _NUMBER + r")\s*ppm", re.I)
+#: ``  Ph:   0 deg      -1.5 deg/ppm``
+_PHASE = re.compile(r"Ph:\s*(" + _NUMBER + r")\s*deg\s+(" + _NUMBER + r")\s*deg/ppm", re.I)
+#: ``  alphaB,S = 1.6E-02,   1.0E+02``
+_ALPHA = re.compile(r"alphaB\s*,\s*S\s*=\s*(" + _NUMBER + r")\s*,\s*(" + _NUMBER + r")", re.I)
+#: ``   29 spline knots.   Ns = 6(2)``
+_KNOTS = re.compile(r"(\d+)\s+spline\s+knots\.?(?:\s*Ns\s*=\s*(\d+))?", re.I)
 
 #: LCModel's "undefined fit" sentinel in the %SD column.
 UNDEFINED_SD = 999.0
@@ -85,6 +123,16 @@ class TabResult:
     title: str = ""
     diagnostics: list[str] = field(default_factory=list)
     misc: list[str] = field(default_factory=list)
+
+    #: Baseline parameterisation, from ``$$MISC``. NaN/None when absent. See
+    #: the module constants: these decide which solution branch a fit is on.
+    n_knots: int | None = None
+    ns: int | None = None
+    alpha_b: float = math.nan
+    alpha_s: float = math.nan
+    data_shift_ppm: float = math.nan
+    phase0_deg: float = math.nan
+    phase1_deg_per_ppm: float = math.nan
 
     @property
     def metabolites(self) -> list[str]:
@@ -159,7 +207,23 @@ def parse_tab(path: str | Path) -> TabResult:
                 f"the report format may have changed"
             )
 
+    extra: dict = {}
+    for line in misc:
+        if (m := _DATA_SHIFT.search(line)):
+            extra["data_shift_ppm"] = _to_float(m.group(1))
+        if (m := _PHASE.search(line)):
+            extra["phase0_deg"] = _to_float(m.group(1))
+            extra["phase1_deg_per_ppm"] = _to_float(m.group(2))
+        if (m := _ALPHA.search(line)):
+            extra["alpha_b"] = _to_float(m.group(1))
+            extra["alpha_s"] = _to_float(m.group(2))
+        if (m := _KNOTS.search(line)):
+            extra["n_knots"] = int(m.group(1))
+            if m.group(2):
+                extra["ns"] = int(m.group(2))
+
     return TabResult(
+        **extra,
         concentrations=concentrations,
         fwhm_ppm=fwhm,
         snr=snr,

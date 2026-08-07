@@ -199,3 +199,27 @@ def test_metabolite_set_requires_denominator(tmp_path):
     cfg = PipelineConfig(csv_path=tmp_path / "x.csv", structure_paths={})
     with pytest.raises(ValueError, match="denominator"):
         resolve_metabolite_set(["NAA", "Glu"], cfg)
+
+
+def test_metabolite_gate_is_off_by_default_and_still_available():
+    """It selected on the value, not the quality — so it is opt-in now.
+
+    `%SD = SD/value`, so for a given absolute uncertainty a larger fitted value
+    passes more easily. Measured across both studies, the sub-voxels the 30%
+    gate kept averaged 94-205% higher than those it rejected.
+    """
+    import pandas as pd
+
+    from mrsi_pipeline.analysis.gates import quality_pass
+    from mrsi_pipeline.io.config import Gates
+
+    idx = pd.Index([1, 2, 3], name="mask_value")
+    metab_sd = pd.Series([5.0, 99.0, 5.0], index=idx)   # voxel 2 hopeless
+    denom_sd = pd.Series([3.0, 3.0, 99.0], index=idx)   # voxel 3 denominator gone
+
+    off = quality_pass(metab_sd, denom_sd, None, Gates())
+    assert Gates().metab_crlb_limit is None
+    assert list(off) == [True, True, False]  # only the denominator gates
+
+    on = quality_pass(metab_sd, denom_sd, None, Gates(metab_crlb_limit=30.0))
+    assert list(on) == [True, False, False]  # reproduces the old behaviour

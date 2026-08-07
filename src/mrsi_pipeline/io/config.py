@@ -184,8 +184,29 @@ class Gates:
     """
 
     tissue_threshold: float = 0.1
-    metab_crlb_limit: float = 30.0
-    denom_crlb_limit: float = 7.0
+    #: CRLB limit on the metabolite **under study**. ``None`` (the default since
+    #: 2026-08-05) means no such gate.
+    #:
+    #: It was 30 %. Measured on both studies, it does not filter quality — it
+    #: selects on the quantity being measured. ``%SD = SD/value``, so for a given
+    #: absolute uncertainty a *larger* fitted value passes more easily:
+    #: rho(ratio, %SD) runs −0.53 to −0.91, and the sub-voxels it keeps have mean
+    #: ratios **94-205 % higher** than the ones it rejects. Removing it moves ROI
+    #: means by up to −36 % (always downward) and recovers 24-38 % more
+    #: reportable rows, while the median well-determined row does not move.
+    #:
+    #: This is §3.2's Kreis caveat, and the regional path already obeyed it —
+    #: :func:`~mrsi_pipeline.lcmodel.regional.combine_regions` selects on tissue
+    #: fraction and the *reference* CRLB only. The per-voxel path was the
+    #: inconsistent one. Set a number to reproduce prior work.
+    metab_crlb_limit: float | None = None
+    #: Raised from the workbook's 7 to 10 on 2026-08-04. On `testcsi53` the
+    #: reconned Cre+PCr %SD runs median 7.0 (min 3, max 21 at the grid edge), so
+    #: a limit of 7 sat exactly on the median and excluded about half the grid —
+    #: a threshold that decides that much should not be inherited by accident.
+    #: The legacy CSV path still reproduces the workbook by passing
+    #: ``--denom-crlb 7`` explicitly.
+    denom_crlb_limit: float = 10.0
     # gm/(gm+wm) gate is off by default in the redesigned (tissue-weighted)
     # pipeline; enable to reproduce the workbook's gray-matter restriction.
     gm_gate_enabled: bool = False
@@ -277,6 +298,57 @@ class PipelineConfig:
         return cls(
             csv_path=resolve_csv_path(data_dir, scan_id, csv_suffix),
             structure_paths=structure_paths,
+            gm_path=gm_path if gm_path.exists() else None,
+            wm_path=wm_path if wm_path.exists() else None,
+            **kwargs,
+        )
+
+    @classmethod
+    def from_recon(
+        cls,
+        data_dir: str | Path,
+        scan_id: str,
+        csv_path: str | Path,
+        *,
+        pfile_path: str | Path | None = None,
+        structures: list[str] | None = None,
+        **kwargs,
+    ) -> "PipelineConfig":
+        """Build a config around a CSV the recon just wrote.
+
+        The two halves of a study live in different places once the fits are
+        produced here rather than imported: the segmentation ``.txt`` files stay
+        with the study, while the CSV lands in the output root. So the CSV is
+        passed in rather than discovered, and — unlike :meth:`from_scan_dir` —
+        no ``.csv`` is looked for in ``data_dir``. That lookup is the reason a
+        study holding only a P-file, a T1 and a phase map used to fail before
+        it had been fitted at all.
+
+        ``from_scan_dir`` remains for the legacy path, where an externally
+        produced CSV *is* the input.
+        """
+        data_dir = Path(data_dir).expanduser()
+
+        if structures is None:
+            structures = discover_structure_tokens(data_dir, scan_id)
+            if not structures:
+                raise ValueError(
+                    f"no '{scan_id}_percentages_*.txt' region files found in "
+                    f"{data_dir.resolve()}"
+                )
+
+        def seg(token: str) -> Path:
+            return data_dir / f"{scan_id}_percentages_{token}.txt"
+
+        gm_path = seg(GM_TOKEN)
+        wm_path = seg(WM_TOKEN)
+        kwargs.setdefault("pfile_path", pfile_path or discover_pfile(data_dir))
+        return cls(
+            csv_path=Path(csv_path).expanduser(),
+            structure_paths={
+                token: resolve_structure_path(data_dir, scan_id, token)
+                for token in structures
+            },
             gm_path=gm_path if gm_path.exists() else None,
             wm_path=wm_path if wm_path.exists() else None,
             **kwargs,

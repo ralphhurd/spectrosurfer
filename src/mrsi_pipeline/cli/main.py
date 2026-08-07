@@ -67,8 +67,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     g = p.add_argument_group("gates")
     g.add_argument("--tissue-threshold", type=float, default=0.1)
-    g.add_argument("--metab-crlb", type=float, default=30.0)
-    g.add_argument("--denom-crlb", type=float, default=7.0)
+    g.add_argument("--metab-crlb", type=float, default=None,
+                   help="CRLB limit on the metabolite under study. OFF by default: it selects on the value, not the quality (rho(ratio,%%SD) -0.5 to -0.9; kept sub-voxels average 94-205%% higher than rejected ones). Give a number, e.g. 30, to reproduce prior work.")
+    g.add_argument("--denom-crlb", type=float, default=10.0)
     g.add_argument("--gm-gate", action="store_true", help="Enable gm/(gm+wm) gate.")
     g.add_argument("--gm-min", type=float, default=0.5)
 

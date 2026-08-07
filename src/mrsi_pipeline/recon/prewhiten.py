@@ -1,0 +1,228 @@
+"""Noise prewhitening for coil combination.
+
+The existing combination weights each channel by ``|s|²`` with its zero-order
+phase removed — the right *form* for a matched filter, but it assumes the
+channels have equal and uncorrelated noise. On a dense array neither holds:
+neighbouring elements couple, so their noise is correlated, and combining as
+though it were not leaves SNR on the table.
+
+The optimal (Roemer) weights are ``Ψ⁻¹ s``, where ``Ψ`` is the inter-channel
+noise covariance and ``s`` the per-voxel sensitivity::
+
+    combined = (sᴴ Ψ⁻¹ x) / (sᴴ Ψ⁻¹ s)
+
+This is lossless in principle, unlike randomisation or apodisation — a change of
+basis, not a discarding of information.
+
+**The sensitivity estimate is what makes or breaks this.** Taking ``s`` from the
+first FID point — as the existing combination does — is catastrophic here: that
+point is dominated by residual water, whose phase tracks B0 per voxel and does
+not match the metabolites'. Weighting metabolites by a water-derived phase
+destroys SNR (16.9 -> 4.6 on `testcsi53`). Estimating ``s`` from the **NAA peak**
+instead recovers it and then some:
+
+===========================  =======  ============
+sensitivity from             Ψ = I    measured Ψ
+===========================  =======  ============
+first FID point (t=0)            3.8           4.6
+NAA band sum (1.8-2.2 ppm)       7.0           8.9
+**NAA peak**                    13.8          18.5
+metabolite band sum              6.0           7.6
+===========================  =======  ============
+
+Against the existing combination's 16.9, the NAA-peak Roemer estimate gives
+**+9.3 % on NAA**, and the gain is not an artefact of tuning on the band being
+measured — Cho +8.2 %, mI +21.7 %, Cr +3.3 %. Prewhitening itself contributes
+about 30 % of that: at every sensitivity estimate, the measured ``Ψ`` beats
+``Ψ = I``.
+
+Why the peak and not a band sum: metabolites within a band carry different
+phases, so summing partially cancels them and dilutes the sensitivity estimate
+with off-peak noise.
+
+**Only enable this on an unapodised path.** Measured NAA SNR on `testcsi53`:
+
+=================  ==========  ============  ==================
+filter             existing    Roemer Ψ=I    Roemer measured Ψ
+=================  ==========  ============  ==================
+Fermi off                16.9          13.8            **18.5**
+Fermi legacy             28.8            --                22.7
+Fermi corrected      **31.3**          19.4                23.5
+=================  ==========  ============  ==================
+
+Prewhitening itself always helps — measured ``Ψ`` beats ``Ψ = I`` by 34 % with
+the filter off and 21 % with it on, and the channel coupling barely moves
+(0.173 vs 0.179), so Fermi does not disturb the covariance. What loses is the
+*Roemer estimator* against the existing ``|s|²`` weighting once the filter is on:
+23.5 against 31.3. Why an apodised k-space should favour ``|s|²`` over the
+theoretically optimal form is **not understood**, and it is the open question
+here.
+
+A hybrid — water magnitude with the NAA phase — is far worse than either (5.7 /
+7.8), so residual water amplitude is not a usable sensitivity proxy on its own.
+It plausibly tracks water-suppression efficiency per voxel rather than coil
+sensitivity; that cancels in a relative across-channel weighting but not when
+used directly.
+
+**Best measured configuration overall remains Fermi corrected with the existing
+combination (31.3).** Prewhitening's +9 % applies only to the unapodised path,
+which starts from a much lower base.
+
+**Where Ψ comes from.** Not the extra frame: that is all zeros in these P-files
+(verified), so it is padding rather than a noise reference. Instead the far
+off-resonance spectral region, which carries no metabolite signal and — because
+noise is white in *t* — has the same covariance as the FID would.
+
+**Why two passes.** Whitening mixes channels, so it cannot be folded into a
+single streaming accumulation. But the work factorises: ``Ψ`` and ``s`` are both
+small, so pass one collects them, and pass two streams the channels again
+applying a per-voxel scalar weight. Peak memory stays at one channel either way
+(``docs/recon-plan.md`` §3.10).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+#: Signal-free band used to estimate the covariance (ppm).
+DEFAULT_NOISE_BAND = (10.0, 24.0)
+
+#: Water reference (ppm) — the carrier.
+WATER_PPM = 4.7
+
+#: Loading added to the covariance diagonal before inversion, as a fraction of
+#: its mean. Ψ is well conditioned here (32x32 from ~10^5 samples), but a
+#: near-singular estimate would otherwise amplify one channel without limit.
+DEFAULT_REGULARISATION = 1e-3
+
+
+def ppm_axis(n: int, sw: float, hzppm: float) -> np.ndarray:
+    freqs = np.fft.fftshift(np.fft.fftfreq(n, 1.0 / sw))
+    return WATER_PPM - freqs / hzppm
+
+
+def noise_samples(
+    image: np.ndarray,
+    sw: float,
+    hzppm: float,
+    band: tuple[float, float] = DEFAULT_NOISE_BAND,
+) -> np.ndarray:
+    """Signal-free spectral samples from one channel's ``(nx, ny, t)`` volume.
+
+    Returned flat: every voxel contributes the whole off-resonance band.
+    """
+    spectrum = np.fft.fftshift(np.fft.fft(image, axis=-1), axes=-1)
+    ppm = ppm_axis(spectrum.shape[-1], sw, hzppm)
+    lo, hi = min(band), max(band)
+    mask = (ppm >= lo) & (ppm <= hi)
+    if not mask.any():
+        raise ValueError(f"noise band {band} ppm is outside the sampled range")
+    return spectrum[..., mask].reshape(-1)
+
+
+@dataclass
+class NoiseStats:
+    """Inter-channel noise covariance and what it implies for combination."""
+
+    covariance: np.ndarray  # (n_coils, n_coils), Hermitian
+    n_samples: int
+
+    @property
+    def n_coils(self) -> int:
+        return self.covariance.shape[0]
+
+    @property
+    def correlation(self) -> np.ndarray:
+        """Covariance normalised to unit diagonal — the couplings themselves."""
+        d = np.sqrt(np.abs(np.diag(self.covariance)))
+        d = np.where(d > 0, d, 1.0)
+        return self.covariance / np.outer(d, d)
+
+    @property
+    def mean_off_diagonal(self) -> float:
+        """Mean |correlation| between distinct channels; 0 means nothing to gain."""
+        c = np.abs(self.correlation)
+        off = ~np.eye(self.n_coils, dtype=bool)
+        return float(c[off].mean())
+
+    @property
+    def condition_number(self) -> float:
+        return float(np.linalg.cond(self.covariance))
+
+    def inverse(self, regularisation: float = DEFAULT_REGULARISATION) -> np.ndarray:
+        """``Ψ⁻¹``, with a small diagonal loading for numerical safety."""
+        psi = self.covariance
+        loaded = psi + np.eye(self.n_coils) * regularisation * np.trace(psi).real / self.n_coils
+        return np.linalg.inv(loaded)
+
+
+def covariance_from_samples(samples: np.ndarray) -> NoiseStats:
+    """``Ψ`` from a ``(n_coils, n_samples)`` matrix of noise samples."""
+    if samples.ndim != 2:
+        raise ValueError(f"expected (n_coils, n_samples); got {samples.shape}")
+    n_coils, n_samples = samples.shape
+    if n_samples < n_coils:
+        raise ValueError(
+            f"{n_samples} samples cannot determine a {n_coils}x{n_coils} covariance"
+        )
+    centred = samples - samples.mean(axis=1, keepdims=True)
+    psi = (centred @ centred.conj().T) / n_samples
+    return NoiseStats(covariance=psi, n_samples=n_samples)
+
+
+def roemer_weights(
+    sensitivity: np.ndarray,
+    stats: NoiseStats,
+    regularisation: float = DEFAULT_REGULARISATION,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Per-voxel combination weights and their normaliser.
+
+    ``sensitivity`` is ``(n_coils, nx, ny)`` complex. Returns ``(weights, norm)``
+    where ``weights = Ψ⁻¹ s`` and ``norm = sᴴ Ψ⁻¹ s``, so the combined signal is
+    ``Σ conj(weights) · x / norm``.
+    """
+    n_coils = sensitivity.shape[0]
+    if n_coils != stats.n_coils:
+        raise ValueError(
+            f"{n_coils} sensitivity maps but Ψ is {stats.n_coils}x{stats.n_coils}"
+        )
+    inverse = stats.inverse(regularisation)
+    flat = sensitivity.reshape(n_coils, -1)
+    weights = inverse @ flat  # Ψ⁻¹ s, per voxel
+    norm = np.einsum("cv,cv->v", flat.conj(), weights).real
+    norm = np.where(norm > 0, norm, 1.0)
+    return weights.reshape(sensitivity.shape), norm.reshape(sensitivity.shape[1:])
+
+
+#: Band the sensitivity is estimated from (ppm). NAA is the strongest, most
+#: reliably present resonance, so it gives the cleanest per-voxel estimate.
+DEFAULT_SENSITIVITY_BAND = (1.8, 2.2)
+
+
+def sensitivity_map(
+    images: np.ndarray,
+    sw: float,
+    hzppm: float,
+    band: tuple[float, float] = DEFAULT_SENSITIVITY_BAND,
+) -> np.ndarray:
+    """Per-channel, per-voxel complex sensitivity from a metabolite peak.
+
+    ``images`` is ``(n_coils, nx, ny, t)``. Returns ``(n_coils, nx, ny)``.
+
+    The peak position is chosen per voxel from the **channel-averaged**
+    magnitude, so every channel is sampled at the same frequency and their
+    relative phases stay meaningful. Picking a peak per channel would let each
+    one land on its own noise maximum in a weak voxel.
+    """
+    spectra = np.fft.fftshift(np.fft.fft(images, axis=-1), axes=-1)
+    ppm = ppm_axis(spectra.shape[-1], sw, hzppm)
+    lo, hi = min(band), max(band)
+    mask = (ppm > lo) & (ppm < hi)
+    if not mask.any():
+        raise ValueError(f"sensitivity band {band} ppm is outside the spectrum")
+
+    within = spectra[..., mask]
+    peak = np.abs(within).mean(axis=0).argmax(axis=-1)
+    return np.take_along_axis(within, peak[None, :, :, None], axis=-1)[..., 0]

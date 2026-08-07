@@ -1,0 +1,498 @@
+"""Recon tab: reconstruct and fit a study from its P-file, without an LCModel CSV.
+
+The controls here change the numbers, so every one of them round-trips through
+the config and is recorded in the run's manifest — two studies processed months
+apart are only comparable if their recon settings are known
+(``docs/recon-plan.md`` §3.8).
+
+Defaults follow what was measured on `testcsi53`, not convention:
+
+* **Fermi on, 75/40.** The SNR / spatial-blurring trade: gate pass 37 -> 58 %
+  and S/N 6 -> 8 against the old 90/10, at the minimum of distant contamination
+  (energy beyond one acquired voxel, 2.1 %). §3.4 set it off over a 3.7x cost in
+  independent samples, but that was measured on the MATLAB's filter — which is a
+  50 % diameter, not the 25 % it was long written up as.
+* **Post-zerofill ECC on, linear.** Roughly doubles the independent-sample count
+  (N_eff 9x9: 21.3 -> 49.8) at no lineshape cost — it is phase-only. Switch it
+  **off** to run the §3.11 bias study, which has not been done.
+* **Acquired-grid ECC off** — measured inert on both available studies.
+* **Prewhitening off** — loses SNR with Fermi on; see :mod:`~mrsi_pipeline.recon.prewhiten`.
+
+Off-by-default options are shown disabled-looking rather than hidden, so the
+choice is visible rather than implicit.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from PySide6.QtCore import QObject, Qt, QThread, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+#: SAGE's convention: diameter at the 50% point, transition the 90%->10% width.
+#: Imported rather than restated — the tab and the CLI must not ship different
+#: filters under the same name.
+from ..recon.fermi import DEFAULT_DIAMETER_PCT as DEFAULT_FERMI_DIAMETER
+from ..recon.fermi import DEFAULT_TRANSITION_PCT as DEFAULT_FERMI_TRANSITION
+
+#: LCModel is single-threaded and CPU-bound, and each sub-voxel is an independent
+#: subprocess, so throughput scales with cores almost linearly and then stops:
+#: measured 1 -> 18 workers = 10.7x on an 18-core M5 Pro, with 24 and 36 no
+#: faster. One fit per core is therefore the right default.
+DEFAULT_WORKERS = os.cpu_count() or 6
+
+
+
+class ReconTab(QWidget):
+    """P-file -> recon -> LCModel fits -> study CSV -> ROI results."""
+
+    #: Emitted with the exit code once a run finishes, success or failure. The
+    #: fit runs on a worker thread, so this is the only completion point.
+    run_finished = Signal(int)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.result = None
+        #: Supplied by AppWindow so the Recon tab fits with the Segmentation
+        #: tab's gates — two pages must not disagree about which sub-voxels count.
+        self.gates_getter = None
+        self._worker = None
+        self._thread = None
+        self._build_ui()
+
+    # --- construction ----------------------------------------------------
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.addWidget(self._inputs_box())
+        root.addWidget(self._recon_box())
+        root.addWidget(self._fit_box())
+
+        actions = QHBoxLayout()
+        self.run_btn = QPushButton("Reconstruct && fit")
+        self.run_btn.clicked.connect(self.run)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.setTextVisible(True)
+        self.progress.setFormat("%p%")
+        self.progress.setMaximumWidth(220)
+        self.status = QLabel("")
+        actions.addWidget(self.run_btn)
+        actions.addWidget(self.progress)
+        actions.addWidget(self.status, stretch=1)
+        root.addLayout(actions)
+
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setPlaceholderText(
+            "Recon progress, QC and the per-ROI summary appear here."
+        )
+        root.addWidget(self.log, stretch=1)
+
+    def _inputs_box(self) -> QGroupBox:
+        box = QGroupBox("Inputs")
+        form = QFormLayout(box)
+
+        self.data_dir_edit = QLineEdit()
+        browse = QPushButton("Browse…")
+        browse.clicked.connect(self._browse)
+        row = QWidget()
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.addWidget(self.data_dir_edit, stretch=1)
+        row_layout.addWidget(browse)
+        form.addRow("Data directory", row)
+
+        self.scan_id_edit = QLineEdit()
+        self.scan_id_edit.setPlaceholderText("auto-detected from the study files")
+        form.addRow("Scan id", self.scan_id_edit)
+
+        self.out_dir_edit = QLineEdit()
+        self.out_dir_edit.setPlaceholderText("defaults to a GUI_out sibling")
+        form.addRow("Output root", self.out_dir_edit)
+
+        self.pfile_label = QLabel("—")
+        form.addRow("P-file", self.pfile_label)
+        self.data_dir_edit.textChanged.connect(self._discover)
+        return box
+
+    def _recon_box(self) -> QGroupBox:
+        box = QGroupBox("Recon")
+        form = QFormLayout(box)
+
+        self.fermi_check = QCheckBox("Fermi k-space filter")
+        self.fermi_check.setChecked(True)
+        self.fermi_check.setToolTip(
+            "On by default at 75/40 — the SNR / spatial-resolution trade.\n\n"
+            "Against no filter: PSF widens 1.20 -> 1.48 acquired voxels, but "
+            "sidelobes drop 22% -> 10% and the energy landing beyond one voxel "
+            "drops 9.6% -> 2.1%, while the Cre+PCr gate pass rises 28% -> 58%."
+        )
+        form.addRow(self.fermi_check)
+
+        self.fermi_diameter = self._spin(DEFAULT_FERMI_DIAMETER, 10.0, 100.0, 5.0)
+        self.fermi_diameter.setToolTip(
+            "SAGE convention: diameter as % of the acquired matrix, at the 50% "
+            "point. Lower is more aggressive.\n\n"
+            "The MATLAB recon's own fixed parameters are 50% diameter with a "
+            "54.9% transition (at a 16 matrix) — set those to compare against "
+            "the legacy recon."
+        )
+        form.addRow("  diameter (%)", self.fermi_diameter)
+
+        self.fermi_transition = self._spin(DEFAULT_FERMI_TRANSITION, 1.0, 100.0, 5.0)
+        self.fermi_transition.setToolTip(
+            "SAGE convention: transition width as % of the matrix, measured "
+            "between the 90% and 10% points.\n\n"
+            "This, not the diameter, is what suppresses the sidelobes that carry "
+            "distant contamination. The range reaches 100% because the MATLAB's "
+            "own transition is 54.9% at a 16 matrix (62.8% at 14)."
+        )
+        form.addRow("  transition (%)", self.fermi_transition)
+
+        self.fermi_legacy = QCheckBox("legacy (as-written MATLAB) form")
+        self.fermi_legacy.setToolTip(
+            "The MATLAB divides by kt outside the exponential — a bug, but the "
+            "one every prior study was reconned with. For reproduction only."
+        )
+        form.addRow("", self.fermi_legacy)
+
+        self.ecc_zf_check = QCheckBox("Eddy-current correction after zero-filling")
+        self.ecc_zf_check.setChecked(True)
+        self.ecc_zf_check.setToolTip(
+            "On by default: roughly doubles the independent-sample count "
+            "(N_eff 9x9 21.3 -> 49.8) at no lineshape cost. Uncheck to run the "
+            "bias study — it changes ROI averages, not per-voxel fits."
+        )
+        form.addRow(self.ecc_zf_check)
+
+        self.ecc_extrapolation = QComboBox()
+        self.ecc_extrapolation.addItems(["linear", "hold", "none"])
+        self.ecc_extrapolation.setToolTip(
+            "Phase treatment once residual water has decayed. 'linear' continues "
+            "at the measured frequency offset and is decisively best against the "
+            "SAGE reference; 'hold' freezes it and suppresses the effect."
+        )
+        form.addRow("  extrapolation", self.ecc_extrapolation)
+
+        self.ecc_check = QCheckBox("ECC on the acquired grid (before zero-fill)")
+        self.ecc_check.setToolTip(
+            "The physical correction. Measured inert on both available studies, "
+            "so off by default — worth enabling where eddy currents are worse."
+        )
+        form.addRow(self.ecc_check)
+
+        self.prewhiten_check = QCheckBox("Prewhitened coil combination")
+        self.prewhiten_check.setToolTip(
+            "Roemer combination using the measured noise covariance. Loses SNR "
+            "with Fermi on (23.5 vs 31.3); helps only on the unapodised path."
+        )
+        form.addRow(self.prewhiten_check)
+
+        self.fermi_check.toggled.connect(self._sync_enabled)
+        self.ecc_zf_check.toggled.connect(self._sync_enabled)
+        self._sync_enabled()
+        return box
+
+    def gates(self):
+        """The Segmentation tab's gates when wired up, else the defaults."""
+        from ..io.config import Gates
+
+        return self.gates_getter() if self.gates_getter else Gates()
+
+    def gates_summary(self) -> str:
+        g = self.gates()
+        metab = ("off" if g.metab_crlb_limit is None
+                 else f"< {g.metab_crlb_limit:g}")
+        text = (f"tissue% > {g.tissue_threshold:g}, metab %SD {metab}, "
+                f"Cre+PCr %SD < {g.denom_crlb_limit:g}")
+        if g.gm_gate_enabled:
+            text += f", gm/(gm+wm) > {g.gm_min:g}"
+        return text
+
+    def _fit_box(self) -> QGroupBox:
+        box = QGroupBox("Fitting")
+        form = QFormLayout(box)
+
+        self.basis_edit = QLineEdit()
+        self.basis_edit.setPlaceholderText("default TE30 sLASER basis")
+        form.addRow("Basis", self.basis_edit)
+
+        self.workers_spin = QSpinBox()
+        self.workers_spin.setRange(1, 64)
+        self.workers_spin.setValue(DEFAULT_WORKERS)
+        self.workers_spin.setToolTip(
+            "Concurrent LCModel fits. Each runs in its own scratch directory, so "
+            "results do not depend on this — only wall clock does.\n\n"
+            f"Defaults to this machine's {DEFAULT_WORKERS} cores. Measured on an "
+            "M5 Pro (99 sub-voxels): 1 worker 192s, 6 workers 42s, 18 workers "
+            "16s. Past the core count it flattens — 24 and 36 were both slightly "
+            "slower than 18."
+        )
+        form.addRow("Workers", self.workers_spin)
+
+        self.reuse_check = QCheckBox("Reuse fits already on disk")
+        self.reuse_check.setChecked(True)
+        self.reuse_check.setToolTip(
+            "Skip sub-voxels already fitted — makes a re-run after a gate change "
+            "or an interruption take seconds instead of minutes."
+        )
+        form.addRow(self.reuse_check)
+
+        self.gates_label = QLabel("—")
+        self.gates_label.setToolTip(
+            "Gates come from the Segmentation tab so the two pages cannot "
+            "disagree about which sub-voxels count. Change them there."
+        )
+        form.addRow("Gates (from Segmentation)", self.gates_label)
+        return box
+
+    @staticmethod
+    def _spin(value, lo, hi, step) -> QDoubleSpinBox:
+        s = QDoubleSpinBox()
+        s.setRange(lo, hi)
+        s.setSingleStep(step)
+        s.setDecimals(1)
+        s.setValue(value)
+        return s
+
+    def _sync_enabled(self) -> None:
+        """Grey out settings that belong to an unchecked option."""
+        for w in (self.fermi_diameter, self.fermi_transition, self.fermi_legacy):
+            w.setEnabled(self.fermi_check.isChecked())
+        self.ecc_extrapolation.setEnabled(self.ecc_zf_check.isChecked())
+
+    # --- inputs ----------------------------------------------------------
+
+    def _browse(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "Study directory")
+        if path:
+            self.data_dir_edit.setText(path)
+
+    def _discover(self) -> None:
+        from ..io.config import detect_scan_id, discover_pfile
+
+        data_dir = Path(self.data_dir_edit.text().strip() or ".")
+        pfile = discover_pfile(data_dir) if data_dir.is_dir() else None
+        self.pfile_label.setText(pfile.name if pfile else "— none found —")
+        if pfile and not self.scan_id_edit.text().strip():
+            self.scan_id_edit.setText(detect_scan_id(data_dir) or "")
+
+    # --- what this stage hands to the next -------------------------------
+
+    def output_root(self) -> Path | None:
+        """Where a run writes. Mirrors ``mrsi-recon``'s own default exactly.
+
+        The Results page looks here for the study CSV, so the two must not
+        disagree about the default — hence one implementation, shared.
+        """
+        from ..recon.cli import default_output_root
+
+        chosen = self.out_dir_edit.text().strip()
+        if chosen:
+            return Path(chosen).expanduser()
+        data_dir = self.data_dir_edit.text().strip()
+        return default_output_root(Path(data_dir).expanduser()) if data_dir else None
+
+    def csv_path(self) -> Path | None:
+        """The study CSV the last run wrote, if it is there."""
+        root, scan_id = self.output_root(), self.scan_id_edit.text().strip()
+        if not root or not scan_id:
+            return None
+        path = root / f"{scan_id}_r_subcort.csv"
+        return path if path.exists() else None
+
+    def panel_c_path(self) -> Path | None:
+        """Figure 2's panel C from the last run, if it was drawn."""
+        root, scan_id = self.output_root(), self.scan_id_edit.text().strip()
+        if not root or not scan_id:
+            return None
+        path = root / f"{scan_id}_panelC_spectra.png"
+        return path if path.exists() else None
+
+    def settings(self) -> dict:
+        """Current recon settings, flat — the form the manifest records."""
+        return {
+            "fermi": self.fermi_check.isChecked(),
+            "fermi_diameter": self.fermi_diameter.value(),
+            "fermi_transition": self.fermi_transition.value(),
+            "fermi_legacy": self.fermi_legacy.isChecked(),
+            "ecc_zf": self.ecc_zf_check.isChecked(),
+            "ecc": self.ecc_check.isChecked(),
+            "ecc_extrapolation": self.ecc_extrapolation.currentText(),
+            "prewhiten": self.prewhiten_check.isChecked(),
+            "workers": self.workers_spin.value(),
+            "reuse": self.reuse_check.isChecked(),
+        }
+
+    def apply_settings(self, values: dict) -> None:
+        """Populate the controls from a flat settings dict."""
+        mapping = {
+            "fermi": self.fermi_check, "fermi_legacy": self.fermi_legacy,
+            "ecc_zf": self.ecc_zf_check, "ecc": self.ecc_check,
+            "prewhiten": self.prewhiten_check, "reuse": self.reuse_check,
+        }
+        for key, widget in mapping.items():
+            if key in values:
+                widget.setChecked(bool(values[key]))
+        for key, widget in (("fermi_diameter", self.fermi_diameter),
+                            ("fermi_transition", self.fermi_transition)):
+            if key in values:
+                widget.setValue(float(values[key]))
+        if "workers" in values:
+            self.workers_spin.setValue(int(values["workers"]))
+        if values.get("ecc_extrapolation"):
+            self.ecc_extrapolation.setCurrentText(values["ecc_extrapolation"])
+        self._sync_enabled()
+
+    # --- run -------------------------------------------------------------
+
+    def build_argv(self) -> list[str]:
+        """The `mrsi-recon` command line these controls describe.
+
+        The tab drives the same CLI the terminal does, so a run is reproducible
+        from what the manifest records — there is no second code path.
+        """
+        argv = ["--data-dir", self.data_dir_edit.text().strip()]
+        if self.out_dir_edit.text().strip():
+            argv += ["--out-dir", self.out_dir_edit.text().strip()]
+        if self.scan_id_edit.text().strip():
+            argv += ["--scan-id", self.scan_id_edit.text().strip()]
+        if self.basis_edit.text().strip():
+            argv += ["--basis", self.basis_edit.text().strip()]
+
+        settings = self.settings()
+        if not settings["fermi"]:
+            argv.append("--no-fermi")
+        else:
+            argv += ["--fermi-diameter", str(settings["fermi_diameter"]),
+                     "--fermi-transition", str(settings["fermi_transition"])]
+            if settings["fermi_legacy"]:
+                argv.append("--fermi-legacy")
+        if not settings["ecc_zf"]:
+            argv.append("--no-ecc-zf")
+        if settings["ecc"]:
+            argv.append("--ecc")
+        if settings["prewhiten"]:
+            argv.append("--prewhiten")
+        argv += ["--ecc-extrapolation", settings["ecc_extrapolation"],
+                 "--workers", str(settings["workers"])]
+        if settings["reuse"]:
+            argv.append("--reuse")
+
+        g = self.gates()
+        argv += ["--tissue-threshold", str(g.tissue_threshold),
+                 "--denom-crlb", str(g.denom_crlb_limit)]
+        if g.metab_crlb_limit is not None:  # omitted means off, the default
+            argv += ["--metab-crlb", str(g.metab_crlb_limit)]
+        if g.gm_gate_enabled:
+            argv += ["--gm-gate", "--gm-min", str(g.gm_min)]
+        return argv
+
+    def run(self) -> None:
+        if not self.data_dir_edit.text().strip():
+            self.status.setText("Choose a study directory first.")
+            return
+        if self._thread is not None:
+            return  # already running; the button is disabled, but be certain
+
+        self.log.setPlainText("Running…")
+        self.progress.setValue(0)
+        self.status.setText("starting…")
+        self.run_btn.setEnabled(False)
+
+        # The fit is minutes long, so it runs off the GUI thread: a frozen window
+        # is indistinguishable from a hung one, and this tab's whole point is
+        # watching a long job.
+        self._thread = QThread(self)
+        self._worker = _ReconWorker(self.build_argv())
+        self._worker.moveToThread(self._thread)
+        self._thread.started.connect(self._worker.run)
+        self._worker.progress.connect(self._on_progress)
+        self._worker.finished.connect(self._on_finished)
+        self._thread.start()
+
+    def _on_progress(self, percent: int, stage: str) -> None:
+        self.progress.setValue(percent)
+        self.status.setText(stage)
+
+    def _on_finished(self, code: int, log: str, error: str) -> None:
+        self._thread.quit()
+        self._thread.wait()
+        self._thread.deleteLater()
+        self._thread = None
+        self._worker = None
+
+        self.run_btn.setEnabled(True)
+        if log:
+            self.log.setPlainText(log)
+            self.log.verticalScrollBar().setValue(0)
+        if error:
+            self.status.setText(f"Error: {error}")
+            self.run_finished.emit(code)
+            QMessageBox.warning(self, "Recon error", error)
+            return
+        self.progress.setValue(100 if code == 0 else self.progress.value())
+        self.status.setText("Done." if code == 0 else f"Failed (exit {code}).")
+        self.run_finished.emit(code)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        """Refresh the gate summary: they may have changed on the other tab."""
+        super().showEvent(event)
+        self.gates_label.setText(self.gates_summary())
+
+
+class _ReconWorker(QObject):
+    """Runs :func:`mrsi_pipeline.recon.cli.main` on a worker thread.
+
+    Output is captured rather than streamed: the CLI writes progress to stderr
+    and the summary tables to stdout, and interleaving them into the pane while
+    the bar is moving buys nothing over the final report.
+    """
+
+    progress = Signal(int, str)
+    finished = Signal(int, str, str)  # exit code, log text, error text
+
+    def __init__(self, argv: list[str]) -> None:
+        super().__init__()
+        self._argv = argv
+
+    def run(self) -> None:
+        import contextlib
+        import io
+
+        from ..recon import cli
+
+        out, err = io.StringIO(), io.StringIO()
+        code, error = 0, ""
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = cli.main(self._argv, progress=self._report)
+        except SystemExit as exc:  # argparse and _config_for both use it
+            code, error = 2, str(exc) or "the recon exited early"
+        except Exception as exc:  # surface it rather than killing the window
+            code, error = 1, f"{type(exc).__name__}: {exc}"
+        text = (err.getvalue() + "\n" + out.getvalue()).strip()
+        self.finished.emit(int(code or 0), text, error)
+
+    def _report(self, fraction: float, stage: str) -> None:
+        self.progress.emit(int(round(100 * fraction)), stage)
