@@ -79,3 +79,34 @@ def test_summary_reports_when_nothing_is_comparable():
     assert "no (structure, metabolite) pairs" in summary(
         compare_estimators(empty.assign(weighted_mean=[], weighted_se=[]),
                            empty.assign(ratio_af=[], crlb_af=[])))
+
+
+def test_the_two_error_bars_are_both_absolute_before_they_are_combined():
+    """`se_fa` is an empirical SD of the ratio values over √N — absolute.
+    `se_af` starts as a CRLB *percentage*, so `compare_estimators` multiplies by
+    the ratio before the quadrature sum. Combining a relative with an absolute
+    one would make `z` scale with the metabolite's concentration.
+
+    Pinned because the bias study showed what this distinction costs elsewhere:
+    weighting by 1/%SD² is value² weighting, and it was the one scheme that made
+    accuracy *worse* (+4.1 points at S/N 3, against −6.9 for the absolute form).
+    """
+    small = compare_estimators(*_tables(1.0, 1.0, se=0.0, crlb=10.0))
+    large = compare_estimators(*_tables(4.0, 4.0, se=0.0, crlb=10.0))
+    # Same %SD, four times the concentration -> four times the absolute SE.
+    assert large["se_af"].iloc[0] == pytest.approx(4 * small["se_af"].iloc[0])
+    assert small["se_af"].iloc[0] == pytest.approx(0.10)
+
+
+def test_aggregation_weights_are_tissue_fraction_not_inverse_variance():
+    """The pipeline does **not** do inverse-variance weighting anywhere, which
+    is why the 1/%SD² trap cannot arise in it. Tissue fraction is known before
+    any fit and is independent of the fitted value — the same property that
+    makes a PRESS-overlap gate principled where a %SD gate is not."""
+    import inspect
+
+    from mrsi_pipeline.analysis import aggregate
+
+    source = inspect.getsource(aggregate.aggregate)
+    assert "weights = tissue" in source
+    assert "crlb" not in source.lower()
