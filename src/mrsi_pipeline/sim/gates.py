@@ -52,10 +52,42 @@ S/N floor     8  0-84%         --     -6.1 %     -1.0 %
   S/N, so keeping the high-S/N voxels keeps the less biased ones. That is a
   *correction*, not a selection artefact.
 
-⚠️ **All of it is bought with n.** At S/N 3 the useful gates keep 12-31 % of the
-grid, so the accuracy gain is paid for in variance, and none of this says which
-trade is worth making. And on real data the kept and dropped voxels also differ
-in composition, which a uniform phantom removes by construction.
+**Inverse-variance weighting is the same question without the cliff**, and the
+plan warned that "weighting inherits the problem -- weighting by a
+value-correlated quantity pulls the mean exactly as gating does". Half right,
+and the half that matters is *which* uncertainty is used. LCModel reports **%SD,
+a relative uncertainty**; the absolute one is ``sigma = ratio * %SD/100``.
+Weighting by ``1/%SD^2`` is weighting by ``value^2``. Measured on the same
+478 voxel fits, bias against truth with the shift from the unweighted mean in
+brackets:
+
+====================  ==============  ==============  ==============
+scheme                S/N 17          S/N 6           S/N 3
+====================  ==============  ==============  ==============
+unweighted            +8.5 %          +26.3 %         +44.0 %
+1/sigma_abs^2         +7.4 % (-1.0)   +20.6 % (-4.5)  +34.1 % (-6.9)
+1/%SD^2 (relative)    +8.6 % (+0.1)   +25.8 % (-0.4)  +50.0 % (+4.1)
+1/sigma_denom^2       +7.2 % (-1.2)   +19.7 % (-5.2)  +32.7 % (-7.9)
+S/N^2                 +7.4 % (-1.0)   +20.4 % (-4.7)  +37.1 % (-4.8)
+====================  ==============  ==============  ==============
+
+* **Proper inverse-variance weighting improves accuracy** -- ``1/sigma_abs^2``
+  takes +44.0 % to +34.1 % at the lowest SNR, the same direction as the S/N gate
+  and for the same reason.
+* **Weighting by the relative %SD is the trap the plan warned about**, and it is
+  the only scheme that makes things *worse* (+4.1 points at S/N 3). It is
+  ``value^2`` weighting wearing a statistical name.
+* **Weighting by the denominator's uncertainty is best** (-7.9 points) and is
+  independent of the metabolite under study -- the same property that made the
+  denominator *gate* work.
+* **Unlike a gate, none of this discards data**, so the accuracy gain is not
+  paid for in n. Where a gate at S/N 3 kept 12-31 % of the grid to buy its
+  improvement, the weighted mean uses every voxel.
+
+⚠️ **The gate results are bought with n.** At S/N 3 the useful gates keep
+12-31 % of the grid, so their accuracy gain is paid for in variance; the
+weighted means above are not. And on real data the kept and dropped voxels also
+differ in composition, which a uniform phantom removes by construction.
 """
 
 from __future__ import annotations
