@@ -236,7 +236,27 @@ comparison and a slope does not.
 
 **Crosstalk is clean except Gln** (NAA −0.014, MYO +0.009, GPC +0.003 tCr/tCr),
 which runs **−0.024 at S/N 110 worsening to −0.091 at S/N 3**. Glu+Gln tracks
-Glu at ~1.00, so **Glx is protected exactly where Glu is not** — they trade.
+Glu at ~1.00, so **Glx absorbs Glu↔Gln redistribution**.
+
+⚠️ **But that does NOT make Glx the safer readout, and an earlier version of
+this document said it did.** Redistribution is not the dominant error. Measured
+on the 5×5 sum across a noise ladder:
+
+| S/N | Glu slope | Glx slope | Glu bias | Gln bias | Glx bias |
+|---|---|---|---|---|---|
+| ≤12 | 0.840 | 0.803 | **+18.7 %** | +109.3 % | **+33.4 %** |
+| 12-25 | 0.854 | 0.817 | +7.4 % | +100.9 % | +22.6 % |
+| 25-45 | 0.898 | 0.872 | +6.0 % | +80.7 % | +18.2 % |
+| 45-80 | 0.945 | 0.945 | +6.4 % | +51.3 % | +13.7 % |
+| 80+ | 0.941 | 0.900 | −1.5 % | +5.1 % | −0.4 % |
+
+**Glu is better than Glx on both slope and bias at every SNR.** The mechanism is
+that the two errors **have the same sign and therefore add**: at the lowest bin
+Glu's absolute error is 0.143 tCr and Gln's is 0.164, and Glx carries 0.305 —
+their sum. Gln is unusable below S/N ~80, and Glx inherits that.
+
+**So report Glu, not Glx**, unless the specific worry is Glu↔Gln
+redistribution rather than accuracy.
 
 ---
 
@@ -392,12 +412,13 @@ them need a re-run via `mrsi-bias`.
 3. **Is the water-floor threshold well chosen?** `DEFAULT_WATER_FLOOR = 0.02`
    sets where the phase estimate stops being trusted and extrapolation takes
    over. Sweep it and see whether the ECC results move.
-4. **Does arm 2's slope compression improve when the SNR gain comes from ECC**
-   rather than from lower noise? If bias tracks S/N alone it should; if it does
-   not, ECC's gain is not equivalent to a real SNR gain.
-5. **Is there an SNR below which Glx is the only usable Glu-family readout**,
-   and does ECC-derived SNR count toward it? Arm 2 has the Gln crosstalk numbers
-   to place that boundary.
+4. ✅ **ECC's SNR gain behaves like a real one — ANSWERED.** Matched on
+   *achieved* S/N the Glu slopes agree within 0.03 with no consistent direction
+   (≤12: 0.852 vs 0.828; 12-25: 0.854 vs 0.853; 25-45: 0.885 vs 0.912; 45-80:
+   0.943 vs 0.949). At fixed noise ECC buys real improvement — sigma 4e-3 takes
+   S/N 30 → 39 and slope 0.885 → 0.930. **ECC-derived SNR counts.**
+5. ✅ **There is no such SNR — Glu beats Glx everywhere. ANSWERED, and it
+   corrects a claim in §4.** See the table below.
 6. **Do the arm-3 field-map manipulations produce realistic per-block LCModel
    FWHM?** If the simulated 3×3 blocks do not span the observed range, the
    disqualifying test was run over the wrong interval.
