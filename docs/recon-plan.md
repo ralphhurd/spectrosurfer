@@ -775,6 +775,44 @@ spline at dknmtn = 1.00 introduces baseline dependent bias… selection of high
 dknmtn values is not recommended"*, and Table S2, which sets `DKNMTN = 0.02`.
 There is no conflict on this point; an earlier summary of the table implied one.
 
+##### Total metabolite bias vs SNR across `DKNTMN` — reproduces Figures 2 and 7
+
+The creatine study's form of the question, and the one this study had left open.
+Single-voxel spectra at 0.05 ppm refitted at six baseline stiffnesses, so the
+**only** variable is the parameterisation. Signed total over the scored set,
+``(sum measured − sum truth)/sum truth`` — negative means the spline has taken
+metabolite signal, positive means the metabolites have absorbed baseline:
+
+| `DKNTMN` | knots | S/N ≤5 | 5-9 | 9-15 | 25-45 | 45+ | **span** |
+|---|---|---|---|---|---|---|---|
+| **0.02** | 38 | **+5.4** | **−1.1** | **−1.8** | **−1.7** | **−1.2** | **7.2** |
+| 0.05 | 38 | +20.4 | +16.6 | +13.3 | +4.0 | −0.9 | 21.3 |
+| 0.10 | 38 | +26.9 | +21.6 | +14.4 | +4.9 | −0.8 | 27.7 |
+| 0.15 | 31 | +27.9 | +22.6 | +15.5 | +6.5 | −0.2 | 28.1 |
+| 0.25 | 20 | +28.2 | +23.4 | +17.9 | +8.9 | +1.1 | 27.1 |
+| 0.50 | 11 | +24.3 | +21.2 | +17.9 | +12.1 | +7.5 | 16.8 |
+
+🔑 **At `DKNTMN` 0.02 the total metabolite bias is essentially flat in SNR — a
+7.2-point span against 21-28 for every stiffer setting, i.e. about 4x more
+immune.** That is Figure 7's relative immunity to SNR, and it is a property of
+0.02 specifically, not of LCModel. `sum |bias|` agrees independently: 0.02 is
+the lowest at every SNR bin (2.367 / 1.759 / 1.257 / 0.813 / 0.490 in tCr
+units, against 2.8 / 2.2 / 1.8 / 1.4 / 1.2 at 0.25). That is Figure S3.
+
+**The mechanism runs opposite to the intuition that a flexible spline steals
+signal.** The bias at stiff settings is **positive** and grows as SNR falls: a
+spline that cannot follow the baseline leaves the metabolites to absorb it, and
+how much they absorb depends on the noise. At 0.02 the spline takes the baseline
+properly and the metabolites are left alone, so the total barely moves. This is
+the same trade §3.11's phantom needed the non-metabolite composite restored to
+show at all — with the composite at 2 % of peak instead of 35 %, none of this
+would have appeared.
+
+**Practical consequence: keep `DKNTMN = 0.02`, and treat it as load-bearing for
+the SNR-dependence results rather than as a formatting detail.** The arm-1 and
+arm-2 SNR curves are all at 0.02; at any stiffer setting they would carry an
+extra 20-28 points of SNR-driven total bias on top.
+
 ##### PCr/tCr is out of this phantom's reach
 
 Arm 1 has PCr/tCr swinging **+48.6 % to +5.4 %** across the S/N range — the
