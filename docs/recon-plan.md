@@ -762,6 +762,50 @@ look **39 % worse** on summed bias despite a 1.38× SNR gain. Refit with the
 baseline stiffened until both conditions land on 20 knots and the sign reverses:
 **ECC is 10 % better**, which is what its SNR gain predicts.
 
+⚠️ **`DKNTMN` 0.25 is diagnostic scaffolding, NOT a recommendation.** Read the
+no-ECC column of that same refit: summed bias is **0.579 / 0.673 / 0.700 /
+1.072** at `DKNTMN` 0.02 / 0.10 / 0.15 / 0.25 — **monotonically worse as the
+spline stiffens, and best at the shipped 0.02.** Both conditions at 0.25 are
+worse than either is at 0.02; all that changed is that they landed on the same
+branch so their *difference* became readable. The arm-1 diagnostic says the same:
+stiffening to 0.15/0.30 took Glu from +34.4 % to +46.6 % and +52.4 % at S/N 20.
+
+This **agrees with the creatine study** — Figure S2, *"a heavily constrained
+spline at dknmtn = 1.00 introduces baseline dependent bias… selection of high
+dknmtn values is not recommended"*, and Table S2, which sets `DKNMTN = 0.02`.
+There is no conflict on this point; an earlier summary of the table implied one.
+
+##### PCr/tCr is out of this phantom's reach
+
+Arm 1 has PCr/tCr swinging **+48.6 % to +5.4 %** across the S/N range — the
+largest span of any metabolite (43.6 points), with Cre mirroring it (−39.5 % to
+−4.4 %) since the two sum to 1 by construction. That appears to contradict the
+creatine study's Figure 7 and its relative immunity to SNR. **It does not: the
+two are not measuring the same quantity.**
+
+Ruled out by measurement, not argument:
+
+* **The MM30 prior** — adding Table S2's simulated 3.00 ppm macromolecule leaves
+  the span at 40.5 against 37.2 without it. No effect. (Table S2's
+  `NSIMUL=14`/`CHSIMU(14)` is `FATAL PARSIM 14` on *this* basis; the slot index
+  is basis-specific and `control.MM30_CHSIMU` carries the one that works here.)
+* **Linewidth** — the span is 33-55 points at every setting from 0.02 to
+  0.09 ppm with no trend, so it is not simply that the 0.005 ppm CH3 separation
+  is unresolved at the broader ones.
+* **The shift priors** — `DEFAULT_SHIFT_DAMPING` already pins Cre and PCr
+  exactly as Table S2's `NSDSH`/`ALSDSH` do.
+
+What remains is the truth itself. **The phantom's PCr/Cre split comes from the
+`.COORD` of the 9x9 sum fit** (Cre 415, PCr 337 → PCr/tCr 0.448), made on MRSI
+data at 0.048 ppm with the shipped control — conditions under which the split is
+not identifiable. The phantom puts in an arbitrary split and measures that it
+does not come back. The creatine study establishes it with a single-voxel
+acquisition, temperature-calibrated shifts (Table S3) and its own basis, none of
+which this phantom reproduces.
+
+**Do not read any PCr or Cre number from this study.** The scored set already
+excludes both as denominator components; this is a second reason to keep it so.
+
 The real study is **not** knot-confounded — `testcsi53` gives 35.4 knots without
 ECC against 35.1 with, and the ratio changes are stable across baseline stiffness
 (Glu +2.1 % at `DKNTMN` 0.02, +2.8 % at 0.25). **The §3.11 cheap preliminary
