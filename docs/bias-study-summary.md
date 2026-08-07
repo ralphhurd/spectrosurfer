@@ -4,6 +4,44 @@ A standalone summary of the forward-model study and the recon decisions it
 supports. Numbers here are measured; `docs/recon-plan.md` §3.11 carries the
 detail and the caveats, and every result is reproducible with `mrsi-bias`.
 
+> ## State at pause — 2026-08-07
+>
+> All three arms are run, plus the gate, weighting and background conditions.
+> `main` at `ede18c3`, 430 tests green. **This document and
+> `docs/recon-plan.md` §3.11 are the record**; the scratch runs behind them are
+> not kept, so anything re-opened needs a re-run via `mrsi-bias`.
+>
+> **Settled and safe to use:** the Fermi 75/40 default and the formula error
+> behind it (§2); ECC's SNR gain and its inertness alongside LCModel (§3);
+> average-then-fit at the SNR these studies run (§4); arm 2's slope compression
+> (§4); the gate and weighting recommendations (§5); `DKNTMN` 0.02, now
+> confirmed on two backgrounds (§7).
+>
+> **Needs a re-run before it is quoted:**
+> 1. **Arm 3's ×2/×4 numbers.** They used the old cell-sized field sampling,
+>    which under-broadened by 1.21×. With `acquired_field_stats` (§6) ×2 will
+>    overshoot, so the "×2 matches in vivo" calibration is stale — the null
+>    itself is unlikely to move, but the labelling will.
+> 2. **The §6b shim diagonal and the 244 points/ppm slope.** The non-metabolite
+>    background share moves along that sweep (0.50 → 0.24 of peak), so part of
+>    the trend is the background, not the shim. Re-run with the background share
+>    held constant before the Glu zero-crossing near 0.04 ppm is treated as real.
+>
+> **Open, not started:**
+> 3. **The iron-T2\* arm (§6c)** — waiting on the independent T2\* measurement.
+>    This is the highest-value one: the artefact shares its sign with the
+>    reported Glu-iron biology, and neither arm 3 nor averaging protects against
+>    it.
+> 4. **The residual ~1.2× linewidth shortfall** after the sampling fix.
+>    `resample_map`'s averaging of the 9×9 map onto the 16×16 grid is the
+>    suspect; unmeasured.
+> 5. **Arm 3's ×4 hint** (rho +0.47, p 0.21) needs more blocks or replicates to
+>    settle. n = 9 cannot.
+>
+> **Parked at RH's direction:** LCModel's FWHM under-reporting as a thing to
+> correct — it is characterised (§2, §7) and explains the knot counts, but is
+> not being chased further.
+
 One framing point before anything else. **The truth is defined, not inherited.**
 The in vivo fit supplies plausible numbers for a ground truth; it is not a
 reference the phantom is trying to agree with. So every bias below **is** an
