@@ -409,9 +409,13 @@ them need a re-run via `mrsi-bias`.
    zero on the single voxel; the "+39 % worse" came from an eddy-free phantom
    and is withdrawn. §3's "residual structure the spline must follow"
    explanation was wrong.
-3. **Is the water-floor threshold well chosen?** `DEFAULT_WATER_FLOOR = 0.02`
-   sets where the phase estimate stops being trusted and extrapolation takes
-   over. Sweep it and see whether the ECC results move.
+3. ✅ **The water floor does not matter — ANSWERED.** Sweeping
+   `DEFAULT_WATER_FLOOR` from 0.002 to 0.40 changes the recovered 5×5 peak by
+   **0.3 %**, and 0.40 — which uses **zero** measured samples, hold = 0 ms —
+   gives the same answer as 0.002, which uses 31 % of the readout. The
+   correction is dominated by the **linear extrapolation**, which is well
+   determined from even a short window. RH's "smooth extrapolation once water
+   signal dies" is right and the threshold is not a sensitive parameter.
 4. ✅ **ECC's SNR gain behaves like a real one — ANSWERED.** Matched on
    *achieved* S/N the Glu slopes agree within 0.03 with no consistent direction
    (≤12: 0.852 vs 0.828; 12-25: 0.854 vs 0.853; 25-45: 0.885 vs 0.912; 45-80:
@@ -419,9 +423,33 @@ them need a re-run via `mrsi-bias`.
    S/N 30 → 39 and slope 0.885 → 0.930. **ECC-derived SNR counts.**
 5. ✅ **There is no such SNR — Glu beats Glx everywhere. ANSWERED, and it
    corrects a claim in §4.** See the table below.
-6. **Do the arm-3 field-map manipulations produce realistic per-block LCModel
-   FWHM?** If the simulated 3×3 blocks do not span the observed range, the
-   disqualifying test was run over the wrong interval.
+6. ⚠️ **No — arm 3's map scaling is mis-calibrated. ANSWERED, and it changes
+   which arm to read.** Per-block LCModel FWHM:
+
+   | source | min | median | max | spread | knots |
+   |---|---|---|---|---|---|
+   | **in vivo** | 0.0330 | **0.0480** | 0.0760 | 0.0430 | 34 |
+   | phantom ×0 | 0.0100 | 0.0100 | 0.0140 | 0.0040 | 94 |
+   | phantom ×0.5 | 0.0100 | 0.0140 | 0.0190 | 0.0090 | 100 |
+   | phantom ×1.0 | 0.0190 | 0.0240 | 0.0330 | 0.0140 | 77 |
+   | **phantom ×2.0** | 0.0380 | **0.0430** | 0.0570 | 0.0190 | 35 |
+
+   **The "as acquired" ×1 arm runs at half the observed linewidth; ×2 is the
+   condition that matches** (median 0.043 vs 0.048, knots 35 vs 34). The cause
+   is known and was flagged in the plan's linewidth budget: `extra_gaussian_hz`
+   is built from the phase map's *within-voxel* SD alone, which is
+   finer-resolution and smoothed relative to true dephasing — the budget already
+   predicted 5.11 Hz against an observed 6.13 Hz, and ~2× is the correction that
+   closes it.
+
+   **The disqualifying test survives**, because ×2 was run and is also null
+   (rho +0.23, p 0.55; −0.07, p 0.86) — but it should be reported as resting on
+   the **×2** arm, not ×1, and ×0/×0.5 should be dropped as unphysical (their
+   94-100 knots are above the 2.6 × FWHM ceiling for the same reason).
+
+   ⚠️ **Even at ×2 the block-to-block spread is under-represented** — 0.019 ppm
+   against the observed 0.043 — so the test has roughly half the linewidth
+   contrast the real slab offers, which weakens it further.
 
 ---
 
