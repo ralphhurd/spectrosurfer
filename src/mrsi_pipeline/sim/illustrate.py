@@ -43,6 +43,13 @@ ANALYSED = 9
 #: in the title, matching the real pipeline's own wording.
 CONDITIONS = (("fermi", "noecc", False), ("fermi+zfecc", "withecc", True))
 
+#: Input concentration multipliers, **for the illustration only**. The pair is
+#: not a bias measurement — it exists to sit beside a real panel — and at this
+#: S/N the fit over-reads Glx, so an unscaled truth plots too tall through
+#: 2.1-2.5 and 3.7 ppm. Scaling the *input* Glx down 20 % lands the *fitted*
+#: Glx near the real panel's. No arm uses this.
+DEFAULT_SCALE = {"Glu": 0.8, "Gln": 0.8}
+
 
 @dataclass
 class PairResult:
@@ -87,12 +94,20 @@ def illustrate_pair(
     box_mm: tuple[float, float] = (45.0, 50.0),
     b0_sd_hz: float = 3.55,
     eddy_scale: float = 1.0,
+    scale: dict[str, float] | None = None,
     lcmodel: Path | None = None,
 ) -> list[PairResult]:
     """Build the phantom once and draw both conditions from it.
 
     ``target_snr`` calibrates ``sigma`` against the **no-ECC** condition, since
     that is the one a real no-ECC panel is matched to; a couple of extra fits.
+
+    ``scale`` multiplies a metabolite's input concentration. **This is an
+    illustration knob, not a truth.** The default deliberately mis-sets Glx so
+    the *fitted* Glx lands near the real panel's: the phantom over-reads Glu+Gln
+    by ~27 % at this S/N, so a truth built from the n=81 sum plots with visibly
+    taller 2.1-2.5 and 3.7 ppm humps than the n=60 panel it sits beside. Nothing
+    that scores bias may use this — see :data:`DEFAULT_SCALE`.
     """
     from ..lcmodel.control import LCModelControl
     from ..lcmodel.plots import ps_to_pdf
@@ -107,7 +122,8 @@ def illustrate_pair(
     size = 2 * matrix[0]
     common = dict(matrix=matrix, fov_mm=fov_mm, box_mm=box_mm, points=points,
                   dwell=dwell, hzppm=hzppm, metabolite_ppm=LOCALISATION_PPM,
-                  basis=basis, target_ppm=linewidth_ppm)
+                  basis=basis, target_ppm=linewidth_ppm,
+                  scale=DEFAULT_SCALE if scale is None else scale)
     if b0_sd_hz:
         common["b0_offsets"] = np.random.default_rng(11).normal(
             0.0, b0_sd_hz, size=matrix)

@@ -91,6 +91,13 @@ def build_parser() -> argparse.ArgumentParser:
     pair.add_argument("--seed", type=int, default=7)
     pair.add_argument("--label", default="testcsi53 truth",
                       help="Stamped into the title after 'SIMULATED phantom,'.")
+    pair.add_argument("--scale", metavar="NAME=FACTOR", nargs="*",
+                      help="Multiply an input concentration, e.g. Glu=0.8. "
+                           "Illustration only — the pair is not a bias "
+                           "measurement. Defaults to Glu=0.8 Gln=0.8, which "
+                           "lands the FITTED Glx near the real panel's despite "
+                           "the fit's over-read. Pass --scale with no values "
+                           "for an unscaled truth.")
 
     arm3 = subs.add_parser("arm3", help="Bias vs local shim quality over the "
                                         "nine 3x3 blocks.")
@@ -185,19 +192,27 @@ def main(argv: list[str] | None = None) -> int:
         path = write_points(points, out / "arm2_results.csv", args.metabolite)
 
     elif args.arm == "pair":
-        from .illustrate import illustrate_pair
+        from .illustrate import DEFAULT_SCALE, illustrate_pair
 
+        if args.scale is None:
+            scale = DEFAULT_SCALE
+        else:
+            scale = {k: float(v) for k, _, v in
+                     (s.partition("=") for s in args.scale)}
         results = illustrate_pair(
             truth, out, basis_path=basis_path, basis=basis,
             linewidth_ppm=args.linewidth, sigma=args.sigma,
             target_snr=args.target_snr, seed=args.seed, scan_label=args.label,
-            lcmodel=args.lcmodel, **shared)
-        denominator = truth.amplitudes["Cre"] + truth.amplitudes["PCr"]
+            scale=scale, lcmodel=args.lcmodel, **shared)
+        # The truth line must carry the scaling, or it reports a composition the
+        # phantom was never built from.
+        scaled = truth.scaled_amplitudes(scale)
+        denominator = scaled["Cre"] + scaled["PCr"]
         watch = ("Cre", "Glu", "NAA", "Glu+Gln")
         def _truth(name):
             if name == "Glu+Gln":
-                return (truth.amplitudes["Glu"] + truth.amplitudes["Gln"]) / denominator
-            return truth.amplitudes.get(name, 0.0) / denominator
+                return (scaled["Glu"] + scaled["Gln"]) / denominator
+            return scaled.get(name, 0.0) / denominator
         print("      truth " + "  ".join(f"{m} {_truth(m):.3f}" for m in watch),
               file=sys.stderr)
         for r in results:
