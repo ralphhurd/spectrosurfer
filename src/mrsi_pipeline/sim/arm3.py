@@ -36,7 +36,7 @@ from ..recon.fermi import (DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT,
                            sage_parameters)
 from .arm1 import (ARM1_WATER_RATIO, _fit, scored_metabolites,
                    summed_absolute_bias, truth_ratios)
-from .phantom import (LOCALISATION_PPM, MIN_WATER_RATIO_FOR_ECC, build_phantom,
+from .phantom import (DEFAULT_TAPER_PPM, LOCALISATION_PPM, MIN_WATER_RATIO_FOR_ECC, build_phantom,
                       eddy_transient, _phase_encode_noise)
 from .truth import GroundTruth
 
@@ -219,6 +219,7 @@ def run_arm3(
     seed: int = 11,
     workers: int = 10,
     lcmodel: Path | None = None,
+    taper_ppm: float = DEFAULT_TAPER_PPM,
 ) -> list[BlockResult]:
     """Reconstruct with the scaled field map and fit each 3x3 block."""
     from concurrent.futures import ThreadPoolExecutor
@@ -236,6 +237,7 @@ def run_arm3(
     widths_1x = resample_map(sd_hz, matrix, fov_mm=fov_mm[0]) * FWHM_PER_SD
 
     common = dict(matrix=matrix, fov_mm=fov_mm, box_mm=box_mm, points=points,
+                  taper_ppm=taper_ppm,
                   dwell=dwell, hzppm=hzppm, metabolite_ppm=LOCALISATION_PPM,
                   basis=basis)
     if eddy_scale:

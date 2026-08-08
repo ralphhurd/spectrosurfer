@@ -98,6 +98,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .phantom import DEFAULT_TAPER_PPM
+
 #: Metabolite %SD limits to test. ``None`` is the shipped default (off); 30 is
 #: what the prior work used and what `--metab-crlb 30` reproduces.
 METABOLITE_LIMITS = (None, 30.0, 20.0, 10.0)
@@ -177,6 +179,7 @@ def run_gates(
     workers: int = 10,
     lcmodel: Path | None = None,
     seed: int = 5,
+    taper_ppm: float = DEFAULT_TAPER_PPM,
 ) -> list[VoxelFit]:
     """Fit many voxels of a **uniform** phantom, keeping each one's %SD."""
     from concurrent.futures import ThreadPoolExecutor
@@ -191,7 +194,7 @@ def run_gates(
                                sage_parameters)
     from .arm1 import ARM1_WATER_RATIO
     from .hetero import classify_overlap
-    from .phantom import (LOCALISATION_PPM, build_phantom, eddy_transient,
+    from .phantom import (DEFAULT_TAPER_PPM, LOCALISATION_PPM, build_phantom, eddy_transient,
                           _phase_encode_noise)
 
     out_dir = Path(out_dir)
@@ -205,6 +208,7 @@ def run_gates(
                          replace=False)]
 
     common = dict(matrix=matrix, fov_mm=fov_mm, box_mm=box_mm, points=points,
+                  taper_ppm=taper_ppm,
                   dwell=dwell, hzppm=hzppm, metabolite_ppm=LOCALISATION_PPM,
                   basis=basis,
                   b0_offsets=np.random.default_rng(11).normal(0.0, 3.55, size=matrix),

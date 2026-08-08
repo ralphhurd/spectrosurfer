@@ -36,7 +36,7 @@ from ..recon.ecc import ECCSettings
 from ..recon.fermi import (DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT,
                            sage_parameters)
 from .lineshape import VOIGT_TARGETS_PPM
-from .phantom import (LOCALISATION_PPM, MIN_WATER_RATIO_FOR_ECC,
+from .phantom import (DEFAULT_TAPER_PPM, LOCALISATION_PPM, MIN_WATER_RATIO_FOR_ECC,
                       build_phantom, _phase_encode_noise)
 from .truth import GroundTruth
 
@@ -193,6 +193,7 @@ def run_arm1(
     workers: int = 10,
     lcmodel: Path | None = None,
     progress=None,
+    taper_ppm: float = DEFAULT_TAPER_PPM,
 ) -> list[Cell]:
     """Run the crossing. One recon per (linewidth, sigma, condition, replicate),
     two fits from it: the centre voxel and the centre 5x5 sum."""
@@ -205,6 +206,7 @@ def run_arm1(
     size = 2 * matrix[0]
     centre = matrix[0]
     common = dict(matrix=matrix, fov_mm=fov_mm, box_mm=box_mm, points=points,
+                  taper_ppm=taper_ppm,
                   dwell=dwell, hzppm=hzppm, metabolite_ppm=LOCALISATION_PPM,
                   basis=basis)
 

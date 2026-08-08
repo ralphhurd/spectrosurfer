@@ -26,6 +26,9 @@ from pathlib import Path
 DESCRIPTION = "Run an arm of the §3.11 bias study."
 
 
+from .phantom import DEFAULT_TAPER_PPM
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mrsi-bias", description=DESCRIPTION)
     subs = parser.add_subparsers(dest="arm", required=True)
@@ -46,6 +49,12 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--hzppm", type=float, default=127.798625,
                          help="This acquisition's field, not the basis'. ppm is "
                               "the link between the two.")
+        sub.add_argument("--taper-ppm", type=float, default=DEFAULT_TAPER_PPM,
+                         help="Raised-cosine roll-off at the .COORD's band "
+                              "edges, where the baseline is still 11-15%% of "
+                              "peak. 0.0 reproduces every run before "
+                              "2026-08-08; the default is now 0.06. Pass it "
+                              "explicitly whenever two runs must be compared.")
 
     grid = subs.add_parser("grid", help="Noise-normalised linewidth x SNR panel "
                                         "for visual QC. Run before believing "
@@ -158,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     truth, basis_path, basis = _load(args)
     out = args.out_dir.expanduser()
     out.mkdir(parents=True, exist_ok=True)
-    shared = dict(points=args.points, dwell=1.0 / args.spectral_width,
+    shared = dict(taper_ppm=args.taper_ppm, points=args.points, dwell=1.0 / args.spectral_width,
                   hzppm=args.hzppm)
 
     if args.arm == "grid":

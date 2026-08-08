@@ -30,7 +30,7 @@ from ..recon.fermi import (DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT,
                            sage_parameters)
 from ..recon.spectra import DEFAULT_PPM_RANGE, PPM_TICKS
 from .lineshape import VOIGT_TARGETS_PPM
-from .phantom import LOCALISATION_PPM, build_phantom, _phase_encode_noise
+from .phantom import DEFAULT_TAPER_PPM, LOCALISATION_PPM, build_phantom, _phase_encode_noise
 from .truth import GroundTruth
 
 #: Water level for the rendered phantom, as a multiple of the tallest metabolite
@@ -65,6 +65,7 @@ def phantom_grid(
     fermi: bool = True,
     ecc: bool = True,
     seed: int = 0,
+    taper_ppm: float = DEFAULT_TAPER_PPM,
 ) -> dict:
     """Reconstruct one phantom per (linewidth, sigma) and return display data.
 
@@ -74,6 +75,7 @@ def phantom_grid(
     cutoff, kt = sage_parameters(DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT,
                                  matrix[0])
     common = dict(matrix=matrix, fov_mm=fov_mm, box_mm=box_mm, points=points,
+                  taper_ppm=taper_ppm,
                   dwell=dwell, hzppm=hzppm, metabolite_ppm=LOCALISATION_PPM,
                   basis=basis)
     freqs = np.fft.fftshift(np.fft.fftfreq(points, dwell))

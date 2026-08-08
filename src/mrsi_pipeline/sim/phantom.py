@@ -243,13 +243,16 @@ class Phantom:
 #: ===== ======== ======= ======= ======= ======== ==========
 #:
 #: 0.06 cuts the artefact ~3x and does not degrade the null; 0.12 starts to cost
-#: real metabolites (GPC -14.9 %). **Left at 0.0 for the arms only because every
-#: published run used 0.0 and changing it silently would break comparability** —
-#: not because 0.0 is right. :func:`~mrsi_pipeline.sim.illustrate.illustrate_pair`
-#: overrides it, since a picture has no back-comparison to protect.
-DEFAULT_TAPER_PPM = 0.0
+#: real metabolites (GPC -14.9 %).
+#:
+#: ✅ **0.06 since 2026-08-08, at RH's direction, and the arms were re-run on
+#: it.** It was 0.0 through every earlier run — so any number quoted from before
+#: that date is on the untapered phantom and is NOT comparable to a number
+#: quoted after it. Check which side of the change a figure came from.
+DEFAULT_TAPER_PPM = 0.06
 
-#: What the illustration uses. See above: the arms keep 0.0 for comparability.
+#: Kept as a separate name so the illustration cannot silently drift from the
+#: arms; both are 0.06 today.
 ILLUSTRATION_TAPER_PPM = 0.06
 
 
