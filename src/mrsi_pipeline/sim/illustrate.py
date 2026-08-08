@@ -11,6 +11,14 @@ gates cut the real study to n=60 and n=61 *with different membership per
 condition*, which makes the two panels incomparable before anything else does.
 
 Titles are stamped **SIMULATED** so a stray PDF cannot be mistaken for data.
+
+**The default linewidth is the simulated Voigt *input*, not what LCModel will
+report.** LCModel under-reports FWHM by ~18 %, so a target of **0.060 ppm comes
+back as 0.048** — which is what `testcsi53` reports. Matched against the real
+panels this gives FWHM 0.048/0.048 and S/N 23/32 against a real 0.048/0.048 and
+23/33, and the ECC condition stays at 0.048 rather than narrowing, as the real
+one does. A target of 0.05 reports 0.043 and narrows to 0.038 under ECC, which
+is visibly sharper than the data.
 """
 
 from __future__ import annotations
@@ -69,7 +77,7 @@ def illustrate_pair(
     points: int,
     dwell: float,
     hzppm: float,
-    linewidth_ppm: float = 0.05,
+    linewidth_ppm: float = 0.060,
     sigma: float = 4.2e-3,
     target_snr: float | None = None,
     seed: int = 7,

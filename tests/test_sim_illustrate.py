@@ -22,10 +22,20 @@ def test_the_summed_grid_is_the_full_ungated_analysed_array():
     assert ANALYSED ** 2 == 81
 
 
-@pytest.mark.parametrize("flag,default", [("linewidth", 0.05), ("seed", 7)])
+@pytest.mark.parametrize("flag,default", [("linewidth", 0.060), ("seed", 7)])
 def test_pair_defaults(flag, default):
     args = build_parser().parse_args(["pair", "--truth", "t", "--out-dir", "o"])
     assert getattr(args, flag) == default
+
+
+def test_the_linewidth_default_is_the_input_not_the_reported_value():
+    """LCModel under-reports FWHM by ~18%, so the 0.060 target comes back as
+    0.048 — testcsi53's reported value. Setting 0.048 here would give a
+    visibly sharper spectrum than the data (reports 0.043, and 0.038 under
+    ECC)."""
+    args = build_parser().parse_args(["pair", "--truth", "t", "--out-dir", "o"])
+    assert args.linewidth > 0.048
+    assert args.linewidth / 0.048 == pytest.approx(1 / 0.82, rel=0.05)
 
 
 def test_target_snr_is_available_for_matching_a_real_panel():

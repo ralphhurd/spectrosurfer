@@ -79,8 +79,10 @@ def build_parser() -> argparse.ArgumentParser:
                                        "plots from ONE phantom and ONE noise "
                                        "realisation, for putting beside real ones.")
     common(pair, replicates=1)
-    pair.add_argument("--linewidth", type=float, default=0.05,
-                      help="Voigt target, ppm. 0.05 matches testcsi53's 0.048.")
+    pair.add_argument("--linewidth", type=float, default=0.060,
+                      help="Simulated Voigt target in ppm — NOT what LCModel "
+                           "reports. It under-reports ~18%%, so 0.060 comes back "
+                           "as 0.048, which is testcsi53's reported value.")
     pair.add_argument("--sigma", type=float, default=4.2e-3,
                       help="k-space noise as a fraction of the clean maximum.")
     pair.add_argument("--target-snr", type=float,
