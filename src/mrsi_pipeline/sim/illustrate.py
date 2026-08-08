@@ -12,6 +12,24 @@ condition*, which makes the two panels incomparable before anything else does.
 
 Titles are stamped **SIMULATED** so a stray PDF cannot be mistaken for data.
 
+⚠️ **n = 1. Do not quote this module's concentrations as bias.** One noise
+realisation, and Glu carries ~6 % (1 sd) of realisation scatter at S/N 23 — a
+single draw lands anywhere from +1 to +13 %. Worse, **both conditions share that
+one realisation by construction**, so a no-ECC and +ECC panel agreeing with each
+other is the same noise twice, not corroboration. Measured at this exact
+configuration (9x9, b0 3.55 Hz + transient, fermi, 8 replicates):
+
+===== ===================
+ S/N   Glu bias
+===== ===================
+  6    +24.4 % +/- 5.7
+ 12    +11.3 % +/- 3.1
+ 24     +7.2 % +/- 2.1
+ 40     +7.0 % +/- 1.6
+===== ===================
+
+which is arm 1's locus. **Quote arm 1; this module is a picture.**
+
 **The default linewidth is the simulated Voigt *input*, not what LCModel will
 report.** LCModel under-reports FWHM by ~18 %, so a target of **0.060 ppm comes
 back as 0.048** — which is what `testcsi53` reports. Matched against the real
