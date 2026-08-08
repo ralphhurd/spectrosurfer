@@ -225,11 +225,32 @@ class Phantom:
 #: baseline level — **13 % of the peak on the low-field edge here**, not zero.
 #: Simply zeroing beyond it is a step of that size, and because the Hilbert
 #: transform is non-local the resulting dispersion is wrong *everywhere*, not
-#: only near the edge. Measured cost of leaving it in: Glu +5.4 %, Glu+Gln
-#: +11.2 %, Gln +42.6 % in a noiseless fit that should have returned the truth
-#: exactly. Metabolite signal at those edges is only 1.8 % and 0.8 % of peak, so
-#: the taper costs almost nothing where it is applied.
+#: only near the edge. Metabolite signal at those edges is only 1.8 % and 0.8 %
+#: of peak, so the taper costs almost nothing where it is applied.
+#:
+#: ⚠️ **It is nevertheless OFF, and this comment used to read as though it were
+#: on.** RH spotted the consequence directly: every simulated panel carries a
+#: visible noise spike at both ends of the spectrum. Measured on the noiseless
+#: null (deterministic, so these are exact), residual excursion at the outermost
+#: points in units of the mid-band sd, and the null's own error:
+#:
+#: ===== ======== ======= ======= ======= ======== ==========
+#: taper edge/sd  Glu     Gln     NAA     MYO      sum|bias|
+#: ===== ======== ======= ======= ======= ======== ==========
+#:  0.00   19.1   +5.2 %  +42.4 % +0.9 %  -2.1 %    0.351
+#:  0.06    7.0   +8.6 %  +37.1 % +2.5 %  +0.1 %    0.337
+#:  0.12    5.3   +2.5 %  +17.8 % +2.4 %  -6.5 %    0.483
+#: ===== ======== ======= ======= ======= ======== ==========
+#:
+#: 0.06 cuts the artefact ~3x and does not degrade the null; 0.12 starts to cost
+#: real metabolites (GPC -14.9 %). **Left at 0.0 for the arms only because every
+#: published run used 0.0 and changing it silently would break comparability** —
+#: not because 0.0 is right. :func:`~mrsi_pipeline.sim.illustrate.illustrate_pair`
+#: overrides it, since a picture has no back-comparison to protect.
 DEFAULT_TAPER_PPM = 0.0
+
+#: What the illustration uses. See above: the arms keep 0.0 for comparability.
+ILLUSTRATION_TAPER_PPM = 0.06
 
 
 def _taper(values: np.ndarray, ppm: np.ndarray, width_ppm: float) -> np.ndarray:
@@ -489,6 +510,7 @@ def build_phantom(
     eddy_phase: np.ndarray | None = None,
     extra_gaussian_hz: np.ndarray | None = None,
     composition: dict[str, np.ndarray] | None = None,
+    taper_ppm: float = DEFAULT_TAPER_PPM,
 ) -> Phantom:
     r"""Assemble one simulated acquisition.
 
@@ -532,7 +554,7 @@ def build_phantom(
     """
     fids, composite = truth_fids(truth, points=points, dwell=dwell, hzppm=hzppm,
                                  scale=scale, target_ppm=target_ppm,
-                                 basis=basis)
+                                 basis=basis, taper_ppm=taper_ppm)
 
     profiles = metabolite_profiles(
         {k: v for k, v in metabolite_ppm.items() if k in fids} if displacement

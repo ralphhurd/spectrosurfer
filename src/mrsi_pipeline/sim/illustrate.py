@@ -50,8 +50,8 @@ from ..recon.ecc import ECCSettings
 from ..recon.fermi import (DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT,
                            sage_parameters)
 from .arm1 import ARM1_WATER_RATIO
-from .phantom import (LOCALISATION_PPM, build_phantom, eddy_transient,
-                      _phase_encode_noise)
+from .phantom import (ILLUSTRATION_TAPER_PPM, LOCALISATION_PPM, build_phantom,
+                      eddy_transient, _phase_encode_noise)
 from .truth import GroundTruth
 
 #: Analysed grid summed for the plot: the central 9x9 sub-voxels, all of them.
@@ -144,7 +144,11 @@ def illustrate_pair(
     common = dict(matrix=matrix, fov_mm=fov_mm, box_mm=box_mm, points=points,
                   dwell=dwell, hzppm=hzppm, metabolite_ppm=LOCALISATION_PPM,
                   basis=basis, target_ppm=linewidth_ppm,
-                  scale=DEFAULT_SCALE if scale is None else scale)
+                  scale=DEFAULT_SCALE if scale is None else scale,
+                  # The arms keep taper 0.0 for back-comparability; a picture
+                  # has nothing to compare back to, and 0.0 puts a visible
+                  # spike at both ends of every panel. See DEFAULT_TAPER_PPM.
+                  taper_ppm=ILLUSTRATION_TAPER_PPM)
     if b0_sd_hz:
         common["b0_offsets"] = np.random.default_rng(11).normal(
             0.0, b0_sd_hz, size=matrix)
