@@ -28,13 +28,15 @@ detail and the caveats, and every result is reproducible with `mrsi-bias`.
 >    held constant before the Glu zero-crossing near 0.04 ppm is treated as real.
 >
 > **Open, not started:**
-> 3. **The iron-T2\* arm (§6c)** — waiting on the independent T2\* measurement.
->    This is the highest-value one: the artefact shares its sign with the
->    reported Glu-iron biology, and neither arm 3 nor averaging protects against
->    it.
-> 4. **The residual ~1.2× linewidth shortfall** after the sampling fix.
+> 3. **The residual ~1.2× linewidth shortfall** after the sampling fix.
 >    `resample_map`'s averaging of the 9×9 map onto the 16×16 grid is the
->    suspect; unmeasured.
+>    suspect; unmeasured. This one gates item 1.
+> 4. **The iron-T2\* arm (§6c)** — waiting on the independent T2\* measurement,
+>    and **second-order, not the alarm an earlier draft made of it**: metabolites
+>    track the field map rather than water T2\*, and arm 3 already covers the
+>    part that reaches the map. Worth running because it is cheap and shares its
+>    sign with the biology, not because it is expected to be large. Use the
+>    **metabolite** T2\*, not water.
 > 5. **Arm 3's ×4 hint** (rho +0.47, p 0.21) needs more blocks or replicates to
 >    settle. n = 9 cannot.
 >
