@@ -162,6 +162,106 @@ def with_background(truth: "GroundTruth", background: np.ndarray, *,
                        composite=background, source=truth.source)
 
 
+#: Gaussians used to approximate the measured composite. 10 fits testcsi53's to
+#: 0.64 % rms / 1.79 % max of its peak. Raising it risks the background absorbing
+#: metabolite structure, which is the failure this is meant to avoid.
+ANALYTIC_COMPOSITE_K = 10
+
+#: Refuse a fit worse than this (max |residual| / composite peak). A background
+#: that does not match is a different experiment, not a cleaner one.
+ANALYTIC_COMPOSITE_MAX_RESIDUAL = 0.03
+
+#: Refuse a fit still carrying this much 2 ppm outside the window. The whole
+#: point is that it decays on its own; one that does not has just moved the step.
+ANALYTIC_COMPOSITE_MAX_TAIL = 0.05
+
+
+def analytic_composite(truth: "GroundTruth", *, points: int, dwell: float,
+                       hzppm: float, k: int = ANALYTIC_COMPOSITE_K,
+                       max_residual: float = ANALYTIC_COMPOSITE_MAX_RESIDUAL,
+                       max_tail: float = ANALYTIC_COMPOSITE_MAX_TAIL,
+                       ) -> "GroundTruth":
+    """``truth`` with its composite replaced by a full-band analytic fit.
+
+    **Why this exists.** The ``.COORD`` composite is realistic but is defined
+    only over the fitted range, where it is still **11-15 % of the fit peak** at
+    the band edges. Zeroing beyond it is a step of that size, and because the
+    Hilbert transform is non-local the ringing is not confined to the edge —
+    RH spotted it as "a suspect noise point at the ends of the spectrum". Every
+    way of smoothing that step *inside* the window (taper, endpoint subtraction)
+    removes or adds signal and shifts the metabolite partition instead.
+
+    A sum of Gaussians fits the same shape and **decays on its own**, so it can
+    be evaluated over the whole acquired band and never truncated. Measured on
+    the noiseless null, basis-route metabolites, against the measured composite:
+
+    ======================== ======== ======= ======== ======= ======== =======
+    composite                edge/sd  Glu     Gln      NAA     MYO      GPC
+    ======================== ======== ======= ======== ======= ======== =======
+    measured (truncated)      10.0    -0.0 %  +65.0 %  -5.4 %  -11.1 %  +3.2 %
+    **analytic (full band)**   3.0    +1.0 %  -26.1 %  +2.2 %   -1.5 %  -3.0 %
+    ======================== ======== ======= ======== ======= ======== =======
+
+    The artefact falls 3x and the well-conditioned metabolites all land inside
+    ±3 % at once, which no other construction here manages. ⚠️ **The residual
+    3.0 is not zero** — that is the basis' own 10 kHz -> 5 kHz cut, a separate
+    truncation. ⚠️ **Gln still fails**, so absolute Glx stays unquotable.
+
+    ⚠️ **Not a drop-in for back-comparison.** The biases differ from the
+    measured-composite construction, so this is a better *forward* truth, not a
+    way to reinterpret runs made against the old one.
+
+    The returned truth lives on the **full acquired ppm grid**, so it must be
+    built with the same ``points``/``dwell``/``hzppm`` the phantom will use.
+    """
+    from scipy.optimize import least_squares
+
+    from .phantom import WATER_PPM
+
+    ppm = np.asarray(truth.ppm, dtype=float)
+    comp = np.asarray(truth.composite, dtype=float)
+    order = np.argsort(ppm)
+    ppm, comp = ppm[order], comp[order]
+    peak = float(np.abs(comp).max())
+    if not peak:
+        raise ValueError("composite is empty; nothing to approximate")
+
+    def model(p, x):
+        p = p.reshape(k, 3)
+        return sum(a * np.exp(-((x - c) ** 2) / (2.0 * max(w, 1e-3) ** 2))
+                   for a, c, w in p)
+
+    start = np.concatenate([[peak * 0.5, c, 0.25] for c in
+                            np.linspace(ppm.min() + 0.2, ppm.max() - 0.2, k)])
+    lower = np.concatenate([[-3 * peak, ppm.min() - 1.0, 0.02] for _ in range(k)])
+    upper = np.concatenate([[3 * peak, ppm.max() + 1.0, 3.0] for _ in range(k)])
+    fit = least_squares(lambda p: model(p, ppm) - comp, start,
+                        bounds=(lower, upper), max_nfev=40000)
+
+    residual = float(np.abs(model(fit.x, ppm) - comp).max()) / peak
+    if residual > max_residual:
+        raise ValueError(
+            f"analytic composite fits to only {residual:.1%} of peak "
+            f"(limit {max_residual:.1%}); a background that does not match the "
+            f"measured one is a different experiment, not a cleaner one")
+    tail = float(np.abs(model(fit.x, np.array(
+        [ppm.max() + 2.0, ppm.min() - 2.0]))).max()) / peak
+    if tail > max_tail:
+        raise ValueError(
+            f"analytic composite is still {tail:.1%} of peak 2 ppm outside the "
+            f"window (limit {max_tail:.1%}); it has moved the step, not removed it")
+
+    # The FFT frequency grid itself, so the phantom's interpolation is exact.
+    freqs = np.fft.fftshift(np.fft.fftfreq(points, dwell))
+    ppm_full = np.sort(WATER_PPM - freqs / hzppm)
+    curves = {name: np.interp(ppm_full, ppm, np.asarray(curve)[order],
+                              left=0.0, right=0.0)
+              for name, curve in truth.unit_curves.items()}
+    return GroundTruth(ppm=ppm_full, amplitudes=dict(truth.amplitudes),
+                       unit_curves=curves, composite=model(fit.x, ppm_full),
+                       source=truth.source)
+
+
 def truth_from_coord(coord: Coord) -> GroundTruth:
     """Build ground truth from a parsed ``.COORD``."""
     amplitudes: dict[str, float] = {}

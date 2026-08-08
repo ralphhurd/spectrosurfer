@@ -55,6 +55,12 @@ def build_parser() -> argparse.ArgumentParser:
                               "peak. 0.0 reproduces every run before "
                               "2026-08-08; the default is now 0.06. Pass it "
                               "explicitly whenever two runs must be compared.")
+        sub.add_argument("--analytic-composite", action="store_true",
+                         help="Replace the .COORD's truncated spline+MM+Lip "
+                              "background with a full-band Gaussian-sum fit of "
+                              "it. Removes the band-edge step at its source "
+                              "instead of tapering round it. NOT comparable to "
+                              "runs made without it.")
 
     grid = subs.add_parser("grid", help="Noise-normalised linewidth x SNR panel "
                                         "for visual QC. Run before believing "
@@ -124,6 +130,12 @@ def _load(args):
     from .truth import truth_from_coord
 
     truth = truth_from_coord(read_coord(args.truth.expanduser()))
+    if getattr(args, "analytic_composite", False):
+        from .truth import analytic_composite
+        truth = analytic_composite(truth, points=args.points,
+                                   dwell=1.0 / args.spectral_width,
+                                   hzppm=args.hzppm)
+        print("# composite replaced by a full-band analytic fit", file=sys.stderr)
     basis_path = (args.basis or _default_basis()).expanduser()
     return truth, basis_path, read_basis(basis_path)
 

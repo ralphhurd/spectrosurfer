@@ -185,3 +185,50 @@ def test_swapping_the_background_leaves_the_metabolites_alone():
     assert swapped.amplitudes == truth.amplitudes
     assert swapped.unit_curves["NAA"] is not None
     assert not np.allclose(swapped.composite, truth.composite)
+
+
+def test_analytic_composite_is_full_band_and_decays():
+    """The point is a background that reaches zero on its own, not one moved."""
+    import numpy as np
+
+    from mrsi_pipeline.sim.phantom import WATER_PPM
+    from mrsi_pipeline.sim.truth import GroundTruth, analytic_composite
+
+    ppm = np.linspace(0.1, 4.3, 881)
+    # Composite-shaped: broad humps on a slow roll, still 20-40 % of peak at
+    # both ends -- which is the problem -- but rolling rather than a flat
+    # pedestal, as the measured one is. A true pedestal is unrepresentable by
+    # decaying Gaussians and the tail guard refuses it, which is correct.
+    comp = (1.0 * np.exp(-((ppm - 1.3) ** 2) / (2 * 0.35 ** 2))
+            + 0.8 * np.exp(-((ppm - 2.1) ** 2) / (2 * 0.30 ** 2))
+            + 0.6 * np.exp(-((ppm - 3.9) ** 2) / (2 * 0.40 ** 2))
+            + 0.5 * np.exp(-((ppm - 2.2) ** 2) / (2 * 1.6 ** 2)))
+    truth = GroundTruth(ppm=ppm, amplitudes={"NAA": 1.0},
+                        unit_curves={"NAA": np.exp(-((ppm - 2.01) ** 2) / 2e-4)},
+                        composite=comp)
+    out = analytic_composite(truth, points=4096, dwell=2e-4, hzppm=127.8)
+
+    assert out.ppm.min() < 0.0 and out.ppm.max() > 4.3, "not the full band"
+    inside = (out.ppm >= 0.1) & (out.ppm <= 4.3)
+    want = np.interp(out.ppm[inside], ppm, comp)
+    assert np.abs(out.composite[inside] - want).max() < 0.03 * comp.max()
+    far = np.abs(out.ppm - WATER_PPM) > 12.0
+    assert np.abs(out.composite[far]).max() < 1e-6 * comp.max(), "does not decay"
+    assert set(out.unit_curves) == {"NAA"}
+    assert out.amplitudes == {"NAA": 1.0}
+
+
+def test_analytic_composite_refuses_a_bad_fit():
+    """A background that does not match is a different experiment."""
+    import numpy as np
+    import pytest
+
+    from mrsi_pipeline.sim.truth import GroundTruth, analytic_composite
+
+    ppm = np.linspace(0.1, 4.3, 881)
+    rng = np.random.default_rng(0)
+    truth = GroundTruth(ppm=ppm, amplitudes={"NAA": 1.0},
+                        unit_curves={"NAA": np.zeros_like(ppm)},
+                        composite=rng.normal(0.0, 1.0, ppm.size))
+    with pytest.raises(ValueError, match="fits to only"):
+        analytic_composite(truth, points=4096, dwell=2e-4, hzppm=127.8, k=2)
