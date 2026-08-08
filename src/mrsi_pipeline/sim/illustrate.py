@@ -43,12 +43,17 @@ ANALYSED = 9
 #: in the title, matching the real pipeline's own wording.
 CONDITIONS = (("fermi", "noecc", False), ("fermi+zfecc", "withecc", True))
 
-#: Input concentration multipliers, **for the illustration only**. The pair is
-#: not a bias measurement — it exists to sit beside a real panel — and at this
-#: S/N the fit over-reads Glx, so an unscaled truth plots too tall through
-#: 2.1-2.5 and 3.7 ppm. Scaling the *input* Glx down 20 % lands the *fitted*
-#: Glx near the real panel's. No arm uses this.
-DEFAULT_SCALE = {"Glu": 0.8, "Gln": 0.8}
+#: Input concentration multipliers. **Empty, and it should stay that way.**
+#:
+#: A previous default of ``{"Glu": 0.8, "Gln": 0.8}`` existed to close a Glx gap
+#: against a real *n=60 gated no-ECC* panel — but the truth was built from the
+#: *n=81 ungated +ECC* sum, so **half that gap was the condition mismatch, not
+#: the simulation**: truth Glu 0.763 against that panel's 0.651 before anything
+#: was simulated. Build the truth under the same condition as the panel
+#: (``mrsi-truth --no-ecc-zf`` for a no-ECC panel) and the fitted Glu lands
+#: +16 % on both arms with no scaling at all. **Match the condition, do not
+#: scale the input.** Kept only so ``--scale`` has somewhere to land.
+DEFAULT_SCALE: dict[str, float] = {}
 
 
 @dataclass
@@ -102,12 +107,10 @@ def illustrate_pair(
     ``target_snr`` calibrates ``sigma`` against the **no-ECC** condition, since
     that is the one a real no-ECC panel is matched to; a couple of extra fits.
 
-    ``scale`` multiplies a metabolite's input concentration. **This is an
-    illustration knob, not a truth.** The default deliberately mis-sets Glx so
-    the *fitted* Glx lands near the real panel's: the phantom over-reads Glu+Gln
-    by ~27 % at this S/N, so a truth built from the n=81 sum plots with visibly
-    taller 2.1-2.5 and 3.7 ppm humps than the n=60 panel it sits beside. Nothing
-    that scores bias may use this — see :data:`DEFAULT_SCALE`.
+    ``scale`` multiplies a metabolite's input concentration. **It defaults to
+    nothing, and the way to make a panel match is to build its truth under the
+    same recon condition** — see :data:`DEFAULT_SCALE`. Nothing that scores bias
+    may use it.
     """
     from ..lcmodel.control import LCModelControl
     from ..lcmodel.plots import ps_to_pdf

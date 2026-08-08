@@ -93,11 +93,10 @@ def build_parser() -> argparse.ArgumentParser:
                       help="Stamped into the title after 'SIMULATED phantom,'.")
     pair.add_argument("--scale", metavar="NAME=FACTOR", nargs="*",
                       help="Multiply an input concentration, e.g. Glu=0.8. "
-                           "Illustration only — the pair is not a bias "
-                           "measurement. Defaults to Glu=0.8 Gln=0.8, which "
-                           "lands the FITTED Glx near the real panel's despite "
-                           "the fit's over-read. Pass --scale with no values "
-                           "for an unscaled truth.")
+                           "Empty by default and normally should stay so: to "
+                           "match a real panel, build its truth under the SAME "
+                           "recon condition (mrsi-truth --no-ecc-zf for a "
+                           "no-ECC panel) rather than scaling the input.")
 
     arm3 = subs.add_parser("arm3", help="Bias vs local shim quality over the "
                                         "nine 3x3 blocks.")
