@@ -4,41 +4,63 @@ A standalone summary of the forward-model study and the recon decisions it
 supports. Numbers here are measured; `docs/recon-plan.md` §3.11 carries the
 detail and the caveats, and every result is reproducible with `mrsi-bias`.
 
-> ## State at pause — 2026-08-07
+> ## State at pause — 2026-08-08
 >
 > All three arms are run, plus the gate, weighting and background conditions.
-> `main` at `ede18c3`, 430 tests green. **This document and
-> `docs/recon-plan.md` §3.11 are the record**; the scratch runs behind them are
-> not kept, so anything re-opened needs a re-run via `mrsi-bias`.
+> `main` at `2521ffb`, 439 tests green. ⚠️ **Seven commits are unpushed**; the
+> `git push` was blocked by a permission classifier, not by git. Archival for
+> this project is git history, so that is the first thing to fix.
+> **This document and `docs/recon-plan.md` §3.11 are the record**; the scratch
+> runs behind them are not kept, so anything re-opened needs a re-run.
 >
 > **Settled and safe to use:** the Fermi 75/40 default and the formula error
 > behind it (§2); ECC's SNR gain and its inertness alongside LCModel (§3);
 > average-then-fit at the SNR these studies run (§4); arm 2's slope compression
-> (§4); the gate and weighting recommendations (§5); `DKNTMN` 0.02, now
-> confirmed on two backgrounds (§7).
+> (§4, **re-confirmed 2026-08-08 and shown taper-independent**); the gate and
+> weighting recommendations (§5); `DKNTMN` 0.02 on two backgrounds (§7).
+>
+> ### What changed on 2026-08-08 — the truncated truth (§8)
+> The `.COORD` ends at 4.30 / 0.097 ppm with the baseline still **11-15 % of
+> peak**, so zeroing beyond it is a step that rings through the whole spectrum.
+> ✅ **Fixed at source by `truth.analytic_composite()`** — a 10-Gaussian
+> full-band fit that decays on its own. ✅ **Arms 1-3 were re-run and the
+> published numbers survive**: the artefact is large in a noiseless null but
+> **second-order at realistic SNR**, because MYO's bias is driven by linewidth
+> and Glu's by S/N, both of which swamp it. **Nothing in §§2-7 needs restating.**
+>
+> **Corrected, do not quote the old values:**
+> 1. ❌ **Arm 3's ×4 hint is WITHDRAWN** (§6). rho **+0.22 (p 0.58)**, thirds
+>    flat, against the published +0.47 / p 0.21 / +41 %. The null at ×2 holds
+>    (rho −0.37, p 0.33) and ×2 now *overshoots* in vivo, so it is tested harsher
+>    than reality.
+> 2. ⚠️ **`run_arm2`'s default sigmas do not reach its own headline.** They span
+>    S/N 45-136; the slope compression is at S/N 7. Use
+>    `sigmas=(1.1e-3, 2.3e-3, 4.5e-3, 1.0e-2, 2.4e-2)`, which reproduces the
+>    published table. The "defaults reproduce §3.11" claim in `cli.py` is false
+>    for arm 2 until this is baked in.
 >
 > **Needs a re-run before it is quoted:**
-> 1. **Arm 3's ×2/×4 numbers.** They used the old cell-sized field sampling,
->    which under-broadened by 1.21×. With `acquired_field_stats` (§6) ×2 will
->    overshoot, so the "×2 matches in vivo" calibration is stale — the null
->    itself is unlikely to move, but the labelling will.
-> 2. **The §6b shim diagonal and the 244 points/ppm slope.** The non-metabolite
+> 3. **The §6b shim diagonal and the 244 points/ppm slope.** The non-metabolite
 >    background share moves along that sweep (0.50 → 0.24 of peak), so part of
 >    the trend is the background, not the shim. Re-run with the background share
 >    held constant before the Glu zero-crossing near 0.04 ppm is treated as real.
 >
 > **Open, not started:**
-> 3. **The residual ~1.2× linewidth shortfall** after the sampling fix.
+> 4. **The residual ~1.2× linewidth shortfall** after the sampling fix.
 >    `resample_map`'s averaging of the 9×9 map onto the 16×16 grid is the
->    suspect; unmeasured. This one gates item 1.
-> 4. **The iron-T2\* arm (§6c)** — waiting on the independent T2\* measurement,
+>    suspect; unmeasured.
+> 5. **The iron-T2\* arm (§6c)** — waiting on the independent T2\* measurement,
 >    and **second-order, not the alarm an earlier draft made of it**: metabolites
 >    track the field map rather than water T2\*, and arm 3 already covers the
 >    part that reaches the map. Worth running because it is cheap and shares its
 >    sign with the biology, not because it is expected to be large. Use the
 >    **metabolite** T2\*, not water.
-> 5. **Arm 3's ×4 hint** (rho +0.47, p 0.21) needs more blocks or replicates to
->    settle. n = 9 cannot.
+> 6. **`DEFAULT_TAPER_PPM` is 0.06 and probably should go back to 0.0** — it was
+>    a workaround for the band-edge step, superseded by the analytic composite,
+>    and it costs GPC ~6 points in every S/N bin. Left at 0.06 because RH asked
+>    for the arms at 0.06; **RH's call, not a silent revert.**
+> 7. **Absolute Glx remains unquotable.** Gln fails the noiseless null at +42 %
+>    (measured composite) or −26 % (analytic) with zero noise.
 >
 > **Parked at RH's direction:** LCModel's FWHM under-reporting as a thing to
 > correct — it is characterised (§2, §7) and explains the knot counts, but is
@@ -376,17 +398,29 @@ flat-field control whose own between-block spread is **0.283 and 0.723**. The
 shim contrast does not rise above that noise, so the effect is bounded rather
 than merely unmeasured.
 
-⚠️ **At ×4 — twice the observed dispersion — there is a hint, and it is the
-first consistent one.** rho = **+0.47 (p 0.21)** and +0.12 (p 0.77); the
-low-to-high thirds go **1.393 → 1.971, +41 %**, a difference of 0.578 against
-the control's 0.283. Not significant at n = 9, but **positive-signed at both
-noise levels, and on Glu alone at both scales** (rho +0.28 at ×2, +0.35 at ×4)
-where every earlier run had an inconsistent, mostly negative sign.
+❌ **THE ×4 HINT IS WITHDRAWN — 2026-08-08.** It was reported here as rho
+**+0.47 (p 0.21)** with low-to-high thirds **1.393 → 1.971 (+41 %)**, and called
+"the first consistent one". Re-run under the corrected `acquired_field_stats`
+sampling (and taper 0.06 — two changes, so neither can be blamed alone):
 
-**Read together this is more useful than a flat null: the pilot is safe at the
-shim quality it actually has, the effect plausibly becomes real at about twice
-the residual, and improving the shim moves further into the safe regime rather
-than out of it.**
+| map | rho | p | low → high thirds |
+|---|---|---|---|
+| ×2 | **−0.37** | 0.33 | +1.3 % → −3.9 % |
+| ×4 | **+0.22** | 0.58 | −7.8 % → −6.2 % |
+
+The correlation fell to +0.22 and the thirds are flat. It was n = 9 and never
+significant; it is now unsupported from two directions.
+
+⚠️ **The ×2 arm no longer matches in vivo — it OVERSHOOTS.** Under the corrected
+sampling the blocks run FWHM 0.043 / **0.057** / 0.096 against in vivo's
+0.033 / **0.048** / 0.076, at 27 knots against 34. The in vivo-matching scale is
+**between ×1 and ×2**, so the ×2 row is a conservative bound: the real condition
+is milder than what was tested.
+
+**What survives is the plain null, and that is what the AC/DC comparison needed.**
+The disqualifying test passes at a scale harsher than reality. There is no
+evidence the effect becomes real at twice the residual — that claim was here and
+has been removed.
 
 **This is what the AC/DC comparison needed**, with the bound stated properly: a
 group difference in Glu cannot be manufactured by a difference in shim quality
@@ -680,6 +714,92 @@ them need a re-run via `mrsi-bias`.
    ⚠️ **Even at ×2 the block-to-block spread is under-represented** — 0.019 ppm
    against the observed 0.043 — so the test has roughly half the linewidth
    contrast the real slab offers, which weakens it further.
+
+---
+
+## 8. The truth is truncated, and what that costs
+
+Found 2026-08-08 from an observation of RH's: every simulated panel carries a
+visible noise spike at both ends of the spectrum.
+
+**Cause.** The `.COORD` the ground truth is built from covers only the fitted
+range, 4.30 to 0.097 ppm, and at those limits the non-metabolite baseline is
+still **11-15 % of the fit peak**. Interpolating it into a full-bandwidth
+spectrum and zeroing beyond is a step of that size. Because the Hilbert
+transform is non-local the ringing is not confined to the edge. Measured as the
+residual excursion at the outermost points, in units of the mid-band noise sd:
+**simulated 4.8-19.1 against real data's 1.1-1.8.**
+
+**There are two independent truncations**, and each contributes about half:
+
+| metabolites | background | edge/sd |
+|---|---|---|
+| `.COORD` | `.COORD` composite | **19.1** |
+| `.COORD` | 25 Hz Gaussian | 11.8 |
+| basis | `.COORD` composite | 10.0 |
+| **basis** | **25 Hz Gaussian** | **2.9** |
+
+The basis route was already fixing the metabolite half. ⟹ **The creatine study's
+25 Hz Gaussian background is the numerically cleanest construction here, not
+merely an adversarial tCr test** — the `DKNTMN` results validated on it (§7) are
+the least contaminated in the corpus.
+
+**Every fix applied inside the fitted window costs ~11 points of absolute Glu.**
+Noiseless null, so these are exact:
+
+| fix | edge/sd | Glu | Gln | GPC | Cre |
+|---|---|---|---|---|---|
+| none | 19.1 | +5.2 % | +42.4 % | +0.6 % | −10.3 % |
+| endpoint DC subtraction | 9.5 | +9.7 % | +43.1 % | +1.6 % | −10.8 % |
+| in-window taper 0.06 | 7.0 | +8.6 % | +37.1 % | +1.6 % | −15.2 % |
+| endpoint linear | **0.2** | **+16.6 %** | +49.1 % | +2.7 % | −9.4 % |
+| out-of-band roll-off | **0.2** | **+16.6 %** | +49.1 % | +2.7 % | −9.2 % |
+
+The last two are bit-identical — the same fix expressed two ways. The artefact
+and the metabolite partition are **coupled monotonically**: the more completely
+the edge is fixed, the more the metabolites move. ⚠️ Tapers narrower than about
+0.03 ppm make it **worse** (0.015 gives 31.0σ against 0.0's 19.1) — a narrow
+ramp is itself a sharp feature.
+
+### ✅ The fix: `truth.analytic_composite()`
+
+RH's proposal, and the only approach that addresses the cause. Fit the measured
+composite with **10 Gaussians** — 0.64 % rms / 1.79 % max of its peak — which
+**decay on their own** (2×10⁻⁵ of peak 2 ppm outside the window), so the
+background is evaluated over the whole acquired band and never truncated:
+
+| composite | edge/sd | Glu | Gln | NAA | MYO | GPC |
+|---|---|---|---|---|---|---|
+| measured (truncated) | 10.0 | −0.0 % | +65.0 % | −5.4 % | −11.1 % | +3.2 % |
+| **analytic (full band)** | **3.0** | +1.0 % | **−26.1 %** | **+2.2 %** | **−1.5 %** | −3.0 % |
+
+The first construction in which the well-conditioned metabolites all land inside
+±3 % at once. Part of what had been attributed to Gln's conditioning was the
+truncation feeding it. Two guards refuse a fit that does not match the measured
+composite to 3 % of peak, or that still carries 5 % of peak 2 ppm outside.
+Reach it with `--analytic-composite`.
+
+### ✅ But the published numbers survive
+
+**Arm 1 was re-run on the analytic composite and compared three ways.** The
+expectation was that absolute bias would shift, following the null. It did not:
+analytic-minus-published deltas are Glu −1.4…−2.7, NAA +0.1…+1.1, MYO −0.8…−4.7,
+GPC −0.2…−2.1 points, with Σ|bias| median 0.906 → 0.861.
+
+🔑 **The null is one linewidth, noiseless, one voxel. Arm 1 pools seven
+linewidths with noise — and MYO's bias is a function of linewidth almost alone,
+Glu's of S/N almost alone. Both swamp the construction offset.** So the
+truncation is real, is large in a noiseless null, and is **second-order at
+realistic SNR**. Nothing in §§2-7 needs restating.
+
+One place it does help: the 0.09 ppm **knot-branch pathology**. The 5×5/voxel
+bias ratio there is 0.75 untapered, **1.19 at taper 0.06** (the sum apparently
+losing to the voxel — actually a bistable 19-vs-20-knot split), and **0.65** on
+the analytic composite, which avoids the split. Operating linewidths 0.04-0.06
+are stable across all three constructions.
+
+⚠️ **Residual 3.0σ is not zero.** That is the basis file's own 10 kHz → 5 kHz
+bandwidth cut, a third truncation, ≤1.1 % of peak on Glu and unaddressed.
 
 ---
 
