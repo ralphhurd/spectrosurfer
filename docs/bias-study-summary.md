@@ -533,48 +533,49 @@ composite. Two things the swap adds:
 
 ---
 
-## 6c. ⚠️ Regional T2\* from iron is a confound arm 3 does NOT cover
+## 6c. Regional T2\* from iron — the risk, scaled down
 
-RH: T2\* varies across the basal ganglia with iron accumulation, will be
-measured independently, and **there are reports that Glu and iron levels are
-correlated**. That combination is the dangerous one, because **the artefact runs
-in the same direction as the reported biology**: more iron → shorter T2\* →
-broader line → and §4 says broader line means *higher* apparent Glu.
+RH: T2\* varies across the basal ganglia with iron, will be measured
+independently, and **Glu and iron are reported to correlate**. The direction is
+the worrying part — more iron → shorter T2\* → broader line → §4 says broader
+means *higher* apparent Glu, i.e. **the artefact would share its sign with the
+biology**. That much stands.
 
-Literature 3 T values, with the linewidth each implies and the Glu shift this
-phantom's linewidth response predicts (~244 bias-points per ppm):
+⚠️ **An earlier version of this section put numbers on it that were wrong in two
+ways, and the corrected estimate is much smaller.**
 
-| structure | T2\* | implied FWHM | vs caudate | apparent Glu shift |
-|---|---|---|---|---|
-| white matter | 50 ms | 0.0498 ppm | −0.006 | −1.3 pts |
-| caudate | 45 ms | 0.0553 | — | — |
-| putamen | 40 ms | 0.0623 | +0.007 | +1.7 pts |
-| globus pallidus | 30 ms | 0.0830 | +0.028 | **+6.7 pts** |
-| GP, high iron | 22 ms | 0.1132 | +0.058 | **+14.1 pts** |
+**First, those were water T2\* values.** RH: *"the delta T2\* from water will
+not impact metabolite T2\* as dramatically."* Correct, and the phantom's own
+numbers show it: the within-voxel **field-map** SD of 2.22 Hz predicts a
+metabolite FWHM of **0.0483 ppm against an observed 0.048** — while water T2\*
+of 45 ms would imply 0.0553. **Metabolites track the field map, not water
+T2\***, because water additionally samples the microscopic susceptibility
+gradients around ferritin that metabolites, being intracellular and far more
+slowly diffusing, largely do not. A water-T2\*-derived table therefore
+over-states the metabolite effect, and the 6.7 and 14.1 point shifts previously
+quoted for pallidum should be disregarded.
 
-**A caudate-to-pallidum comparison could show ~7 points of Glu difference with
-no biological difference at all**, and an iron-loaded pallidum up to ~14.
+**Second, the slope those numbers used is contradicted by direct measurement.**
+Arm 3 at ×2 spanned block dispersion **2.94-7.05 Hz**; at the §6b slope of
+244 points/ppm that predicts **+18.5 points** of Glu across blocks. **Arm 3
+measured rho = −0.03, p = 0.93 — nothing.** The direct experiment holds the
+truth constant and is the more trustworthy of the two, so the slope is inflated,
+as the background-share caveat already suspected.
 
-**Why arm 3 does not answer this.** Arm 3 scaled the *shim residual*, which is
-smooth, unrelated to anatomy, and mostly between-voxel offsets. Iron T2\* is
-**anatomically structured**, is **pure within-voxel line broadening**, and —
-decisively — is **correlated with the variable under study**. A confound that
-tracks anatomy does not average out across an ROI, and one that tracks the
-biology cannot be separated from it by any amount of averaging.
+**Where that leaves it.** Arm 3 *does* cover the part of iron's effect that
+appears in the field map — which, by the agreement above, is the part
+metabolites actually experience — and finds no trend at the observed
+dispersions. What arm 3 cannot see is field structure **below the map's
+resolution**, and that is precisely the component that is weaker for
+metabolites than for water. So the residual risk is real but second-order, not
+the several-points effect first claimed.
 
-**The phantom can settle it, and cheaply.** `extra_gaussian_hz` is already a
-per-voxel T2\* map, so feeding the measured iron-driven T2\* with **Glu held
-constant everywhere** gives the pure measurement artefact — how much apparent
-Glu-iron correlation the method manufactures on its own. That is the arm to run
-once the independent T2\* measurement exists, and it is the same
-identical-truth logic that made the gate arm interpretable.
-
-⚠️ **The 244 points/ppm slope is an upper bound, not a calibration.** It comes
-from the §6b diagonal, where the non-metabolite background share also moves
-(0.50 → 0.24 of peak) because the composite is not narrowed with the
-metabolites. Part of that slope is the background, so the shifts above are
-indicative of scale and sign, not a correction to apply. The T2\* values are
-literature, not these subjects.
+**Still worth running once the independent T2\* measurement exists**, because
+it is cheap and it is the one confound aligned with the biology: feed the
+measured **metabolite** T2\* — not water — into `extra_gaussian_hz` with **Glu
+held constant everywhere**, and read off whatever apparent Glu-iron correlation
+the method manufactures. The durable number to compare against is
+**≲1.9 bias-points per Hz of metabolite linewidth**, itself an upper bound.
 
 ---
 
