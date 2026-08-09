@@ -91,15 +91,16 @@ WATER_T2_HZ = 2.0
 #: Least residual water that ECC can be trusted on — the lower edge of the
 #: measured acceptable window.
 #:
-#: ⚠️ **The ratio is against the peak of METABOLITES + COMPOSITE, not the tallest
-#: metabolite peak** (see ``water_ratio`` in :func:`build_phantom`). Both were
-#: documented as "multiple of the tallest metabolite peak" until 2026-08-08; the
-#: code has always included the composite. Corrected here rather than changed,
-#: because changing the denominator would move every published run.
+#: ⚠️ **13.6, not 8, and it is the SAME PHYSICAL WATER.** Until 2026-08-08 the
+#: denominator included the composite, which contributed ~41 % of it; excluding
+#: it (RH's call, so that backgrounds are comparable) divides every ratio by
+#: 0.590, so the old 8-60x window is the new **13.6-102x** window. The measured
+#: levels behind it are unchanged — only the label is. Same for testcsi53's
+#: "11-26x, median 16x", which becomes 19-44x, median 27x.
 #:
-#: 🔑 **This makes the ratio NOT comparable across backgrounds.** A smaller
-#: background shrinks the denominator, so the same nominal ratio buys less
-#: actual water — and water is ECC's only input. Measured at a fixed nominal 16:
+#: 🔑 **This is what the change fixed.** With the composite in the denominator a
+#: smaller background bought less actual water at the same nominal ratio — and
+#: water is ECC's only input. Measured at a fixed nominal 16, BEFORE the change:
 #:
 #: ================  ==============  ==============
 #: background        absolute water  ECC S/N gain
@@ -110,10 +111,11 @@ WATER_T2_HZ = 2.0
 #: 25 Hz Gauss @ MM09 height  0.593  x1.00
 #: ================  ==============  ==============
 #:
-#: Forcing the Gaussian phantom to the measured one's *absolute* water restores
-#: the gain in full (x1.00 -> x1.43), so this is a calibration artefact, not a
-#: property of the background. ⟹ **Any ECC comparison across backgrounds must
-#: match ABSOLUTE water, not the ratio.**
+#: Forcing the Gaussian phantom to the measured one's *absolute* water restored
+#: the gain in full (x1.00 -> x1.43), proving it a calibration artefact rather
+#: than a property of the background. ✅ **Fixed at source**: the denominator is
+#: metabolites alone, so all four backgrounds now sit at identical absolute
+#: water and are directly comparable.
 #:
 #: ECC estimates its phase from a low-pass window at the carrier. If the water
 #: there does not dominate, the estimate comes from the composite's 4.3 ppm edge
@@ -121,6 +123,8 @@ WATER_T2_HZ = 2.0
 #: (``fid * exp(-1j*phi)``, unit modulus to 3.6e-7 against SAGE) so it cannot
 #: amplify noise; what collapses is the *peak*, smeared by a time-varying phase
 #: error. Measured at 0.03 ppm, worst metabolite error over NAA/Glu/MYO/GPC:
+#:
+#: (x below is the OLD convention, i.e. divide by 0.590 for the new one)
 #:
 #: === ========== ============= =========
 #: x   worst      worst + ECC   S/N + ECC
@@ -136,16 +140,17 @@ WATER_T2_HZ = 2.0
 #: 1000      3.1%          3.3%      1905
 #: === ========== ============= =========
 #:
-#: **The window is ~8x to ~60x.** Below 8 the ECC phase estimate degrades; above
-#: 60 the *fit* degrades whether or not ECC runs, as the water tail reaches into
-#: the fitted range (it is NAA that moves, +2.1% at 150x and +3.3% at 1000x).
+#: **The window is ~8x to ~60x in the old convention = 13.6x to 102x in this
+#: one.** Below it the ECC phase estimate degrades; above it the *fit* degrades
+#: whether or not ECC runs, as the water tail reaches into the fitted range (it
+#: is NAA that moves, +2.1% at 150x and +3.3% at 1000x, old convention).
 #:
-#: **testcsi53 measures 11-26x, median 16x** across its 81 sub-voxels, i.e. the
-#: middle of the window — the "residual water by design" is well chosen. ECC's
-#: phase estimate does keep improving with more water (S/N 826 -> 1550 from 8x
-#: to 30x) at no cost to the fit, so 20-50x is the sweet spot if it is ever a
-#: free parameter.
-MIN_WATER_RATIO_FOR_ECC = 8.0
+#: **testcsi53 measures 11-26x old = 19-44x new, median 16x old = 27x new**
+#: across its 81 sub-voxels, i.e. the middle of the window — the "residual water
+#: by design" is well chosen, and it is what :data:`ARM1_WATER_RATIO` is set to.
+#: ECC's phase estimate keeps improving with more water at no cost to the fit,
+#: so 34-85x (new) is the sweet spot if it is ever a free parameter.
+MIN_WATER_RATIO_FOR_ECC = 13.6
 
 
 #: Eddy-current transient, measured on testcsi53 rather than assumed.
@@ -619,8 +624,17 @@ def build_phantom(
                               points=points, dwell=dwell, basis=basis))
         # Measured before the spatial transform, where every voxel inside the
         # box holds the same spectrum, so this is the ratio ECC will see.
-        metabolite_peak = np.abs(np.fft.fft(
-            sum(fids.values()) + composite)).max()
+        #
+        # ⚠️ **METABOLITES ONLY — the composite is deliberately excluded**
+        # (changed 2026-08-08). It used to be ``sum(fids.values()) + composite``,
+        # which made the denominator depend on the background: a smaller
+        # background bought less ACTUAL water at the same nominal ratio, and
+        # water is ECC's only input. Measured at a fixed nominal 16, that alone
+        # took post-ZF ECC's S/N gain from x1.41 (measured composite) to x1.00
+        # (25 Hz Gaussian at MM09 height) — an artefact of the calibration, not
+        # a property of the background. With metabolites alone the denominator
+        # is identical for every background, so backgrounds are comparable.
+        metabolite_peak = np.abs(np.fft.fft(sum(fids.values()))).max()
         water_ratio = float(np.abs(np.fft.fft(water)).max()
                             / max(metabolite_peak, 1e-30))
         image += flat[:, :, None] * water[None, None, :]

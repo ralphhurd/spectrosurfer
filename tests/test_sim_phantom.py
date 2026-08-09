@@ -191,9 +191,15 @@ def test_water_takes_the_same_t2_star_as_everything_else(truth):
 
 
 def test_the_ecc_threshold_admits_the_real_studies(truth):
-    """testcsi53 measures 11-26x (median 16). A threshold above that would
-    refuse phantoms built to match the data it is meant to simulate."""
-    assert MIN_WATER_RATIO_FOR_ECC <= 11.0
+    """A threshold above the real data's own residual water would refuse
+    phantoms built to match the data it is meant to simulate.
+
+    testcsi53 measures 11-26x against metabolites+composite, which is 19-44x
+    against the metabolite peak alone -- the convention since 2026-08-08. Both
+    the threshold and this bound moved by the same 0.590, so the test still
+    asserts the same physical thing.
+    """
+    assert MIN_WATER_RATIO_FOR_ECC <= 19.0
 
 
 def test_water_sits_at_the_carrier(truth):

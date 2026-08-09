@@ -211,6 +211,30 @@ def analytic_composite(truth: "GroundTruth", *, points: int, dwell: float,
     measured-composite construction, so this is a better *forward* truth, not a
     way to reinterpret runs made against the old one.
 
+    ⚠️⚠️ **DO NOT USE THIS FOR ECC WORK.** Spanning the whole band is the point,
+    but it means the background does not stop at 4.30 ppm — it carries **8 % of
+    its own peak at 4.7 ppm, directly under the water carrier**, where post-ZF
+    ECC estimates its phase. The ``.COORD``-based backgrounds are hard-zeroed
+    beyond the fitted range and put nothing there. Measured at matched absolute
+    water, 8 replicates, post-ZF ECC S/N gain on the 9x9 sum:
+
+    ==========================  ================
+    background                  ECC S/N gain
+    ==========================  ================
+    measured composite          1.33 +/- 0.02
+    25 Hz Gaussian @ peak       1.44 +/- 0.04
+    25 Hz Gaussian @ MM09       1.40 +/- 0.02
+    **analytic (this)**         **1.12 +/- 0.04**
+    ==========================  ================
+
+    This is precisely the contamination
+    :data:`~mrsi_pipeline.sim.phantom.MIN_WATER_RATIO_FOR_ECC` warns about — the
+    phase estimate stops being water-dominated. **Use the measured composite for
+    anything ECC-sensitive**, and this one for bias work where the band-edge
+    ringing matters. A future refinement would roll the analytic tail to zero by
+    ~4.5 ppm: still far smoother than the hard step at 4.30, but clear of the
+    water.
+
     The returned truth lives on the **full acquired ppm grid**, so it must be
     built with the same ``points``/``dwell``/``hzppm`` the phantom will use.
     """

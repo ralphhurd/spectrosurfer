@@ -41,10 +41,21 @@ from .phantom import (DEFAULT_TAPER_PPM, LOCALISATION_PPM, MIN_WATER_RATIO_FOR_E
 from .truth import GroundTruth
 
 #: Residual water for every arm-1 phantom, as a multiple of the tallest
-#: metabolite peak. Matches testcsi53's measured 11-26x and sits inside the
-#: 8-60x window where ECC is trustworthy and the water tail does not reach the
-#: fitted range.
-ARM1_WATER_RATIO = 16.0
+#: **metabolite** peak. Sits inside the ECC-trustworthy window (13.6-102x in
+#: this convention, see
+#: :data:`~mrsi_pipeline.sim.phantom.MIN_WATER_RATIO_FOR_ECC`) and matches
+#: testcsi53's measured residual water.
+#:
+#: ⚠️ **27, not 16 — and it is the SAME PHYSICAL WATER.** Until 2026-08-08 the
+#: denominator also included the non-metabolite composite, which contributed
+#: ~41 % of it. Excluding the composite (so that backgrounds are comparable at
+#: all) divides every ratio by 0.590, and 16 / 0.590 = 27.1.
+#:
+#: Rescaled deliberately rather than left at 16: leaving it would have cut the
+#: phantom's *actual* water by 41 % and taken post-ZF ECC's S/N gain from x1.41
+#: to x1.00 — quietly building a different and worse phantom while "only"
+#: changing a normalisation.
+ARM1_WATER_RATIO = 27.0
 
 #: k-space noise sigma per SNR level, as a fraction of the clean k-space
 #: maximum. Held across linewidths so S/N falls as the line broadens.
