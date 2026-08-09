@@ -330,38 +330,30 @@ EDDY_TAU_S = 0.040
 #: 4.1 -> 8.2, water only 4.1 -> 8.2. The shortfall survives in a phantom
 #: containing nothing but water and noise.
 #:
-#: ✅ **(10) FOUND — REAL NOISE IS PARTLY SIGNAL-PROPORTIONAL; THE PHANTOM'S IS
-#: NOT.** Per-voxel noise level over the central 12x12:
+#: ⚠️ **(10) SIGNAL-PROPORTIONAL NOISE — PROPOSED 2026-08-09, RETRACTED the same
+#: day when its amplitude was derived.** The starting evidence looked strong:
+#: per-voxel noise sd correlates with the NAA peak at rho **+0.462** (p 5e-09),
+#: two independent noise bands agree at rho 0.981, and the real field is
+#: heteroscedastic (sd spread 10.4 %, min/max 0.71) where the phantom's is
+#: homogeneous (4.8 %, i.e. estimator noise). **The heteroscedasticity is real
+#: and still unexplained.** What failed is the mechanism:
 #:
-#: ===============================  ========  =========
-#: quantity                         rho       p
-#: ===============================  ========  =========
-#: noise sd vs NAA peak              +0.462    5.4e-09
-#: noise sd vs water peak            +0.267    1.2e-03
-#: noise sd vs far-band sd (check)   +0.981    2e-102
-#: ===============================  ========  =========
+#: * **No sigma^2 vs signal-power relationship at all** — fitting
+#:   ``sigma^2 = sigma_thermal^2 + sigma_phi^2 P`` gives **r = +0.000, p = 1.0**,
+#:   a non-significant slope, and wildly region-dependent answers (sigma_phi
+#:   0.78 vs 1.04 rad, i.e. 78-104 % per time point, physically absurd).
+#: * **Correlation with TOTAL FID amplitude is only +0.199**, weaker than with
+#:   NAA — backwards if the noise scaled with signal, since the FID is dominated
+#:   by the much larger water.
+#: * 🔑 **Decisive: noise does not follow the signal's own spatial pattern.**
+#:   NAA tracks distance from centre at rho **-0.809**; if noise tracked NAA it
+#:   should track distance at about -0.36. It measures **-0.066**.
 #:
-#: High-signal voxels carry **10 % more noise**, and two independent noise bands
-#: agree at rho 0.981, so this is a property of the data and not of the band.
-#: The real field is **heteroscedastic** — per-voxel sd spread 10.4 % (min/max
-#: 0.71) against the phantom's 4.8 % (0.85), which is just estimator noise. That
-#: also explains why the direct and covariance-derived N_eff disagreed: the
-#: covariance form assumes a common per-voxel variance and is invalid here.
-#:
-#: 🔑 **Why this closes the N_eff gap.** Signal-proportional noise is scanner
-#: instability and physiological fluctuation — it is **phase-like**, which is
-#: exactly what post-ZF ECC removes. The phantom injects purely thermal white
-#: k-space noise, so it has no such component for ECC to recover and
-#: under-produces N_eff by roughly what ECC would have gained.
-#:
-#: ⟹ **To close it: add a signal-proportional phase-noise term** on top of the
-#: thermal noise, scaled so per-voxel sd tracks signal at rho ~0.46 with a 10 %
-#: high-vs-low split. ⚠️ **Not implemented** — it will move every arm, so derive
-#: the amplitude from the real data first.
-#:
-#: ⚠️ Alternative not excluded: the correlation would also arise if those bands
-#: carry signal sidebands rather than instability. The far-band agreement argues
-#: against that but does not settle it.
+#: ⟹ **Do not implement a signal-proportional noise term.** The sd-NAA
+#: correlation is real but is not mediated by signal amplitude, so it is a
+#: symptom of something else co-varying with NAA — tissue class is the obvious
+#: candidate, and the noise-band measurement picking up baseline or artefact in
+#: some voxels is another. Identify what before modelling it.
 
 
 def eddy_transient(matrix: tuple[int, int], points: int, dwell: float, *,
