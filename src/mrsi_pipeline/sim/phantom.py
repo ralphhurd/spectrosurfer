@@ -281,22 +281,41 @@ EDDY_TAU_S = 0.040
 #: instead of a flat ~0.28 -- because the eddy phase varies across that distance.
 #: The 5x5 is the block over which ECC actually works.
 #:
-#: ⚠️ **WHAT IS STILL UNEXPLAINED — the phantom under-produces N_eff by 16-36 %.**
-#: Same estimator, same block, Fermi 7510:
+#: ✅ **RESOLVED 2026-08-09: THERE IS NO N_eff GAP. It was the estimator.**
+#: The phantom appeared to under-produce N_eff by 16-41 % at every block and both
+#: ECC conditions, and that drove a long hunt. It does not. N_eff was computed
+#: with a **pooled variance**, which is invalid when comparing a
+#: **heteroscedastic** field (real, per-voxel sd spread 10-13 %) against a
+#: **homogeneous** one (the phantom, 4.8 % = estimator noise). Normalising each
+#: voxel to unit variance first — leaving only the correlation structure, which
+#: is what N_eff is meant to describe:
 #:
-#: ======  =====  ==========  =========  =======
-#: block   ECC    real N_eff  phantom    ratio
-#: ======  =====  ==========  =========  =======
-#: 5x5     no          4.9       4.1      0.84
-#: 5x5     yes        12.0       8.4      0.70
-#: 9x9     no         17.3      12.7      0.73
-#: 9x9     yes        30.6      25.4      0.83
-#: 11x11   no         29.6      19.1      0.64
-#: 11x11   yes        52.5      37.2      0.71
-#: ======  =====  ==========  =========  =======
+#: =======  =====  =============  ==================
+#: block    ECC    plain ratio    normalised ratio
+#: =======  =====  =============  ==================
+#: 5x5      no         0.83            **0.99**
+#: 9x9      no         0.71            **1.02**
+#: 11x11    no         0.59            **0.96**
+#: 5x5      yes        0.71              0.83
+#: 9x9      yes        0.80              1.16
+#: 11x11    yes        0.72              1.21
+#: =======  =====  =============  ==================
 #:
-#: Consistent at every block and both conditions, so it is systematic rather
-#: than an estimator artefact.
+#: 🔑 **Without ECC the phantom matches the real noise correlation to within
+#: 1-4 %.** With ECC the ratios scatter about 1 with no systematic direction.
+#: **The phantom's noise model is right.**
+#:
+#: ⚠️ The tell was visible all along: real data had **higher** adjacent
+#: correlation (0.792 vs 0.743, no ECC) AND **higher** N_eff (5.0 vs 4.1). For a
+#: homogeneous field that is impossible — more correlation must mean fewer
+#: independent samples. **When two summary statistics contradict each other,
+#: suspect the estimator before the physics.**
+#:
+#: ⚠️ Still true, still unexplained, but now decoupled from any phantom defect:
+#: the real field IS heteroscedastic, its noise sd tracks NAA (rho +0.568), and
+#: there is **no clean noise-only band** — apparent level falls monotonically
+#: with distance from the spectrum (rho -0.943), 1.37x beside the water down to
+#: 0.86x far out.
 #:
 #: ❌ **Six explanations eliminated BY MEASUREMENT — do not re-propose these:**
 #: (1) eddy amplitude — sweeping it moves the ECC gain by 0.09, wrong direction;
