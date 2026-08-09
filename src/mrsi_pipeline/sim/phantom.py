@@ -376,6 +376,23 @@ class Phantom:
 #: 0.06 interval is not comparable to anything else.
 DEFAULT_TAPER_PPM = 0.0
 
+#: Sub-voxels per acquired voxel along each axis when building the OBJECT.
+#:
+#: 1 builds the object directly on the acquired grid, which is what the phantom
+#: did until 2026-08-09 — and which makes the object band-limited to the sampled
+#: encodes **by construction**. A real object is not: it has structure finer
+#: than a voxel and k-space energy past the last phase encode, and the
+#: acquisition truncates it. That truncation is where Gibbs ringing comes from,
+#: and it is why a soft PRESS edge matters at all (RH: *"The press box lies at
+#: 50 % max in the GE system… The PSF for a rectangle deviates from a
+#: rectangle, especially where Fermi effect is greatest"*).
+#:
+#: With ``oversample > 1`` the object is built on ``matrix * oversample``, the
+#: forward transform runs there, and k-space is then **cropped to the sampled
+#: encodes** — the truncation the scanner performs. 4 puts a 5 mm sub-voxel
+#: structure on a 10 mm acquired voxel at 2.5 mm resolution.
+DEFAULT_OVERSAMPLE = 1
+
 #: Kept as a separate name so the illustration cannot silently drift from the
 #: arms. Also 0.0 now — the illustration gets its clean band edges from the
 #: analytic composite, not from a taper.
@@ -640,6 +657,8 @@ def build_phantom(
     extra_gaussian_hz: np.ndarray | None = None,
     composition: dict[str, np.ndarray] | None = None,
     taper_ppm: float = DEFAULT_TAPER_PPM,
+    oversample: int = DEFAULT_OVERSAMPLE,
+    transition_mm: float = 0.0,
 ) -> Phantom:
     r"""Assemble one simulated acquisition.
 
@@ -685,13 +704,24 @@ def build_phantom(
                                  scale=scale, target_ppm=target_ppm,
                                  basis=basis, taper_ppm=taper_ppm)
 
+    # The OBJECT lives on a finer grid than the acquisition; k-space is cropped
+    # to the sampled encodes afterwards. See :data:`DEFAULT_OVERSAMPLE`.
+    factor = max(1, int(oversample))
+    grid = (matrix[0] * factor, matrix[1] * factor)
+
+    def _upsample(a):
+        """An acquired-grid field replicated onto the fine grid."""
+        a = np.asarray(a)
+        return np.repeat(np.repeat(a, factor, axis=0), factor, axis=1)
+
     profiles = metabolite_profiles(
         {k: v for k, v in metabolite_ppm.items() if k in fids} if displacement
-        else {}, matrix, fov_mm, box_mm, hzppm=hzppm)
+        else {}, grid, fov_mm, box_mm, hzppm=hzppm,
+        transition_mm=transition_mm)
     from .selection import selection_profile
-    flat = selection_profile(matrix, fov_mm, box_mm)
+    flat = selection_profile(grid, fov_mm, box_mm, transition_mm=transition_mm)
 
-    image = np.zeros((*matrix, points), dtype=np.complex128)
+    image = np.zeros((*grid, points), dtype=np.complex128)
     for name, fid in fids.items():
         profile = profiles.get(name, flat)
         if composition is not None and name in composition:
@@ -700,6 +730,7 @@ def build_phantom(
                 raise ValueError(
                     f"composition['{name}'] must be shaped {tuple(matrix)}; "
                     f"got {weights.shape}")
+            weights = _upsample(weights)
             # Scaling the *profile* rather than the FID keeps the displacement
             # and the composition independent, which is the whole point: the
             # metabolite is displaced across its own concentration gradient.
@@ -734,7 +765,9 @@ def build_phantom(
 
     if extra_gaussian_hz is not None:
         widths = np.asarray(extra_gaussian_hz, dtype=float)
-        if widths.shape != tuple(matrix):
+        if widths.shape == tuple(matrix) and factor > 1:
+            widths = _upsample(widths)
+        elif widths.shape != tuple(matrix):
             raise ValueError(
                 f"extra_gaussian_hz must be shaped {tuple(matrix)}; "
                 f"got {widths.shape}")
@@ -753,6 +786,11 @@ def build_phantom(
             raise ValueError(
                 f"eddy_phase must be shaped {(*matrix, points)} or ({points},); "
                 f"got {phase.shape}")
+        # Given per ACQUIRED voxel; replicate across its sub-voxels. The eddy
+        # field is smooth on this scale, so a constant within a voxel is the
+        # right first approximation.
+        if factor > 1:
+            phase = _upsample(phase)
         image = image * np.exp(1j * phase)
 
     if b0_offsets is not None:
@@ -762,10 +800,23 @@ def build_phantom(
         if offsets.shape != tuple(matrix):
             raise ValueError(
                 f"b0_offsets must be shaped {tuple(matrix)}; got {offsets.shape}")
+        if factor > 1:
+            offsets = _upsample(offsets)
         t = np.arange(points) * dwell
         image = image * np.exp(2j * np.pi * offsets[:, :, None] * t[None, None, :])
 
     kspace = image_to_acquired_kspace(image)
+    if factor > 1:
+        # Keep only the encodes the scanner samples. Everything outside is the
+        # object's real out-of-band content, and discarding it is exactly the
+        # truncation the acquisition performs -- which is where Gibbs ringing
+        # comes from, and what a soft selection edge reduces.
+        centred = np.fft.fftshift(kspace, axes=(0, 1))
+        cx, cy = grid[0] // 2, grid[1] // 2
+        hx, hy = matrix[0] // 2, matrix[1] // 2
+        centred = centred[cx - hx:cx - hx + matrix[0],
+                          cy - hy:cy - hy + matrix[1]]
+        kspace = np.fft.ifftshift(centred, axes=(0, 1))
     if noise_sigma:
         kspace = kspace + _phase_encode_noise(kspace.shape, noise_sigma, seed)
 

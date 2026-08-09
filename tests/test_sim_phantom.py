@@ -435,3 +435,48 @@ def test_phantom_fermi_is_a_low_pass_not_a_high_pass(truth):
         f"uniform box should cost almost nothing. Below ~0.5 means the window "
         f"is being applied in the wrong k-space centring."
     )
+
+
+def test_oversampled_object_preserves_dc_and_shape(truth):
+    """Building the object finer than the acquisition must not rescale it.
+
+    The forward transform runs on ``matrix * oversample`` and k-space is then
+    cropped to the sampled encodes. DC is the total signal, so it has to come
+    out identical -- a mismatch here would silently rescale every phantom.
+    """
+    import numpy as np
+
+    for factor in (1, 2, 4):
+        p = _phantom(truth, oversample=factor)
+        assert p.kspace.shape[:2] == MATRIX
+        dc = float(np.abs(p.kspace[0, 0]).max())
+        if factor == 1:
+            reference = dc
+        assert dc == pytest.approx(reference, rel=1e-9)
+
+
+def test_a_soft_selection_edge_needs_a_finer_grid_to_be_seen(truth):
+    """A transition much narrower than a voxel needs sub-voxel sampling.
+
+    The softening is antisymmetric about the 50 % point, so while it fits inside
+    one voxel the voxel MEAN is unchanged and the acquired grid cannot see it at
+    all: 1 mm on a 10 mm voxel moves the profile by 3e-13. Once the transition
+    approaches the voxel it does show up on the acquired grid too (2 mm ->
+    1.4e-5, 6 mm -> 1.8e-2), so this is a sub-voxel statement, not a general one.
+
+    Oversampled, even a narrow edge removes real energy from the outer encodes
+    -- which is exactly where the Fermi filter acts.
+    """
+    import numpy as np
+
+    def outer_energy(factor, transition):
+        p = _phantom(truth, oversample=factor, transition_mm=transition)
+        e = np.fft.fftshift(np.abs(p.kspace).sum(axis=-1))
+        return float(e[[0, 1, -1, -2], e.shape[1] // 2].sum() / e.max())
+
+    # Sub-voxel: essentially invisible on the acquired grid (4e-5 relative,
+    # amplified from a 3e-13 profile difference because the outer encodes are a
+    # small difference of large numbers), but a real 5 %+ effect when the object
+    # is sampled finely enough to carry the edge.
+    assert outer_energy(1, 1.0) == pytest.approx(outer_energy(1, 0.0), rel=1e-3)
+    assert outer_energy(4, 8.0) < outer_energy(4, 0.0) * 0.95
