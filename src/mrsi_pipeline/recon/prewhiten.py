@@ -117,6 +117,25 @@ applying a per-voxel scalar weight. Peak memory stays at one channel either way
 #: amplify low-sensitivity voxels to equalise SNR: it trades noise uniformity
 #: for SNR uniformity.
 #:
+#: 📄 **LCModel fits of all four, 9x9 sum n=81 ungated** (PDFs in
+#: `GUI_out/testcsi53_regions/prewhiten/`):
+#:
+#: ==============  =====  =====  ======  ======  ======  ======  ======
+#: combination     ECC    S/N    FWHM    NAA     Glu     MYO     GPC
+#: ==============  =====  =====  ======  ======  ======  ======  ======
+#: legacy          no       23   0.048   1.138   0.703   0.689   0.189
+#: legacy          yes      33   0.048   1.108   0.763   0.696   0.193
+#: prewhitened     no       24   0.057   1.151   0.762   0.672   0.195
+#: prewhitened     yes      25   0.048   1.117   0.785   0.642   0.184
+#: ==============  =====  =====  ======  ======  ======  ======  ======
+#:
+#: 🔑 **The S/N story survives into the actual fits: legacy+ECC reaches 33,
+#: prewhitened+ECC only 25** — and prewhitened WITHOUT ECC (24) is no better
+#: than legacy without (23), so prewhitening buys nothing here that ECC does not
+#: buy more of. ⚠️ Prewhitened no-ECC also fits BROADER (0.057 vs 0.048).
+#: ⚠️ Glu moves 0.703 -> 0.785 across the four (12 %), so the choice is not
+#: metabolite-neutral; MYO moves the other way (0.689 -> 0.642).
+#:
 #: ⚠️ Scope: one P-file, one implementation. And N_eff is a VARIANCE ratio, so
 #: x2.48 here is not comparable to the x1.4 amplitude S/N figures elsewhere.
 
