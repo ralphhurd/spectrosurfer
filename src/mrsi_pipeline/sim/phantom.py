@@ -377,6 +377,34 @@ EDDY_TAU_S = 0.040
 #: distance (rho -0.486; the farthest band is +0.568, above 14-24's +0.528), and
 #: coherent contamination should LOWER N_eff whereas the real N_eff was HIGHER
 #: than the phantom's. Direction unexplained.
+#:
+#: 🔑 **TWO SEPARATE CONTAMINANTS, separated by partial correlation** (water and
+#: NAA co-vary at +0.849, so raw correlations cannot tell them apart). RH:
+#: *"sideband should also be a function of water intensity"* — confirmed, and
+#: localised exactly where it should be:
+#:
+#: ==============  ========  ==============  ==============
+#: band (ppm)      distance  partial W|NAA   partial NAA|W
+#: ==============  ========  ==============  ==============
+#: **5.5 to 8**       1.2       **+0.426**       +0.402
+#: 8 to 14            3.7         -0.279         +0.556
+#: 14 to 24           9.7         -0.223         +0.469
+#: -1 to -5           1.6         -0.199         +0.457
+#: -5 to -10          5.6         -0.327         +0.537
+#: -10 to -14.5      10.6         -0.150         +0.445
+#: ==============  ========  ==============  ==============
+#:
+#: * **Adjacent to water (5.5-8 ppm) water contributes independently (+0.426)** —
+#:   the water sideband, in the one band that is 37 % elevated.
+#: * **Everywhere else water's partial goes NEGATIVE** while NAA's stays strongly
+#:   positive: water sidebands do not explain the broadband floor.
+#:
+#: ⚠️ **Untested hypothesis for the NAA-linked floor: FID TRUNCATION.** The
+#: readout is cut at 819 ms and truncation wings fall as 1/df — slow, which would
+#: explain why the NAA correlation barely decays with distance while the level
+#: does. Water is short-lived so contributes little truncation energy but plenty
+#: of localised sideband. Test by comparing matched-distance bands under
+#: different apodisation.
 #: some voxels is another. Identify what before modelling it.
 
 
