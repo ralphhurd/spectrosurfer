@@ -78,7 +78,12 @@ def run_arm2(
     metabolite: str = "Glu",
     scales: tuple[float, ...] = DEFAULT_SCALES,
     linewidths: tuple[float, ...] = (0.03, 0.05),
-    sigmas: tuple[float, ...] = (4e-4, 1.6e-3),
+    # ⚠️ Rescaled 2026-08-09, and widened from 2 levels to 5. The old pair
+    # (4e-4, 1.6e-3) lands at single-voxel S/N **105 and 69** once the inverted
+    # Fermi filter was fixed, so every slope reads ~1.00 and the arm cannot see
+    # the compression it exists to measure. These span S/N ~53/26/13/7/3, which
+    # brackets the published 63/31/16/7/3 and covers the 3-8 these studies run at.
+    sigmas: tuple[float, ...] = (8e-4, 1.6e-3, 3.2e-3, 6.4e-3, 1.28e-2),
     replicates: int = 8,
     matrix: tuple[int, int] = (16, 16),
     fov_mm: tuple[float, float] = (160.0, 160.0),

@@ -341,8 +341,40 @@ EDDY_TAU_S = 0.040
 #: phantom-style           1.7 %   0.997-1.001    -0.000     -0.001
 #: ==================  ==========  ============  =========  =========
 #:
-#: ❌ **(8) Coil combination — ruled out by RH: a coil-17-only recon behaved like
-#: the combination. Not tested here; taken on that evidence.**
+#: ✅ **(8) COIL COMBINATION — IT IS THE CAUSE OF THE HETEROSCEDASTICITY.**
+#: ⚠️ This was briefly recorded as "ruled out by RH: a coil-17-only recon behaved
+#: like the combination" — **taken on recollection and never measured. That was
+#: wrong.** Measured on the 32-coil P-file, analysed 9x9, band -10 to -14.5:
+#:
+#: ================================  =========  =========  =============
+#: recon                             sd spread  min/max    rho(NAA, sd)
+#: ================================  =========  =========  =============
+#: coil 17 only (no combination)        3.7 %     0.84        +0.219
+#: coil 3 only                          4.2 %     0.81        +0.190
+#: coil 25 only                         3.9 %     0.82        +0.212
+#: **legacy combination, 32 coils**  **14.3 %**   0.54      **+0.807**
+#: **prewhitened combination**       **31.7 %**   0.24        +0.168
+#: ================================  =========  =========  =============
+#:
+#: 🔑 **A single coil is HOMOGENEOUS — 3.7-4.2 %, indistinguishable from the
+#: phantom's 4.8 % (estimator noise). Combination creates both the
+#: heteroscedasticity AND the NAA correlation** (+0.21 single coil -> +0.81
+#: combined). Roemer weights each coil by its sensitivity, so combined noise
+#: carries the sensitivity map; sensitivity tracks signal because both follow
+#: proximity to the coils — which is why the noise appeared to follow NAA while
+#: following neither tissue class nor radius.
+#:
+#: ⚠️ **Prewhitening roughly DOUBLES the spread (31.7 %) while breaking the NAA
+#: correlation (+0.168).** It redistributes the heterogeneity rather than
+#: removing it. Worth knowing before prewhitening is ever reconsidered.
+#:
+#: ⟹ **To reproduce real noise structure the phantom would need multiple coils
+#: with sensitivity profiles**, not one synthetic channel. Not needed for the
+#: N_eff comparison — that gap turned out to be an estimator artefact (above) —
+#: but it is what the phantom is missing if per-voxel noise realism ever matters.
+#:
+#: 📌 **Method note: a recollection is evidence, not a measurement.** This test
+#: took four minutes and should have been run the first time.
 #:
 #: ❌ **(9) The non-metabolite background — irrelevant.** Stripping the composite,
 #: then the metabolites too, changes nothing: full 4.1 -> 8.4, no background
