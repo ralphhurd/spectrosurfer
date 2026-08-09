@@ -117,6 +117,41 @@ WATER_T2_HZ = 2.0
 #: metabolites alone, so all four backgrounds now sit at identical absolute
 #: water and are directly comparable.
 #:
+#: 🔑 **WHAT POST-ZF ECC ACTUALLY DOES — it is a NOISE effect, not a signal one.**
+#: RH: *"we never suggested a signal gain for post ecc. we suggested that
+#: altering noise between adjacent voxels drew averaging of noise closer to
+#: root 2, leaving signal to average the same with or without ecc. the ecc
+#: before has no effect, only after zf which preserves correlated noise."*
+#: Measured directly, 12 realisations, noise field isolated as
+#: ``noisy recon - noiseless recon`` over the 9x9 block:
+#:
+#: ==============  ===========  =========  ==========  =======
+#: condition       voxel sigma  adj corr   sum/sqrt(N)  N_eff
+#: ==============  ===========  =========  ==========  =======
+#: no ECC             9.216e5      0.576       1.827      24.3
+#: ECC BEFORE ZF      9.183e5      0.642       2.067      19.0
+#: **post-ZF ECC**    9.185e5    **0.239**   **1.651**  **29.7**
+#: ==============  ===========  =========  ==========  =======
+#:
+#: * **Per-voxel noise is unchanged** — phase-only, as designed.
+#: * **Adjacent-voxel correlation more than halves** (0.576 -> 0.239; diagonal
+#:   0.367 -> 0.106), because the zero-fill interpolates and a per-voxel phase
+#:   breaks the correlation it creates.
+#: * **N_eff rises 24.3 -> 29.7**, i.e. the sum averages closer to sqrt(N).
+#: * **ECC before the zero-fill buys nothing** — correlation rises and N_eff
+#:   falls. Confirms it is the zero-fill that makes the noise correlated.
+#:
+#: ⟹ The reported LCModel "S/N gain" decomposes as ~x1.11 from decorrelation
+#: times ~x1.06 residual peak coherence = **~x1.17**, against a reported x1.33;
+#: the rest is LCModel's own residual window. **Do not quote it as a signal
+#: gain, and do not attribute it to fit quality** — RH: "we really dont see a
+#: lot of fit quality difference, but do see a reduced variation of the
+#: residual even outside of the spectral region of interest". ⚠️ That last
+#: point is NOT yet isolated here: raw out-of-band noise sd is identical across
+#: conditions (9.19e5), as a phase-only correction requires, so the reduced
+#: residual variation RH sees must be *across* voxels rather than within one
+#: spectrum. Worth measuring.
+#:
 #: ECC estimates its phase from a low-pass window at the carrier. If the water
 #: there does not dominate, the estimate comes from the composite's 4.3 ppm edge
 #: instead and a spurious phase goes onto the whole FID. It is phase-only

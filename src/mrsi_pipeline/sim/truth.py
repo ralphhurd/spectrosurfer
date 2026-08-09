@@ -237,25 +237,22 @@ def analytic_composite(truth: "GroundTruth", *, points: int, dwell: float,
 
     🔑 **ECC's actual effect is identical on all of them.** On the NOISELESS 9x9
     sum the NAA peak rises **x1.056 (measured), x1.056 (analytic), x1.078
-    (Gaussian)** — the coherent-addition job ECC exists to do does not care what
-    the background is. The spread above is entirely in LCModel's *denominator*:
-    its S/N is peak / residual, and the residual carries **model mismatch as well
-    as noise**. ECC removes the eddy-distorted lineshape LCModel cannot fit, so
-    most of the reported "gain" is residual reduction — and this background,
-    being a smooth Gaussian sum, already fits well without ECC, leaving less to
-    recover.
+    (Gaussian)** — background-independent, and small, because post-ZF ECC is not
+    a signal gain (see
+    :data:`~mrsi_pipeline.sim.phantom.MIN_WATER_RATIO_FOR_ECC`). The spread
+    above is in LCModel's *denominator*, i.e. in how well the summed noise
+    averaged down, not in the signal.
 
-    ❌ **Two wrong explanations, recorded so they are not re-proposed.** (1) That
-    the full-band tail contaminated ECC's phase estimate by sitting under the
-    water carrier: it does put 8 % of peak at 4.7 ppm, but rolling that to zero
-    by 4.5 ppm (:data:`ANALYTIC_COMPOSITE_TAIL_PPM`, now the default) left the
-    gain at 1.08 +/- 0.04 — unchanged. (2) That the water linewidth differed:
-    ``shared_gaussian_hz`` takes its floor from the **basis** when one is passed,
-    so the water is identical across backgrounds.
-
-    ⟹ **Do not read "LCModel S/N gain" as a sensitivity gain.** Quote the peak
-    gain (~x1.06) for what ECC does to signal, and the S/N gain for what it does
-    to fit quality, which is also real and is what CRLB responds to.
+    ❌ **Three wrong explanations, recorded so they are not re-proposed.**
+    (1) That the full-band tail contaminated ECC's phase estimate by sitting
+    under the water carrier: it does put 8 % of peak at 4.7 ppm, but rolling
+    that to zero by 4.5 ppm (:data:`ANALYTIC_COMPOSITE_TAIL_PPM`, now the
+    default) left the gain at 1.08 +/- 0.04 — unchanged. (2) That the water
+    linewidth differed: ``shared_gaussian_hz`` takes its floor from the **basis**
+    when one is passed, so water is identical across backgrounds. (3) That the
+    reported gain was mostly *fit quality* — RH: "we really dont see a lot of
+    fit quality difference". It is noise decorrelation; measured, see
+    :data:`~mrsi_pipeline.sim.phantom.MIN_WATER_RATIO_FOR_ECC`.
 
     The returned truth lives on the **full acquired ppm grid**, so it must be
     built with the same ``points``/``dwell``/``hzppm`` the phantom will use.
