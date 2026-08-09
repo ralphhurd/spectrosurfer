@@ -253,8 +253,40 @@ EDDY_TAU_S = 0.040
 #: phase encode with independent seeds and flat variance across k, which is
 #: unlikely to match real k-space noise after coil combination.
 #:
-#: ⟹ **Leave EDDY_SPREAD_RAD at its measured 0.65.** Fix the noise model, not
-#: the eddy term.
+#: ⟹ **Leave EDDY_SPREAD_RAD at its measured 0.65.**
+#:
+#: ✅ **MEASURED ON THE REAL DATA (2026-08-09), and the mechanism is confirmed.**
+#: Adjacent-voxel noise correlation read from a signal-free band, centre 5x5,
+#: no noiseless reference needed:
+#:
+#: ======  =====  ==========  ======  ==========  ======
+#: Fermi   ECC    real corr   N_eff   phantom     N_eff
+#: ======  =====  ==========  ======  ==========  ======
+#: none    no        0.649      8.0     0.641       6.9
+#: none    yes       0.301     14.3     0.197      12.8
+#: 9010    no        0.701      6.5     0.685       5.7
+#: 9010    yes       0.266     13.3     0.218      12.4
+#: 7510    no        0.756      4.9     0.744       4.1
+#: 7510    yes       0.285     12.0     0.265       8.4
+#: ======  =====  ==========  ======  ==========  ======
+#:
+#: 🔑 **Fermi RAISES the correlation (0.649 -> 0.756), and ECC resets it to a
+#: floor of ~0.28 whatever the filter.** So the more the filter degrades N_eff
+#: (8.0 -> 4.9), the more ECC recovers -- which is exactly why the S/N gain grows
+#: with Fermi, and it is RH's account confirmed on the P-file. Per-voxel noise is
+#: unchanged throughout, as phase-only requires.
+#:
+#: 🔑 **Why the SAGE table used the 5x5.** At 9x9 the decorrelation is incomplete
+#: and gets WORSE with the filter -- the ECC floor runs 0.344 / 0.374 / 0.434
+#: instead of a flat ~0.28 -- because the eddy phase varies across that distance.
+#: The 5x5 is the block over which ECC actually works.
+#:
+#: ⚠️ **What the phantom still misses is LONGER-RANGE correlation.** It matches
+#: the nearest-neighbour value to within 0.015 at every Fermi setting, and its
+#: post-ECC floor is if anything lower -- yet at 7510 it recovers to N_eff 8.4
+#: against the real 12.0. Same adjacent correlation, worse N_eff, so the
+#: difference is in the covariance beyond one voxel, which ``adj corr`` cannot
+#: see. Measure the full spatial covariance before changing anything.
 
 
 def eddy_transient(matrix: tuple[int, int], points: int, dwell: float, *,
