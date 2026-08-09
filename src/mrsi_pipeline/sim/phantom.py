@@ -330,29 +330,53 @@ EDDY_TAU_S = 0.040
 #: 4.1 -> 8.2, water only 4.1 -> 8.2. The shortfall survives in a phantom
 #: containing nothing but water and noise.
 #:
-#: ⚠️ **(10) SIGNAL-PROPORTIONAL NOISE — PROPOSED 2026-08-09, RETRACTED the same
-#: day when its amplitude was derived.** The starting evidence looked strong:
-#: per-voxel noise sd correlates with the NAA peak at rho **+0.462** (p 5e-09),
-#: two independent noise bands agree at rho 0.981, and the real field is
-#: heteroscedastic (sd spread 10.4 %, min/max 0.71) where the phantom's is
-#: homogeneous (4.8 %, i.e. estimator noise). **The heteroscedasticity is real
-#: and still unexplained.** What failed is the mechanism:
+#: ⚠️ **(10) SIGNAL-PROPORTIONAL NOISE — proposed and RETRACTED 2026-08-09.**
+#: The starting evidence: per-voxel noise sd correlates with NAA at rho +0.462,
+#: and the real field is heteroscedastic (sd spread 10-13 %, min/max 0.71) where
+#: the phantom's is homogeneous (4.8 %, estimator noise). But the mechanism does
+#: not survive: fitting ``sigma^2 = sigma_th^2 + sigma_phi^2 P`` gives **r =
+#: +0.000, p = 1.0** and an absurd sigma_phi (0.78-1.04 rad); correlation with
+#: TOTAL FID amplitude is only +0.199, weaker than with NAA and backwards if
+#: noise scaled with signal; and **noise does not follow the signal's spatial
+#: pattern** — NAA tracks distance from centre at rho -0.809, noise at -0.066.
 #:
-#: * **No sigma^2 vs signal-power relationship at all** — fitting
-#:   ``sigma^2 = sigma_thermal^2 + sigma_phi^2 P`` gives **r = +0.000, p = 1.0**,
-#:   a non-significant slope, and wildly region-dependent answers (sigma_phi
-#:   0.78 vs 1.04 rad, i.e. 78-104 % per time point, physically absurd).
-#: * **Correlation with TOTAL FID amplitude is only +0.199**, weaker than with
-#:   NAA — backwards if the noise scaled with signal, since the FID is dominated
-#:   by the much larger water.
-#: * 🔑 **Decisive: noise does not follow the signal's own spatial pattern.**
-#:   NAA tracks distance from centre at rho **-0.809**; if noise tracked NAA it
-#:   should track distance at about -0.36. It measures **-0.066**.
+#: ❌ **(11) PHYSIOLOGICAL noise via tissue class — tested, absent.** Grey and
+#: white differ strongly in perfusion and pulsatility, so physiological excess
+#: should track the grey fraction. Over a well-spread range (0.108 to 1.000,
+#: 37.5 % sd/mean) it does not: rho **-0.067 (p 0.55)**, grey/white sd ratio
+#: 0.969. ECC does not change the per-voxel level (1.004) or its spread
+#: (13.2 % -> 13.3 %) either.
 #:
-#: ⟹ **Do not implement a signal-proportional noise term.** The sd-NAA
-#: correlation is real but is not mediated by signal amplitude, so it is a
-#: symptom of something else co-varying with NAA — tissue class is the obvious
-#: candidate, and the noise-band measurement picking up baseline or artefact in
+#: 🐛 **(12) THE MEASUREMENT ITSELF IS CONTAMINATED — there is NO clean
+#: noise-only band in this data.** Apparent noise level vs distance from the
+#: signal region:
+#:
+#: ==============  ========  =========  ==========  =============
+#: band (ppm)      distance  mean sd    vs 14-24    rho(NAA, sd)
+#: ==============  ========  =========  ==========  =============
+#: 5.5 to 8            1.2   4.704e6      1.371        +0.820
+#: 8 to 14             3.7   3.887e6      1.133        +0.609
+#: 14 to 24            9.7   3.430e6      1.000        +0.528
+#: -1 to -5            1.6   3.834e6      1.118        +0.534
+#: -5 to -10           5.6   3.755e6      1.095        +0.522
+#: -10 to -14.5       10.6   2.941e6      0.857        +0.568
+#: ==============  ========  =========  ==========  =============
+#:
+#: **rho(distance, level) = -0.943** — the apparent noise falls monotonically
+#: with distance from the spectrum, which is signal-derived energy (sidebands /
+#: leakage), not thermal noise.
+#:
+#: ⚠️⚠️ **EVERY real-data noise measurement in this session used a contaminated
+#: band** (the -6 to -14 window is ~1.10x inflated), while the phantom has no
+#: such contamination at all. So the real side of every noise comparison is
+#: biased upward and the phantom side is not, and **the real-vs-phantom N_eff
+#: gap is partly an artefact of the measurement.** Re-measure with the
+#: least-contaminated band (-10 to -14.5) before treating that gap as physical.
+#:
+#: ⚠️ Not the whole story: the NAA correlation does not fall cleanly with
+#: distance (rho -0.486; the farthest band is +0.568, above 14-24's +0.528), and
+#: coherent contamination should LOWER N_eff whereas the real N_eff was HIGHER
+#: than the phantom's. Direction unexplained.
 #: some voxels is another. Identify what before modelling it.
 
 
