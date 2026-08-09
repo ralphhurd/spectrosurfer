@@ -320,8 +320,25 @@ class Phantom:
                 )
         kspace = self.kspace
         if fermi:
-            kspace = apply_fermi(kspace, cutoff=fermi_cutoff, legacy=fermi_legacy,
-                                 **({} if fermi_kt is None else {"kt": fermi_kt}))
+            # 🐛 FIXED 2026-08-09. `fermi_axis` returns a window CENTRED on the
+            # k-space origin (its max is at index n/2), which is where the
+            # scanner's own k-space puts DC -- the real P-file peaks at (7, 8)
+            # of 16x16. `image_to_acquired_kspace` instead emits DC at (0, 0),
+            # so applying the window directly multiplied the phantom's DC by
+            # **0.004** and passed its corners at 1.0: a HIGH-PASS. Measured on
+            # the centre 5x5 NAA with no noise, B0, eddy or CSDE, the signal
+            # came out at **0.018** of its unfiltered value; centring first
+            # gives **0.997**.
+            #
+            # Shift into the scanner's convention, filter, shift back. Fixing it
+            # here rather than in `image_to_acquired_kspace` keeps that function
+            # the exact inverse of `kspace_to_image` (pinned by a round-trip
+            # test) and leaves the real recon path untouched.
+            centred = np.fft.fftshift(kspace, axes=(0, 1))
+            centred = apply_fermi(centred, cutoff=fermi_cutoff,
+                                  legacy=fermi_legacy,
+                                  **({} if fermi_kt is None else {"kt": fermi_kt}))
+            kspace = np.fft.ifftshift(centred, axes=(0, 1))
         image = kspace_to_image(kspace)
         combined = combine_coils(iter([image]), what="phantom")
         return apply_spatial_path(combined, 1.0 / self.dwell, size,

@@ -404,3 +404,34 @@ def test_a_one_dimensional_transient_is_common_to_every_voxel(truth):
     common = eddy_transient((1, 1), POINTS, DWELL, spread_rad=0.0, seed=0)[0, 0]
     phantom = _phantom(truth, displacement=False, eddy_phase=common)
     assert phantom.meta["eddy_peak_rad"] == pytest.approx(np.abs(common).max())
+
+
+def test_phantom_fermi_is_a_low_pass_not_a_high_pass(truth):
+    """The phantom's k-space has DC at (0,0); the Fermi window is centred.
+
+    Applying the window without shifting made it a HIGH-PASS that annihilated
+    DC -- 98 % of the signal -- and every Fermi-bearing phantom result before
+    2026-08-09 carries it. Pin the direction, not just the magnitude.
+    """
+    import numpy as np
+
+    from mrsi_pipeline.recon.fermi import (DEFAULT_DIAMETER_PCT,
+                                           DEFAULT_TRANSITION_PCT,
+                                           sage_parameters)
+
+    phantom = _phantom(truth)
+    cutoff, kt = sage_parameters(DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT,
+                                 phantom.kspace.shape[0])
+    plain = phantom.reconstruct(2 * phantom.kspace.shape[0], fermi=False)
+    filtered = phantom.reconstruct(2 * phantom.kspace.shape[0], fermi=True,
+                                   fermi_cutoff=cutoff, fermi_kt=kt)
+    c = plain.shape[0] // 2
+    def centre_signal(vol):
+        block = vol[c - 2:c + 3, c - 2:c + 3].reshape(-1, vol.shape[-1])
+        return float(np.abs(np.fft.fft(block.mean(axis=0))).max())
+    ratio = centre_signal(filtered) / centre_signal(plain)
+    assert 0.9 < ratio <= 1.05, (
+        f"Fermi changed the centre signal by {ratio:.3f}; a mild low-pass on a "
+        f"uniform box should cost almost nothing. Below ~0.5 means the window "
+        f"is being applied in the wrong k-space centring."
+    )
