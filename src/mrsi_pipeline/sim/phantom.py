@@ -230,6 +230,37 @@ EDDY_SPREAD_RAD = 0.65
 EDDY_COMMON_RAD = 0.07
 EDDY_TAU_S = 0.040
 
+#: Eddy/B0 settings that reproduce the **measured** post-ZF ECC gain, for arms
+#: where that gain is the thing under test. Use as
+#: ``spread_rad=ECC_CALIBRATED_EDDY_SCALE * EDDY_SPREAD_RAD`` and
+#: ``b0_sd_hz=ECC_CALIBRATED_B0_SD_HZ``.
+#:
+#: **Why these are separate from the measured constants above.**
+#: :data:`EDDY_SPREAD_RAD` is a measurement off testcsi53's own ``ecc_phase``;
+#: overwriting it to fit an S/N ratio would destroy what it means. These are
+#: explicitly a *fit*, and they are a PARTIAL one.
+#:
+#: Reference: our own recon on the real P-file, centre 5x5 after ZF, noise from
+#: -6 to -14 ppm, which **reproduces RH's SAGE table** (7510+ECC 1.63 vs 1.62;
+#: signal flat +/-3.6 % against +/-2.7 %). Note the **centre 5x5** -- the 9x9
+#: mean tops out at 1.33 and does not match.
+#:
+#: ==================  ========  =========  ==============
+#: quantity            target    at these   at 1.0 / 3.55
+#: ==================  ========  =========  ==============
+#: ECC S/N gain (7510)  1.56       1.48         1.27
+#: signal gain          1.00       1.006        1.026
+#: **Fermi-only S/N**   **1.05**   **0.78**     **0.39**
+#: ==================  ========  =========  ==============
+#:
+#: ⚠️ **The Fermi row does not fit at any setting swept** (eddy x1-x3, b0
+#: 3.55-7). The phantom LOSES S/N to the Fermi filter where the real data gains
+#: slightly, so this calibration fixes the ECC gain without fixing Fermi. Do not
+#: read phantom Fermi comparisons as quantitative, and do not treat these two
+#: numbers as physical — they are a working fit to one column.
+ECC_CALIBRATED_EDDY_SCALE = 3.0
+ECC_CALIBRATED_B0_SD_HZ = 5.0
+
 
 def eddy_transient(matrix: tuple[int, int], points: int, dwell: float, *,
                    spread_rad: float = EDDY_SPREAD_RAD,
