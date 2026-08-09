@@ -281,12 +281,39 @@ EDDY_TAU_S = 0.040
 #: instead of a flat ~0.28 -- because the eddy phase varies across that distance.
 #: The 5x5 is the block over which ECC actually works.
 #:
-#: ⚠️ **What the phantom still misses is LONGER-RANGE correlation.** It matches
-#: the nearest-neighbour value to within 0.015 at every Fermi setting, and its
-#: post-ECC floor is if anything lower -- yet at 7510 it recovers to N_eff 8.4
-#: against the real 12.0. Same adjacent correlation, worse N_eff, so the
-#: difference is in the covariance beyond one voxel, which ``adj corr`` cannot
-#: see. Measure the full spatial covariance before changing anything.
+#: ⚠️ **WHAT IS STILL UNEXPLAINED — the phantom under-produces N_eff by 16-36 %.**
+#: Same estimator, same block, Fermi 7510:
+#:
+#: ======  =====  ==========  =========  =======
+#: block   ECC    real N_eff  phantom    ratio
+#: ======  =====  ==========  =========  =======
+#: 5x5     no          4.9       4.1      0.84
+#: 5x5     yes        12.0       8.4      0.70
+#: 9x9     no         17.3      12.7      0.73
+#: 9x9     yes        30.6      25.4      0.83
+#: 11x11   no         29.6      19.1      0.64
+#: 11x11   yes        52.5      37.2      0.71
+#: ======  =====  ==========  =========  =======
+#:
+#: Consistent at every block and both conditions, so it is systematic rather
+#: than an estimator artefact.
+#:
+#: ❌ **Six explanations eliminated BY MEASUREMENT — do not re-propose these:**
+#: (1) eddy amplitude — sweeping it moves the ECC gain by 0.09, wrong direction;
+#: (2) B0 spatial structure — smoothing the field made it worse;
+#: (3) the object's k-space content — ``oversample=4`` changes the table by
+#: <0.002; (4) the PRESS transition band — same; (5) nearest-neighbour noise
+#: correlation — the phantom matches the real value to within 0.015 at every
+#: Fermi setting, INCLUDING the negative lobe at lag 3 and the recovery at
+#: lag 5; (6) **local water amplitude** — across a 7.5x range of residual water,
+#: ECC's decorrelation is flat (rho +0.025, p 0.79), and it does not vary with
+#: distance from centre either (rho -0.110, p 0.23).
+#:
+#: 🔑 **Remaining candidate: the noise's own structure in k-space.** The phantom
+#: adds noise per phase encode with independent seeds and flat variance across
+#: k. A real acquisition need not: noise can be correlated between encodes, and
+#: coil combination reweights it. That is the one thing not yet measured — do it
+#: on the P-file (correlation between phase encodes) before changing the model.
 
 
 def eddy_transient(matrix: tuple[int, int], points: int, dwell: float, *,
