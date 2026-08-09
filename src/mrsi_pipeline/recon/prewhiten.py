@@ -80,6 +80,47 @@ applying a per-voxel scalar weight. Peak memory stays at one channel either way
 (``docs/recon-plan.md`` §3.10).
 """
 
+#: 🔑 **WHY PREWHITENING GAINS LESS FROM POST-ZF ECC — measured 2026-08-09 on
+#: testcsi53, centre 5x5, noise band -10 to -14.5 ppm.**
+#:
+#: ==============  =====  ==========  ============  ===========
+#: combination     ECC    sd spread   N_eff plain   N_eff norm
+#: ==============  =====  ==========  ============  ===========
+#: legacy          no        10.4 %        4.1          3.4
+#: legacy          yes       10.2 %      **10.2**     **8.6**
+#: prewhitened     no        26.9 %        6.3          5.1
+#: prewhitened     yes       26.9 %        8.3          6.6
+#: ==============  =====  ==========  ============  ===========
+#:
+#: ECC gain: legacy **x2.48** (x2.51 normalised), prewhitened **x1.32** (x1.28).
+#: The gains survive per-voxel normalisation, so this is **real, not the
+#: pooled-variance estimator artefact** that produced a spurious phantom N_eff
+#: gap elsewhere.
+#:
+#: 🔑 **Prewhitening does not fail to gain from ECC — it PRE-EMPTS it.** It
+#: starts at N_eff 6.3 where legacy starts at 4.1, having already removed part
+#: of the inter-voxel correlation (adjacent corr 0.812 -> 0.552 before ECC ever
+#: runs). But it stops short and leaves less headroom: ECC then reaches only
+#: 0.503 where from the legacy start it reaches 0.430. **The two are not
+#: additive** — prewhitening substitutes for ECC, less effectively.
+#:
+#: ⟹ **legacy + post-ZF ECC reaches N_eff 10.2; prewhitened + ECC only 8.3.**
+#: With the documented S/N cost on top, the shipped choice (prewhitening OFF,
+#: post-ZF ECC ON) is right for a reason that had never been measured.
+#:
+#: ⚠️ **Sensitivity weighting alone does NOT explain the heterogeneity.**
+#: Per-coil noise is homogeneous (0.7-4.3 % across the 5x5) though sensitivity
+#: varies 26-32 %, and weighting predicts only **2.2 %** spread after legacy
+#: combination against **14.3 %** measured. The gap is **inter-channel noise
+#: CORRELATION** — what this module exists to remove. Consistently, prewhitening
+#: then yields the MOST heterogeneous noise (26.9 %), because Roemer weights
+#: amplify low-sensitivity voxels to equalise SNR: it trades noise uniformity
+#: for SNR uniformity.
+#:
+#: ⚠️ Scope: one P-file, one implementation. And N_eff is a VARIANCE ratio, so
+#: x2.48 here is not comparable to the x1.4 amplitude S/N figures elsewhere.
+
+
 from __future__ import annotations
 
 from dataclasses import dataclass
