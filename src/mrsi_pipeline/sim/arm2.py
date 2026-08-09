@@ -38,7 +38,7 @@ from ..recon.ecc import ECCSettings
 from ..recon.fermi import (DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT,
                            sage_parameters)
 from .arm1 import ARM1_WATER_RATIO, SUM_BLOCK, _fit
-from .phantom import (DEFAULT_TAPER_PPM, LOCALISATION_PPM, MIN_WATER_RATIO_FOR_ECC, build_phantom,
+from .phantom import (EDDY_SPREAD_RAD, DEFAULT_TAPER_PPM, LOCALISATION_PPM, MIN_WATER_RATIO_FOR_ECC, build_phantom,
                       eddy_transient, _phase_encode_noise)
 from .truth import GroundTruth
 
@@ -119,8 +119,12 @@ def run_arm2(
         common["b0_offsets"] = np.random.default_rng(b0_seed).normal(
             0.0, b0_sd_hz, size=matrix)
     if eddy_scale:
-        common["eddy_phase"] = eddy_transient(matrix, points, dwell,
-                                              seed=b0_seed)
+        # 🐛 FIXED 2026-08-09: `spread_rad` was never passed, so `eddy_scale`
+        # was read as a boolean and any arm-2 eddy sweep was silently flat at
+        # the default amplitude. arm 1 has always passed it.
+        common["eddy_phase"] = eddy_transient(
+            matrix, points, dwell, spread_rad=eddy_scale * EDDY_SPREAD_RAD,
+            seed=b0_seed)
 
     # One phantom per (scale, linewidth). Water is recalibrated at every point:
     # titrating a metabolite changes the tallest metabolite peak, and holding a
