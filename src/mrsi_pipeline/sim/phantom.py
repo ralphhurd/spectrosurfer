@@ -245,15 +245,19 @@ class Phantom:
 #: 0.06 cuts the artefact ~3x and does not degrade the null; 0.12 starts to cost
 #: real metabolites (GPC -14.9 %).
 #:
-#: ✅ **0.06 since 2026-08-08, at RH's direction, and the arms were re-run on
-#: it.** It was 0.0 through every earlier run — so any number quoted from before
-#: that date is on the untapered phantom and is NOT comparable to a number
-#: quoted after it. Check which side of the change a figure came from.
-DEFAULT_TAPER_PPM = 0.06
+#: ✅ **BACK TO 0.0 (2026-08-08), and it should stay there.** It was briefly
+#: 0.06 while the band-edge step was being chased, and the arms were re-run on
+#: that — but the taper is a workaround applied *inside* the fitted window, and
+#: it costs **GPC ~6 points in every S/N bin**. The step is now removed at its
+#: source by :func:`~mrsi_pipeline.sim.truth.analytic_composite`, which is what
+#: to use instead (``--analytic-composite``). Anything quoted from the brief
+#: 0.06 interval is not comparable to anything else.
+DEFAULT_TAPER_PPM = 0.0
 
 #: Kept as a separate name so the illustration cannot silently drift from the
-#: arms; both are 0.06 today.
-ILLUSTRATION_TAPER_PPM = 0.06
+#: arms. Also 0.0 now — the illustration gets its clean band edges from the
+#: analytic composite, not from a taper.
+ILLUSTRATION_TAPER_PPM = 0.0
 
 
 def _taper(values: np.ndarray, ppm: np.ndarray, width_ppm: float) -> np.ndarray:

@@ -251,10 +251,13 @@ class ReconTab(QWidget):
         form.addRow("Workers", self.workers_spin)
 
         self.reuse_check = QCheckBox("Reuse fits already on disk")
-        self.reuse_check.setChecked(True)
+        self.reuse_check.setChecked(False)
         self.reuse_check.setToolTip(
             "Skip sub-voxels already fitted — makes a re-run after a gate change "
-            "or an interruption take seconds instead of minutes."
+            "or an interruption take seconds instead of minutes.\n\n"
+            "OFF by default: a reused fit was produced by whatever recon "
+            "settings were in force when it was written, so after a settings "
+            "change it silently mixes conditions."
         )
         form.addRow(self.reuse_check)
 
