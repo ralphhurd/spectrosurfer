@@ -175,11 +175,22 @@ ANALYTIC_COMPOSITE_MAX_RESIDUAL = 0.03
 #: point is that it decays on its own; one that does not has just moved the step.
 ANALYTIC_COMPOSITE_MAX_TAIL = 0.05
 
+#: Where the analytic composite's high-field tail is rolled to zero, in ppm.
+#:
+#: Spanning the whole band is what removes the band-edge ringing, but it also
+#: put **8 % of the composite's peak at 4.7 ppm — under the water carrier**,
+#: where post-ZF ECC estimates its phase. That cost ECC a third of its S/N gain
+#: (1.33 -> 1.12 against the measured composite). Rolling the tail to zero by
+#: 4.5 ppm keeps the smooth roll-off that fixes the edge while leaving the water
+#: clean. ``None`` disables the roll-off and restores the unbounded model.
+ANALYTIC_COMPOSITE_TAIL_PPM = 4.5
+
 
 def analytic_composite(truth: "GroundTruth", *, points: int, dwell: float,
                        hzppm: float, k: int = ANALYTIC_COMPOSITE_K,
                        max_residual: float = ANALYTIC_COMPOSITE_MAX_RESIDUAL,
                        max_tail: float = ANALYTIC_COMPOSITE_MAX_TAIL,
+                       tail_ppm: float | None = ANALYTIC_COMPOSITE_TAIL_PPM,
                        ) -> "GroundTruth":
     """``truth`` with its composite replaced by a full-band analytic fit.
 
@@ -211,11 +222,8 @@ def analytic_composite(truth: "GroundTruth", *, points: int, dwell: float,
     measured-composite construction, so this is a better *forward* truth, not a
     way to reinterpret runs made against the old one.
 
-    ⚠️⚠️ **DO NOT USE THIS FOR ECC WORK.** Spanning the whole band is the point,
-    but it means the background does not stop at 4.30 ppm — it carries **8 % of
-    its own peak at 4.7 ppm, directly under the water carrier**, where post-ZF
-    ECC estimates its phase. The ``.COORD``-based backgrounds are hard-zeroed
-    beyond the fitted range and put nothing there. Measured at matched absolute
+    ⚠️ **LCModel reports a smaller ECC "S/N gain" on this background — and that
+    is a property of the METRIC, not of ECC.** Measured at matched absolute
     water, 8 replicates, post-ZF ECC S/N gain on the 9x9 sum:
 
     ==========================  ================
@@ -227,13 +235,27 @@ def analytic_composite(truth: "GroundTruth", *, points: int, dwell: float,
     **analytic (this)**         **1.12 +/- 0.04**
     ==========================  ================
 
-    This is precisely the contamination
-    :data:`~mrsi_pipeline.sim.phantom.MIN_WATER_RATIO_FOR_ECC` warns about — the
-    phase estimate stops being water-dominated. **Use the measured composite for
-    anything ECC-sensitive**, and this one for bias work where the band-edge
-    ringing matters. A future refinement would roll the analytic tail to zero by
-    ~4.5 ppm: still far smoother than the hard step at 4.30, but clear of the
-    water.
+    🔑 **ECC's actual effect is identical on all of them.** On the NOISELESS 9x9
+    sum the NAA peak rises **x1.056 (measured), x1.056 (analytic), x1.078
+    (Gaussian)** — the coherent-addition job ECC exists to do does not care what
+    the background is. The spread above is entirely in LCModel's *denominator*:
+    its S/N is peak / residual, and the residual carries **model mismatch as well
+    as noise**. ECC removes the eddy-distorted lineshape LCModel cannot fit, so
+    most of the reported "gain" is residual reduction — and this background,
+    being a smooth Gaussian sum, already fits well without ECC, leaving less to
+    recover.
+
+    ❌ **Two wrong explanations, recorded so they are not re-proposed.** (1) That
+    the full-band tail contaminated ECC's phase estimate by sitting under the
+    water carrier: it does put 8 % of peak at 4.7 ppm, but rolling that to zero
+    by 4.5 ppm (:data:`ANALYTIC_COMPOSITE_TAIL_PPM`, now the default) left the
+    gain at 1.08 +/- 0.04 — unchanged. (2) That the water linewidth differed:
+    ``shared_gaussian_hz`` takes its floor from the **basis** when one is passed,
+    so the water is identical across backgrounds.
+
+    ⟹ **Do not read "LCModel S/N gain" as a sensitivity gain.** Quote the peak
+    gain (~x1.06) for what ECC does to signal, and the S/N gain for what it does
+    to fit quality, which is also real and is what CRLB responds to.
 
     The returned truth lives on the **full acquired ppm grid**, so it must be
     built with the same ``points``/``dwell``/``hzppm`` the phantom will use.
@@ -281,8 +303,29 @@ def analytic_composite(truth: "GroundTruth", *, points: int, dwell: float,
     curves = {name: np.interp(ppm_full, ppm, np.asarray(curve)[order],
                               left=0.0, right=0.0)
               for name, curve in truth.unit_curves.items()}
+
+    background = model(fit.x, ppm_full)
+    if tail_ppm is not None:
+        # Raised cosine from the fitted range's edge out to `tail_ppm`: exactly
+        # 1 everywhere inside the fit, smoothly 0 before the water. The low-field
+        # side is unconstrained (nothing lives below 0.1 ppm), so it gets the
+        # same width for symmetry.
+        width = float(tail_ppm) - float(ppm.max())
+        if width <= 0:
+            raise ValueError(
+                f"tail_ppm {tail_ppm} must sit above the fitted range's "
+                f"{ppm.max():.2f} ppm edge")
+        window = np.ones_like(ppm_full)
+        hi = ppm_full > ppm.max()
+        window[hi] = 0.5 * (1.0 + np.cos(np.pi * np.clip(
+            (ppm_full[hi] - ppm.max()) / width, 0.0, 1.0)))
+        lo = ppm_full < ppm.min()
+        window[lo] = 0.5 * (1.0 + np.cos(np.pi * np.clip(
+            (ppm.min() - ppm_full[lo]) / width, 0.0, 1.0)))
+        background = background * window
+
     return GroundTruth(ppm=ppm_full, amplitudes=dict(truth.amplitudes),
-                       unit_curves=curves, composite=model(fit.x, ppm_full),
+                       unit_curves=curves, composite=background,
                        source=truth.source)
 
 
