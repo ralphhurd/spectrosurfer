@@ -230,36 +230,31 @@ EDDY_SPREAD_RAD = 0.65
 EDDY_COMMON_RAD = 0.07
 EDDY_TAU_S = 0.040
 
-#: Eddy/B0 settings that reproduce the **measured** post-ZF ECC gain, for arms
-#: where that gain is the thing under test. Use as
-#: ``spread_rad=ECC_CALIBRATED_EDDY_SCALE * EDDY_SPREAD_RAD`` and
-#: ``b0_sd_hz=ECC_CALIBRATED_B0_SD_HZ``.
+#: ❌ **WITHDRAWN 2026-08-09 — do not use, and do not re-derive them this way.**
+#: ``ECC_CALIBRATED_EDDY_SCALE = 3.0`` / ``ECC_CALIBRATED_B0_SD_HZ = 5.0`` were
+#: fitted on 2026-08-08 to make the phantom reproduce the measured ECC gain.
+#: **They were fitted against the inverted Fermi filter** (see
+#: ``Phantom.reconstruct``), which was destroying 98 % of the signal, so they
+#: were compensating for a bug rather than describing the scanner.
 #:
-#: **Why these are separate from the measured constants above.**
-#: :data:`EDDY_SPREAD_RAD` is a measurement off testcsi53's own ``ecc_phase``;
-#: overwriting it to fit an S/N ratio would destroy what it means. These are
-#: explicitly a *fit*, and they are a PARTIAL one.
+#: Re-derived after the fix, holding B0 at the phase map's own 2.21 Hz: **the
+#: eddy term is not the lever.** Across its whole range the post-ZF ECC gain on
+#: the centre 5x5 moves only 1.475 (eddy 0) to 1.386 (eddy x1), i.e. by 0.09 and
+#: in the *wrong* direction, against a target of **1.55**. A whole-table fit
+#: picks eddy = 0, which is physically wrong -- the transient is measured -- and
+#: beats the measured value by only 0.055 rms.
 #:
-#: Reference: our own recon on the real P-file, centre 5x5 after ZF, noise from
-#: -6 to -14 ppm, which **reproduces RH's SAGE table** (7510+ECC 1.63 vs 1.62;
-#: signal flat +/-3.6 % against +/-2.7 %). Note the **centre 5x5** -- the 9x9
-#: mean tops out at 1.33 and does not match.
+#: 🔑 **The residual is the Fermi x ECC INTERACTION, not the eddy phase.**
+#: Relative S/N with ECC: real **1.36 / 1.46 / 1.63** for none / 9010 / 7510
+#: against the phantom's **1.38 / 1.37 / 1.49**. The real gain GROWS with the
+#: filter -- apodisation blurs neighbouring voxels together, giving ECC more
+#: correlation to break -- and the phantom barely shows it. So what is missing
+#: is the phantom's **noise correlation under apodisation**: noise is added per
+#: phase encode with independent seeds and flat variance across k, which is
+#: unlikely to match real k-space noise after coil combination.
 #:
-#: ==================  ========  =========  ==============
-#: quantity            target    at these   at 1.0 / 3.55
-#: ==================  ========  =========  ==============
-#: ECC S/N gain (7510)  1.56       1.48         1.27
-#: signal gain          1.00       1.006        1.026
-#: **Fermi-only S/N**   **1.05**   **0.78**     **0.39**
-#: ==================  ========  =========  ==============
-#:
-#: ⚠️ **The Fermi row does not fit at any setting swept** (eddy x1-x3, b0
-#: 3.55-7). The phantom LOSES S/N to the Fermi filter where the real data gains
-#: slightly, so this calibration fixes the ECC gain without fixing Fermi. Do not
-#: read phantom Fermi comparisons as quantitative, and do not treat these two
-#: numbers as physical — they are a working fit to one column.
-ECC_CALIBRATED_EDDY_SCALE = 3.0
-ECC_CALIBRATED_B0_SD_HZ = 5.0
+#: ⟹ **Leave EDDY_SPREAD_RAD at its measured 0.65.** Fix the noise model, not
+#: the eddy term.
 
 
 def eddy_transient(matrix: tuple[int, int], points: int, dwell: float, *,
