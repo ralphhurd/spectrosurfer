@@ -322,18 +322,46 @@ EDDY_TAU_S = 0.040
 #: phantom-style           1.7 %   0.997-1.001    -0.000     -0.001
 #: ==================  ==========  ============  =========  =========
 #:
-#: 🔑 **Remaining candidate: COIL COMBINATION.** The real recon combines ~8 coils
-#: through ``combine_coils``/``phase_align`` with spatially varying weights; the
-#: phantom feeds a **single synthetic channel**. Those weights vary across the
-#: FOV, so combining them mixes voxels' noise in a way one channel cannot — and
-#: it sits exactly between the k-space noise (now proven identical) and the
-#: image-space N_eff (measurably different). Untested.
+#: ❌ **(8) Coil combination — ruled out by RH: a coil-17-only recon behaved like
+#: the combination. Not tested here; taken on that evidence.**
 #:
-#: ⚠️ **Resolve this first, or the coil test inherits it.** The direct and
-#: covariance-derived N_eff disagree in OPPOSITE directions — real 4.9 vs 4.4,
-#: phantom 4.1 vs 4.4 at 5x5 no-ECC — while the covariance profiles themselves
-#: match. That is a ~10 % estimator inconsistency, and some of the 0.74 mean
-#: ratio may be method rather than physics.
+#: ❌ **(9) The non-metabolite background — irrelevant.** Stripping the composite,
+#: then the metabolites too, changes nothing: full 4.1 -> 8.4, no background
+#: 4.1 -> 8.2, water only 4.1 -> 8.2. The shortfall survives in a phantom
+#: containing nothing but water and noise.
+#:
+#: ✅ **(10) FOUND — REAL NOISE IS PARTLY SIGNAL-PROPORTIONAL; THE PHANTOM'S IS
+#: NOT.** Per-voxel noise level over the central 12x12:
+#:
+#: ===============================  ========  =========
+#: quantity                         rho       p
+#: ===============================  ========  =========
+#: noise sd vs NAA peak              +0.462    5.4e-09
+#: noise sd vs water peak            +0.267    1.2e-03
+#: noise sd vs far-band sd (check)   +0.981    2e-102
+#: ===============================  ========  =========
+#:
+#: High-signal voxels carry **10 % more noise**, and two independent noise bands
+#: agree at rho 0.981, so this is a property of the data and not of the band.
+#: The real field is **heteroscedastic** — per-voxel sd spread 10.4 % (min/max
+#: 0.71) against the phantom's 4.8 % (0.85), which is just estimator noise. That
+#: also explains why the direct and covariance-derived N_eff disagreed: the
+#: covariance form assumes a common per-voxel variance and is invalid here.
+#:
+#: 🔑 **Why this closes the N_eff gap.** Signal-proportional noise is scanner
+#: instability and physiological fluctuation — it is **phase-like**, which is
+#: exactly what post-ZF ECC removes. The phantom injects purely thermal white
+#: k-space noise, so it has no such component for ECC to recover and
+#: under-produces N_eff by roughly what ECC would have gained.
+#:
+#: ⟹ **To close it: add a signal-proportional phase-noise term** on top of the
+#: thermal noise, scaled so per-voxel sd tracks signal at rho ~0.46 with a 10 %
+#: high-vs-low split. ⚠️ **Not implemented** — it will move every arm, so derive
+#: the amplitude from the real data first.
+#:
+#: ⚠️ Alternative not excluded: the correlation would also arise if those bands
+#: carry signal sidebands rather than instability. The far-band agreement argues
+#: against that but does not settle it.
 
 
 def eddy_transient(matrix: tuple[int, int], points: int, dwell: float, *,
