@@ -68,4 +68,4 @@ def test_flag_overrides_config(synthetic_scan, tmp_path):
     rc = main(["--config", str(cfg), "--metabolite-set", "core", "--out", str(out)])
     assert rc == 0
     df = pd.read_csv(out)
-    assert set(df["metabolite"]) == {"NAA", "Gln", "Glu", "Glu+Gln"}
+    assert set(df["metabolite"]) == {"NAA", "Gln", "Glu"}

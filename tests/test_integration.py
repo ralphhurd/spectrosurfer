@@ -93,7 +93,7 @@ def test_caudate_selection_matches_workbook(result):
 
 def test_outputs_finite_and_plausible(result):
     core = result.results
-    assert set(result.metabolites) == {"NAA", "Gln", "Glu", "Glu+Gln"}
+    assert set(result.metabolites) == {"NAA", "Gln", "Glu"}
     means = core["weighted_mean"].dropna()
     assert len(means) > 0
     assert means.between(0.1, 5.0).all()  # metab/(Cre+PCr) physiological band

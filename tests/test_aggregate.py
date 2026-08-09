@@ -168,7 +168,7 @@ def test_metabolite_set_resolution(tmp_path):
         metabolite_set="core",
     )
     available = ["NAA", "Gln", "Glu", "Glu+Gln", "Cre+PCr", "Lac"]
-    assert resolve_metabolite_set(available, cfg) == ["NAA", "Gln", "Glu", "Glu+Gln"]
+    assert resolve_metabolite_set(available, cfg) == ["NAA", "Gln", "Glu"]
 
     cfg.metabolite_set = "all"
     got = resolve_metabolite_set(available, cfg)

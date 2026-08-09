@@ -16,7 +16,23 @@ DENOMINATOR = "Cre+PCr"
 
 #: Default (core) metabolites, matching the workbook's Overview tabs. Names are
 #: the exact LCModel CSV column labels.
-CORE_METABOLITES = ["NAA", "Gln", "Glu", "Glu+Gln"]
+#:
+#: ⚠️ **``Glu+Gln`` (Glx) was DROPPED as a reported endpoint on 2026-08-08**, at
+#: RH's direction, on the phantom's evidence. It is not a precision problem that
+#: better SNR or shim would fix:
+#:
+#: * **Gln fails the noiseless null** — +42 % (measured composite) or −26 %
+#:   (analytic composite) with **zero noise**. A floor of order ±11 % is baked
+#:   into Glx by the truth construction before any noise is added.
+#: * **Glu beats Glx at every SNR**, on both slope and bias (+18.7 % vs +33.4 %
+#:   at S/N <= 12). The two absolute errors share a sign and **add**, so Glx does
+#:   not average them away.
+#: * Gln is 43 %SD even in the well-determined n=81 truth fit.
+#:
+#: Glx is still parsed and still present in the CSVs, and ``Gln`` stays core so
+#: the components remain visible; what changed is that it is no longer reported
+#: by default. **Use Glu.** See ``docs/bias-study-summary.md`` §4 and §8.
+CORE_METABOLITES = ["NAA", "Gln", "Glu"]
 
 #: Tissue-class segmentation files (used for gm/(gm+wm) and QC, not ROIs).
 GM_TOKEN = "gm"

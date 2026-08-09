@@ -18,7 +18,7 @@ def test_gui_run_and_radio_rerun(qtbot, synthetic_scan):
     # Core set: 4 metabolites x 6 structures = 24 rows.
     win.run()
     assert win.result is not None
-    assert win.table.rowCount() == 24
+    assert win.table.rowCount() == 18   # 3 core metabolites, was 4 with Glx
     assert win.export_btn.isEnabled()
 
     # Switching to "All" re-resolves the metabolite set and refreshes the table
@@ -142,6 +142,8 @@ def test_metabolite_label_for_export_name(qtbot, synthetic_scan):
     win.radio_alt.setChecked(True)
     win.alt_edit.setText("naa, glu+gln")
     win.run()
+    # Glx dropped from the CORE set, not from the pipeline -- an explicit
+    # request still resolves.
     assert win.metabolite_label() == "NAA-Glu+Gln"
 
 

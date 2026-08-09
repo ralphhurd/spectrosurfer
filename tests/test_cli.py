@@ -23,7 +23,7 @@ def test_cli_runs_and_writes(synthetic_scan, capsys):
     assert out.exists()
 
     df = pd.read_csv(out)
-    assert set(df["metabolite"]) == {"NAA", "Gln", "Glu", "Glu+Gln"}
+    assert set(df["metabolite"]) == {"NAA", "Gln", "Glu"}
     naa = df[df.metabolite == "NAA"].iloc[0]
     # tissue-weighted mean over mask 1,2,4 (mask 3 tissue=0):
     # (0.5*1 + 0.2*2 + 0.9*4)/1.6 = 4.5/1.6, written rounded to 2 dp.
@@ -46,7 +46,7 @@ def test_cli_autodetects_scan_id_and_auto_names_output(synthetic_scan, tmp_path)
     assert not (out_dir / f"{scan}_core_qc.csv").exists()
 
     df = pd.read_csv(results)
-    assert set(df["metabolite"]) == {"NAA", "Gln", "Glu", "Glu+Gln"}
+    assert set(df["metabolite"]) == {"NAA", "Gln", "Glu"}
     assert (df["n_excluded_quality"] == df["n_in_structure"] - df["n_voxels"]).all()
 
 
