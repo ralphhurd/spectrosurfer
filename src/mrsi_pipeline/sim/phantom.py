@@ -330,15 +330,36 @@ EDDY_TAU_S = 0.040
 #: 4.1 -> 8.2, water only 4.1 -> 8.2. The shortfall survives in a phantom
 #: containing nothing but water and noise.
 #:
-#: ⚠️ **(10) SIGNAL-PROPORTIONAL NOISE — proposed and RETRACTED 2026-08-09.**
-#: The starting evidence: per-voxel noise sd correlates with NAA at rho +0.462,
-#: and the real field is heteroscedastic (sd spread 10-13 %, min/max 0.71) where
-#: the phantom's is homogeneous (4.8 %, estimator noise). But the mechanism does
-#: not survive: fitting ``sigma^2 = sigma_th^2 + sigma_phi^2 P`` gives **r =
-#: +0.000, p = 1.0** and an absurd sigma_phi (0.78-1.04 rad); correlation with
-#: TOTAL FID amplitude is only +0.199, weaker than with NAA and backwards if
-#: noise scaled with signal; and **noise does not follow the signal's spatial
-#: pattern** — NAA tracks distance from centre at rho -0.809, noise at -0.066.
+#: ⚠️ **(10) SIGNAL-PROPORTIONAL NOISE — OPEN, not refuted.** Retracted on
+#: 2026-08-09 and the retraction PARTLY WITHDRAWN the same day: the ``r = +0.000,
+#: p = 1.0`` it rested on was ``scipy.stats.linregress`` **OVERFLOWING** on
+#: values of order 1e13, returning the identical null for every window. Redone on
+#: normalised values the relationship is real but weak:
+#:
+#: ===============  ==========  ========  ==============
+#: signal window    pearson r   p         significant?
+#: ===============  ==========  ========  ==============
+#: whole readout      +0.286     0.0098        yes
+#: first 200 ms       +0.284     0.010         yes
+#: first 50 ms        +0.237     0.033         yes
+#: first 20 ms        +0.157     0.16          no
+#: ===============  ==========  ========  ==============
+#:
+#: ⚠️ **Lesson: an r of exactly +0.000 repeated across six windows is a bug, not
+#: a null.** Normalise before regressing, and check for overflow warnings.
+#:
+#: What still argues against a SIMPLE proportional model, and is rank-based so
+#: immune to that bug: **NAA predicts the far-band variance far better than
+#: total early-FID power** (spearman +0.568 vs +0.205) although the two correlate
+#: at +0.790 — backwards if noise scaled with signal, since the FID is
+#: water-dominated; and **noise does not follow the signal's spatial pattern** —
+#: NAA tracks distance from centre at rho -0.809, noise at -0.066.
+#:
+#: ❌ **FID TRUNCATION as the source — REFUTED.** The envelope plateaus at
+#: **0.0067 of |FID[0]| by 25 % of the readout**, so the signal is gone by
+#: ~200 ms and there is nothing at 819 ms to truncate; that plateau IS the noise
+#: floor. The NAA correlation also survives heavy apodisation (+0.568 -> +0.409
+#: at 40 ms), so the correlated energy sits in the EARLY FID, not the tail.
 #:
 #: ❌ **(11) PHYSIOLOGICAL noise via tissue class — tested, absent.** Grey and
 #: white differ strongly in perfusion and pulsatility, so physiological excess
