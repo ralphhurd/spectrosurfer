@@ -19,10 +19,17 @@ applies to the 10 mm slice, which is unresolved and whose displacement is
 therefore invisible. sLASER's adiabatic refocusing is why this is small at 3 T —
 with PRESS it would be several times worse.
 
-The box is modelled with **sharp edges**. Real profiles have a finite
-transition, so this is the upper bound on the edge effect; adding a transition
-width would only soften it, and the displacement itself — the part that matters
-— is unaffected.
+The box edge is **configurable**: ``transition_mm`` gives the 10-90 % width,
+with the profile passing through **50 % at the prescribed boundary** as a
+slice-select profile is specified. It defaults to 0 (hard edge), which is what
+the phantom used until 2026-08-09.
+
+⚠️ **A previous version of this note claimed a transition "would only soften"
+the edge effect and left the displacement unaffected. That is true of the edge
+question and false of the FILTER question.** A hard rectangle is a sinc in
+k-space, so it carries energy out to the phase encodes the Fermi filter
+attenuates, and the filter then removes real signal. See
+:data:`DEFAULT_TRANSITION_MM`.
 """
 
 from __future__ import annotations
@@ -59,21 +66,60 @@ def displacement_mm(
     return (ppm - rf_center_ppm) * hzppm / bandwidth_hz * box_mm
 
 
-def _overlap_fraction(n: int, fov_mm: float, box_mm: float,
-                      center_mm: float, shift_mm: float) -> np.ndarray:
-    """Fraction of each of ``n`` voxels lying inside the shifted box, per axis.
+#: 10-90 % width of the selection profile's transition band, in mm. 0 gives the
+#: hard-edged box the phantom used until 2026-08-09.
+#:
+#: RH: *"The press box lies at 50% max in the GE system, leaving a good amount
+#: of signal outside of that boundary, exaggerated by CSDE. The PSF for a
+#: rectangle deviates from a rectangle, especially where Fermi effect is
+#: greatest."* A hard rectangle in space is a sinc in k-space, so its energy
+#: reaches the high phase encodes where the Fermi filter attenuates — and the
+#: filter then removes **real signal**, not just noise. A profile with a finite
+#: transition is compact in k-space and loses far less. We do not use overPRESS
+#: (Artifacts ch. 3, Fig. 3.10), so the real profile is the soft one.
+DEFAULT_TRANSITION_MM = 0.0
 
-    Analytic rather than sampled: a 0.5 mm shift on a 10 mm voxel is 5 % of a
-    voxel, which a binary mask on the acquired grid would quantise away
-    entirely — the displacement would simply vanish from the simulation.
+#: A normal CDF spans 10-90 % over this many sigma; converts a transition width.
+_TEN_NINETY_SIGMA = 2.5631031
+
+
+def _edge_profile(x: np.ndarray, lo_b: float, hi_b: float,
+                  transition_mm: float) -> np.ndarray:
+    """Selection profile along one axis, **50 % at the prescribed edges**.
+
+    ``Phi((x-lo)/s) - Phi((x-hi)/s)`` is 0.5 at each boundary by construction
+    and ~1 between them, which is how a slice-select profile is specified.
+    """
+    if transition_mm <= 0:
+        return ((x >= lo_b) & (x <= hi_b)).astype(float)
+    from math import erf, sqrt
+    s = transition_mm / _TEN_NINETY_SIGMA
+    phi = np.vectorize(lambda u: 0.5 * (1.0 + erf(u / sqrt(2.0))))
+    return phi((x - lo_b) / s) - phi((x - hi_b) / s)
+
+
+def _overlap_fraction(n: int, fov_mm: float, box_mm: float,
+                      center_mm: float, shift_mm: float,
+                      transition_mm: float = DEFAULT_TRANSITION_MM,
+                      oversample: int = 64) -> np.ndarray:
+    """Mean selection profile over each of ``n`` voxels, per axis.
+
+    Analytic (or finely oversampled) rather than a binary mask: a 0.5 mm shift
+    on a 10 mm voxel is 5 % of a voxel, which a mask on the acquired grid would
+    quantise away entirely — the displacement would simply vanish.
     """
     voxel = fov_mm / n
     edges = (np.arange(n) - (n - 1) / 2.0) * voxel      # voxel centres, 0 = FOV centre
-    lo_v, hi_v = edges - voxel / 2.0, edges + voxel / 2.0
     lo_b = center_mm + shift_mm - box_mm / 2.0
     hi_b = center_mm + shift_mm + box_mm / 2.0
-    overlap = np.minimum(hi_v, hi_b) - np.maximum(lo_v, lo_b)
-    return np.clip(overlap, 0.0, voxel) / voxel
+    if transition_mm <= 0:
+        lo_v, hi_v = edges - voxel / 2.0, edges + voxel / 2.0
+        overlap = np.minimum(hi_v, hi_b) - np.maximum(lo_v, lo_b)
+        return np.clip(overlap, 0.0, voxel) / voxel
+    off = (np.arange(oversample) + 0.5) / oversample - 0.5
+    grid = edges[:, None] + off[None, :] * voxel
+    return _edge_profile(grid.ravel(), lo_b, hi_b, transition_mm
+                         ).reshape(grid.shape).mean(axis=1)
 
 
 def selection_profile(
@@ -83,14 +129,18 @@ def selection_profile(
     *,
     shift_mm: tuple[float, float] = (0.0, 0.0),
     center_mm: tuple[float, float] = (0.0, 0.0),
+    transition_mm: float = DEFAULT_TRANSITION_MM,
 ) -> np.ndarray:
-    """``(nx, ny)`` fraction of each acquired voxel inside the selected box.
+    """``(nx, ny)`` selected fraction of each acquired voxel.
 
     Separable, because the box is axis-aligned: the 2-D fraction is the product
-    of the per-axis overlaps.
+    of the per-axis profiles. ``transition_mm`` gives the 10-90 % width of the
+    edge; 0 is the hard box.
     """
-    fx = _overlap_fraction(matrix[0], fov_mm[0], box_mm[0], center_mm[0], shift_mm[0])
-    fy = _overlap_fraction(matrix[1], fov_mm[1], box_mm[1], center_mm[1], shift_mm[1])
+    fx = _overlap_fraction(matrix[0], fov_mm[0], box_mm[0], center_mm[0],
+                           shift_mm[0], transition_mm)
+    fy = _overlap_fraction(matrix[1], fov_mm[1], box_mm[1], center_mm[1],
+                           shift_mm[1], transition_mm)
     return fx[:, None] * fy[None, :]
 
 
@@ -104,6 +154,7 @@ def metabolite_profiles(
     bandwidth_hz: float = DEFAULT_REFOCUS_BANDWIDTH_HZ,
     rf_center_ppm: float = DEFAULT_RF_CENTER_PPM,
     center_mm: tuple[float, float] = (0.0, 0.0),
+    transition_mm: float = DEFAULT_TRANSITION_MM,
 ) -> dict[str, np.ndarray]:
     """One spatial profile per metabolite, each displaced by its own shift.
 
@@ -120,5 +171,6 @@ def metabolite_profiles(
             for box in box_mm
         )
         profiles[name] = selection_profile(
-            matrix, fov_mm, box_mm, shift_mm=shift, center_mm=center_mm)
+            matrix, fov_mm, box_mm, shift_mm=shift, center_mm=center_mm,
+            transition_mm=transition_mm)
     return profiles
