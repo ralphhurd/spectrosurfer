@@ -309,11 +309,31 @@ EDDY_TAU_S = 0.040
 #: ECC's decorrelation is flat (rho +0.025, p 0.79), and it does not vary with
 #: distance from centre either (rho -0.110, p 0.23).
 #:
-#: 🔑 **Remaining candidate: the noise's own structure in k-space.** The phantom
-#: adds noise per phase encode with independent seeds and flat variance across
-#: k. A real acquisition need not: noise can be correlated between encodes, and
-#: coil combination reweights it. That is the one thing not yet measured — do it
-#: on the P-file (correlation between phase encodes) before changing the model.
+#: ❌ **(7) The k-space noise model is RIGHT — measured on the P-file, per coil,
+#: before combination.** Real noise is white, flat and uncorrelated between
+#: encodes, and a phantom-style synthetic is indistinguishable:
+#:
+#: ==================  ==========  ============  =========  =========
+#: source              sd spread   var vs |k|    dkx = 1    dky = 1
+#: ==================  ==========  ============  =========  =========
+#: real, coil 0            1.6 %   0.996-1.002    -0.000     +0.003
+#: real, coil 1            2.0 %   0.991-1.002    -0.008     +0.006
+#: real, coil 2            2.1 %   0.998-1.000    -0.007     +0.005
+#: phantom-style           1.7 %   0.997-1.001    -0.000     -0.001
+#: ==================  ==========  ============  =========  =========
+#:
+#: 🔑 **Remaining candidate: COIL COMBINATION.** The real recon combines ~8 coils
+#: through ``combine_coils``/``phase_align`` with spatially varying weights; the
+#: phantom feeds a **single synthetic channel**. Those weights vary across the
+#: FOV, so combining them mixes voxels' noise in a way one channel cannot — and
+#: it sits exactly between the k-space noise (now proven identical) and the
+#: image-space N_eff (measurably different). Untested.
+#:
+#: ⚠️ **Resolve this first, or the coil test inherits it.** The direct and
+#: covariance-derived N_eff disagree in OPPOSITE directions — real 4.9 vs 4.4,
+#: phantom 4.1 vs 4.4 at 5x5 no-ECC — while the covariance profiles themselves
+#: match. That is a ~10 % estimator inconsistency, and some of the 0.74 mean
+#: ratio may be method rather than physics.
 
 
 def eddy_transient(matrix: tuple[int, int], points: int, dwell: float, *,
