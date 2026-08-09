@@ -136,6 +136,30 @@ applying a per-voxel scalar weight. Peak memory stays at one channel either way
 #: ⚠️ Glu moves 0.703 -> 0.785 across the four (12 %), so the choice is not
 #: metabolite-neutral; MYO moves the other way (0.689 -> 0.642).
 #:
+#: 🐛 **THE PREWHITENED no-ECC FIT HAS A RISING BASELINE AT 4.2-4.3 ppm** (RH
+#: spotted it in the panel). Real, and NOT what it looks like.
+#:
+#: ❌ **Not the water tail.** The obvious story — prewhitening aligns on NAA
+#: (``DEFAULT_SENSITIVITY_BAND`` 1.8-2.2) while the legacy ``phase_align`` aligns
+#: on the FIRST FID POINT, which is water-dominated, so water should add
+#: incoherently and bleed in — **is refuted by measurement**. On the 9x9 sum,
+#: relative to the NAA peak: water/NAA **16.59 legacy vs 15.84 prewhitened**, and
+#: edge 4.15-4.3/NAA **1.167 vs 1.137**. Prewhitened has LESS water and LESS
+#: edge signal.
+#:
+#: ✅ **It is the LINEWIDTH.** Prewhitened no-ECC fits at **FWHM 0.057** against
+#: legacy's 0.048, and ECC restores it to 0.048. The rising baseline is the
+#: spline following a broader, less coherent summed line. Corroborated by the
+#: Cre/PCr split swinging to **PCr 0.227 / Cre 0.773** (legacy 0.553 / 0.447) —
+#: the known signature of a poorly conditioned fit, not of a baseline contaminant.
+#:
+#: ⟹ **Likely per-voxel coherence in the SUM**: the legacy first-point alignment
+#: is water-dominated and so tracks each voxel's B0 offset, where NAA-based
+#: alignment is weaker and noisier, so 81 voxels add less coherently. Consistent
+#: with a water-derived correction (post-ZF ECC) fixing precisely this.
+#: ⚠️ **Untested** — measure per-voxel frequency/phase spread after each
+#: alignment before treating it as established.
+#:
 #: ⚠️ Scope: one P-file, one implementation. And N_eff is a VARIANCE ratio, so
 #: x2.48 here is not comparable to the x1.4 amplitude S/N figures elsewhere.
 
