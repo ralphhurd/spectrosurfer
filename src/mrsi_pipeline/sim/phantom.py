@@ -88,8 +88,32 @@ WATER_PPM = 4.7
 #: increase in the fraction that is measured rather than extrapolated.
 WATER_T2_HZ = 2.0
 
-#: Least residual water, as a multiple of the tallest metabolite peak, that ECC
-#: can be trusted on — the lower edge of the measured acceptable window.
+#: Least residual water that ECC can be trusted on — the lower edge of the
+#: measured acceptable window.
+#:
+#: ⚠️ **The ratio is against the peak of METABOLITES + COMPOSITE, not the tallest
+#: metabolite peak** (see ``water_ratio`` in :func:`build_phantom`). Both were
+#: documented as "multiple of the tallest metabolite peak" until 2026-08-08; the
+#: code has always included the composite. Corrected here rather than changed,
+#: because changing the denominator would move every published run.
+#:
+#: 🔑 **This makes the ratio NOT comparable across backgrounds.** A smaller
+#: background shrinks the denominator, so the same nominal ratio buys less
+#: actual water — and water is ECC's only input. Measured at a fixed nominal 16:
+#:
+#: ================  ==============  ==============
+#: background        absolute water  ECC S/N gain
+#: ================  ==============  ==============
+#: measured                   1.000  x1.41
+#: analytic                   1.001  x1.41
+#: 25 Hz Gauss, peak-matched  0.725  x1.09
+#: 25 Hz Gauss @ MM09 height  0.593  x1.00
+#: ================  ==============  ==============
+#:
+#: Forcing the Gaussian phantom to the measured one's *absolute* water restores
+#: the gain in full (x1.00 -> x1.43), so this is a calibration artefact, not a
+#: property of the background. ⟹ **Any ECC comparison across backgrounds must
+#: match ABSOLUTE water, not the ratio.**
 #:
 #: ECC estimates its phase from a low-pass window at the carrier. If the water
 #: there does not dominate, the estimate comes from the composite's 4.3 ppm edge
