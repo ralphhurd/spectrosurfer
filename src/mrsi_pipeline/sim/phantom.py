@@ -146,11 +146,26 @@ WATER_T2_HZ = 2.0
 #: the rest is LCModel's own residual window. **Do not quote it as a signal
 #: gain, and do not attribute it to fit quality** — RH: "we really dont see a
 #: lot of fit quality difference, but do see a reduced variation of the
-#: residual even outside of the spectral region of interest". ⚠️ That last
-#: point is NOT yet isolated here: raw out-of-band noise sd is identical across
-#: conditions (9.19e5), as a phase-only correction requires, so the reduced
-#: residual variation RH sees must be *across* voxels rather than within one
-#: spectrum. Worth measuring.
+#: residual even outside of the spectral region of interest".
+#:
+#: ✅ **Both halves of that reproduce, and the second needs the right statistic.**
+#: LCModel residual on the 9x9 sum above 0.9 ppm, 8 realisations:
+#:
+#: ==============================  ========  ============
+#: measure                         no ECC    post-ZF ECC
+#: ==============================  ========  ============
+#: overall sd                       4.261e4  4.118e4 (-3.4 %)
+#: **spread of local sd, 12 bins**  **0.161**  **0.125 (-22 %)**
+#: worst bin (local sd / mean)        1.51     1.25
+#: realisation-to-realisation CV      3.2 %    3.4 %
+#: ==============================  ========  ============
+#:
+#: 🔑 **The residual's LEVEL barely moves; its VARIATION along the band drops
+#: 22 %**, and the excess is concentrated at the low end (~0.9-1.2 ppm), 1.51x
+#: the mean without ECC against 1.25x with. An sd or a CV cannot see this —
+#: measure the local sd in windows and look at its spread. The 3.4 % drop in
+#: overall residual matches the 2.7 % drop in *injected noise* over the same
+#: band, so there is no separate fit-quality term, exactly as RH said.
 #:
 #: ECC estimates its phase from a low-pass window at the carrier. If the water
 #: there does not dominate, the estimate comes from the composite's 4.3 ppm edge
