@@ -59,7 +59,15 @@ ARM1_WATER_RATIO = 27.0
 
 #: k-space noise sigma per SNR level, as a fraction of the clean k-space
 #: maximum. Held across linewidths so S/N falls as the line broadens.
-ARM1_SIGMAS = (2e-4, 4e-4, 8e-4, 1.6e-3, 3.2e-3)
+#:
+#: ⚠️ **Rescaled x16 on 2026-08-09.** The old values (2e-4 … 3.2e-3) were chosen
+#: against a phantom whose Fermi filter was applied in the wrong k-space
+#: centring and was therefore destroying ~98 % of the signal (see
+#: ``Phantom.reconstruct``). With that fixed the same sigmas land at a median
+#: S/N of **100** (min 27) instead of 39 (min 2), so the ladder no longer
+#: reached the S/N 3-15 regime these studies actually run at — which is the
+#: whole point of the arm. These give back the intended ~S/N 30/15/8/4/2 span.
+ARM1_SIGMAS = (3.2e-3, 6.4e-3, 1.28e-2, 2.56e-2, 5.12e-2)
 
 #: Half-width of the second estimator's block, in zero-filled voxels: RH's
 #: "center 5x5 sum to test ECC impact on voxel averaging".
