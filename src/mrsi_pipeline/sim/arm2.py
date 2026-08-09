@@ -90,6 +90,14 @@ def run_arm2(
     # matching the titration run that produced the slope-compression figure and
     # covering the 3-8 these studies actually run at.
     sigmas: tuple[float, ...] = (3.2e-3, 6.4e-3, 1.4e-2, 3e-2, 6e-2),
+    # ⚠️ **8 IS TOO FEW AT LOW S/N — measured 2026-08-09.** At sigma 6e-2
+    # (voxel S/N ~2) the fitted Glu is strongly right-skewed (skew 0.3-1.0:
+    # bounded at zero, unbounded above), so n=8 means scatter enormously. Over
+    # 40 replicates the n=8 subset means at one titration point span
+    # **0.635 to 1.133** — and arm 2's own seeds 0-7 land on the MAXIMUM at
+    # every scale, which is why it reported an inflated slope of 1.149 where the
+    # truth is compression (0.903 +/- 0.103 on means, **0.828 +/- 0.012 on
+    # medians**). Prefer medians, and raise this for anything below S/N ~10.
     replicates: int = 8,
     matrix: tuple[int, int] = (16, 16),
     fov_mm: tuple[float, float] = (160.0, 160.0),
