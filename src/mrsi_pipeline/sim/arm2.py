@@ -83,7 +83,13 @@ def run_arm2(
     # Fermi filter was fixed, so every slope reads ~1.00 and the arm cannot see
     # the compression it exists to measure. These span S/N ~53/26/13/7/3, which
     # brackets the published 63/31/16/7/3 and covers the 3-8 these studies run at.
-    sigmas: tuple[float, ...] = (8e-4, 1.6e-3, 3.2e-3, 6.4e-3, 1.28e-2),
+    # ⚠️ Rescaled TWICE on 2026-08-09. The original (4e-4, 1.6e-3) lands at
+    # single-voxel S/N **105 and 69** once the inverted Fermi filter was fixed;
+    # a first x2 widening still bottomed out at **11.4**, where every slope reads
+    # ~1.00 and there is no compression to see. These reach S/N ~41/22/11/4/2,
+    # matching the titration run that produced the slope-compression figure and
+    # covering the 3-8 these studies actually run at.
+    sigmas: tuple[float, ...] = (3.2e-3, 6.4e-3, 1.4e-2, 3e-2, 6e-2),
     replicates: int = 8,
     matrix: tuple[int, int] = (16, 16),
     fov_mm: tuple[float, float] = (160.0, 160.0),
