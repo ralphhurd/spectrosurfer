@@ -535,9 +535,23 @@ def _fermi_kwargs(args, pfile) -> dict:
     return {"fermi_cutoff": cutoff, "fermi_kt": kt}
 
 
+#: Environment variable naming the LCModel basis set.
+BASIS_ENV_VAR = "MRSI_BASIS"
+
+#: Fallback basis path. ⚠️ This is the **development machine's** layout and will
+#: not exist anywhere else, which is why ``$MRSI_BASIS`` exists: a basis set is a
+#: ~10 MB binary that cannot live in the repository, so every other host has to
+#: be told where its copy is. See ``docs/server_install.md`` §4.
+DEFAULT_BASIS = (Path.home() / "Desktop/local_lcmodel/basis-sets"
+                 / "slaser_30ms_37c_no_mm_pol_Oct_22.basis")
+
+
 def _default_basis() -> Path:
-    return (Path.home() / "Desktop/local_lcmodel/basis-sets"
-            / "slaser_30ms_37c_no_mm_pol_Oct_22.basis")
+    """``$MRSI_BASIS`` if set, else the development machine's path."""
+    import os
+
+    env = os.environ.get(BASIS_ENV_VAR)
+    return Path(env).expanduser() if env else DEFAULT_BASIS
 
 
 def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path) -> Path:

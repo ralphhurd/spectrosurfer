@@ -201,3 +201,23 @@ def test_control_shift_damping_is_configurable(tmp_path):
     ).render()
     assert " NSDSH=     1\n" in text
     assert "CHSDSH(1)='NAA'" in text and " ALSDSH(1)=   0.002\n" in text
+
+
+def test_basis_falls_back_but_honours_the_environment(tmp_path, monkeypatch):
+    """A basis set is a ~10 MB binary that cannot live in the repo.
+
+    The built-in default is the development machine's Desktop layout, so every
+    other host — server, second laptop, another site — has to be able to say
+    where its copy is without editing code.
+    """
+    from mrsi_pipeline.recon.cli import BASIS_ENV_VAR, DEFAULT_BASIS, _default_basis
+
+    monkeypatch.delenv(BASIS_ENV_VAR, raising=False)
+    assert _default_basis() == DEFAULT_BASIS
+
+    elsewhere = tmp_path / "basis-sets" / "sequence.basis"
+    monkeypatch.setenv(BASIS_ENV_VAR, str(elsewhere))
+    assert _default_basis() == elsewhere
+
+    monkeypatch.setenv(BASIS_ENV_VAR, "~/basis-sets/sequence.basis")
+    assert _default_basis().is_absolute()  # ~ expanded, not passed to LCModel raw

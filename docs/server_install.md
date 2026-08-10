@@ -3,6 +3,10 @@
 The command-line tools are **Qt-free**, so a server install needs no GUI toolkit,
 no X11, and no system Python. Everything runs from `uv`.
 
+**LCModel is a separate install and is only needed for some of the commands** —
+see [§4](#4-lcmodel-only-if-you-will-fit-spectra). If you only need per-ROI
+summaries and Figure-2 panels from fits made elsewhere, skip it entirely.
+
 ## 1. Install `uv`
 
 ```bash
@@ -171,7 +175,112 @@ uv pip install --no-index --find-links ~/wheelhouse --no-deps .
 > (Linux x86-64), or pass `--python-platform x86_64-manylinux2014` /
 > `--python-version 3.12` to `uv pip download` from macOS.
 
-## 4. Copy the study data
+## 4. LCModel (only if you will fit spectra)
+
+### Do you need it?
+
+| command | needs LCModel | what it does |
+|---|---|---|
+| `mrsi-pipeline` | **no** | joins segmentation to an existing LCModel CSV |
+| `mrsi-figures` | **no** | Figure-2 panels A/B/D from T1 + phase map + P-file |
+| `mrsi-sim-pfile` | **no** | writes a simulated study as a P-file |
+| `mrsi-recon` | **yes** | P-file → recon → per-voxel fits → the CSV |
+| `mrsi-region` | **yes** | regional (summed-voxel) fits |
+| `mrsi-truth`, `mrsi-bias` | **yes** | forward-model study |
+
+The split is clean: **LCModel is what turns spectra into numbers, and everything
+downstream of the CSV runs without it.** A site that receives finished CSVs needs
+no LCModel at all.
+
+### It is free software
+
+LCModel (Stephen Provencher) is **BSD 3-clause licensed** and was released as
+free software — there is no licence to buy and no per-site key to request. It is
+not bundled with this repository; install it separately:
+
+```bash
+git clone https://github.com/eborisch/LCModel.git ~/LCModel
+```
+
+That mirror carries Provencher's source, the manual (`LCModel.pdf`), the licence,
+and a `linux_binaries` branch of upstream's pre-compiled 64-bit Linux binaries.
+
+**Build from source** (one command, no root, ~1 minute):
+
+```bash
+cd ~/LCModel
+make                     # gfortran -ffpe-summary=none -std=legacy -O3 LCModel.f -o LCModel
+./LCModel < /dev/null    # prints its banner and exits; proves it runs
+```
+
+`make FC=<compiler>` if `gfortran` is absent and you have another Fortran
+compiler. If the server has no compiler at all, take the pre-built binary
+instead:
+
+```bash
+cd ~/LCModel && git checkout linux_binaries
+```
+
+### Where the pipeline looks for it
+
+`$LCMODEL_BINARY` if set, otherwise **`~/LCModel/LCModel`** — so cloning to
+`~/LCModel` and building in place needs no configuration. To put it elsewhere:
+
+```bash
+export LCMODEL_BINARY=/opt/lcmodel/bin/LCModel     # bash/zsh
+setenv LCMODEL_BINARY /opt/lcmodel/bin/LCModel     # csh/tcsh
+```
+
+`mrsi-recon --lcmodel /path/to/LCModel` overrides both for one run. A missing
+binary fails immediately with the path it tried, not deep inside a fit.
+
+### The basis set
+
+**This is the part people forget.** LCModel needs a basis set matching the
+sequence, and it is *not* in this repository — it is a ~10 MB binary file that
+must be copied across with the code:
+
+```bash
+rsync -av ~/Desktop/local_lcmodel/basis-sets/slaser_30ms_37c_no_mm_pol_Oct_22.basis \
+      user@server:~/basis-sets/
+```
+
+Point the tools at it with `$MRSI_BASIS`, or per-run with `--basis`:
+
+```bash
+export MRSI_BASIS=~/basis-sets/slaser_30ms_37c_no_mm_pol_Oct_22.basis
+```
+
+> ⚠️ The built-in fallback is a **macOS Desktop path** from the development
+> machine and will not exist anywhere else. Set `$MRSI_BASIS` (or pass `--basis`)
+> on any other host, or the first fit fails with `basis set not found`.
+
+> ⚠️ **The basis must match the acquisition.** The shipped default is
+> sLASER 30 ms, 37 °C, no MM (`slaser_30ms_37c_no_mm_pol`) — the macromolecule
+> and lipid components come from LCModel's own internal simulation, not the
+> basis. A basis for a different sequence, TE or field strength will fit, and
+> will be wrong.
+
+### The licence key
+
+The control files carry `KEY = 210387309`, taken from the lab's reference
+control file, and it works with the free distribution. If a new install ever
+rejects it, the key is a single field in `lcmodel/control.py` (`DEFAULT_KEY`) —
+substitute the one your installation reports rather than editing every control.
+
+### Verify the whole chain
+
+```bash
+cd ~/mrsi-lcmodel-pipeline
+uv run mrsi-recon --data-dir ~/mrsi_data/testcsi_sim --out-dir ~/out
+```
+
+`testcsi_sim` is the simulated study whose answer is known, so this checks the
+reader, the recon, LCModel and the basis in one command. Expect NAA ≈ 1.11 and
+Glu ≈ 0.78 against Cre+PCr (see the manual's *Simulated study* section). If the
+numbers are wildly off, suspect the basis before the code.
+
+## 5. Copy the study data
 
 Data is never in the repo. Send study folders over:
 
@@ -179,7 +288,7 @@ Data is never in the repo. Send study folders over:
 rsync -av ~/Desktop/mrsi_data/testcsi_test/ user@server:~/mrsi_data/testcsi_test/
 ```
 
-## 5. Run
+## 6. Run
 
 Run from **inside the project folder** (`uv run` needs `pyproject.toml` in the
 current directory or a parent), and create the output folder first — `mrsi-figures`
@@ -188,6 +297,10 @@ makes its own, but `mrsi-pipeline --out` will not create a missing parent:
 ```bash
 cd ~/mrsi-lcmodel-pipeline
 mkdir -p ~/out
+
+# Recon + fit: P-file -> per-voxel LCModel fits -> the CSV. NEEDS LCModel (§4).
+# Everything below consumes its output, so this runs first.
+uv run mrsi-recon --data-dir ~/mrsi_data/testcsi_test --out-dir ~/out --workers 12
 
 # Per-ROI metabolite summaries
 uv run mrsi-pipeline --data-dir ~/mrsi_data/testcsi_test --scan-id testcsi53 \
@@ -199,6 +312,10 @@ uv run mrsi-figures --data-dir ~/mrsi_data/testcsi_test --exam 32599 \
 ```
 
 Figures are rendered with matplotlib's `Agg` backend, so no display is required.
+
+`--workers` is the number of parallel LCModel processes; one per core is fine, and
+the 81 sub-voxel fits dominate the runtime. Skip `mrsi-recon` if the study already
+has an LCModel CSV — the other two commands only need that file.
 
 ### Batch over several studies
 
@@ -243,7 +360,7 @@ Results are self-naming either way, so nothing collides:
 Pass `--scan-id` / `--exam` explicitly if a folder holds something unusual, and add
 `--metabolite-set all` (etc.) to apply the same settings across the batch.
 
-## 6. Verify
+## 7. Verify
 
 ```bash
 uv sync --extra imaging --extra dev
@@ -289,6 +406,73 @@ uv run mrsi-pipeline --help | grep -- --out-dir     # a recent flag
 
 (If you cloned from GitHub instead of copying, update with `git pull` from inside
 `~/mrsi-lcmodel-pipeline`, then the same conditional `uv sync`.)
+
+## Sharing to another laptop, or to a site without LCModel
+
+### What the other end actually needs
+
+The pipeline splits at the LCModel CSV, and that is the natural handoff point:
+
+| you send | they can run | they need |
+|---|---|---|
+| the repo + a study folder **with** its `_r_subcort.csv` | `mrsi-pipeline`, `mrsi-figures` | `uv` only |
+| the repo + a study folder with only a **P-file** | everything, including `mrsi-recon` | `uv` + LCModel + a basis set |
+
+So **a site with no LCModel is not blocked** — it is blocked only from *making*
+fits. Send finished CSVs and it can do every downstream step: ROI joins, gating,
+tissue-weighted aggregation, Figure-2 panels, phase statistics.
+
+### Setting up a second machine
+
+Same three steps as the server, minus the headless caveats:
+
+1. Install `uv` (§1) and copy or clone the repo (§2).
+2. `uv sync --extra imaging --extra gui` — add `gui` on a laptop; you want it there.
+3. If they will fit spectra, install LCModel and a basis set (§4). If not, skip it.
+
+macOS and Linux both work; `uv` fetches its own Python either way. Nothing in the
+analysis path is platform-specific — but **never copy a `.venv` between machines**
+(see the warning in §2A).
+
+### Sending a study for someone else to analyse
+
+Send the study folder. Segmentation `.txt` files and the LCModel `.csv` are small;
+the P-file is ~257 MB and the DICOMs are large, so include them only if the other
+end needs to re-recon or make figures:
+
+```bash
+# Analysis only — a few hundred kB
+rsync -av --include '*_percentages_*.txt' --include '*_r_subcort*.csv' \
+      --exclude '*' ~/Desktop/mrsi_data/testcsi_test/ them:~/mrsi_data/testcsi_test/
+
+# Everything, including the P-file and DICOMs
+rsync -av ~/Desktop/mrsi_data/testcsi_test/ them:~/mrsi_data/testcsi_test/
+```
+
+> ⚠️ **Study folders hold subject data.** The repository holds none by design, and
+> the rsync exclusions in §2 keep rendered brain panels and the built manual off
+> other machines. Sending study folders is a separate decision from sending code —
+> make it under whatever governance the data sits under, not by habit.
+
+### If they do want to fit spectra
+
+Point them at §4. LCModel is free (BSD 3-clause), builds from source with one
+`make`, and pre-built Linux binaries exist — so "this site has no LCModel" is a
+half-hour problem, not a licensing one. They will also need **your basis set**:
+it is not in the repository, and fits made against a different basis are not
+comparable with yours.
+
+### Checking two installs agree
+
+Send `testcsi_sim` — the simulated study — and have both ends run it:
+
+```bash
+uv run mrsi-recon --data-dir ~/mrsi_data/testcsi_sim --out-dir ~/out
+```
+
+Its answer is known, so the two installs can be compared against the truth rather
+than against each other. This catches a wrong basis, a different LCModel build, or
+a stale copy of the code in one command.
 
 ## Running the GUI remotely (optional)
 
@@ -336,3 +520,14 @@ Check they are not merely off-PATH first (`ls -l /usr/bin/git`).
 
 **No network on the server.** Use the wheelhouse recipe in step 3. Once installed,
 the analysis itself never needs the network.
+
+**`LCModel binary not found at …`.** LCModel is a separate install (§4). Either
+clone and `make` it at `~/LCModel`, or set `$LCMODEL_BINARY` to where yours is.
+
+**`basis set not found: /Users/…/Desktop/local_lcmodel/…`.** The built-in default
+is the development machine's path. Copy your basis set over and set
+`$MRSI_BASIS`, or pass `--basis` (§4).
+
+**Fits run but the numbers look wrong.** Suspect the basis set before the code —
+a basis for a different sequence, TE or field strength will fit happily and be
+wrong. Run `mrsi-recon` on `testcsi_sim`, whose answer is known (§4).
