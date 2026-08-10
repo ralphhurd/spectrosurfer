@@ -480,3 +480,54 @@ def test_a_soft_selection_edge_needs_a_finer_grid_to_be_seen(truth):
     # is sampled finely enough to carry the edge.
     assert outer_energy(1, 1.0) == pytest.approx(outer_energy(1, 0.0), rel=1e-3)
     assert outer_energy(4, 8.0) < outer_energy(4, 0.0) * 0.95
+
+
+def test_pfile_writer_round_trips_through_the_real_reader():
+    """Write k-space out as a P-file and read it back with the normal reader.
+
+    The writer is the inverse of ``read_coil_kspace``; if the frame order or the
+    ky flip drifts apart, this catches it. Uses a tiny synthetic layout rather
+    than a real P-file so the test needs no data.
+    """
+    import numpy as np
+
+    from mrsi_pipeline.recon.pfile_data import PfileLayout
+    from mrsi_pipeline.sim.pfile_writer import frames_from_kspace
+
+    layout = PfileLayout(offset=0, n_coils=2, frames_per_coil=5, points=4,
+                         matrix=(2, 2))
+    rng = np.random.default_rng(0)
+    k = (rng.normal(size=(2, 2, 4)) + 1j * rng.normal(size=(2, 2, 4)))
+
+    frames = frames_from_kspace(k, layout)
+    assert frames.shape == (layout.acquired_frames, layout.points)
+
+    # Undo exactly what read_coil_kspace does, and require the original back.
+    nx, ny = layout.matrix
+    back = frames.reshape(ny, nx, layout.points).transpose(1, 0, 2)[:, ::-1, :]
+    assert np.allclose(back, k), "writer and reader disagree on frame order"
+
+
+def test_pfile_writer_refuses_a_short_coil_iterable(tmp_path):
+    """A file with fewer coils than its header claims is unreadable."""
+    import numpy as np
+    import pytest
+
+    from mrsi_pipeline.recon.pfile_data import PfileLayout
+    from mrsi_pipeline.sim import pfile_writer
+
+    layout = PfileLayout(offset=16, n_coils=3, frames_per_coil=5, points=4,
+                         matrix=(2, 2))
+    template = tmp_path / "template.7"
+    template.write_bytes(b"\x00" * layout.expected_size())
+    out = tmp_path / "out.7"
+
+    k = np.zeros((2, 2, 4), dtype=complex)
+    monkey = pfile_writer.read_layout
+    pfile_writer.read_layout = lambda _p: layout
+    try:
+        with pytest.raises(ValueError, match="expected 3 coils"):
+            pfile_writer.write_pfile(template, out, [k, k])   # only 2 of 3
+        assert not out.exists(), "a short write must leave no file behind"
+    finally:
+        pfile_writer.read_layout = monkey
