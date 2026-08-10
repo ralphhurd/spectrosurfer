@@ -221,6 +221,26 @@ instead:
 cd ~/LCModel && git checkout linux_binaries
 ```
 
+That branch holds upstream's installer and `lcm-core.txz`; the executable inside
+it is `.lcmodel/bin/lcmodel`. If the server has neither a compiler **nor** a
+route to GitHub, extract it on a machine that has the clone and copy just that
+one file over — it is statically linked, so it needs nothing else:
+
+```bash
+git -C ~/LCModel show origin/linux_binaries:lcm-core.txz > /tmp/lcm-core.txz
+tar xJf /tmp/lcm-core.txz -C /tmp .lcmodel/bin/lcmodel
+rsync -av --rsync-path="mkdir -p ~/LCModel && rsync" \
+      /tmp/.lcmodel/bin/lcmodel user@server:~/LCModel/LCModel
+```
+
+> `rsync` does not create the destination's parent directory, which is what the
+> `--rsync-path` trick above is for. Without it you get
+> `change_dir "…/LCModel" failed: No such file or directory`.
+
+⚠️ **That binary is Linux x86-64 only.** A compiled LCModel does not travel
+between platforms — see [the table under *Sharing*](#if-they-do-want-to-fit-spectra)
+before sending one to a laptop.
+
 ### Where the pipeline looks for it
 
 `$LCMODEL_BINARY` if set, otherwise **`~/LCModel/LCModel`** — so cloning to
@@ -462,6 +482,38 @@ half-hour problem, not a licensing one. They will also need **your basis set**:
 it is not in the repository, and fits made against a different basis are not
 comparable with yours.
 
+**A compiled binary only travels within a platform**, so what you can send
+depends on what they run:
+
+| their machine | send a binary? | why |
+|---|---|---|
+| **Linux x86-64** | **yes** | upstream's build is *statically linked* — nothing to satisfy, drop it in and run |
+| **macOS, Apple Silicon** | only if they also have Homebrew `gcc` | a normal `make` build links against `/opt/homebrew/…/libgfortran.5.dylib` and `libquadmath.0.dylib` |
+| **macOS, Intel** | **no** | an Apple Silicon build is `arm64`; it will not run |
+| Windows | no | no build in this distribution |
+
+**Linux is a copy; macOS is a one-minute build.** For a Mac, the honest advice is
+`brew install gcc && make` on their own machine rather than sending anything.
+
+If you *do* want a Mac binary that travels, bake the runtime in:
+
+```bash
+cd ~/LCModel
+gfortran -ffpe-summary=none -std=legacy -O3 \
+         -static-libgfortran -static-libgcc LCModel.f -o LCModel-portable
+```
+
+That leaves only `libSystem` (which macOS cannot avoid), so it runs on any Apple
+Silicon Mac without Homebrew — still `arm64` only.
+
+Check what you have before assuming:
+
+```bash
+file ~/LCModel/LCModel        # Mach-O arm64 / ELF 64-bit x86-64 / …
+otool -L ~/LCModel/LCModel    # macOS: what it needs at runtime
+ldd    ~/LCModel/LCModel      # Linux: "not a dynamic executable" = static, portable
+```
+
 ### Checking two installs agree
 
 Send `testcsi_sim` — the simulated study — and have both ends run it:
@@ -520,6 +572,35 @@ Check they are not merely off-PATH first (`ls -l /usr/bin/git`).
 
 **No network on the server.** Use the wheelhouse recipe in step 3. Once installed,
 the analysis itself never needs the network.
+
+**`uv: Command not found` — but only over `ssh host 'command'`, while an
+interactive login works.** These are different shells. A one-shot remote command
+may not source `~/.cshrc` / `~/.tcshrc` / `~/.bashrc` at all, so **nothing** you
+put in a startup file is in effect: not the `uv` PATH entry, and not
+`$MRSI_BASIS`. The two symptoms have one cause, and editing the startup file
+again will not fix either.
+
+Use absolute paths and explicit flags for remote one-liners:
+
+```bash
+ssh user@server 'cd ~/mrsi-lcmodel-pipeline && ~/.local/bin/uv run mrsi-recon \
+    --data-dir ~/mrsi_data/testcsi_test --out-dir ~/out \
+    --basis ~/basis-sets/slaser_30ms_37c_no_mm_pol_Oct_22.basis'
+```
+
+The startup-file entries are still worth having — they apply when you log in and
+work at the prompt. It is only the `ssh host 'cmd'` form that skips them.
+
+**csh/tcsh quirks that bite when scripting a remote host.** Two, both of which
+look like something else:
+
+* **`>>` will not create a missing file** — `echo … >> ~/.cshrc` fails with
+  `No such file or directory` if `.cshrc` does not exist yet. Use `>>!`.
+* **Referencing an undefined variable aborts the whole command line.** So
+  `ssh host 'echo $MRSI_BASIS; ls -l …'` prints `MRSI_BASIS: Undefined variable.`
+  and silently runs *none* of the rest. Use `printenv MRSI_BASIS`, which returns
+  empty instead of aborting — otherwise a diagnostic command hides the very
+  thing you are diagnosing.
 
 **`LCModel binary not found at …`.** LCModel is a separate install (§4). Either
 clone and `make` it at `~/LCModel`, or set `$LCMODEL_BINARY` to where yours is.
