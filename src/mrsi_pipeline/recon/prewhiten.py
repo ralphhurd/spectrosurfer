@@ -15,11 +15,9 @@ This is lossless in principle, unlike randomisation or apodisation — a change 
 basis, not a discarding of information.
 
 **The sensitivity estimate is what makes or breaks this.** Taking ``s`` from the
-first FID point — as the existing combination does — is catastrophic here: that
-point is dominated by residual water, whose phase tracks B0 per voxel and does
-not match the metabolites'. Weighting metabolites by a water-derived phase
-destroys SNR (16.9 -> 4.6 on `testcsi53`). Estimating ``s`` from the **NAA peak**
-instead recovers it and then some:
+first FID point — as the existing combination does — is catastrophic here
+(16.9 -> 4.6 on `testcsi53`). Estimating ``s`` from the **NAA peak** instead
+recovers it and then some:
 
 ===========================  =======  ============
 sensitivity from             Ψ = I    measured Ψ
@@ -29,6 +27,34 @@ NAA band sum (1.8-2.2 ppm)       7.0           8.9
 **NAA peak**                    13.8          18.5
 metabolite band sum              6.0           7.6
 ===========================  =======  ============
+
+⚠️ **WHY t=0 fails is NOT known, and an earlier version of this docstring gave a
+reason that cannot be right.** It said the t=0 point is dominated by residual
+water, "whose phase tracks B0 per voxel and does not match the metabolites'".
+Two things rule that out:
+
+* **Roemer is invariant to a per-voxel phase.** Such a phase is common to every
+  channel at that voxel, so ``s -> s·e^{iφ}`` leaves ``sᴴ Ψ⁻¹ s`` unchanged and
+  merely rotates the output. It cannot cost magnitude SNR.
+* **The existing combination uses the same point for both phase and magnitude**
+  (``combine.phase_align`` and ``combine.coil_weight``, both off ``fid[..., 0]``)
+  and is the 16.9 baseline it is being compared against.
+
+So a water-derived reference is not what failed; whatever went wrong is in the
+**relative inter-channel** estimate under ``Ψ⁻¹``, and it is unmeasured. ⚠️ This
+correction is an argument from the code and the algebra, **not a measurement** —
+the 4.6 itself is real and reproducible.
+
+⚠️ **Isolated residual water has never been tried as ``s``.** The t=0 point is a
+time-domain proxy carrying the whole spectrum, not the water resonance.
+:func:`~mrsi_pipeline.recon.ecc.water_reference` already produces the isolated
+resonance (40 Hz low-pass about water) and has never been passed to
+:func:`sensitivity_map`. ⟹ **Do not cite the 4.6 as evidence that a water
+reference fails** — it does not test one. RH closed the prewhitening question on
+2026-08-09 (legacy stays), so this is recorded as a limit of the negative result,
+not as work outstanding. The settling run, if it ever reopens, needs no LCModel:
+pass ``water_reference``'s complex output as ``s`` and compare NAA SNR on the
+centre 5x5 against the NAA-peak estimate.
 
 Against the existing combination's 16.9, the NAA-peak Roemer estimate gives
 **+9.3 % on NAA**, and the gain is not an artefact of tuning on the band being
@@ -157,8 +183,11 @@ applying a per-voxel scalar weight. Peak memory stays at one channel either way
 #: is water-dominated and so tracks each voxel's B0 offset, where NAA-based
 #: alignment is weaker and noisier, so 81 voxels add less coherently. Consistent
 #: with a water-derived correction (post-ZF ECC) fixing precisely this.
-#: ⚠️ **Untested** — measure per-voxel frequency/phase spread after each
-#: alignment before treating it as established.
+#: ⚠️ **UNTESTED, AND NOT BEING TESTED.** The measurement that would settle it —
+#: per-voxel frequency and phase spread after each alignment — was specified and
+#: then DROPPED when RH closed the prewhitening question on 2026-08-09 ("stay
+#: with legacy"). It is a plausible story with nothing behind it; treat it as a
+#: loose end in the record, not as a finding.
 #:
 #: ⚠️ Scope: one P-file, one implementation. And N_eff is a VARIANCE ratio, so
 #: x2.48 here is not comparable to the x1.4 amplitude S/N figures elsewhere.
