@@ -76,11 +76,13 @@ def build_parser() -> argparse.ArgumentParser:
                         "template so channels differ as they really do.")
     p.add_argument("--water-ratio", type=float, default=27.0,
                    help="Residual water, as a multiple of the metabolite peak. "
-                        "⚠️ NOT optional in practice: post-ZF ECC is on by "
-                        "default and estimates its phase from water, so a "
-                        "water-free simulation gets a phase correction fitted to "
-                        "noise — which inverts NAA while leaving Cr upright. "
-                        "Must stay above sim.phantom.MIN_WATER_RATIO_FOR_ECC.")
+                        "⚠️ There is no physical water-free condition — every "
+                        "real acquisition and every basis spectrum carries "
+                        "residual water — so this is not a knob to turn to zero. "
+                        "It is enforced because a water-free simulation makes "
+                        "post-ZF ECC fit its phase to noise, which inverts NAA "
+                        "while leaving Cr upright. Must stay above "
+                        "sim.phantom.MIN_WATER_RATIO_FOR_ECC.")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--scan-id", default="testcsi_sim",
                    help="Prefix for the segmentation files written alongside.")
