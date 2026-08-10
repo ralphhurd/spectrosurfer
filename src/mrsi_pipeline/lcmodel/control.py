@@ -91,6 +91,28 @@ DEFAULT_SDDEGZ = 3.0
 DEFAULT_SDDEGP = 3.0
 
 
+#: Metabolite sums reported alongside the individual concentrations.
+#:
+#: These reproduce the LCModel defaults this basis actually resolves — the ones
+#: already present in every CSV — **plus** ``GPC+Pch``, which the default list
+#: misses on a spelling mismatch (see ``LCModelControl.combinations``).
+#: ⚠️ Setting ``NCOMBI`` replaces the built-in list entirely, so dropping a name
+#: from here removes that column from every future fit. The names are taken from
+#: the reference ``.tab``, not from a CSV header — LCModel **truncates** display
+#: names in the CSV (``MM14+Lip13a+L``), and a first attempt to reconstruct that
+#: one from the CSV silently lost ``+MM12``.
+DEFAULT_COMBINATIONS: tuple[str, ...] = (
+    "NAA+NAAG",
+    "Cre+PCr",
+    "GPC+Pch",
+    "Glu+Gln",
+    "Lip13a+Lip13b",
+    "MM14+Lip13a+Lip13b+MM12",
+    "MM09+Lip09",
+    "MM20+Lip20",
+)
+
+
 @dataclass(frozen=True)
 class ShiftDamping:
     """One ``CHSDSH``/``ALSDSH`` pair: a tight shift prior on a metabolite.
@@ -151,6 +173,24 @@ class LCModelControl:
     # --- priors -----------------------------------------------------------
     #: Simulated components. Default: none — see MM30_CHSIMU above for why the
     #: MM30 resonance is not applied.
+    #: Metabolite sums LCModel should report as extra rows. Declaring ANY
+    #: replaces LCModel's whole built-in list, so this must repeat the defaults
+    #: we rely on as well as the addition.
+    #:
+    #: 🔑 **Why it is declared at all: LCModel's default total-choline
+    #: combination is ``GPC+PCh``, and this basis spells the metabolite
+    #: ``Pch``.** The name does not resolve, so the default is silently dropped
+    #: and no total-choline row is produced — which is why ``NAA+NAAG``,
+    #: ``Cre+PCr`` and ``Glu+Gln`` appear in the CSVs and ``GPC+Pch`` does not.
+    #:
+    #: Total choline matters because ``Pch``'s truth is **zero** in the phantom
+    #: (it fitted to zero in the reference), so anything LCModel puts there is
+    #: GPC that has leaked. GPC alone reads −43 % on a broad-line 3×3 where
+    #: GPC+Pch reads +2.9 %, and at zero noise the two are identical — so the
+    #: sum never costs anything and protects against the split. Contrast Glx,
+    #: where Gln's truth is **not** zero and the sum inherits a real error.
+    combinations: tuple[str, ...] = DEFAULT_COMBINATIONS
+
     nsimul: int | None = None
     chsimu: tuple[int, str] | None = None
     chrato: tuple[int, str] | None = None
@@ -187,6 +227,11 @@ class LCModelControl:
         out.append(f" ECCDON=.{'TRUE' if self.eccdon else 'FALSE'}.\n")
         out.append(f" sddegz={self.sddegz:8.1f}\n")
         out.append(f" sddegp={self.sddegp:8.1f}\n")
+
+        if self.combinations:
+            out.append(f" NCOMBI = {len(self.combinations)}\n")
+            for i, name in enumerate(self.combinations, start=1):
+                out.append(f" CHCOMB({i}) = '{name}'\n")
 
         if self.nsimul is not None:
             out.append(f" NSIMUL = {self.nsimul}\n")

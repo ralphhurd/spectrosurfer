@@ -167,8 +167,8 @@ def test_metabolite_set_resolution(tmp_path):
         structure_paths={},
         metabolite_set="core",
     )
-    available = ["NAA", "Gln", "Glu", "GPC", "MYO", "Glu+Gln", "Cre+PCr", "Lac"]
-    assert resolve_metabolite_set(available, cfg) == ["NAA", "Gln", "Glu", "GPC", "MYO"]
+    available = ["NAA", "Gln", "Glu", "GPC+Pch", "MYO", "Glu+Gln", "Cre+PCr", "Lac"]
+    assert resolve_metabolite_set(available, cfg) == ["NAA", "Gln", "Glu", "GPC+Pch", "MYO"]
 
     cfg.metabolite_set = "all"
     got = resolve_metabolite_set(available, cfg)
@@ -191,8 +191,8 @@ def test_core_tolerates_missing_metabolites_but_alt_does_not(tmp_path):
         structure_paths={},
         metabolite_set="core",
     )
-    older = ["NAA", "Gln", "Glu", "Cre+PCr"]  # no GPC, no MYO
-    with pytest.warns(RuntimeWarning, match=r"GPC.*MYO|MYO.*GPC"):
+    older = ["NAA", "Gln", "Glu", "Cre+PCr"]  # no GPC+Pch, no MYO
+    with pytest.warns(RuntimeWarning, match=r"GPC.Pch.*MYO|MYO.*GPC.Pch"):
         assert resolve_metabolite_set(older, cfg) == ["NAA", "Gln", "Glu"]
 
     # Nothing of core present at all is still an error, not an empty report.
@@ -200,8 +200,8 @@ def test_core_tolerates_missing_metabolites_but_alt_does_not(tmp_path):
         resolve_metabolite_set(["Lac", "Cre+PCr"], cfg)
 
     cfg.metabolite_set = "alt"
-    cfg.alt_metabolites = ["GPC"]
-    with pytest.raises(ValueError, match=r"not in CSV: \['GPC'\]"):
+    cfg.alt_metabolites = ["GPC+Pch"]
+    with pytest.raises(ValueError, match=r"not in CSV: \['GPC\+Pch'\]"):
         resolve_metabolite_set(older, cfg)
 
 

@@ -108,6 +108,11 @@ def _reference_control() -> LCModelControl:
         tab=BENCH / "bench_base.tab",
         csv=BENCH / "bench_base.csv",
         nsimul=MM30_NSIMUL, chsimu=MM30_CHSIMU, chrato=MM30_CHRATO,
+        # The legacy control declared no NCOMBI, so it took LCModel's built-in
+        # combinations. Ours declares them explicitly to add GPC+Pch, which the
+        # default list misses on a spelling mismatch — so reproducing the legacy
+        # file byte for byte means switching that off, not weakening the check.
+        combinations=(),
     )
 
 

@@ -24,9 +24,26 @@ DENOMINATOR = "Cre+PCr"
 #: * **Gln fails the noiseless null** — +42 % (measured composite) or −26 %
 #:   (analytic composite) with **zero noise**. A floor of order ±11 % is baked
 #:   into Glx by the truth construction before any noise is added.
-#: * **Glu beats Glx at every SNR**, on both slope and bias (+18.7 % vs +33.4 %
-#:   at S/N <= 12). The two absolute errors share a sign and **add**, so Glx does
-#:   not average them away.
+#: * **Glu beats Glx in this study's SNR regime**, on both slope and bias
+#:   (+18.7 % vs +33.4 % at S/N <= 12), because there the two absolute errors
+#:   share a sign and **add** rather than averaging away.
+#:   ⚠️ **That is regime-specific and an earlier version of this note stated it
+#:   unconditionally.** Measured on a noise ladder, single voxel, medians:
+#:
+#:   =========  =======  =======  ===========  =======
+#:   S/N        Glu      Gln      same sign?   Glx
+#:   =========  =======  =======  ===========  =======
+#:   0-8        +33.8 %  +48.1 %  yes          +35.1 %
+#:   8-15       +21.1 %  +49.7 %  yes          +25.7 %
+#:   15-30      +13.0 %  +29.4 %  yes          +15.7 %
+#:   30-80       +6.6 %   -3.8 %  **no**        +5.0 %
+#:   80+         +9.4 %   -7.2 %  **no**        +7.3 %
+#:   =========  =======  =======  ===========  =======
+#:
+#:   Above S/N ~30 the signs oppose and Glx is *better* than Glu. Noiseless,
+#:   Glu +5.5 % and Gln -27.5 % cancel to Glx **+0.0 %**. So the reason to
+#:   report Glu is that these studies run at S/N 3-8 per voxel; it is not a
+#:   property of Glx in general.
 #: * Gln is 43 %SD even in the well-determined n=81 truth fit.
 #:
 #: Glx is still parsed and still present in the CSVs, and ``Gln`` stays core so
@@ -44,7 +61,29 @@ DENOMINATOR = "Cre+PCr"
 #: * **MYO** is within ±1.5 % on the analytic-composite null. ⚠️ Its bias tracks
 #:   **linewidth** almost alone, where Glu's tracks S/N almost alone — so the two
 #:   respond to different things and a shim change moves them differently.
-CORE_METABOLITES = ["NAA", "Gln", "Glu", "GPC", "MYO"]
+#:
+#: 🔑 **Choline is reported as the SUM ``GPC+Pch``, and this is NOT the Glx
+#: mistake.** The two cases are structurally different:
+#:
+#: * ``Pch``'s truth is **zero** — it fitted to zero in the reference — so it is
+#:   not a quantity being measured but an empty bin the fit can spill GPC into.
+#:   The sum therefore only re-absorbs leakage and can never inherit an
+#:   independent error. Measured: identical to GPC alone at zero noise and at
+#:   every S/N above ~8, and **-2.0 % against GPC's -7.2 % below S/N 8**; on a
+#:   broad-line 3x3, +2.9 % against GPC's **-43.2 %**.
+#: * ``Gln``'s truth is **not** zero, so Glx mixes a good estimate with an
+#:   independently bad one and inherits its error.
+#:
+#: ⟹ **good + empty is safe; good + bad is not.** ⚠️ LCModel does not produce
+#: this column by default: its built-in combination is ``GPC+PCh`` and this basis
+#: spells the metabolite ``Pch``, so the name silently fails to resolve. It is
+#: declared explicitly in ``lcmodel.control.DEFAULT_COMBINATIONS``; CSVs fitted
+#: before that change lack the column and are reported without it, with a
+#: warning.
+#: ⚠️ The phantom cannot say whether a **genuinely non-zero** PCho would be
+#: recovered — its truth never contains any. That limit is itself an argument
+#: for the sum, and is why the field reports total choline.
+CORE_METABOLITES = ["NAA", "Gln", "Glu", "GPC+Pch", "MYO"]
 
 #: Tissue-class segmentation files (used for gm/(gm+wm) and QC, not ROIs).
 GM_TOKEN = "gm"
