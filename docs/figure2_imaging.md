@@ -46,17 +46,16 @@ up in one directory:
 
 ```bash
 mrsi-recon   --data-dir ~/Desktop/mrsi_data/testcsi_test --out-dir ~/Desktop/out
-mrsi-figures --data-dir ~/Desktop/mrsi_data/testcsi_test --out-dir ~/Desktop/out \
-             --scan-id testcsi53
+mrsi-figures --data-dir ~/Desktop/mrsi_data/testcsi_test --out-dir ~/Desktop/out
 # -> out/32599_figures/{32599_panelA,32599_panelB,32599_panelC,32599_panelD}.png
 ```
 
-It is **copied, not moved** — the recon owns that file and runs on its own. Pass
-`--scan-id` whenever several studies share an `--out-dir`: without it only a
-single unambiguous `*_panelC_spectra.png` is accepted, so a batch out-dir yields
-none rather than risking another study's spectra. `--panel-c` names one
-explicitly; `--no-panel-c` skips the step. Running `mrsi-figures` before any
-recon simply prints a note and writes A/B/D as before.
+It is **copied, not moved** — the recon owns that file and runs on its own. The
+scan id is detected from `--data-dir`, so a batch writing every study into one
+`--out-dir` still collects the right panel C per study without an extra flag;
+`--scan-id` overrides it, `--panel-c` names a file explicitly, `--no-panel-c`
+skips the step. Running `mrsi-figures` before any recon simply prints a note and
+writes A/B/D as before.
 
 Each sub-voxel is divided by **its own** measured noise SD, so the y axis is in
 units of noise and the shared scale compares SNR across the grid directly. On a

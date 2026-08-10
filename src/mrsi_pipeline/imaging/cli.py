@@ -57,8 +57,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "A/B/D. Found automatically in --out-dir when omitted.")
     c.add_argument("--scan-id",
                    help="Scan id used to pick this study's panel C out of a shared "
-                        "--out-dir. Without it, only an unambiguous single match "
-                        "is used.")
+                        "--out-dir. Auto-detected from --data-dir when omitted, so "
+                        "a batch loop needs no extra flag.")
     c.add_argument("--no-panel-c", action="store_true",
                    help="Do not collect panel C even if one is present.")
     return p
@@ -121,6 +121,13 @@ def main(argv: list[str] | None = None) -> int:
 
     panel_c = None
     if not args.no_panel_c:
+        if not args.scan_id and args.data_dir:
+            # A batch writes every study into one --out-dir, so the scan id is
+            # what keeps this study's spectra from being filed under another's.
+            # It is derivable from the study folder, so do not make the user
+            # pass it; mrsi-pipeline detects it the same way.
+            from ..io.config import detect_scan_id
+            args.scan_id = detect_scan_id(args.data_dir)
         panel_c = args.panel_c or find_panel_c(args.out_dir, args.scan_id)
         if args.panel_c and not Path(args.panel_c).is_file():
             raise SystemExit(f"error: --panel-c {args.panel_c} does not exist")
