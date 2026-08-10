@@ -4,67 +4,64 @@ A standalone summary of the forward-model study and the recon decisions it
 supports. Numbers here are measured; `docs/recon-plan.md` §3.11 carries the
 detail and the caveats, and every result is reproducible with `mrsi-bias`.
 
-> ## State at pause — 2026-08-08
+> ## State at pause — 2026-08-09
 >
-> All three arms are run, plus the gate, weighting and background conditions.
-> `main` at `2521ffb`, 439 tests green. ⚠️ **Seven commits are unpushed**; the
-> `git push` was blocked by a permission classifier, not by git. Archival for
-> this project is git history, so that is the first thing to fix.
-> **This document and `docs/recon-plan.md` §3.11 are the record**; the scratch
-> runs behind them are not kept, so anything re-opened needs a re-run.
+> `main` at `c6f6023`, 444 tests green, pushed. **This document and
+> `docs/recon-plan.md` §3.11 are the record**; scratch runs are not kept, so
+> anything re-opened needs a re-run.
+>
+> ### 🐛 Everything below was re-run: the phantom's Fermi filter was inverted
+> `fermi_axis` returns a window centred on the k-space origin — where the
+> scanner puts DC — but the phantom's forward transform emits DC at (0, 0). The
+> window was therefore applied **as a high-pass**, multiplying the phantom's DC
+> by 0.004 and passing its corners at 1.0. On the centre 5×5 with nothing else
+> switched on, NAA came out at **1.8 %** of its unfiltered value. Fixed
+> (`42268ca`), with a regression test that pins the *direction*.
+>
+> ⚠️ **Every `fermi=True` phantom number in this study predates that fix and has
+> been replaced.** The noiseless null tests are unaffected — they ran
+> `fermi=False`. Real-data results are unaffected throughout: the bug was in the
+> phantom's own path, never in the recon.
+>
+> **Three calibrations turned out to have been fitted to compensate for it**, and
+> a fitted constant that "works" is evidence about the fit, not the scanner:
+> `ARM1_SIGMAS` (×16 — the old ladder landed at median S/N 100, missing the
+> S/N 3-15 regime the study exists to probe), the pair's linewidth and B0
+> (0.060 → 0.050 and 3.55 → 2.21 Hz), and the ECC calibration constants
+> (withdrawn).
 >
 > **Settled and safe to use:** the Fermi 75/40 default and the formula error
-> behind it (§2); ECC's SNR gain and its inertness alongside LCModel (§3);
-> average-then-fit at the SNR these studies run (§4); arm 2's slope compression
-> (§4, **re-confirmed 2026-08-08 and shown taper-independent**); the gate and
-> weighting recommendations (§5); `DKNTMN` 0.02 on two backgrounds (§7).
+> behind it (§2); ECC's mechanism, now measured directly on the P-file (§3);
+> average-then-fit at the SNR these studies run (§4); the gate recommendations
+> except the S/N floor (§5); arm 3's null (§6); `DKNTMN` 0.02 (§7); the
+> truncated-truth analysis and `analytic_composite` (§8).
 >
-> ### What changed on 2026-08-08 — the truncated truth (§8)
-> The `.COORD` ends at 4.30 / 0.097 ppm with the baseline still **11-15 % of
-> peak**, so zeroing beyond it is a step that rings through the whole spectrum.
-> ✅ **Fixed at source by `truth.analytic_composite()`** — a 10-Gaussian
-> full-band fit that decays on its own. ✅ **Arms 1-3 were re-run and the
-> published numbers survive**: the artefact is large in a noiseless null but
-> **second-order at realistic SNR**, because MYO's bias is driven by linewidth
-> and Glu's by S/N, both of which swamp it. **Nothing in §§2-7 needs restating.**
+> **Corrected — do not quote the old values:**
+> 1. **Arm 3's ×4 hint is withdrawn** (§6): ρ +0.22 (p 0.58) against a published
+>    +0.47. And ×2 now *overshoots* in vivo (FWHM 0.076 vs 0.048), so the null
+>    passes at a condition harsher than reality. `DEFAULT_MAP_SCALES` is stale.
+> 2. **The S/N-floor gate flipped sign** (§5): +2.6 % where it was −6.1 % and
+>    described as helping. ⚠️ n=1 per cell — reproduce before acting on it.
+> 3. **"ECC-derived S/N counts, with no consistent direction"** (§3): the first
+>    half holds, the second does not — ECC now sits consistently 0.6-3.6 points
+>    higher at matched achieved S/N.
 >
-> **Corrected, do not quote the old values:**
-> 1. ❌ **Arm 3's ×4 hint is WITHDRAWN** (§6). rho **+0.22 (p 0.58)**, thirds
->    flat, against the published +0.47 / p 0.21 / +41 %. The null at ×2 holds
->    (rho −0.37, p 0.33) and ×2 now *overshoots* in vivo, so it is tested harsher
->    than reality.
-> 2. ⚠️ **`run_arm2`'s default sigmas do not reach its own headline.** They span
->    S/N 45-136; the slope compression is at S/N 7. Use
->    `sigmas=(1.1e-3, 2.3e-3, 4.5e-3, 1.0e-2, 2.4e-2)`, which reproduces the
->    published table. The "defaults reproduce §3.11" claim in `cli.py` is false
->    for arm 2 until this is baked in.
+> **Method limits that bound everything here:**
+> * ⚠️ **`replicates=8`, the default in every arm, is inadequate below S/N ~10.**
+>   The fitted Glu is right-skewed there (bounded at zero, unbounded above), and
+>   n=8 subset means span **78 %** at a single titration point. **Prefer
+>   medians** — the median slope's error bar is 8× tighter. Any low-S/N number
+>   taken from 8 replicates is provisional.
+> * ⚠️ **There is no clean noise-only band in this data.** Apparent noise level
+>   falls monotonically with distance from the spectrum (ρ = −0.943), from 1.37×
+>   beside the water to 0.86× far out. Water sidebands account for the band next
+>   to water; a separate NAA-linked component accounts for the rest.
+> * ⚠️ **Absolute Glx is not reportable** and has been dropped as a default
+>   endpoint: it fails the noiseless null by tens of percent with *zero* noise.
 >
-> **Needs a re-run before it is quoted:**
-> 3. **The §6b shim diagonal and the 244 points/ppm slope.** The non-metabolite
->    background share moves along that sweep (0.50 → 0.24 of peak), so part of
->    the trend is the background, not the shim. Re-run with the background share
->    held constant before the Glu zero-crossing near 0.04 ppm is treated as real.
->
-> **Open, not started:**
-> 4. **The residual ~1.2× linewidth shortfall** after the sampling fix.
->    `resample_map`'s averaging of the 9×9 map onto the 16×16 grid is the
->    suspect; unmeasured.
-> 5. **The iron-T2\* arm (§6c)** — waiting on the independent T2\* measurement,
->    and **second-order, not the alarm an earlier draft made of it**: metabolites
->    track the field map rather than water T2\*, and arm 3 already covers the
->    part that reaches the map. Worth running because it is cheap and shares its
->    sign with the biology, not because it is expected to be large. Use the
->    **metabolite** T2\*, not water.
-> 6. **`DEFAULT_TAPER_PPM` is 0.06 and probably should go back to 0.0** — it was
->    a workaround for the band-edge step, superseded by the analytic composite,
->    and it costs GPC ~6 points in every S/N bin. Left at 0.06 because RH asked
->    for the arms at 0.06; **RH's call, not a silent revert.**
-> 7. **Absolute Glx remains unquotable.** Gln fails the noiseless null at +42 %
->    (measured composite) or −26 % (analytic) with zero noise.
->
-> **Parked at RH's direction:** LCModel's FWHM under-reporting as a thing to
-> correct — it is characterised (§2, §7) and explains the knot counts, but is
-> not being chased further.
+> **Still open:** the §6b shim diagonal (background share moves along the sweep);
+> the ~1.2× `resample_map` linewidth shortfall; the iron-T2\* arm (§6c, awaiting
+> an independent measurement, second-order).
 
 One framing point before anything else. **The truth is defined, not inherited.**
 The in vivo fit supplies plausible numbers for a ground truth; it is not a
@@ -92,16 +89,29 @@ the reproduction.
 | metabolite lineshapes | the `.basis`, so any linewidth from 0.0187 ppm up is reachable |
 | non-metabolite composite | the `.COORD`'s baseline + MM + Lip curves, **35 % of peak** |
 | linewidth | 1.25 Hz Lorentzian (metabolite T2) ⊗ a swept Gaussian (T2\*) |
-| residual water | 2.0 Hz Lorentzian (T2 = 159 ms, measured) at **16×** the tallest metabolite |
-| B0 dispersion | per-voxel offsets, SD **3.55 Hz** from ECC's own linear term |
+| residual water | 2.0 Hz Lorentzian (T2 = 159 ms, measured) at **27×** the tallest metabolite |
+| B0 dispersion | per-voxel offsets, SD **2.21 Hz** — the phase map's own figure |
 | eddy currents | measured transient, 0.96 rad in a typical voxel, τ = 40 ms |
 | chemical shift displacement | per-metabolite selected volumes at 12 kHz refocusing |
 | noise | per phase encode, own seed, added in k-space |
 
 **The `.COORD` was the unlock.** It carries one curve per component *including*
 the MMs and lipids, which are LCModel `NSIMUL` terms present in no basis file.
-So the non-metabolite background needs no reconstruction, and an unscaled
-rebuild *is* LCModel's own fit — truth is exact by construction.
+So the non-metabolite background needs no reconstruction.
+
+> ⚠️ **"Truth is exact by construction" was too strong, and §8 shows why.** The
+> `.COORD` stops at the fit limits, where the baseline is still 11-15 % of peak,
+> so rebuilding from it and zeroing beyond is a step that rings. The noiseless
+> null is clean for the well-conditioned metabolites (NAA +0.9 %, MYO −2.1 %,
+> GPC +0.6 %) but **has never passed for Gln (+42 %)**. Glx therefore carries a
+> construction floor that no amount of SNR removes — which is why it has been
+> dropped as a reported endpoint.
+
+> ⚠️ Two entries above changed with the 2026-08-09 recalibration: water is
+> **27×** because its denominator now excludes the composite (the same physical
+> water — see `ARM1_WATER_RATIO`), and B0 is **2.21 Hz** because 3.55 floors the
+> summed linewidth at 0.067 ppm against a real 0.048. The 3.55-over-2.21 choice
+> had been made on the pre-fix phantom.
 
 **What the phantom caught in itself**, each now a regression test:
 
@@ -114,7 +124,14 @@ rebuild *is* LCModel's own fit — truth is exact by construction.
   not spatial *registration or structure*, which is what slipped through here.
 - **A noiseless null test is the spline overfitting, not a null test.** It
   invented a residual (Glu +5.4 %, Gln +42.6 %) that vanishes at the SNR the
-  truth was fitted at. Always ≥ 8 realisations at a stated S/N.
+  truth was fitted at. Always run replicates at a stated S/N — but **8 is not
+  enough below S/N ~10**: the fitted Glu is right-skewed there and n=8 subset
+  means span 78 % at one titration point. Prefer medians.
+- 🐛 **The phantom's Fermi filter was applied in the wrong k-space centring**,
+  acting as a high-pass that destroyed 98 % of the signal. See the state box.
+  **A uniform phantom hides this too** — the filter attenuates every voxel
+  equally, so nothing looks displaced or distorted; only comparing the *level*
+  against no-filter reveals it.
 - **The composite silently fell to 2 % of peak instead of 35 %** on the basis
   route, because the two sources are not commensurate. With no background there
   is nothing for the fit to trade against and **no bias appears at all** — the
@@ -221,11 +238,42 @@ realisations:
 | single voxel | ×1.05 | **+1 %** |
 | **5×5 sum** | **×1.34** | **+3 %** |
 
-**ECC is bias-neutral and delivers its SNR gain** — ×1.34 on the sum against the
-×1.41 measured on the SAGE export, and ×1.05 on the voxel, which is the real
-data's signature. Per-linewidth the bias changes scatter −41 % to +56 % around
-that mean with no consistent direction, so the effect is within this
-measurement's noise; the SNR gain is not.
+*(That table is the **pre-Fermi-fix** phantom record — the phantom's filter was
+inverted when it was measured. Read it alongside the P-file measurement below,
+which does not depend on the phantom at all.)*
+
+**ECC is bias-neutral and delivers its SNR gain.**
+
+> 🔑 **Superseded by a direct measurement on the P-file (2026-08-09), which is
+> better evidence than the phantom.** ECC's benefit is a **noise** effect, not a
+> signal one. Adjacent-voxel noise correlation, centre 5×5, read from a
+> signal-free band:
+>
+> | Fermi | ECC | adjacent corr | effective independent voxels |
+> |---|---|---|---|
+> | none | no | 0.649 | 8.0 |
+> | none | yes | 0.301 | 14.3 |
+> | 7510 | no | **0.756** | **4.9** |
+> | 7510 | yes | **0.285** | **12.0** |
+>
+> **The Fermi filter raises the correlation; ECC resets it to a floor of ~0.28
+> whatever the filter.** So the more the filter degrades the effective count,
+> the more ECC recovers — which is why the gain grows with Fermi. Per-voxel
+> noise is unchanged throughout, as a phase-only correction requires, and the
+> **signal is flat**: on a SAGE table of the same study the NAA peak height runs
+> 7400/7200/7400/7400/7600/7600 across all six conditions while noise falls
+> 23-34 %. Our recon reproduces that table (7510+ECC 1.63 against SAGE's 1.62).
+>
+> ⚠️ **Use the centre 5×5.** At 9×9 the decorrelation is incomplete and worsens
+> with the filter (floor 0.344 / 0.374 / 0.434), because the eddy phase varies
+> over that distance. The 5×5 is the block over which ECC actually works.
+>
+> ⚠️ **"ECC-derived S/N counts, with no consistent direction" — half retracted.**
+> Binned by *achieved* S/N the two conditions nearly coincide, so S/N bought by
+> ECC is worth about as much as S/N bought by lower noise. But ECC now sits
+> **consistently 0.6-3.6 points higher** in every bin (3 of 7 beyond 2 SE), so
+> the "no consistent direction" half is false. Small against a 60-point dynamic
+> range, but do not restate it.
 
 **The `DKNTMN` table is likewise overturned**, and the knot confound turns out
 not to need a stiff spline to remove. Same 5×5 sums, refitted:
@@ -283,18 +331,58 @@ matches no single voxel) but only overtakes the SNR benefit at per-voxel S/N
 🔑 **But not for a reason special to the estimator.** Binned by *achieved* S/N
 the two lie on the same bias-vs-SNR curve (Glu +12.6 % vs +12.9 % at S/N 22;
 +8.9 vs +10.6 at 33). The advantage is entirely **averaging moves you along that
-curve**. That makes it actionable rather than mysterious: any other route to
+curve**.
+
+> 🔧 **The curve itself, post-Fermi-fix (arm 1, Glu, binned by achieved S/N).**
+> This is the single most useful number in the study — everything else is a way
+> of moving along it:
+>
+> | achieved S/N | 2-7 | 7-12 | 12-20 | 20-33 | 33-51 | 51-80 | 80-300 |
+> |---|---|---|---|---|---|---|---|
+> | Glu bias, Fermi | +60.0 % | +31.3 % | +18.9 % | +9.8 % | +5.6 % | +4.0 % | +0.9 % |
+> | Glu bias, Fermi + ECC | +63.7 % | +34.9 % | +22.6 % | +11.1 % | +7.5 % | +5.6 % | +1.4 % |
+> | **all conditions** | **+61.8 %** | **+33.2 %** | **+20.5 %** | **+10.5 %** | **+6.5 %** | **+4.8 %** | **+1.1 %** |
+>
+> **Bias is monotone in S/N and roughly halves per doubling** — +62 % at S/N 2-7
+> down to +1 % above 80. The conclusion "bias is reduced at higher S/N, and S/N
+> bought by ECC counts the same as S/N bought any other way" **survives the fix**:
+> at matched achieved S/N the two conditions sit within 0.5-2 points of each
+> other, against a 60-point range across the ladder. See §3 for the one part of
+> that claim that did not survive — ECC's residual offset has a consistent sign. That makes it actionable rather than mysterious: any other route to
 higher SNR buys the same reduction, and fit-then-average structurally cannot,
 because averaging *after* the fit removes variance and not bias.
 
-**The related result for study design** is arm 2's, and it is the one with most
-bearing on the pilot's power. The Glu response is **linear** — curvature ≤ 0.081
-over the physiological range, so there is no non-linearity — **but the slope is
-SNR-dependent**: 1.14 at S/N 63, 0.98 at 31, 0.89 at 16, **0.75 at 7**. At
-S/N ≤ 16 a true 10 % group difference reads as 7.5-8.9 %. The intercept rises to
-compensate, so the *value* stays roughly right while the *differences* shrink —
-the worse failure for a comparative study, since an offset cancels in a group
-comparison and a slope does not.
+**The related result for study design** is the titration slope, and it is the
+one with most bearing on the pilot's power. The Glu response is **linear** —
+curvature ≤ 0.09 over the physiological range — **but the slope compresses at
+low SNR**, and only for fit-then-average. Medians of 40 replicates, bootstrapped
+95 % CIs, identical k-space per point:
+
+| single-voxel S/N | fit-then-average | avg-then-fit, no ECC | avg-then-fit, +ECC |
+|---|---|---|---|
+| 2 | **0.858** [0.643, 1.065] | 0.963 | 0.963 |
+| 4 | **0.934** [0.827, 1.040] | 0.986 | 0.981 |
+| 10 | 0.954 [0.901, 1.042] | 0.979 | 0.989 |
+| 22 | 0.978 [0.955, 1.003] | 0.979 | 0.969 |
+
+**A true 10 % difference reads as 8.6 % for fit-then-average at S/N 2, against
+9.6 % for either averaged estimator.** The intercept rises to compensate, so the
+*value* stays roughly right while the *differences* shrink — the worse failure
+for a comparative study, since an offset cancels in a group comparison and a
+slope does not.
+
+⚠️ **Three caveats, and they matter for how hard this can be pushed.** The CIs
+overlap 1.0 at S/N 2 and 4, so the compression is carried by the **ordering
+across four independent noise levels**, not by any single point. **ECC and
+no-ECC are indistinguishable on slope** — ECC's benefit here is only its S/N
+gain, so do not attribute a slope effect to it. And the effect is **milder than
+the pre-fix record** (published 0.750 at S/N 7; now ~0.95 at S/N 10).
+
+⚠️ **A published arm-2 run reported the slope moving the other way (1.149,
+inflation).** It was sampling: at S/N 2 the fitted Glu is right-skewed, and that
+run's 8 seeds land on the **maximum** of the n=8 subset means at every scale.
+Over 40 replicates the slope is 0.903 ± 0.103 on means and **0.828 ± 0.012 on
+medians**. Compression is right; use medians.
 
 **Crosstalk is clean except Gln** (NAA −0.014, MYO +0.009, GPC +0.003 tCr/tCr),
 which runs **−0.024 at S/N 110 worsening to −0.091 at S/N 3**. Glu+Gln tracks
@@ -334,6 +422,28 @@ dropped voxels genuinely differ.
 | metabolite %SD ≤ 20 | **+16.4 %** | −1.3 % | +0.0 % | **drop** |
 | denominator %SD ≤ 10 | −14.2 % | −4.7 % | +0.2 % | **keep** |
 | S/N floor ≥ 8 | — | −6.1 % | −1.0 % | helps |
+
+> 🔧 **Post-Fermi-fix re-run (2026-08-09), S/N 6 column only** — the rest of the
+> table has not been re-measured, so read the columns above as the pre-fix
+> record and this row as current:
+>
+> | gate | S/N 6, pre-fix | S/N 6, post-fix |
+> |---|---|---|
+> | metabolite %SD ≤ 30 | +0.8 % | **+5.1 %** |
+> | metabolite %SD ≤ 20 | −1.3 % | **+7.6 %** |
+> | denominator %SD ≤ 10 | −4.7 % | −4.4 % |
+> | S/N floor ≥ 8 | −6.1 % | **+2.6 %** |
+>
+> **The two verdicts that carry are unchanged and now stronger**: the metabolite
+> %SD gates push bias **up** (+5 to +8 points where they previously looked
+> neutral at this S/N), and the denominator gate is stable at about −4.5 %.
+>
+> ❌ **The S/N floor's sign flipped, −6.1 % → +2.6 %, so "helps" is withdrawn.**
+> Both runs are **n = 1 per cell**: one noise realisation, one gate setting. A
+> sign flip of this size between two single draws means the cell-to-cell scatter
+> is comparable to the effect, and neither number is evidence about the gate. It
+> is not currently known whether the S/N floor helps or hurts. Reproducing this
+> with replicates is an open item — do not quote either value.
 
 **Drop the metabolite %SD gate.** `%SD = SD/value`, so a voxel that reads high
 gets a low %SD and survives — the gate selects on the quantity being measured,
@@ -391,6 +501,21 @@ simulated blocks now bracket the observed linewidth:
 | **×2** | 0.038 | **0.043** | 0.067 | 0.029 | 36 |
 | **×4** | 0.076 | **0.096** | 0.129 | 0.053 | 17 |
 
+> 🔧 **Post-Fermi-fix re-run, 2026-08-09.** With the phantom's filter no longer
+> destroying the signal the simulated lines come out **much broader**, and the
+> scales no longer mean what the table says:
+>
+> | map | FWHM min | median | max | knots | rho(dispersion, bias) |
+> |---|---|---|---|---|---|
+> | **×2** | 0.057 | **0.076** | 0.115 | 20 | **−0.03** (p 0.93) |
+> | **×4** | — | **0.158** | — | 11 | **−0.85** |
+> | in vivo | 0.033 | **0.048** | 0.076 | 34 | — |
+>
+> ⚠️ **`DEFAULT_MAP_SCALES = (0, 2, 4)` is now stale.** ×2's median 0.076 is
+> in vivo's *maximum*, and ×4 at 0.158 is more than three times in vivo. The
+> in vivo-matching scale is now **below ×1**. Every arm-3 result should be read
+> as a bound measured well beyond the real condition, not as a match to it.
+
 ✅ **At the in vivo-matching ×2 the disqualifying test passes.**
 rho(local dispersion, summed bias) = **−0.03 (p 0.93)** and **−0.07 (p 0.86)**,
 low- vs high-dispersion thirds 0.815/1.074 and 1.261/1.294 — against a
@@ -409,13 +534,17 @@ sampling (and taper 0.06 — two changes, so neither can be blamed alone):
 | ×4 | **+0.22** | 0.58 | −7.8 % → −6.2 % |
 
 The correlation fell to +0.22 and the thirds are flat. It was n = 9 and never
-significant; it is now unsupported from two directions.
+significant; it is now unsupported from two directions — and the post-fix re-run
+puts it at **−0.85**, the *opposite* sign. A statistic that lands at +0.47, then
++0.22, then −0.85 across three processing revisions of the same n = 9 blocks is
+measuring the processing, not the shim.
 
 ⚠️ **The ×2 arm no longer matches in vivo — it OVERSHOOTS.** Under the corrected
 sampling the blocks run FWHM 0.043 / **0.057** / 0.096 against in vivo's
-0.033 / **0.048** / 0.076, at 27 knots against 34. The in vivo-matching scale is
-**between ×1 and ×2**, so the ×2 row is a conservative bound: the real condition
-is milder than what was tested.
+0.033 / **0.048** / 0.076, at 27 knots against 34, and post-fix they run
+0.057 / **0.076** / 0.115 at 20 knots — a factor of 1.6 on the median. The
+in vivo-matching scale is **below ×1**, so the ×2 row is a conservative bound:
+the real condition is substantially milder than what was tested.
 
 **What survives is the plain null, and that is what the AC/DC comparison needed.**
 The disqualifying test passes at a scale harsher than reality. There is no
@@ -429,7 +558,7 @@ group difference in Glu cannot be manufactured by a difference in shim quality
 The two field statistics do different jobs and must not be conflated: the
 **within**-voxel spread (0.73-3.87 Hz, median 1.83) broadens each line —
 spatially varying T2\*; the **between**-voxel spread (SD 2.27 Hz by the phase
-map, 3.55 Hz by ECC's own linear term) dephases any sum over voxels. One costs
+map, 2.21 Hz by ECC's own linear term) dephases any sum over voxels. One costs
 linewidth, the other coherence.
 
 ⚠️ **Two limits.** With n = 9 blocks the power is limited, so this bounds rather
@@ -444,6 +573,13 @@ voxel — 1.5 voxels across — so the per-block readout is barely resolved.
 ---
 
 ## 6b. What an AC/DC shim improvement actually buys
+
+> 🔧 **Provenance: this section has NOT been re-measured since the Fermi fix.**
+> Its numbers are the pre-fix phantom, so treat the *magnitudes* as provisional.
+> The structure of the argument — that a shim improvement moves linewidth, S/N
+> and coherence together, and that the Glu benefit rides on S/N — is unaffected,
+> because it rests on the shape of the bias-vs-S/N curve in §4, which survived
+> the fix. Re-running §6b is an open item.
 
 **A shim improvement is not a move along one axis.** Narrowing the line
 concentrates the same signal energy into fewer points, so the peak rises against
@@ -680,11 +816,16 @@ them need a re-run via `mrsi-bias`.
    correction is dominated by the **linear extrapolation**, which is well
    determined from even a short window. RH's "smooth extrapolation once water
    signal dies" is right and the threshold is not a sensitive parameter.
-4. ✅ **ECC's SNR gain behaves like a real one — ANSWERED.** Matched on
-   *achieved* S/N the Glu slopes agree within 0.03 with no consistent direction
-   (≤12: 0.852 vs 0.828; 12-25: 0.854 vs 0.853; 25-45: 0.885 vs 0.912; 45-80:
-   0.943 vs 0.949). At fixed noise ECC buys real improvement — sigma 4e-3 takes
-   S/N 30 → 39 and slope 0.885 → 0.930. **ECC-derived SNR counts.**
+4. ✅ **ECC's SNR gain behaves like a real one — ANSWERED, and it survived the
+   Fermi fix, with one clause corrected.** Matched on *achieved* S/N the Glu
+   slopes agree within 0.03 (≤12: 0.852 vs 0.828; 12-25: 0.854 vs 0.853; 25-45:
+   0.885 vs 0.912; 45-80: 0.943 vs 0.949). At fixed noise ECC buys real
+   improvement — sigma 4e-3 takes S/N 30 → 39 and slope 0.885 → 0.930.
+   **ECC-derived SNR counts.** Post-fix the matched-S/N agreement holds to
+   0.5-2 bias points against a 60-point ladder (§4) — but "**no consistent
+   direction**" was part of the original wording and is **withdrawn**: ECC sits
+   higher in all seven bins. The size of the residual is what makes this a
+   qualified yes, not its sign.
 5. ✅ **There is no such SNR — Glu beats Glx everywhere. ANSWERED, and it
    corrects a claim in §4.** See the table below.
 6. ⚠️ **No — arm 3's map scaling is mis-calibrated. ANSWERED, and it changes
@@ -818,3 +959,11 @@ bandwidth cut, a third truncation, ≤1.1 % of peak on Glu and unaddressed.
   single-voxel acquisition and its own basis.
 - **A net ECC verdict on bias**, for the reasons in §3.
 - **The Fermi choice beyond the PSF metrics**, for the sampling reason in §2.
+- **Whether the S/N-floor gate helps or hurts** (§5). It measured −6.1 % before
+  the Fermi fix and +2.6 % after, both at n = 1 per cell. Two single draws that
+  disagree in sign settle nothing; it needs replicates.
+- **Any low-S/N magnitude to better than a few points.** Every arm's default is
+  `replicates=8`, which is inadequate below S/N ~10 (see the state box), so the
+  *orderings* here are firmer than the *values*. Where a number matters, re-run
+  with 40 replicates and read the median — that is what §4's titration does, and
+  it is the only place in this document with a bootstrapped interval.
