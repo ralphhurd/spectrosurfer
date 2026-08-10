@@ -1,0 +1,154 @@
+# Generating the segmentation files locally
+
+The `<scan>_percentages_<token>.txt` files currently arrive from another site,
+which runs FreeSurfer on our T1 and projects the result onto the MRSI grid. This
+is the plan for doing both locally.
+
+## The split, and why it matters
+
+The job has two halves with very different properties:
+
+| | half | reproducible? |
+|---|---|---|
+| **Stage 1** | labelled volume → per-sub-voxel fractions | **exactly** — fixed arithmetic on known geometry |
+| **Stage 2** | T1 → labelled volume | **no** — different tools and versions give different labels |
+
+That asymmetry drives everything below. Stage 1 can be *proved* correct against
+the files we already have; stage 2 can only be shown to agree closely. So they
+are separate steps, and stage 1 was built first.
+
+It also means a useful intermediate exists: **if the other site sends the
+labelled volume instead of the `.txt` files, stage 1 alone gives local control**
+— no FreeSurfer install at all.
+
+---
+
+## Stage 1 — the projection (built, `mrsi-segment`)
+
+```bash
+mrsi-segment --data-dir ~/Desktop/mrsi_data/testcsi_test \
+             --labels /path/to/aparc+aseg.mgz
+```
+
+Writes one file per token beside the study's other inputs. See
+`segmentation/project.py` for the details; the short version is that the method
+was **recovered from the received files rather than guessed**:
+
+- Every received value is an exact multiple of **1/250**, and an analysed
+  sub-voxel is 5 × 5 × 10 mm = 250 mm³ against a 1 mm T1. So they count labelled
+  1 mm samples on a fixed 250-point lattice and divide by 250 — nearest
+  neighbour, no interpolation, no point-spread weighting.
+- A *fixed* denominator rules out "T1 voxel centres inside the box": the slab is
+  oblique, so that count varies (~245-255). The lattice must be defined in the
+  MRSI frame.
+- `subcort` = put + caud + pal + thal + nacc, excluding insula. `ins` and
+  `subcort` are both **contained in** `gm`, so `gm` is *all* grey matter, not
+  cortex alone. `gm + wm ≤ 1`, maximum exactly 1.000. All four relations hold
+  exactly across 81 sub-voxels.
+
+**Still unverified**, because it needs their volume: the exact membership of
+`gm`/`wm`, and the boundary convention (a label edge landing on a sample plane
+counts as inside — an edge sub-voxel could differ by 1/250 with nothing else
+wrong). The six ROI tokens are unambiguous.
+
+---
+
+## Stage 2 — the segmentation (planned)
+
+### Tool: FastSurfer, segmentation-only
+
+`recon-all` is the reference but costs many hours per subject. FastSurfer's
+segmentation module is the practical choice:
+
+- **No FreeSurfer licence.** Verified against their docs: the licence is required
+  only for the *surface reconstruction* stream, which we do not need. The
+  segmentation modules run independently.
+- **It produces insula.** Its DKT parcellation covers cortex, so all six of our
+  tokens come from one run. Plain `aseg`-only tools (SynthSeg, FSL FIRST) give
+  the five subcortical structures but no insula.
+- Output: `mri/aparc.DKTatlas+aseg.deep.mgz`, which is what `mrsi-segment`
+  consumes.
+
+### Hardware, and the GPU question
+
+FastSurfer's documented devices are `--device cpu` and `--device cuda`. **There
+is no GPU path on our current hardware:**
+
+- The Mac's 20 GPU cores are **Metal**, and MPS is not a supported FastSurfer
+  device. Worse, the recommended macOS install is containerised, and Docker on
+  macOS cannot pass through the Metal GPU at all — so a container is CPU-only
+  regardless.
+- svid3 has no NVIDIA GPU.
+
+**Run it on the Mac, on CPU**: 18 cores and 48 GB against svid3's 6 and 31. The
+advantage is core count, not graphics. Roughly 5 minutes is documented for CUDA;
+CPU is unstated, plausibly tens of minutes on 18 cores.
+
+> **Keep the device a parameter, not a constant.** Any wrapper must pass
+> `--device` through so a CUDA host can be adopted later with no code change and
+> no revalidation. This is the one forward-looking constraint on stage 2's
+> design; everything else is CPU-shaped today.
+
+Forcing `--device mps` is technically possible — it is PyTorch underneath — but
+unsupported backends fail by falling back silently or producing subtly different
+tensors. For a job that runs **once per subject**, a segmentation you cannot
+trust is worse than one that took an hour. Not recommended.
+
+### Steps
+
+1. **T1 DICOM → NIfTI.** We already load the DICOM series into a `Volume` with a
+   RAS affine (`imaging/dicom.py`), so `nibabel` can write the NIfTI directly —
+   no `dcm2niix` dependency. ⚠️ Verify the written volume's affine round-trips:
+   a geometry error here displaces everything downstream silently.
+2. **Run FastSurfer seg-only**, device parameterised.
+3. **Project** with `mrsi-segment` (stage 1, done).
+4. **Validate** (below).
+
+### Risks, in the order they are likely to bite
+
+1. **Label ids.** FastSurfer's docs do *not* state that the DKT output uses
+   standard FreeSurfer ids, and our label sets assume they do (insula 1035/2035,
+   subcortical 10-13/49-52). **Check which ids actually appear in the output
+   volume before trusting a batch.** A token matching zero voxels is the
+   signature; a diagnostic that warns on this is the first small task.
+2. **DKT vs DK.** The other site most likely used `aparc+aseg`
+   (Desikan-Killiany); FastSurfer produces DKT. Insula exists in both but
+   boundaries differ, so **disagreement will concentrate in `ins`** and not in
+   the five `aseg` structures. Measure it separately rather than pooling.
+3. **RAS alignment.** FreeSurfer conforms to 256³ at 1 mm but preserves scanner
+   RAS via `c_ras`, so volumes should align with the P-file prescription without
+   registration. A tool that re-origins the volume would displace the projection
+   silently — check a known structure lands on the anatomy.
+
+---
+
+## Validation
+
+**If the other site sends their volume**, the test is exact: run `mrsi-segment`
+on it and reproduce their six files **to the last digit**. Any difference isolates
+a convention (boundary handling, gm/wm membership) rather than leaving us
+guessing.
+
+**For a locally-generated segmentation, exact agreement is not the criterion** —
+a different tool will label differently, and that is expected rather than a
+defect. The question that matters is downstream:
+
+> Do the reported ROI metabolite ratios move materially when the tissue
+> fractions come from our segmentation instead of theirs?
+
+So the acceptance test is a **paired comparison of the endpoints**, not of the
+fractions: run `mrsi-pipeline` twice on the same LCModel fits, once with each set
+of `.txt` files, and compare per-ROI `metab/(Cre+PCr)`. Fractions are the
+mechanism; the endpoints are the result. Report both, but judge on the endpoints.
+
+---
+
+## Open questions for the other site
+
+Cheap to ask, and each sharpens the plan:
+
+1. Can they send `aparc+aseg.mgz` (or `aseg.mgz`) for a study we already have?
+   That alone unlocks the exact test above.
+2. Which FreeSurfer version do they run?
+3. Does their script count 250 samples per sub-voxel, as the 1/250 quantisation
+   implies?
