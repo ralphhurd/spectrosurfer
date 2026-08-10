@@ -167,16 +167,42 @@ def test_metabolite_set_resolution(tmp_path):
         structure_paths={},
         metabolite_set="core",
     )
-    available = ["NAA", "Gln", "Glu", "Glu+Gln", "Cre+PCr", "Lac"]
-    assert resolve_metabolite_set(available, cfg) == ["NAA", "Gln", "Glu"]
+    available = ["NAA", "Gln", "Glu", "GPC", "MYO", "Glu+Gln", "Cre+PCr", "Lac"]
+    assert resolve_metabolite_set(available, cfg) == ["NAA", "Gln", "Glu", "GPC", "MYO"]
 
     cfg.metabolite_set = "all"
     got = resolve_metabolite_set(available, cfg)
-    assert "Cre+PCr" not in got and "Lac" in got and len(got) == 5
+    assert "Cre+PCr" not in got and "Lac" in got and len(got) == 7
 
     cfg.metabolite_set = "alt"
     cfg.alt_metabolites = ["Lac", "NAA"]
     assert resolve_metabolite_set(available, cfg) == ["Lac", "NAA"]
+
+
+def test_core_tolerates_missing_metabolites_but_alt_does_not(tmp_path):
+    """Widening CORE_METABOLITES must not break CSVs that predate the change.
+
+    ``core`` is a default the user never typed, so a CSV missing one of its
+    names is reported on without it. ``alt`` is typed by name, so it still
+    raises — the two cases are not the same request.
+    """
+    cfg = PipelineConfig(
+        csv_path=tmp_path / "x.csv",
+        structure_paths={},
+        metabolite_set="core",
+    )
+    older = ["NAA", "Gln", "Glu", "Cre+PCr"]  # no GPC, no MYO
+    with pytest.warns(RuntimeWarning, match=r"GPC.*MYO|MYO.*GPC"):
+        assert resolve_metabolite_set(older, cfg) == ["NAA", "Gln", "Glu"]
+
+    # Nothing of core present at all is still an error, not an empty report.
+    with pytest.raises(ValueError, match="none of the core metabolites"):
+        resolve_metabolite_set(["Lac", "Cre+PCr"], cfg)
+
+    cfg.metabolite_set = "alt"
+    cfg.alt_metabolites = ["GPC"]
+    with pytest.raises(ValueError, match=r"not in CSV: \['GPC'\]"):
+        resolve_metabolite_set(older, cfg)
 
 
 def test_alt_metabolites_case_insensitive(tmp_path):

@@ -65,9 +65,30 @@ def generate_figures(geom: MRSIGeometry, t1: Volume, phase: Volume | None = None
     return res
 
 
+def find_panel_c(out_dir: str | Path, scan_id: str | None = None) -> Path | None:
+    """Locate a recon-produced panel C in ``out_dir``, if one is there.
+
+    The recon writes ``<scan_id>_panelC_spectra.png`` at the root of its output
+    directory, because it is produced long before (and independently of) the
+    imaging panels. This finds it so ``save_all`` can file it with A/B/D.
+
+    Matching is by ``scan_id`` when one is known — an out-dir shared by a batch
+    holds one panel C per study, and picking the wrong one would put another
+    study's spectra in this study's figure set. Without a ``scan_id`` a single
+    unambiguous match is accepted and anything else returns ``None``.
+    """
+    out_dir = Path(out_dir)
+    if scan_id:
+        named = out_dir / f"{scan_id}_panelC_spectra.png"
+        return named if named.is_file() else None
+    found = sorted(out_dir.glob("*_panelC_spectra.png"))
+    return found[0] if len(found) == 1 else None
+
+
 def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
              export_editable: bool = False, show_subvoxels: bool = True,
-             dpi: int = 150, exam: str | None = None) -> list[Path]:
+             dpi: int = 150, exam: str | None = None,
+             panel_c: str | Path | None = None) -> list[Path]:
     """Write the panel PNGs, phase-stats CSV, and (optionally) editable exports.
 
     Everything goes into an output subdirectory of ``out_dir`` (``<exam>_figures``,
@@ -78,6 +99,12 @@ def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
         out_dir/32599_figures/editable/32599_D_mrsi_t1.tif
 
     ``exam`` also prefixes every written filename.
+
+    ``panel_c`` is the recon's spectral array, copied in as ``<exam>_panelC.png``
+    so that all four of Figure 2's panels sit in one directory. It is **copied,
+    not moved**: the recon owns that file, runs without this tool, and may be
+    re-run on its own. Nothing is rendered here — panel C needs FIDs, which the
+    imaging path never loads.
     """
     from .export import save_plane_tiff, save_polygons_json, save_rois
     from .grid import CellPolygon, macro_polygons, press_polygon, subvoxel_polygons
@@ -96,6 +123,13 @@ def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
     if result.stats is not None:
         result.stats.to_csv(out / f"{pre}phase_stats.csv", index=False)
         written.append(out / f"{pre}phase_stats.csv")
+    if panel_c is not None:
+        import shutil
+        src = Path(panel_c)
+        dest = out / f"{pre}panelC.png"
+        if src.resolve() != dest.resolve():
+            shutil.copyfile(src, dest)
+        written.append(dest)
 
     if export_editable:
         edit = out / "editable"

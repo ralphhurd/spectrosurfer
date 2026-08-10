@@ -1,7 +1,13 @@
-"""`mrsi-figures`: render AC/DC proposal Figure-2 panels A, B, D from raw inputs.
+"""`mrsi-figures`: assemble AC/DC proposal Figure 2 — panels A, B, C, D.
 
 Inputs are limited to the isotropic T1 (DICOM), one HOS phase map (DICOM), and
 the GE P-file — all MRSI geometry is derived from the P-file header.
+
+**Panel C is collected, not rendered.** The spectral array needs FIDs and a fit,
+so ``mrsi-recon`` produces it; this tool copies it in so that all four panels of
+the figure end up in one directory instead of three of them here and the fourth
+at the root of the output tree. Run the recon first and panel C appears; run it
+after, or not at all, and the other three are unaffected.
 """
 
 from __future__ import annotations
@@ -44,6 +50,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-subvoxels", action="store_true", help="Hide the 81 sub-voxel outlines in D.")
     p.add_argument("--export-editable", action="store_true",
                    help="Also write TIFF planes + ImageJ RoiSet.zip + JSON overlays.")
+
+    c = p.add_argument_group("panel C (the spectral array)")
+    c.add_argument("--panel-c", type=Path,
+                   help="The recon's <scan>_panelC_spectra.png, copied in beside "
+                        "A/B/D. Found automatically in --out-dir when omitted.")
+    c.add_argument("--scan-id",
+                   help="Scan id used to pick this study's panel C out of a shared "
+                        "--out-dir. Without it, only an unambiguous single match "
+                        "is used.")
+    c.add_argument("--no-panel-c", action="store_true",
+                   help="Do not collect panel C even if one is present.")
     return p
 
 
@@ -84,7 +101,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from .dicom import load_b0map, load_dicom_series
     from .pfile import read_mrsi_geometry
-    from .render import RenderOptions, generate_figures, save_all
+    from .render import RenderOptions, find_panel_c, generate_figures, save_all
 
     pfile, t1_dir, phase_dir = _resolve_inputs(args)
     geom = read_mrsi_geometry(pfile)
@@ -101,12 +118,23 @@ def main(argv: list[str] | None = None) -> int:
         show_subvoxels=not args.no_subvoxels, ab_plane=args.ab_plane,
     )
     result = generate_figures(geom, t1, phase, magnitude, opts)
+
+    panel_c = None
+    if not args.no_panel_c:
+        panel_c = args.panel_c or find_panel_c(args.out_dir, args.scan_id)
+        if args.panel_c and not Path(args.panel_c).is_file():
+            raise SystemExit(f"error: --panel-c {args.panel_c} does not exist")
+
     written = save_all(result, args.out_dir, geom, export_editable=args.export_editable,
-                       show_subvoxels=not args.no_subvoxels, exam=args.exam)
+                       show_subvoxels=not args.no_subvoxels, exam=args.exam,
+                       panel_c=panel_c)
     for p in written:
         print(f"wrote {p}", file=sys.stderr)
     if phase is None:
         print("no phase map: skipped panel B and phase_stats.csv", file=sys.stderr)
+    if panel_c is None and not args.no_panel_c:
+        print("no panel C found: run mrsi-recon into the same --out-dir to include "
+              "the spectral array", file=sys.stderr)
     return 0
 
 

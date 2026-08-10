@@ -453,8 +453,15 @@ class ImagingTab(QWidget):
         from ..imaging.render import save_all
 
         exam = self._exam.exam if self._exam else self.exam_edit.text().strip()
+        # Panel C comes from the Recon tab, so the export carries whatever that
+        # tab last produced -- exactly the panel already shown as a sub-tab here.
+        getter = getattr(self, "panel_c_getter", None)
+        panel_c = getter() if getter else None
+        if panel_c and not Path(panel_c).exists():
+            panel_c = None
         written = save_all(self._result, d, self._geom, export_editable=True,
-                           show_subvoxels=self._show_subvoxels, exam=exam)
+                           show_subvoxels=self._show_subvoxels, exam=exam,
+                           panel_c=panel_c)
         # Remember the *base* folder chosen (the GUI_out), so the segmentation CSV
         # lands there as a sibling of <exam>_figures/, not inside it.
         self.last_export_dir = d

@@ -6,6 +6,8 @@ must always be present, but it is not itself reported (its ratio is trivially 1)
 
 from __future__ import annotations
 
+import warnings
+
 import pandas as pd
 
 from ..io.config import CORE_METABOLITES, PipelineConfig
@@ -15,7 +17,14 @@ def resolve_metabolite_set(available: list[str], config: PipelineConfig) -> list
     """Resolve the configured metabolite set against the CSV's actual columns.
 
     Returns the ordered list of metabolites to report. Raises ``ValueError`` if
-    the denominator is missing or a requested metabolite is absent.
+    the denominator is missing, or if an **explicitly requested** (``alt``)
+    metabolite is absent.
+
+    ``core`` is deliberately the exception: it is a default the user did not
+    type, so a CSV that lacks one of its names is reported on without it, with a
+    warning naming what was dropped. Being strict here would mean that widening
+    ``CORE_METABOLITES`` retroactively breaks every older CSV — which is exactly
+    what happened when ``GPC`` and ``MYO`` were added on 2026-08-10.
     """
     denom = config.denominator
     if denom not in available:
@@ -24,7 +33,20 @@ def resolve_metabolite_set(available: list[str], config: PipelineConfig) -> list
         )
 
     if config.metabolite_set == "core":
-        wanted = list(CORE_METABOLITES)
+        wanted = [m for m in CORE_METABOLITES if m in available]
+        absent = [m for m in CORE_METABOLITES if m not in available]
+        if absent:
+            warnings.warn(
+                f"core metabolites not in this CSV, so not reported: {absent}. "
+                f"Present: {wanted}.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+        if not wanted:
+            raise ValueError(
+                f"none of the core metabolites {CORE_METABOLITES!r} are in this "
+                f"CSV; its metabolites are {available!r}"
+            )
     elif config.metabolite_set == "alt":
         if not config.alt_metabolites:
             raise ValueError("metabolite_set='alt' but alt_metabolites is empty")

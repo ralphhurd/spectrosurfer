@@ -32,7 +32,19 @@ DENOMINATOR = "Cre+PCr"
 #: Glx is still parsed and still present in the CSVs, and ``Gln`` stays core so
 #: the components remain visible; what changed is that it is no longer reported
 #: by default. **Use Glu.** See ``docs/bias-study-summary.md`` §4 and §8.
-CORE_METABOLITES = ["NAA", "Gln", "Glu"]
+#:
+#: ✅ **``GPC`` and ``MYO`` added 2026-08-10** at RH's direction. Both are
+#: well-conditioned where Gln is not, and the forward-model study measured them
+#: throughout, so they were already reported endpoints everywhere except here:
+#:
+#: * **GPC** is inside ±3 % on the noiseless null and ~0 % bias at operating S/N
+#:   — the best-behaved of the reported set. ⚠️ Its bias is **not monotone in
+#:   S/N**: it crosses zero around S/N 4-7 and goes positive above, unlike Glu's,
+#:   so do not read a GPC change as an SNR artefact by analogy with Glu.
+#: * **MYO** is within ±1.5 % on the analytic-composite null. ⚠️ Its bias tracks
+#:   **linewidth** almost alone, where Glu's tracks S/N almost alone — so the two
+#:   respond to different things and a shim change moves them differently.
+CORE_METABOLITES = ["NAA", "Gln", "Glu", "GPC", "MYO"]
 
 #: Tissue-class segmentation files (used for gm/(gm+wm) and QC, not ROIs).
 GM_TOKEN = "gm"

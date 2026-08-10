@@ -21,9 +21,10 @@ HOSpatch"), and the **P-file** (`<exam>_*pfile.7/P*.7`) — and produces:
 - **Panel B** — the higher-order-shim (HOS) B0 phase map in the 16-color LUT
   (±219 Hz), brain-masked, on sagittal and axial T1.
 - **Panel C** — the analyzed sub-voxel spectra, one small plot per sub-voxel,
-  laid out as the grid sits. Produced by the **Recon + fit** tab (`mrsi-recon`),
-  not by this tool, because it needs the FIDs rather than the images; it appears
-  here as a sub-tab once that step has run. See below.
+  laid out as the grid sits. **Produced** by the **Recon + fit** tab
+  (`mrsi-recon`), because it needs the FIDs rather than the images, but
+  **collected** by this tool: run the recon into the same `--out-dir` and it is
+  copied in as `<exam>_panelC.png` beside A/B/D. See below.
 - **Panel D** — the analyzed voxel grid over the anatomical T1 slice, with a
   central 3×3 color-coded macro grid (labelled `UL … BR`) and RAS orientation
   markers.
@@ -39,6 +40,23 @@ Panels A, B and D need images; panel C needs spectra, so it comes out of a recon
 run as `<scan_id>_panelC_spectra.png` alongside the results CSV. In the GUI it is
 picked up automatically after the Recon tab finishes. Disable it with
 `mrsi-recon --no-spectra-png`.
+
+`mrsi-figures` then files it with the other three, so the whole of Figure 2 ends
+up in one directory:
+
+```bash
+mrsi-recon   --data-dir ~/Desktop/mrsi_data/testcsi_test --out-dir ~/Desktop/out
+mrsi-figures --data-dir ~/Desktop/mrsi_data/testcsi_test --out-dir ~/Desktop/out \
+             --scan-id testcsi53
+# -> out/32599_figures/{32599_panelA,32599_panelB,32599_panelC,32599_panelD}.png
+```
+
+It is **copied, not moved** — the recon owns that file and runs on its own. Pass
+`--scan-id` whenever several studies share an `--out-dir`: without it only a
+single unambiguous `*_panelC_spectra.png` is accepted, so a batch out-dir yields
+none rather than risking another study's spectra. `--panel-c` names one
+explicitly; `--no-panel-c` skips the step. Running `mrsi-figures` before any
+recon simply prints a note and writes A/B/D as before.
 
 Each sub-voxel is divided by **its own** measured noise SD, so the y axis is in
 units of noise and the shared scale compares SNR across the grid directly. On a

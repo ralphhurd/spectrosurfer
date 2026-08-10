@@ -93,3 +93,25 @@ def test_cell_and_press_corners_in_plane(geom):
     span_col = (corners[3] - corners[0]) @ geom.col_dir
     assert span_row == pytest.approx(45.0, abs=0.1)
     assert span_col == pytest.approx(50.0, abs=0.1)
+
+
+# --- panel C collection ---------------------------------------------------
+
+def test_find_panel_c_prefers_scan_id_over_a_lone_match(tmp_path):
+    """A shared batch out-dir holds one panel C per study.
+
+    Picking the wrong one would file another study's spectra as this study's
+    figure, which is worse than filing none.
+    """
+    from mrsi_pipeline.imaging.render import find_panel_c
+
+    assert find_panel_c(tmp_path) is None  # nothing there yet
+
+    (tmp_path / "testcsi53_panelC_spectra.png").write_bytes(b"a")
+    assert find_panel_c(tmp_path) == tmp_path / "testcsi53_panelC_spectra.png"
+    assert find_panel_c(tmp_path, "testcsi53") == tmp_path / "testcsi53_panelC_spectra.png"
+    assert find_panel_c(tmp_path, "testcsi25") is None  # named, absent -> not a fallback
+
+    (tmp_path / "testcsi25_panelC_spectra.png").write_bytes(b"b")
+    assert find_panel_c(tmp_path) is None  # ambiguous without a scan id
+    assert find_panel_c(tmp_path, "testcsi25") == tmp_path / "testcsi25_panelC_spectra.png"
