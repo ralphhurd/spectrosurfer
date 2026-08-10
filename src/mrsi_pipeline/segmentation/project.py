@@ -1,0 +1,223 @@
+"""Project a FreeSurfer segmentation onto the MRSI grid.
+
+This produces the ``<scan>_percentages_<token>.txt`` files the pipeline consumes,
+which until now arrived from another site. It replaces **only the projection** —
+turning a labelled anatomical volume into per-sub-voxel tissue fractions — not the
+segmentation itself, which is FreeSurfer's job (see ``docs/segmentation-local.md``).
+
+**The method was recovered from the received files, not guessed.** Every value in
+them is an exact multiple of **1/250**, and an analysed sub-voxel is
+5 x 5 x 10 mm = 250 mm^3 against a 1 mm isotropic T1. So the other site counts
+labelled 1 mm samples on a fixed 250-point lattice inside each sub-voxel and
+divides by 250 — nearest neighbour, no interpolation, no point-spread weighting.
+That is what this reproduces, so the output should match theirs **exactly** rather
+than approximately.
+
+⚠️ **A fixed lattice, not "T1 voxel centres inside the box".** The MRSI slab is
+oblique, so the number of T1 voxel *centres* falling inside a box varies with
+position (~245-255). A fixed denominator of 250 is only possible from a regular
+lattice defined in the **MRSI frame**, which is what is built here.
+
+The token conventions were likewise measured against the received files rather
+than assumed, and all four relations hold **exactly** on ``testcsi53``:
+
+* ``subcort`` = put + caud + pal + thal + nacc, and **excludes insula**
+  (max deviation 0.000 over 81 sub-voxels).
+* ``ins`` and ``subcort`` are both **contained in** ``gm`` (81/81 sub-voxels),
+  so ``gm`` is *all* grey matter — cortex including insula, plus the subcortical
+  nuclei — not cortex alone.
+* ``gm + wm <= 1`` with a maximum of exactly 1.000, so the two partition tissue
+  and the remainder is CSF/background.
+
+⚠️ **Boundary convention.** Sampling is nearest neighbour, so a label edge that
+lands exactly on a sample plane counts as *inside*. That is a convention rather
+than a fact, and it is where a disagreement with the other site would surface
+first: an edge sub-voxel could differ from theirs by 1/250 with nothing else
+wrong. Pinned by a test.
+
+⚠️ **The exact membership of ``gm`` and ``wm`` is the one thing still inferred.**
+The relations above constrain them but do not pin every label (e.g. whether
+WM-hypointensities count as white matter). Verify against the other site's own
+volume before treating gm/wm as reproduced; the six ROI tokens are unambiguous.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+
+from ..imaging.dicom import Volume
+from ..imaging.pfile import MRSIGeometry
+
+#: FreeSurfer label ids, from ``FreeSurferColorLUT.txt``. The subcortical five
+#: come from ``aseg``; **insula is cortical** and needs a parcellation
+#: (``aparc+aseg`` or FastSurfer's DKT), which is why it costs an hour of
+#: compute where the others cost minutes.
+SUBCORTICAL = {
+    "thal": (10, 49),   # Left/Right-Thalamus(-Proper)
+    "caud": (11, 50),
+    "put": (12, 51),
+    "pal": (13, 52),
+    "nacc": (26, 58),   # Accumbens-area
+}
+
+#: Cortical insula in the Desikan-Killiany (``aparc+aseg``) and DKT numbering.
+INSULA = (1035, 2035)
+
+#: Cortical ribbon: the ``ctx-?h-*`` ranges of a parcellation, plus the plain
+#: ``aseg`` cortex labels for volumes that carry no parcellation.
+CORTEX = frozenset({3, 42}) | frozenset(range(1000, 1036)) | frozenset(range(2000, 2036))
+
+#: Other grey-matter structures that are neither cortex nor one of the five
+#: reported ROIs. Included in ``gm`` because the received files show ``gm``
+#: containing all grey matter, not only cortex.
+OTHER_GREY = frozenset({17, 18, 53, 54, 58, 26, 28, 60})  # hippo, amyg, accumbens, ventral DC
+
+#: White matter. ⚠️ ``77`` (WM-hypointensities) is included because it is tissue
+#: rather than CSF; that specific choice is unverified — see the module note.
+WHITE = frozenset({2, 41, 77, 251, 252, 253, 254, 255})
+
+#: Reserved tokens, defined as label sets rather than single structures.
+def default_label_sets() -> dict[str, frozenset[int]]:
+    """Token -> FreeSurfer label ids, matching the received files' conventions."""
+    sets: dict[str, frozenset[int]] = {
+        tok: frozenset(ids) for tok, ids in SUBCORTICAL.items()
+    }
+    sets["ins"] = frozenset(INSULA)
+    subcort = frozenset().union(*(sets[t] for t in SUBCORTICAL))
+    sets["subcort"] = subcort
+    # gm holds ALL grey matter: measured on testcsi53, both `ins` and `subcort`
+    # are contained in it in 81/81 sub-voxels.
+    sets["gm"] = CORTEX | OTHER_GREY | subcort
+    sets["wm"] = WHITE
+    return sets
+
+
+def load_label_volume(path: str | Path) -> Volume:
+    """Read a FreeSurfer ``.mgz`` (or NIfTI) label volume into a :class:`Volume`.
+
+    ``nibabel``'s affine is voxel -> **scanner** RAS+ mm, the same frame
+    :class:`~mrsi_pipeline.imaging.pfile.MRSIGeometry` uses, so a FreeSurfer
+    volume lines up with the P-file prescription without further registration.
+
+    ⚠️ That holds because FreeSurfer's conform step preserves scanner RAS through
+    ``c_ras`` even though it resamples to 256^3 at 1 mm. If a volume has been
+    re-origined by some other tool the projection will be silently displaced —
+    check a known structure lands where the anatomy is before trusting a batch.
+    """
+    import nibabel as nib
+
+    img = nib.load(str(path))
+    return Volume(data=np.asarray(img.dataobj), affine=np.asarray(img.affine))
+
+
+def lattice_offsets(extent: float, n: int) -> np.ndarray:
+    """``n`` sample positions spanning ``extent``, centred on 0.
+
+    Cell-centred, so the samples sit at the middle of each 1 mm slab rather than
+    on the edges: for 5 mm in 5 steps that is -2, -1, 0, +1, +2.
+    """
+    step = extent / n
+    return (np.arange(n) + 0.5) * step - extent / 2.0
+
+
+def sample_labels(
+    labels: Volume,
+    geom: MRSIGeometry,
+    *,
+    n_cols: int | None = None,
+    n_rows: int | None = None,
+    sample_mm: float = 1.0,
+) -> np.ndarray:
+    """Label id at every lattice point of every analysed sub-voxel.
+
+    Returns ``(n_subvoxels, n_samples)`` in **mask_value order** — columns as the
+    inner loop, matching :class:`~mrsi_pipeline.grid.reconcile.GridSpec` and
+    :meth:`MRSIGeometry.analyzed_indices`, so row *i* is ``mask_value = i + 1``.
+
+    Sampling once and deriving every token from the same lattice keeps the tokens
+    exactly consistent with each other: that is what makes ``subcort`` equal the
+    sum of its five parts to the last digit rather than to rounding.
+
+    Points outside the volume are labelled ``0`` (unknown), which no token claims.
+    """
+    vx, vy = geom.voxel_size
+    nx = int(round(vx / sample_mm))
+    ny = int(round(vy / sample_mm))
+    nz = int(round(geom.slice_thickness / sample_mm))
+    if min(nx, ny, nz) < 1:
+        raise ValueError(
+            f"sample_mm={sample_mm} is coarser than a sub-voxel "
+            f"({vx:.2f} x {vy:.2f} x {geom.slice_thickness:.2f} mm)"
+        )
+
+    da = lattice_offsets(vx, nx)
+    db = lattice_offsets(vy, ny)
+    dc = lattice_offsets(geom.slice_thickness, nz)
+    # (n_samples, 3) offsets in the MRSI frame, so obliquity is handled by
+    # construction rather than by resampling the anatomy first.
+    offsets = (
+        da[:, None, None, None] * geom.row_dir
+        + db[None, :, None, None] * geom.col_dir
+        + dc[None, None, :, None] * geom.normal
+    ).reshape(-1, 3)
+
+    shape = np.array(labels.data.shape)
+    out = np.zeros((0, offsets.shape[0]), dtype=np.int32)
+    rows = []
+    for ix, iy in geom.analyzed_indices(n_cols, n_rows):
+        pts = geom.cell_center(ix, iy) + offsets
+        idx = np.rint(labels.world_to_voxel(pts)).astype(int)
+        inside = np.all((idx >= 0) & (idx < shape), axis=-1)
+        vals = np.zeros(len(idx), dtype=np.int32)
+        if inside.any():
+            i, j, k = idx[inside].T
+            vals[inside] = labels.data[i, j, k]
+        rows.append(vals)
+    out = np.array(rows, dtype=np.int32)
+    return out
+
+
+def fractions(sampled: np.ndarray, label_ids) -> np.ndarray:
+    """Fraction of each sub-voxel's samples carrying one of ``label_ids``."""
+    ids = np.asarray(sorted(label_ids), dtype=np.int32)
+    return np.isin(sampled, ids).mean(axis=1)
+
+
+def write_percentages(path: str | Path, values: np.ndarray) -> Path:
+    """Write one ``<scan>_percentages_<token>.txt``, in the received format."""
+    path = Path(path)
+    lines = ["mask_value tissue%"]
+    lines += [f"{i} {v:.6f}" for i, v in enumerate(values, start=1)]
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def project_study(
+    labels: Volume,
+    geom: MRSIGeometry,
+    out_dir: str | Path,
+    scan_id: str,
+    *,
+    tokens=None,
+    label_sets=None,
+    sample_mm: float = 1.0,
+) -> dict[str, Path]:
+    """Write a percentages file per token. Returns ``token -> path``."""
+    label_sets = label_sets or default_label_sets()
+    tokens = list(tokens or label_sets)
+    unknown = [t for t in tokens if t not in label_sets]
+    if unknown:
+        raise ValueError(f"no label set defined for {unknown}; known: {sorted(label_sets)}")
+
+    sampled = sample_labels(labels, geom, sample_mm=sample_mm)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written = {}
+    for token in tokens:
+        values = fractions(sampled, label_sets[token])
+        written[token] = write_percentages(
+            out_dir / f"{scan_id}_percentages_{token}.txt", values
+        )
+    return written
