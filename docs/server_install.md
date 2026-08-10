@@ -339,8 +339,8 @@ has an LCModel CSV — the other two commands only need that file.
 
 ### Batch over several studies
 
-Both commands infer the study identifiers from the folder — `--scan-id` from the
-segmentation filenames, `--exam` from the `<exam>_*.dicom` / `*pfile.7`
+All three commands infer the study identifiers from the folder — `--scan-id` from
+the segmentation filenames, `--exam` from the `<exam>_*.dicom` / `*pfile.7`
 subdirectories — and `--out-dir` auto-names each output, so a batch loop needs no
 bookkeeping. Point them at one folder per study:
 
@@ -349,6 +349,7 @@ bookkeeping. Point them at one folder per study:
 ```bash
 for d in ~/mrsi_data/*/ ; do
   echo "=== $(basename "$d") ==="
+  uv run mrsi-recon    --data-dir "$d" --out-dir ~/out --workers 8 || true
   uv run mrsi-pipeline --data-dir "$d" --out-dir ~/out || true
   uv run mrsi-figures  --data-dir "$d" --out-dir ~/out || true
 done
@@ -361,10 +362,28 @@ done
 ```csh
 foreach d ( ~/mrsi_data/* )
   echo "=== $d:t ==="
+  uv run mrsi-recon    --data-dir $d --out-dir ~/out --workers 8
   uv run mrsi-pipeline --data-dir $d --out-dir ~/out
   uv run mrsi-figures  --data-dir $d --out-dir ~/out
 end
 ```
+
+> ⚠️ **`mrsi-recon` leads, and that ordering is not cosmetic** — it writes the
+> LCModel CSV and panel C that the other two consume. A loop without it produces
+> no fits on a fresh study, and `no panel C found` from the imaging step even
+> where a CSV already exists.
+
+Two consequences of having the recon in the loop. It is the **slow** step — 81
+sub-voxel fits per study against seconds for the other two — so set `--workers`
+to suit the machine. And it needs **LCModel and a basis set** (§4): where those
+are absent the recon line fails, `|| true` carries the loop on, and the remaining
+two steps still work from CSVs produced elsewhere. That is the intended
+behaviour on an analysis-only host, not a misconfiguration.
+
+> Running a whole batch over `ssh host 'command'`? Startup files are not sourced,
+> so `uv` and `$MRSI_BASIS` will be missing — pipe a POSIX script in instead:
+> `ssh user@server 'sh -s' <<'SH' … SH`, using `$HOME/.local/bin/uv` and an
+> explicit `--basis`. See Troubleshooting.
 
 `$d:t` is the path's basename. csh does not abort the script on a failed command,
 so a bad study just prints its error and the loop moves on (no `|| true` needed).
