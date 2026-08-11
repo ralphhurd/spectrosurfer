@@ -84,6 +84,27 @@ the filter off and 21 % with it on, and the channel coupling barely moves
 theoretically optimal form is **not understood**, and it is the open question
 here.
 
+❌ **ELIMINATED: a single badly-placed coil.** RH asked whether coil 8 — which
+the recon's water QC flags on every simulated study, and which has the array's
+highest peripheral sensitivity (|s| outside PRESS over inside 0.931 against a
+0.328 median, rank 1 of 32) — was starving the covariance and so the weights.
+It is not, on three counts:
+
+* **Its noise band is clean.** Coil 8 ranks **29th of 32** for out-of-PRESS
+  power in the 10-24 ppm band Ψ is estimated from. The water artefact lives at
+  4-5.4 ppm and never reaches it. (The noisiest there are 27, 21, 20, 17.)
+* **Excluding it changes nothing** — legacy 43.73 -> 43.70, prewhitened
+  35.88 -> 35.63. Both slightly *worse*: a little real signal lost, nothing
+  gained.
+* **It does not discriminate.** Dropping it moves both combinations by the same
+  negligible amount, so it cannot explain a deficit that only prewhitening has.
+
+⚠️ And the fix that mechanism implied is worse than the disease: estimating Ψ
+from **in-PRESS voxels only** gives 22.23 against 35.88. The PRESS mask is 16 of
+256 acquired voxels, so a 32x32 covariance from it is badly under-determined —
+**starving the estimator costs far more than any contamination it removes.**
+Do not narrow the noise region to chase artefacts.
+
 A hybrid — water magnitude with the NAA phase — is far worse than either (5.7 /
 7.8), so residual water amplitude is not a usable sensitivity proxy on its own.
 It plausibly tracks water-suppression efficiency per voxel rather than coil
