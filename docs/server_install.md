@@ -292,7 +292,7 @@ substitute the one your installation reports rather than editing every control.
 
 ```bash
 cd ~/mrsi-lcmodel-pipeline
-uv run mrsi-recon --data-dir ~/mrsi_data/testcsi_sim --out-dir ~/out
+uv run mrsi-recon --data-dir ~/mrsi_data_sims/testcsi_sim --out-dir ~/out_sims
 ```
 
 `testcsi_sim` is the simulated study whose answer is known, so this checks the
@@ -307,6 +307,21 @@ Data is never in the repo. Send study folders over:
 ```bash
 rsync -av ~/Desktop/mrsi_data/testcsi_test/ user@server:~/mrsi_data/testcsi_test/
 ```
+
+**Real studies and simulations live in separate trees and batch separately**,
+because they need different commands:
+
+| tree | holds | its batch runs |
+|---|---|---|
+| `~/mrsi_data` | real studies (T1 + phase map + P-file) | recon → pipeline → figures |
+| `~/mrsi_data_sims` | simulated studies (P-file only) | **recon only** |
+
+`mrsi-figures` cannot run on a simulation — there is no T1 and no phase map — so
+keeping the trees apart means neither loop has to skip studies or tolerate
+failures it should not have provoked.
+
+⚠️ **Copy individual simulations, not the tree.** Each is ~257 MB, and a full
+linewidth × noise × seed matrix is ~15 GB.
 
 ## 6. Run
 
@@ -372,6 +387,18 @@ end
 > LCModel CSV and panel C that the other two consume. A loop without it produces
 > no fits on a fresh study, and `no panel C found` from the imaging step even
 > where a CSV already exists.
+
+**Simulations batch on their own**, with no `mrsi-figures` step to fail:
+
+```bash
+for d in ~/mrsi_data_sims/*/ ; do
+  echo "=== $(basename "$d") ==="
+  uv run mrsi-recon --data-dir "$d" --out-dir ~/out_sims --workers 8 || true
+done
+```
+
+A separate `--out-dir` keeps simulated results from mixing with real ones in the
+same folder. Each cell carries its own scan id, so nothing collides within it.
 
 Two consequences of having the recon in the loop. It is the **slow** step — 81
 sub-voxel fits per study against seconds for the other two — so set `--workers`
@@ -538,7 +565,7 @@ ldd    ~/LCModel/LCModel      # Linux: "not a dynamic executable" = static, port
 Send `testcsi_sim` — the simulated study — and have both ends run it:
 
 ```bash
-uv run mrsi-recon --data-dir ~/mrsi_data/testcsi_sim --out-dir ~/out
+uv run mrsi-recon --data-dir ~/mrsi_data_sims/testcsi_sim --out-dir ~/out_sims
 ```
 
 Its answer is known, so the two installs can be compared against the truth rather
