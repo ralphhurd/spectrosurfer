@@ -710,6 +710,15 @@ look like something else:
   and silently runs *none* of the rest. Use `printenv MRSI_BASIS`, which returns
   empty instead of aborting — otherwise a diagnostic command hides the very
   thing you are diagnosing.
+* **`$(…)` command substitution is not csh** — it wants backticks. A perfectly
+  ordinary `ssh host 'head -1 $(ls …)'` dies with `Illegal variable name.`,
+  because csh reads `$(` as the start of a variable.
+
+> 🔑 **The general fix for all three is the same: stop writing for the remote
+> shell.** Pipe a POSIX script in — `ssh user@server 'sh -s' <<'SH' … SH` — and
+> the local syntax you already know applies, with no csh quoting rules, no
+> `>>!`, and no aborting on an unset variable. Use it for anything longer than a
+> single word.
 
 **`LCModel binary not found at …`.** LCModel is a separate install (§4). Either
 clone and `make` it at `~/LCModel`, or set `$LCMODEL_BINARY` to where yours is.
