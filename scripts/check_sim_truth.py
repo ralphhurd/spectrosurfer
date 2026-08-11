@@ -31,20 +31,23 @@ import pandas as pd
 #: Gated endpoints. Gln is excluded by design -- see the module note.
 GATED = ["NAA", "Glu", "GPC+Pch", "MYO"]
 
-#: Fitted-vs-truth tolerance, per cent, on the full 9x9 at nominal noise.
+#: Fitted-vs-truth tolerance, per cent, on the 9x9 at nominal noise, applied to
+#: the **median over seeds** — which is why the reduced set now ships five seeds
+#: per linewidth rather than one.
 #:
-#: ⚠️ **Set for SINGLE-SEED cells, which is what a reduced set ships.** Measured
-#: on the full 60-cell matrix, the worst |bias| over the gated four is **15.7 %
-#: on 5-seed medians but 23.6 % on individual seeds** — the fit's own draw-to-draw
-#: scatter. A 20 % gate calibrated on medians therefore FALSE-FAILS a one-seed
-#: subset: the 8-cell reduced set failed at 21.3 % on Glu at 0.07 ppm purely
-#: because seed 0 is the worst of that cell's five (3.8, 4.9, 12.1, 15.9, 21.3).
+#: 🔑 **What sets this number is MYO, and it is a real bias rather than scatter.**
+#: MYO runs **−9.7 / −12.4 / −15.7 %** across 0.03 / 0.05 / 0.07 ppm: a genuine
+#: monotone linewidth effect (see the module's own matrix analysis). So the gate
+#: cannot go below ~18 % while 0.07 is included, and **that is the right kind of
+#: limit — set by physics we understand, not by sampling noise.**
 #:
-#: 30 % clears healthy single-draw scatter while still catching what this is for
-#: — a wrong basis, a broken recon or a mismatched truth move things far further
-#: than that, and the S/N-versus-linewidth trend is gated separately and would
-#: also break. Tighten to 20 % when every cell has >= 3 seeds behind it.
-TOLERANCE_PCT = 30.0
+#: ⚠️ **It is only defensible on multi-seed medians.** Individual seeds reach
+#: **23.6 %** across the full matrix against 15.7 % for 5-seed medians. An
+#: earlier single-seed subset false-failed at 21.3 % on Glu at 0.07 purely
+#: because it shipped seed 0, the worst of that cell's five (3.8, 4.9, 12.1,
+#: 15.9, 21.3). If a set with < 3 seeds per cell must be used, raise this to 30
+#: — the report flags such rows.
+TOLERANCE_PCT = 20.0
 
 #: Below this many seeds a cell's bias is one draw, not an estimate, and is
 #: reported as provisional.

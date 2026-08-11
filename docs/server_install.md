@@ -314,7 +314,7 @@ because they need different commands:
 | tree | holds | its batch runs |
 |---|---|---|
 | `~/mrsi_data` | real studies (T1 + phase map + P-file) | recon → pipeline → figures |
-| `~/mrsi_data_sims_reduced` | the 8-cell QC subset (P-file only) | **recon only**, then the truth check |
+| `~/mrsi_data_sims_reduced` | the 15-cell QC subset (P-file only) | **recon only**, then the truth check |
 | `~/mrsi_data_sims` | the full 60-cell study matrix | recon only; not part of routine work |
 
 `mrsi-figures` cannot run on a simulation — there is no T1 and no phase map — so
@@ -412,8 +412,14 @@ uv run python scripts/check_sim_truth.py --out-dir ~/out_sims_reduced \
 
 That is the **install QC**: it asks whether *this* install returns what went in,
 rather than whether two installs happen to agree — which is what you want when
-the far end is one you cannot debug. The full `~/mrsi_data_sims` matrix (60
-cells, ~15 GB, hours) exists for study work, not for routine checking.
+the far end is one you cannot debug. 15 cells, ~3.8 GB, **7 minutes**. The full
+`~/mrsi_data_sims` matrix (60 cells, ~15 GB, hours) exists for study work, not
+for routine checking.
+
+> **Five seeds per linewidth, one noise level — deliberately.** A single-seed
+> cell is one draw, not an estimate: individual seeds reach 23.6 % bias where
+> 5-seed medians reach 15.7 %, so a one-seed subset false-fails a gate set on
+> medians. Seeds buy reliability; extra conditions do not.
 
 Two consequences of having the recon in the loop. It is the **slow** step — 81
 sub-voxel fits per study against seconds for the other two — so set `--workers`
