@@ -19,12 +19,23 @@ ordering, the coil loop and the geometry parser rather than bypassing them.
 derived data — a simulation wearing a real study's header, not a de-identified
 scan — and belongs under the same governance as the study it was built from.
 
-⚠️ **A truth cannot be apodised narrower than it already is.** ``--linewidth``
-is the simulated Voigt *input* and must be at or above the truth's own measured
-width, which ``mrsi-truth`` prints and stores as ``linewidth_ppm``. For a
-narrower line, build a narrower truth with ``mrsi-truth --sharpest K``; note
-that a narrower truth is also a **different composition**, so simulations from
-two different truths are not comparable to each other.
+🔑 **``--basis`` is what reaches the narrow linewidths, and it is usually what
+you want.** Two routes build the metabolites:
+
+* **Default (``.COORD`` curves).** These carry the study's *own* linewidth
+  (0.0565 ppm on the 9x9 sum) and apodisation only broadens, so the floor is
+  that width and ``--linewidth`` is refused below it.
+* **``--basis`` (recommended for a sweep).** The basis carries only its
+  intrinsic lineshape, so **the whole 0.02-0.09 ppm range comes from one truth**
+  — and from the *well-determined whole-grid* composition, which is the point.
+
+⚠️ **Do NOT reach for ``mrsi-truth --sharpest K`` to get a narrow line.** It
+bottoms out near 0.036 ppm and *costs the composition*: sharp sub-voxels are a
+different part of the slab, and NAA/(Cre+PCr) runs 1.109 (whole grid) -> 1.358
+(sharp-12) -> 1.679 (sharp-6) -> 1.525 (sharp-3), non-monotonically. A linewidth
+ladder built that way confounds linewidth with composition. Use one truth and
+``--basis``; amplitudes are the truth's own and they come back (fitted at
+0.02 ppm: NAA -0.5 %, Glu +4.5 %, MYO -1.9 %, GPC -4.9 %).
 """
 
 from __future__ import annotations
@@ -60,7 +71,14 @@ def build_parser() -> argparse.ArgumentParser:
                         "'sim_pfile.7' subdirectory, as a real study does.")
     p.add_argument("--linewidth", type=float, required=True,
                    help="Simulated Voigt input in ppm. LCModel reports roughly "
-                        "18 %% less than this. Must be >= the truth's own width.")
+                        "18 %% less than this. Without --basis it must be >= the "
+                        "truth's own width; with --basis any width down to the "
+                        "basis grid is reachable.")
+    p.add_argument("--basis", type=Path,
+                   help="LCModel .basis. Builds the metabolites from the basis "
+                        "rather than the truth's .COORD curves, which is what "
+                        "reaches 0.02-0.03 ppm. Strongly recommended for a "
+                        "linewidth sweep: one truth then serves every rung.")
     p.add_argument("--target-snr", type=float,
                    help="Per-voxel spectral S/N to calibrate the noise to "
                         "(NAA peak / 2*SD, centre voxel, measured through the "
@@ -210,12 +228,19 @@ def main(argv: list[str] | None = None) -> int:
     hzppm, sw, points = layout.hzppm, layout.spectral_width, layout.points
     dwell = 1.0 / sw
 
+    basis = None
+    if args.basis:
+        from .basis import read_basis
+        basis = read_basis(args.basis)
+        print(f"# metabolites from {args.basis.name} (basis route)", file=sys.stderr)
+
     floor = manifest.get("linewidth_ppm")
-    if floor and args.linewidth < floor:
+    if basis is None and floor and args.linewidth < floor:
         raise SystemExit(
             f"error: --linewidth {args.linewidth:.4f} is below this truth's own "
-            f"width of {floor:.4f} ppm; apodisation only broadens. Build a "
-            f"narrower truth with 'mrsi-truth --sharpest K'."
+            f"width of {floor:.4f} ppm and apodisation only broadens. Pass "
+            f"--basis to build the metabolites from the basis instead, which "
+            f"reaches any width from this one truth."
         )
 
     nx, ny = layout.matrix
@@ -235,7 +260,8 @@ def main(argv: list[str] | None = None) -> int:
         )
     common = dict(matrix=(nx, ny), fov_mm=(160.0, 160.0), box_mm=(45.0, 50.0),
                   points=points, dwell=dwell, hzppm=hzppm,
-                  metabolite_ppm=LOCALISATION_PPM, target_ppm=args.linewidth)
+                  metabolite_ppm=LOCALISATION_PPM, target_ppm=args.linewidth,
+                  basis=basis)
     # Two passes, as arm 1 does: water_ratio is measured against the metabolite
     # peak, so the amplitude that reaches a given ratio has to be calibrated.
     unit = build_phantom(truth, water_amplitude=1e6, **common).meta["water_ratio"]
