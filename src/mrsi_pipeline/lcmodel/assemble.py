@@ -91,6 +91,11 @@ class VoxelFit:
     values: list[str]  # matching values, verbatim (precision preserved)
     fwhm_ppm: float
     snr: float
+    #: LCModel's own version string, from the ``.tab`` header. Carried so a
+    #: result can say which fitter produced it: versions differ between machines
+    #: (6.3-1J, -1N and -1R were all in play across one laptop and one server)
+    #: and numbers from different versions are not poolable without checking.
+    version: str = ""
 
     @classmethod
     def from_outputs(
@@ -100,7 +105,7 @@ class VoxelFit:
         columns, values = read_voxel_csv(csv_path)
         return cls(
             col=int(col), row=int(row), columns=columns, values=values,
-            fwhm_ppm=tab.fwhm_ppm, snr=tab.snr,
+            fwhm_ppm=tab.fwhm_ppm, snr=tab.snr, version=tab.version,
         )
 
 

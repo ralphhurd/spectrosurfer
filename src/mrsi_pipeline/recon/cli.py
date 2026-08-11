@@ -266,7 +266,7 @@ def main(argv: list[str] | None = None,
     csv_path = write_assembled_csv(fits, out_root / f"{scan_id}_r_subcort.csv")
     print(f"wrote {csv_path}", file=sys.stderr)
     _write_manifest(out_root / f"{scan_id}_recon_manifest.json", args, pfile,
-                    result, noise, csv_path)
+                    result, noise, csv_path, fits=fits)
 
     if args.no_aggregate:
         report(1.0, "done")
@@ -554,8 +554,10 @@ def _default_basis() -> Path:
     return Path(env).expanduser() if env else DEFAULT_BASIS
 
 
-def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path) -> Path:
+def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path,
+                    fits=None) -> Path:
     from ..lcmodel.control import basis_hzpppm
+    from ..lcmodel.runner import default_binary
 
     """Record what produced this output.
 
@@ -567,6 +569,19 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
     payload = {
         "pfile": str(pfile),
         "csv": str(csv_path),
+        # Which fitter produced this. ⚠️ Not cosmetic: LCModel versions differ
+        # between machines (6.3-1J, -1N and -1R were all in play across a laptop
+        # and one server), and a results CSV alone could not say which one made
+        # it — you had to go hunting in a .tab. Numbers from different versions
+        # are not poolable without checking they agree.
+        "lcmodel": {
+            "binary": str(Path(args.lcmodel).expanduser() if args.lcmodel
+                          else default_binary()),
+            # Read back from the fits rather than by invoking the binary: this
+            # is the version that actually produced these numbers.
+            "version": next((f.version for f in (fits or []) if f.version), None),
+            "basis": str(args.basis or _default_basis()),
+        },
         "acquisition": {
             "coils": result.layout.n_coils,
             "matrix": list(result.layout.matrix),
