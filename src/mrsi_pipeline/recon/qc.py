@@ -21,6 +21,29 @@ fire — water is 4-16x stronger inside PRESS than outside on `testcsi53`, and n
 channel of 32 exceeds parity on either study — but neither is a focally shimmed
 acquisition, which is the case the mechanism predicts. Hence a standing check
 rather than a one-off look.
+
+⚠️ **Simulated studies trip the outlier rule by construction, and the flag is
+true rather than spurious — do not raise the threshold to silence it.**
+Investigated 2026-08-11 after every cell of the simulated matrix flagged the
+same channel:
+
+* **Channel 8 has the highest peripheral sensitivity in this array** — mean
+  |s| outside PRESS over inside is **0.931 against a 0.328 median, rank 1 of
+  32**. It sees out of the box almost as well as into it. That is a property of
+  the coil, not of any acquisition.
+* On the **real** study that yields an out-of-PRESS water ratio of 0.264 against
+  a 0.141 median — **1.88x, under the 3x rule, not flagged** — because a real
+  head has water everywhere, so both the in- and out-of-box terms are tissue.
+* A **simulation's object is confined to the PRESS box**, so everything outside
+  it is point-spread leakage rather than tissue. The same peripheral sensitivity
+  then divides a sidelobe by a much smaller denominator: **2.3x raw, ~3.05x
+  through the recon**, which crosses the outlier rule.
+
+⟹ The check is doing its job: it is reporting a genuine asymmetry in the array,
+amplified by the phantom's spatial support. It is **harmless for our path** —
+combination weights come from the water-dominated first FID point *inside* the
+box, prewhitening (which would use a contaminated covariance) is off, and the
+analysed 9x9 lies entirely within PRESS. Expect it on every simulated study.
 """
 
 from __future__ import annotations

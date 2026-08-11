@@ -19,6 +19,14 @@ ordering, the coil loop and the geometry parser rather than bypassing them.
 derived data — a simulation wearing a real study's header, not a de-identified
 scan — and belongs under the same governance as the study it was built from.
 
+📌 **Expect the recon's water QC to flag a channel on every simulated study.**
+It is a true observation, not a defect: the phantom's object is confined to the
+PRESS box, so out-of-box signal is point-spread leakage rather than tissue, and
+the array's most peripherally-sensitive channel then trips the outlier rule. See
+:mod:`~mrsi_pipeline.recon.qc` for the measurement. Harmless here — combination
+reads the water-dominated first FID point inside the box, and the analysed grid
+is entirely within PRESS.
+
 🔑 **``--basis`` is what reaches the narrow linewidths, and it is usually what
 you want.** Two routes build the metabolites:
 
