@@ -410,6 +410,36 @@ uv run python scripts/check_sim_truth.py --out-dir ~/out_sims_reduced \
     --truth ~/truth/testcsi53_sum_truth.json
 ```
 
+### Does the LCModel version matter? Measured: no.
+
+Three versions were in play at once — a laptop built **6.3-1N** from source,
+upstream's pre-compiled Linux binary is **6.3-1R**, and the server already had
+**6.3-1J** installed. Since the pipeline only ever looks at
+`$LCMODEL_BINARY` or `~/LCModel/LCModel`, a system install elsewhere is never
+consulted; the manifest records which binary and version actually ran.
+
+The reduced set makes the comparison exact: the same cells, byte-identical
+inputs, same basis and settings on both machines, so the **only** difference in
+the chain is the fitter. Over 75 paired rows (5 cells × 3 regions × 5
+metabolites), 6.3-1R against 6.3-1N:
+
+| | result |
+|---|---|
+| rows identical to 1e-9 | **70 / 75** |
+| the 5 that differ | all **MYO**, at most **0.14 bias points** |
+| NAA, Glu, GPC+Pch | exactly zero difference |
+| S/N and fitted FWHM | identical on every cell |
+
+For scale, MYO's real linewidth effect is 6.8 points and seed-to-seed scatter is
+8.3 — so a 0.14-point version difference is about a fiftieth of either and
+cannot move a conclusion. **Results from the two are poolable; rebuilding to
+match buys nothing measurable.**
+
+⚠️ Scope: 5 cells at 0.03 ppm, which is how far that run had reached. And it is
+consistent that the only differences are in MYO — the least well-conditioned of
+the gated four, so the first place any numerical difference between builds would
+show.
+
 > ⚠️ **The truth file has to be on the server too** — it is 1.2 kB and is *not*
 > in the repository, so it is the piece people forget. Along with the basis set
 > and LCModel, the QC needs four things present:
