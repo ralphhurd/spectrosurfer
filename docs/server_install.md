@@ -410,6 +410,48 @@ uv run python scripts/check_sim_truth.py --out-dir ~/out_sims_reduced \
     --truth ~/truth/testcsi53_sum_truth.json
 ```
 
+> ⚠️ **The truth file has to be on the server too** — it is 1.2 kB and is *not*
+> in the repository, so it is the piece people forget. Along with the basis set
+> and LCModel, the QC needs four things present:
+>
+> | needs | where | note |
+> |---|---|---|
+> | the reduced set | `~/mrsi_data_sims_reduced` | ~3.8 GB, `rsync` it |
+> | the basis set | `~/basis-sets/…basis` | ~10 MB, not in the repo |
+> | the truth JSON | `~/truth/…_truth.json` | 1.2 kB, not in the repo |
+> | LCModel | `~/LCModel/LCModel` | §4; without it every fit fails |
+
+### Driving the whole thing over `ssh`
+
+A one-shot `ssh host 'command'` sources **no** startup file, so `uv` and
+`$MRSI_BASIS` are both missing (see Troubleshooting). Pipe a POSIX script in and
+name every path explicitly:
+
+```bash
+ssh user@server 'sh -s' <<'SH'
+UV=$HOME/.local/bin/uv
+BASIS=$HOME/basis-sets/slaser_30ms_37c_no_mm_pol_Oct_22.basis
+cd $HOME/mrsi-lcmodel-pipeline || exit 1
+mkdir -p $HOME/out_sims_reduced
+for d in $HOME/mrsi_data_sims_reduced/*/ ; do
+  echo "=== $(basename $d) ==="
+  $UV run mrsi-recon --data-dir "$d" --out-dir $HOME/out_sims_reduced \
+      --basis "$BASIS" --workers 8 || true
+done
+$UV run python scripts/check_sim_truth.py \
+    --out-dir $HOME/out_sims_reduced \
+    --truth $HOME/truth/testcsi53_sum_truth.json
+SH
+```
+
+`--basis` is given explicitly rather than relying on `$MRSI_BASIS`, for the same
+reason: the variable is set in a startup file the remote command never reads.
+
+The script exits non-zero on a FAIL, so it can gate a deployment. Expect it to
+take longer than the 7 minutes it takes on a well-specified laptop — the recon
+is CPU-bound and scanner hosts usually have fewer cores; set `--workers` to
+match.
+
 That is the **install QC**: it asks whether *this* install returns what went in,
 rather than whether two installs happen to agree — which is what you want when
 the far end is one you cannot debug. 15 cells, ~3.8 GB, **7 minutes**. The full
