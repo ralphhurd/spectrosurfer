@@ -314,7 +314,8 @@ because they need different commands:
 | tree | holds | its batch runs |
 |---|---|---|
 | `~/mrsi_data` | real studies (T1 + phase map + P-file) | recon → pipeline → figures |
-| `~/mrsi_data_sims` | simulated studies (P-file only) | **recon only** |
+| `~/mrsi_data_sims_reduced` | the 8-cell QC subset (P-file only) | **recon only**, then the truth check |
+| `~/mrsi_data_sims` | the full 60-cell study matrix | recon only; not part of routine work |
 
 `mrsi-figures` cannot run on a simulation — there is no T1 and no phase map — so
 keeping the trees apart means neither loop has to skip studies or tolerate
@@ -388,17 +389,31 @@ end
 > no fits on a fresh study, and `no panel C found` from the imaging step even
 > where a CSV already exists.
 
-**Simulations batch on their own**, with no `mrsi-figures` step to fail:
+**Simulations batch on their own**, with no `mrsi-figures` step to fail. Point
+this at the **reduced** set — that is the distributable subset and the one to run
+routinely:
 
 ```bash
-for d in ~/mrsi_data_sims/*/ ; do
+for d in ~/mrsi_data_sims_reduced/*/ ; do
   echo "=== $(basename "$d") ==="
-  uv run mrsi-recon --data-dir "$d" --out-dir ~/out_sims --workers 8 || true
+  uv run mrsi-recon --data-dir "$d" --out-dir ~/out_sims_reduced --workers 8 || true
 done
 ```
 
-A separate `--out-dir` keeps simulated results from mixing with real ones in the
-same folder. Each cell carries its own scan id, so nothing collides within it.
+A separate `--out-dir` keeps simulated results from mixing with real ones. Each
+cell carries its own scan id, so nothing collides within it.
+
+Then check the answers, which are known:
+
+```bash
+uv run python scripts/check_sim_truth.py --out-dir ~/out_sims_reduced \
+    --truth ~/truth/testcsi53_sum_truth.json
+```
+
+That is the **install QC**: it asks whether *this* install returns what went in,
+rather than whether two installs happen to agree — which is what you want when
+the far end is one you cannot debug. The full `~/mrsi_data_sims` matrix (60
+cells, ~15 GB, hours) exists for study work, not for routine checking.
 
 Two consequences of having the recon in the loop. It is the **slow** step — 81
 sub-voxel fits per study against seconds for the other two — so set `--workers`

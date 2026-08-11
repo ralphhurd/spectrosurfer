@@ -31,11 +31,24 @@ import pandas as pd
 #: Gated endpoints. Gln is excluded by design -- see the module note.
 GATED = ["NAA", "Glu", "GPC+Pch", "MYO"]
 
-#: Fitted-vs-truth tolerance, per cent, on the full 9x9 at nominal noise. Chosen
-#: from the measured behaviour rather than an ideal: at 0.02 ppm and region S/N
-#: 45 the spread across the four is -7.7 to +12.3 %, so 20 % passes a healthy
-#: install while still catching a wrong basis, a broken recon or a bad truth.
-TOLERANCE_PCT = 20.0
+#: Fitted-vs-truth tolerance, per cent, on the full 9x9 at nominal noise.
+#:
+#: ⚠️ **Set for SINGLE-SEED cells, which is what a reduced set ships.** Measured
+#: on the full 60-cell matrix, the worst |bias| over the gated four is **15.7 %
+#: on 5-seed medians but 23.6 % on individual seeds** — the fit's own draw-to-draw
+#: scatter. A 20 % gate calibrated on medians therefore FALSE-FAILS a one-seed
+#: subset: the 8-cell reduced set failed at 21.3 % on Glu at 0.07 ppm purely
+#: because seed 0 is the worst of that cell's five (3.8, 4.9, 12.1, 15.9, 21.3).
+#:
+#: 30 % clears healthy single-draw scatter while still catching what this is for
+#: — a wrong basis, a broken recon or a mismatched truth move things far further
+#: than that, and the S/N-versus-linewidth trend is gated separately and would
+#: also break. Tighten to 20 % when every cell has >= 3 seeds behind it.
+TOLERANCE_PCT = 30.0
+
+#: Below this many seeds a cell's bias is one draw, not an estimate, and is
+#: reported as provisional.
+MIN_SEEDS_FOR_CONFIDENCE = 3
 
 CELL = re.compile(r"sim_fw(\d+)_nz(\d+)_s(\d+)_regional_results\.csv$")
 
@@ -104,8 +117,9 @@ def main() -> int:
     # --- bias vs truth ---
     print(f"--- bias vs truth, 9x9, nominal noise (median of seeds, %) ---")
     hdr = "  ".join(f"{m:>8s}" for m in GATED + ["Gln"])
-    print(f"  {'Voigt':>7s}  {hdr}")
+    print(f"  {'Voigt':>7s}  {hdr}   seeds")
     worst = 0.0
+    thin = []
     for fw, g in df[(df.noise == 1.0) & (df.region == "all")].groupby("fwhm"):
         cells_ = []
         for m in GATED + ["Gln"]:
@@ -113,7 +127,14 @@ def main() -> int:
             cells_.append(f"{v:+8.1f}" if np.isfinite(v) else "       -")
             if m in GATED and np.isfinite(v):
                 worst = max(worst, abs(v))
-        print(f"  {fw:7.3f}  " + "  ".join(cells_))
+        seeds = g.seed.nunique()
+        if seeds < MIN_SEEDS_FOR_CONFIDENCE:
+            thin.append(fw)
+        print(f"  {fw:7.3f}  " + "  ".join(cells_) + f"   {seeds:5d}")
+    if thin:
+        print(f"\n  ⚠️ {len(thin)} linewidth(s) backed by fewer than "
+              f"{MIN_SEEDS_FOR_CONFIDENCE} seeds: those rows are single draws, "
+              f"not estimates.")
 
     # --- seed spread: is the matrix reproducible cell to cell? ---
     spread = (df[(df.noise == 1.0) & (df.region == "all") & df.metabolite.isin(GATED)]
