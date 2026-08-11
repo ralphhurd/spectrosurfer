@@ -147,8 +147,9 @@ mechanism; the endpoints are the result. Report both, but judge on the endpoints
 
 Cheap to ask, and each sharpens the plan:
 
-1. Can they send `aparc+aseg.mgz` (or `aseg.mgz`) for a study we already have?
-   That alone unlocks the exact test above.
+1. ~~Can they send `aparc+aseg.mgz` (or `aseg.mgz`) for a study we already
+   have?~~ **Asked 2026-08-11; awaiting reply.** That alone unlocks the exact
+   test above, so it gates stage 2 rather than running alongside it.
 2. Which FreeSurfer version do they run?
 3. Does their script count 250 samples per sub-voxel, as the 1/250 quantisation
    implies?
