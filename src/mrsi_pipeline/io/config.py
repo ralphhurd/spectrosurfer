@@ -147,6 +147,13 @@ def discover_pfile(data_dir: str | Path) -> Path | None:
     return None
 
 
+#: Marks a tissue file supplied by hand rather than generated here — typically
+#: from a collaborating site. See :func:`resolve_structure_path` for how it is
+#: chosen; the short version is that generated files win, and these are the
+#: fallback when segmentation was never run.
+EXTERNAL_SUFFIX = "_external"
+
+
 def discover_structure_tokens(data_dir: str | Path, scan_id: str) -> list[str]:
     """Find every ROI region for ``scan_id`` in ``data_dir``.
 
@@ -162,6 +169,8 @@ def discover_structure_tokens(data_dir: str | Path, scan_id: str) -> list[str]:
     prefix = f"{scan_id}_percentages_"
     for path in data_dir.glob(f"{prefix}*.txt"):
         token = path.stem[len(prefix):]
+        if token.endswith(EXTERNAL_SUFFIX):
+            token = token[: -len(EXTERNAL_SUFFIX)]
         if token:
             tokens.add(token)
 
@@ -177,19 +186,39 @@ def discover_structure_tokens(data_dir: str | Path, scan_id: str) -> list[str]:
     return known + extra
 
 
-def resolve_structure_path(data_dir: Path, scan_id: str, token: str) -> Path:
-    """Path to a region's segmentation file.
+def resolve_structure_path(data_dir: Path, scan_id: str, token: str,
+                           generated_dir: Path | None = None) -> Path:
+    """Path to a region's tissue-fraction file, in order of preference.
 
-    Prefers the full ``<scan_id>_percentages_<token>.txt``; falls back to the
-    reduced ``<scan_id>_<token>_subvoxel_value_selection.txt`` when the full file
-    is unavailable. Returns the full-file path if neither exists, so the caller
-    reports a missing-file error against the expected name.
+    1. ``<scan_id>_percentages_<token>.txt`` in ``generated_dir`` — what
+       ``mrsi-segment`` just produced. Generated files win, so a study that has
+       been segmented here uses that segmentation.
+    2. the same name in ``data_dir``.
+    3. ``<scan_id>_percentages_<token>_external.txt`` in ``data_dir`` — supplied
+       by hand, typically from a collaborating site. **The escape hatch for when
+       segmentation is not run**, so a study can still be analysed with fractions
+       somebody else produced.
+    4. the reduced ``<scan_id>_<token>_subvoxel_value_selection.txt``.
+
+    Returns the expected generated/full path if none exists, so the caller
+    reports a missing-file error against a name the user recognises.
+
+    ⚠️ **Generated beats external deliberately.** The alternative — external
+    always wins — makes a stale hand-supplied file silently override a fresh
+    segmentation, which is the failure that is hardest to notice.
     """
-    full = data_dir / f"{scan_id}_percentages_{token}.txt"
-    if full.exists():
-        return full
-    reduced = data_dir / f"{scan_id}_{token}{REDUCED_SUFFIX}"
-    return reduced if reduced.exists() else full
+    names = []
+    if generated_dir is not None:
+        names.append(Path(generated_dir) / f"{scan_id}_percentages_{token}.txt")
+    names += [
+        data_dir / f"{scan_id}_percentages_{token}.txt",
+        data_dir / f"{scan_id}_percentages_{token}{EXTERNAL_SUFFIX}.txt",
+        data_dir / f"{scan_id}_{token}{REDUCED_SUFFIX}",
+    ]
+    for candidate in names:
+        if candidate.exists():
+            return candidate
+    return names[0]
 
 
 def looks_like_lcmodel_csv(path: Path) -> bool:
