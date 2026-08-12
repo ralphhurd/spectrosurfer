@@ -214,8 +214,12 @@ def render_panel_E(t1: Volume, labels: Volume, geom: MRSIGeometry, *,
     import matplotlib.pyplot as plt
 
     lut = lut or read_freesurfer_lut()
-    plane = sample_plane(t1, geom.center, geom.row_dir, geom.col_dir, fov, fov, px, px)
-    seg = sample_plane(labels, geom.center, geom.row_dir, geom.col_dir,
+    # ⚠️ Same axes as panel D, via the shared helper: the vertical is **-col_dir**,
+    # which is what puts anterior/superior at the top. Sampling +col_dir here
+    # rendered panel E flipped relative to every other panel in Figure 2 — P/I
+    # above A/S — and the two must be comparable at a glance.
+    plane = _oblique_plane(t1, geom, fov, px)
+    seg = sample_plane(labels, geom.center, plane.u_dir, plane.v_dir,
                        fov, fov, px, px, order=0)
 
     ids = seg.image.astype(int)

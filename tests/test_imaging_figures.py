@@ -57,3 +57,59 @@ def test_render_panel_D_smoke():
     import matplotlib.pyplot as plt
 
     plt.close(fig)
+
+
+def test_panel_e_has_the_same_orientation_as_panel_d():
+    """Anterior/superior at the top — the same way up as every other panel.
+
+    Panel E sampled with ``+col_dir`` while panel D (and A/B's MRSI view) use
+    ``-col_dir``, which is what puts A/S at the top. The result was a panel E
+    flipped vertically relative to the rest of Figure 2 — the segmentation
+    figure rendered upside down, with P/I above A/S.
+    """
+    from mrsi_pipeline.imaging.figures import render_panel_E
+
+    vol, geom = _synthetic_scene()
+    labels = Volume(data=np.zeros_like(vol.data, dtype=np.int16), affine=vol.affine)
+
+    _, info_d = render_panel_D(vol, geom, fov=40, px=80)
+    fig_e, info_e = render_panel_E(vol, labels, geom, fov=40, px=80)
+
+    assert np.allclose(info_e["plane"].v_dir, info_d["oblique"].v_dir)
+    assert np.allclose(info_e["plane"].u_dir, info_d["oblique"].u_dir)
+    # The labels must be sampled on that same plane, or the overlay slides.
+    assert np.allclose(info_e["seg"].v_dir, info_e["plane"].v_dir)
+
+    import matplotlib.pyplot as plt
+    plt.close(fig_e)
+
+
+def test_panel_e_labels_anterior_superior_at_the_top():
+    """The marker itself, not just the axis: A/S on top, P/I at the bottom.
+
+    ⚠️ Uses an **ACPC-oblique** prescription, not ``_synthetic_scene``'s. That
+    one's ``col_dir`` is +y (anterior), which is not how a real MRSI slab is
+    prescribed, and under the display convention it legitimately puts P on top.
+    The orientation RH reported is only reproducible against a realistic
+    ``col_dir`` — posterior-inferior, as testcsi53's is.
+    """
+    from mrsi_pipeline.imaging.figures import _anat_label, render_panel_E
+
+    vol, _ = _synthetic_scene()
+    labels = Volume(data=np.zeros_like(vol.data, dtype=np.int16), affine=vol.affine)
+    col = np.array([0.0, -0.92, -0.39])  # posterior and inferior, ~23 deg tilt
+    geom = MRSIGeometry(
+        center=np.zeros(3), row_dir=np.array([1.0, 0, 0]), col_dir=col,
+        normal=np.cross(np.array([1.0, 0, 0]), col),
+        fov=(32.0, 32.0), slice_thickness=10.0, matrix=(16, 16), zerofill=32,
+        press_center=np.zeros(3), press_size=np.array([15.0, 15.0, 10.0]),
+        psd="probe", revision=30.0,
+    )
+    fig, info = render_panel_E(vol, labels, geom, fov=40, px=80)
+
+    top = _anat_label(info["plane"].v_dir)
+    bottom = _anat_label(-info["plane"].v_dir)
+    assert "A" in top and "P" in bottom, f"top={top} bottom={bottom}"
+
+    import matplotlib.pyplot as plt
+    plt.close(fig)

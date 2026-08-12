@@ -74,12 +74,14 @@ def main() -> int:
     labels = load_label_volume(a.labels)
     lut = read_lut(a.lut)
 
-    # The prescribed MRSI plane -- the whole point of the check.
-    plane = sample_plane(t1, geom.center, geom.row_dir, geom.col_dir,
+    # The prescribed MRSI plane -- the whole point of the check. The vertical is
+    # -col_dir, matching the panels: that is what puts anterior/superior at the
+    # top. Sampling +col_dir renders the overlay upside down.
+    plane = sample_plane(t1, geom.center, geom.row_dir, -geom.col_dir,
                          a.fov, a.fov, a.px, a.px)
     # Labels on the SAME plane, nearest neighbour: interpolating a label map
     # would invent ids that are not in the atlas.
-    seg = sample_plane(labels, geom.center, geom.row_dir, geom.col_dir,
+    seg = sample_plane(labels, geom.center, geom.row_dir, -geom.col_dir,
                        a.fov, a.fov, a.px, a.px, order=0)
 
     ids = seg.image.astype(int)
