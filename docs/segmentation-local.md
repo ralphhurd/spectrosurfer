@@ -167,8 +167,36 @@ itself**: a structure nearly absent in one and another 41 % larger is the
 signature of different label boundaries — a different FreeSurfer run or version —
 not a different projection.
 
+### 🔑 Leading hypothesis: the `.txt` may come from a **resliced** T1
+
+RH, 2026-08-11: the FreeSurfer run behind the `.txt` files may have been done on
+a **resliced** T1 rather than the raw acquisition — that reslice exists on their
+Flywheel server but is probably not part of the standard archive, so the `.mgz`
+they sent may be from a *different input image* than the `.txt`.
+
+**This fits the evidence better than a version difference.** Reslicing
+*interpolates*, and segmenting an interpolated volume moves boundaries and hits
+**small structures hardest** — which is precisely the pattern: geometry sound,
+interiors 0.01-0.03, but `nacc` at 0.081× and `caud` at 1.41×. It would also
+make their 250-count **axis-aligned in the resliced frame**, consistent with
+obliquity showing no effect.
+
+⚠️ **It is not distinguishable from "different FreeSurfer version" by the numbers
+we have** — both predict *same geometry, different labels*. It needs a test.
+
+**Tests that would separate them, cheapest first:**
+
+1. **Does the `.mgz` align with the raw T1 DICOM?** Project its labels back onto
+   `32599_2_1.dicom` and check the boundaries land on intensity edges. If it does
+   align, the `.mgz` is from the raw acquisition — and if the `.txt` does *not*
+   reproduce from it, they came from different inputs.
+2. **Ask for the resliced T1**, or for the `.mgz` that sits beside the `.txt`
+   files in the same run. A matched pair settles it outright.
+3. **Ask which FreeSurfer version** — still unanswered, and it separates the two
+   hypotheses if the reslice question comes back negative.
+
 ▶️ **The question that decides the next move:** was this `.mgz` produced by the
-**same run** as the `.txt` files? If it was regenerated later, everything above
+**same run** — and from the **same input image** — as the `.txt` files? If it was regenerated later, everything above
 is explained and the exact test needs a *matched pair*. If it is the same run,
 their projection differs from ours in a way geometry cannot explain, and the next
 step is to ask what their script actually does rather than keep inferring.
