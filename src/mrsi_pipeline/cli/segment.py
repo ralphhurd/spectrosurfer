@@ -40,8 +40,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pfile", type=Path, help="P-file (geometry). Overrides discovery.")
     p.add_argument("--scan-id", help="Auto-detected from --data-dir when omitted.")
     p.add_argument("--out-dir", type=Path,
-                   help="Where to write. Defaults to --data-dir, i.e. beside the "
-                        "study's other inputs, which is where the pipeline looks.")
+                   help="Where to write. PASS THE SAME DIRECTORY you give "
+                        "mrsi-recon and mrsi-pipeline: that is the output root, "
+                        "and a study directory is meant to hold only what came "
+                        "off the scanner. Defaults to --data-dir, which still "
+                        "works because both trees are searched, but it leaves "
+                        "generated files in among the inputs.")
     p.add_argument("--tokens", nargs="+",
                    help="Which tokens to write (default: all known).")
     seg = p.add_argument_group("segmenting the T1 (when --labels is omitted)")

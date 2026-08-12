@@ -3,9 +3,12 @@
 The command-line tools are **Qt-free**, so a server install needs no GUI toolkit,
 no X11, and no system Python. Everything runs from `uv`.
 
-**LCModel is a separate install and is only needed for some of the commands** —
-see [§4](#4-lcmodel-only-if-you-will-fit-spectra). If you only need per-ROI
-summaries and Figure-2 panels from fits made elsewhere, skip it entirely.
+**Two external tools are separate installs, and each is needed only for some of
+the commands:** LCModel, which turns spectra into numbers
+([§4](#4-lcmodel-only-if-you-will-fit-spectra)), and FastSurfer, which turns the
+T1 into anatomy ([§5](#5-fastsurfer-only-if-you-will-segment-t1s)). They are
+independent of each other. If you only need per-ROI summaries and Figure-2 panels
+from fits and tissue fractions made elsewhere, skip both entirely.
 
 ## 1. Install `uv`
 
@@ -181,12 +184,20 @@ uv pip install --no-index --find-links ~/wheelhouse --no-deps .
 
 | command | needs LCModel | what it does |
 |---|---|---|
-| `mrsi-pipeline` | **no** | joins segmentation to an existing LCModel CSV |
+| `mrsi-pipeline` | **no** | joins tissue fractions to an existing LCModel CSV |
 | `mrsi-figures` | **no** | Figure-2 panels A/B/D from T1 + phase map + P-file |
+| `mrsi-segment` | **no** (needs *FastSurfer* — §5) | T1 → labels → tissue fractions + panel E |
 | `mrsi-sim-pfile` | **no** | writes a simulated study as a P-file |
-| `mrsi-recon` | **yes** | P-file → recon → per-voxel fits → the CSV |
+| `mrsi-recon` | **yes** | P-file → recon → per-voxel fits → the CSV + panel C |
 | `mrsi-region` | **yes** | regional (summed-voxel) fits |
 | `mrsi-truth`, `mrsi-bias` | **yes** | forward-model study |
+
+⚠️ **There are two external tools, and they are needed at opposite ends.**
+LCModel turns spectra into numbers (§4); FastSurfer turns the T1 into anatomy
+(§5). They are independent — a host can have either, both, or neither, and what
+it can do follows from the table above. Neither is bundled with this repository,
+for the same reason: both are large, and pinning them inside the package would
+make every install pay for them.
 
 The split is clean: **LCModel is what turns spectra into numbers, and everything
 downstream of the CSV runs without it.** A site that receives finished CSVs needs
@@ -300,7 +311,90 @@ reader, the recon, LCModel and the basis in one command. Expect NAA ≈ 1.11 and
 Glu ≈ 0.78 against Cre+PCr (see the manual's *Simulated study* section). If the
 numbers are wildly off, suspect the basis before the code.
 
-## 5. Copy the study data
+## 5. FastSurfer (only if you will segment T1s)
+
+### Do you need it?
+
+Only `mrsi-segment` uses it. Skip this section if the tissue-fraction
+`.txt` files will be produced elsewhere and copied in — but note that producing
+them here is the point of the August 2026 work: it is what lets a study be
+completed from a T1, a phase map and a P-file alone.
+
+### Only the segmentation module, and it needs no FreeSurfer licence
+
+We run `FastSurferCNN/run_prediction.py`, never the surface stream. Three
+consequences worth knowing before you start:
+
+* **No licence.** The FreeSurfer licence covers surface reconstruction, which we
+  do not run. There is nothing to request and nothing to install a key for.
+* **DKT parcellation.** Cortical insula comes out of the same pass as the five
+  subcortical structures. `aseg`-only tools (SynthSeg, FSL FIRST) cannot supply
+  insula, which is why they are not alternatives here.
+* **About two minutes on CPU** for a 1 mm T1 — three planes, roughly 36 s each.
+  A GPU is nice but not needed.
+
+### Install
+
+```bash
+cd ~
+git clone https://github.com/Deep-MI/FastSurfer.git
+cd FastSurfer
+uv venv                       # its own venv: FastSurfer pins torch/numpy
+                              # versions that need not match this package's
+uv pip install -r requirements.txt
+```
+
+The network checkpoints (~64 MB) download on first use; on a host with no route
+out, copy `~/FastSurfer/checkpoints/` from a machine that has run it once.
+
+> **Its venv is deliberately separate.** `mrsi-segment` locates and runs that
+> interpreter itself, so the two dependency sets never have to be reconciled.
+> Do not install FastSurfer into this project's `.venv`.
+
+### Where the pipeline looks for it
+
+In order: `$FASTSURFER_HOME`, then `~/Desktop/FastSurfer`. Set the variable if
+the checkout is anywhere else — the same pattern as `$MRSI_BASIS` for LCModel:
+
+```bash
+echo 'setenv FASTSURFER_HOME ~/FastSurfer' >>! ~/.tcshrc     # tcsh
+echo 'export FASTSURFER_HOME=$HOME/FastSurfer' >> ~/.bashrc  # bash
+```
+
+`--fastsurfer /path` overrides both for a single run.
+
+### GPU
+
+`--device cuda` on a host that has one; `cpu` is the default. **`mps` (Apple
+Metal) is not a supported FastSurfer device** — do not pass it hoping for
+acceleration on a Mac, GPU cores or not. The device is a parameter rather than a
+constant precisely so a GPU host can be adopted later with no code change.
+
+### Verify
+
+```bash
+cd ~/mrsi-lcmodel-pipeline
+uv run mrsi-segment --data-dir ~/mrsi_data/testcsi_test --out-dir ~/out
+```
+
+Expect one `testcsi53_percentages_<region>.txt` per region plus
+`32599_figures/32599_panelE.png`. **Look at panel E** — it puts the labels, the
+analyzed sub-voxel grid and the PRESS box on one picture, which is the only
+practical check that the anatomy is where the spectra are. A plausible-looking
+table of fractions cannot tell you that.
+
+The labelled volume is cached in `<out-dir>/testcsi53_seg/`, so a second run
+re-projects in seconds. Pass `--resegment` to force the slow stage.
+
+⚠️ **Feed it the raw T1, never a resliced one.** FreeSurfer conforms internally,
+so a resliced input is interpolated twice and small structures pay for it. The
+projection samples in the MRSI frame and handles obliquity by construction, so
+reslicing to suit it would degrade the segmentation to solve a problem we do not
+have. `docs/segmentation-local.md` has the full account — including why this is
+the most likely explanation for another site's files disagreeing with ours on an
+oblique study but not an orthogonal one.
+
+## 6. Copy the study data
 
 Data is never in the repo. Send study folders over:
 
@@ -324,7 +418,7 @@ failures it should not have provoked.
 ⚠️ **Copy individual simulations, not the tree.** Each is ~257 MB, and a full
 linewidth × noise × seed matrix is ~15 GB.
 
-## 6. Run
+## 7. Run
 
 Run from **inside the project folder** (`uv run` needs `pyproject.toml` in the
 current directory or a parent), and create the output folder first — `mrsi-figures`
@@ -334,18 +428,28 @@ makes its own, but `mrsi-pipeline --out` will not create a missing parent:
 cd ~/mrsi-lcmodel-pipeline
 mkdir -p ~/out
 
-# Recon + fit: P-file -> per-voxel LCModel fits -> the CSV. NEEDS LCModel (§4).
-# Everything below consumes its output, so this runs first.
+# Recon + fit: P-file -> per-voxel LCModel fits -> the CSV + panel C.
+# NEEDS LCModel (§4). Everything below consumes its output, so this runs first.
 uv run mrsi-recon --data-dir ~/mrsi_data/testcsi_test --out-dir ~/out --workers 12
 
+# Anatomy: T1 -> labels -> per-sub-voxel tissue fractions + panel E.
+# NEEDS FastSurfer (§5). Skip it if the .txt files were produced elsewhere.
+uv run mrsi-segment --data-dir ~/mrsi_data/testcsi_test --out-dir ~/out
+
 # Per-ROI metabolite summaries
-uv run mrsi-pipeline --data-dir ~/mrsi_data/testcsi_test --scan-id testcsi53 \
-    --out ~/out/testcsi53_core_results.csv
+uv run mrsi-pipeline --data-dir ~/mrsi_data/testcsi_test --out-dir ~/out
 
 # Figure-2 panels + phase statistics
 uv run mrsi-figures --data-dir ~/mrsi_data/testcsi_test --exam 32599 \
     --out-dir ~/out --export-editable
 ```
+
+⚠️ **Give every command the same `--out-dir`.** That is where each step looks for
+what the previous one produced: `mrsi-pipeline` reads the CSV `mrsi-recon` wrote
+and the region files `mrsi-segment` wrote. The study directory holds only what
+came off the scanner and is never written to. Point one step somewhere else and
+you get `no LCModel CSV found`, or — worse, because it is not an error — a run
+that quietly summarises fewer regions than you have.
 
 Figures are rendered with matplotlib's `Agg` backend, so no display is required.
 
@@ -355,7 +459,7 @@ has an LCModel CSV — the other two commands only need that file.
 
 ### Batch over several studies
 
-All three commands infer the study identifiers from the folder — `--scan-id` from
+Every command infers the study identifiers from the folder — `--scan-id` from
 the segmentation filenames, `--exam` from the `<exam>_*.dicom` / `*pfile.7`
 subdirectories — and `--out-dir` auto-names each output, so a batch loop needs no
 bookkeeping. Point them at one folder per study:
@@ -366,6 +470,7 @@ bookkeeping. Point them at one folder per study:
 for d in ~/mrsi_data/*/ ; do
   echo "=== $(basename "$d") ==="
   uv run mrsi-recon    --data-dir "$d" --out-dir ~/out --workers 8 || true
+  uv run mrsi-segment  --data-dir "$d" --out-dir ~/out || true
   uv run mrsi-pipeline --data-dir "$d" --out-dir ~/out || true
   uv run mrsi-figures  --data-dir "$d" --out-dir ~/out || true
 done
@@ -379,15 +484,25 @@ done
 foreach d ( ~/mrsi_data/* )
   echo "=== $d:t ==="
   uv run mrsi-recon    --data-dir $d --out-dir ~/out --workers 8
+  uv run mrsi-segment  --data-dir $d --out-dir ~/out
   uv run mrsi-pipeline --data-dir $d --out-dir ~/out
   uv run mrsi-figures  --data-dir $d --out-dir ~/out
 end
 ```
 
-> ⚠️ **`mrsi-recon` leads, and that ordering is not cosmetic** — it writes the
-> LCModel CSV and panel C that the other two consume. A loop without it produces
-> no fits on a fresh study, and `no panel C found` from the imaging step even
-> where a CSV already exists.
+> ⚠️ **The order is not cosmetic.** `mrsi-recon` writes the LCModel CSV and
+> panel C; `mrsi-segment` writes the region files and panel E; `mrsi-pipeline`
+> consumes both. A loop missing the recon produces no fits at all on a fresh
+> study. A loop missing the segment step is the more insidious one: it summarises
+> whatever region files happen to be lying in the study directory — possibly none
+> — and reports that as a *warning*, not an error, so the exit code stays 0 and
+> the loop looks healthy. Read the output, not the status.
+>
+> Drop the `mrsi-segment` line on a host without FastSurfer (§5); the region
+> files then have to arrive some other way.
+
+Segmentation is cached per study, so re-running a batch does not re-segment — a
+second pass costs seconds per study instead of minutes.
 
 **Simulations batch on their own**, with no `mrsi-figures` step to fail. Point
 this at the **reduced** set — that is the distributable subset and the one to run
@@ -520,7 +635,7 @@ Results are self-naming either way, so nothing collides:
 Pass `--scan-id` / `--exam` explicitly if a folder holds something unusual, and add
 `--metabolite-set all` (etc.) to apply the same settings across the batch.
 
-## 7. Verify
+## 8. Verify
 
 ```bash
 uv sync --extra imaging --extra dev
@@ -567,20 +682,35 @@ uv run mrsi-pipeline --help | grep -- --out-dir     # a recent flag
 (If you cloned from GitHub instead of copying, update with `git pull` from inside
 `~/mrsi-lcmodel-pipeline`, then the same conditional `uv sync`.)
 
-## Sharing to another laptop, or to a site without LCModel
+## Sharing to another laptop, or to a site without LCModel or FastSurfer
 
 ### What the other end actually needs
 
-The pipeline splits at the LCModel CSV, and that is the natural handoff point:
+The pipeline has two natural handoff points, one per external tool: the LCModel
+CSV, and the tissue-fraction `.txt` files.
 
 | you send | they can run | they need |
 |---|---|---|
-| the repo + a study folder **with** its `_r_subcort.csv` | `mrsi-pipeline`, `mrsi-figures` | `uv` only |
-| the repo + a study folder with only a **P-file** | everything, including `mrsi-recon` | `uv` + LCModel + a basis set |
+| the repo + a study folder with its `_r_subcort.csv` **and** `_percentages_*.txt` | `mrsi-pipeline`, `mrsi-figures` | `uv` only |
+| the repo + a study folder with its `_r_subcort.csv` but **no** tissue fractions | the above, **plus** `mrsi-segment` | `uv` + FastSurfer |
+| the repo + a study folder with only a **P-file** and a T1 | everything | `uv` + LCModel + a basis set + FastSurfer |
 
-So **a site with no LCModel is not blocked** — it is blocked only from *making*
-fits. Send finished CSVs and it can do every downstream step: ROI joins, gating,
-tissue-weighted aggregation, Figure-2 panels, phase statistics.
+So **a site missing either tool is not blocked** — it is blocked only from
+*producing* that tool's output. Send finished CSVs and finished tissue fractions
+and it can do every remaining step: ROI joins, gating, tissue-weighted
+aggregation, Figure-2 panels, phase statistics.
+
+⚠️ **Tissue fractions you send are not interchangeable with ones they generate.**
+Two segmenters — or two versions of one — disagree at structure boundaries, and
+on an *oblique* prescription the disagreement is large enough to matter, because
+some pipelines reslice the T1 to suit their projection. If a site will generate
+its own, that is fine, but do not pool its ROI results with yours without
+checking; `docs/segmentation-local.md` records how the two were reconciled here
+and what switching cost (under 4 % on the endpoints). To hand over a
+segmentation for them to *use* rather than reproduce, name the files
+`<scan>_percentages_<region>_external.txt` in the study folder: they are picked
+up only when nothing has been segmented locally, and step aside on the first
+`mrsi-segment` run.
 
 ### Setting up a second machine
 
@@ -589,6 +719,8 @@ Same three steps as the server, minus the headless caveats:
 1. Install `uv` (§1) and copy or clone the repo (§2).
 2. `uv sync --extra imaging --extra gui` — add `gui` on a laptop; you want it there.
 3. If they will fit spectra, install LCModel and a basis set (§4). If not, skip it.
+4. If they will segment T1s, install FastSurfer (§5). If not, skip it — and send
+   the tissue-fraction `.txt` files with the study.
 
 macOS and Linux both work; `uv` fetches its own Python either way. Nothing in the
 analysis path is platform-specific — but **never copy a `.venv` between machines**
@@ -596,13 +728,20 @@ analysis path is platform-specific — but **never copy a `.venv` between machin
 
 ### Sending a study for someone else to analyse
 
-Send the study folder. Segmentation `.txt` files and the LCModel `.csv` are small;
-the P-file is ~257 MB and the DICOMs are large, so include them only if the other
-end needs to re-recon or make figures:
+Send the study folder. Tissue-fraction `.txt` files and the LCModel `.csv` are
+small; the P-file is ~257 MB and the DICOMs are large, so include them only if the
+other end needs to re-recon, re-segment or make figures.
+
+⚠️ **Both small files now live in the output root, not the study folder** — the
+study folder holds only what came off the scanner. So an analysis-only handoff
+copies from *two* places:
 
 ```bash
 # Analysis only — a few hundred kB
 rsync -av --include '*_percentages_*.txt' --include '*_r_subcort*.csv' \
+      --exclude '*' ~/Desktop/out/ them:~/mrsi_data/testcsi_test/
+# plus any non-anatomical regions, which stay with the study:
+rsync -av --include '*_percentages_*3x3.txt' \
       --exclude '*' ~/Desktop/mrsi_data/testcsi_test/ them:~/mrsi_data/testcsi_test/
 
 # Everything, including the P-file and DICOMs
@@ -753,6 +892,23 @@ look like something else:
 
 **`LCModel binary not found at …`.** LCModel is a separate install (§4). Either
 clone and `make` it at `~/LCModel`, or set `$LCMODEL_BINARY` to where yours is.
+
+**`FastSurfer not found at …`.** FastSurfer is a separate install (§5). Clone it
+and set `$FASTSURFER_HOME`, or pass `--fastsurfer`. No FreeSurfer licence is
+needed for the segmentation module, so if you are being asked for one you are
+running the wrong entry point — we use `FastSurferCNN/run_prediction.py`, never
+the surface stream.
+
+**`mrsi-segment` is slow, or appears stuck.** A 1 mm T1 takes about two minutes
+on CPU, in three roughly equal plane passes. The progress bar (GUI) and the log
+(CLI) are driven by FastSurfer's own per-plane output, so if the plane count is
+advancing it is working. Nothing here is helped by an Apple GPU: `mps` is not a
+supported FastSurfer device.
+
+**`mrsi-pipeline` reports far fewer regions than you expect.** It found no
+generated tissue fractions and fell back to whatever is in the study directory.
+Check that `mrsi-segment` ran with the *same* `--out-dir`. This is a warning, not
+an error, so the exit code will not tell you.
 
 **`basis set not found: /Users/…/Desktop/local_lcmodel/…`.** The built-in default
 is the development machine's path. Copy your basis set over and set
