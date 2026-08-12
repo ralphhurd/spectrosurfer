@@ -306,6 +306,8 @@ class MainWindow(QWidget):
             self.data_dir_edit.text().strip(),
             self.scan_id_edit.text().strip(),
             csv_path,
+            # Locally generated regions sit beside the CSV the recon wrote.
+            generated_dir=Path(csv_path).parent,
             metabolite_set=self.selected_metabolite_set(),
             alt_metabolites=alt,
             gates=self.current_gates(),

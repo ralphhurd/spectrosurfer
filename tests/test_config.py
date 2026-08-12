@@ -35,3 +35,55 @@ def test_external_files_are_discovered_under_their_plain_token(tmp_path):
     (data / "s_percentages_put_external.txt").write_text("mask_value tissue%\n1 1.0\n")
     (data / "s_percentages_thal.txt").write_text("mask_value tissue%\n1 1.0\n")
     assert discover_structure_tokens(data, "s") == ["put", "thal"]
+
+
+def test_csv_is_found_in_the_generated_tree(tmp_path):
+    """The fit is read from where the recon wrote it, not from the study dir.
+
+    This is what makes a study self-contained: ``mrsi-recon`` writes its CSV into
+    ``--out-dir`` while ``--data-dir`` holds only the P-file, T1 and phase map.
+    Without this the results step could not read a fit it had just produced.
+    """
+    from mrsi_pipeline.io.config import DEFAULT_CSV_SUFFIX, resolve_csv_path
+
+    data, gen = tmp_path / "study", tmp_path / "out"
+    data.mkdir(); gen.mkdir()
+    header = "Col , Row , NAA , Gln\n13 , 13 , 1.0 , 0.2\n"
+    made = gen / f"s{DEFAULT_CSV_SUFFIX}"
+    made.write_text(header)
+    assert resolve_csv_path(data, "s", DEFAULT_CSV_SUFFIX, gen) == made
+
+
+def test_csv_error_names_both_places_searched(tmp_path):
+    """An empty pair of directories must say *which two*, or it is unactionable."""
+    import pytest
+
+    from mrsi_pipeline.io.config import DEFAULT_CSV_SUFFIX, resolve_csv_path
+
+    data, gen = tmp_path / "study", tmp_path / "out"
+    data.mkdir(); gen.mkdir()
+    with pytest.raises(ValueError) as exc:
+        resolve_csv_path(data, "s", DEFAULT_CSV_SUFFIX, gen)
+    assert str(data) in str(exc.value) and str(gen) in str(exc.value)
+
+
+def test_tokens_are_discovered_across_both_trees(tmp_path):
+    """Generated and hand-supplied regions appear in one list, deduplicated.
+
+    A study will routinely be part generated (the anatomy FastSurfer knows) and
+    part supplied (non-anatomical regions like ``middle3x3``), so discovery that
+    saw only one tree would silently drop half of a normal study's ROIs.
+    """
+    from mrsi_pipeline.io.config import discover_structure_tokens
+
+    data, gen = tmp_path / "study", tmp_path / "out"
+    data.mkdir(); gen.mkdir()
+    body = "mask_value tissue%\n1 1.0\n"
+    (data / "s_percentages_middle3x3.txt").write_text(body)
+    (data / "s_percentages_put_external.txt").write_text(body)
+    (gen / "s_percentages_put.txt").write_text(body)
+    (gen / "s_percentages_caud.txt").write_text(body)
+
+    tokens = discover_structure_tokens(data, "s", gen)
+    assert set(tokens) == {"middle3x3", "put", "caud"}
+    assert tokens.count("put") == 1

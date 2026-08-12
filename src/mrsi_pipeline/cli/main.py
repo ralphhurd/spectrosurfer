@@ -78,7 +78,10 @@ def build_parser() -> argparse.ArgumentParser:
     out.add_argument("--out-dir", type=Path,
                      help="Write an auto-named results file into this directory: "
                      "<scan_id>_<metabolites>_results.csv. Handy for batching; "
-                     "--out overrides it.")
+                     "--out overrides it. Also SEARCHED FIRST for the LCModel "
+                     "CSV and the segmentation .txt files, so a study that was "
+                     "reconstructed and segmented into this directory needs "
+                     "nothing copied back into --data-dir.")
     return p
 
 
@@ -117,6 +120,10 @@ def config_from_args(args: argparse.Namespace) -> PipelineConfig:
     return PipelineConfig.from_scan_dir(
         args.data_dir,
         args.scan_id,
+        # The recon writes its CSV and its tissue fractions into --out-dir, so
+        # that is where a self-contained study's analysable products live. The
+        # study directory holds only what came off the scanner.
+        generated_dir=args.out_dir,
         csv_suffix=args.csv_suffix,
         structures=args.structures,
         metabolite_set=args.metabolite_set,

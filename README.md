@@ -128,6 +128,35 @@ No data is committed. Place scan inputs under `data/` locally (git-ignored) or
 pass explicit paths. See [`data/README.md`](data/README.md) for the expected
 layout.
 
+### Where a study's files live
+
+A study directory holds **only what came off the scanner**; everything the
+pipeline derives is written to, and read back from, `--out-dir`:
+
+| `--data-dir` (acquisition) | `--out-dir` (produced) |
+|---|---|
+| T1 DICOM series | LCModel CSV (`mrsi-recon`) |
+| B0 phase map | `<scan>_percentages_<token>.txt` (`mrsi-segment`) |
+| P-file | figures, QC, results |
+| non-anatomical regions, e.g. `middle3x3`, `UR3x3` | |
+
+Pass the same `--out-dir` to `mrsi-segment`, `mrsi-recon` and `mrsi-pipeline`
+and a study needs nothing but a T1, a phase map and a P-file to run end to end:
+
+```bash
+mrsi-segment  --data-dir ~/Desktop/mrsi_data/study --out-dir ~/Desktop/out/study
+mrsi-recon    --data-dir ~/Desktop/mrsi_data/study --out-dir ~/Desktop/out/study
+mrsi-pipeline --data-dir ~/Desktop/mrsi_data/study --out-dir ~/Desktop/out/study
+```
+
+**The out-dir wins on conflict**, and regions are merged from both trees — so a
+region only one tree has (`middle3x3` in the study, `thal` in the out-dir) is
+still found. To supply your own tissue fractions instead of segmenting, drop
+`<scan>_percentages_<token>_external.txt` into the study directory: an
+`_external` file is a **fallback**, used only where nothing was generated, so
+running `mrsi-segment` later silently takes over without your having to remove
+it. See [`docs/segmentation-local.md`](docs/segmentation-local.md).
+
 ## How this differs from the legacy workbook
 
 The workbook took a **plain (unweighted) mean** of the ratio over gray-matter

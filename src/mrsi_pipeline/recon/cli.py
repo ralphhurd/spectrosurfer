@@ -499,18 +499,23 @@ def _plot_voxels(args, fids, grid, template, out_root: Path, scan_id: str) -> No
 
 def _config_for(data_dir: Path, scan_id: str, csv_path: Path, pfile: Path,
                 gates=None):
-    """Segmentation from the study directory, CSV from what we just wrote.
+    """Regions from both trees, CSV from what we just wrote.
 
     A thin wrapper over :meth:`PipelineConfig.from_recon` so the GUI and this
     CLI cannot drift on where a study's two halves live; the only difference is
     that a missing region file exits rather than raises.
+
+    The generated tree is taken as **the CSV's own directory** rather than
+    passed separately: that is the output root by construction, so the two can
+    never be pointed at different places by a caller's mistake.
     """
     from ..io.config import PipelineConfig
 
     kwargs = {"gates": gates} if gates is not None else {}
     try:
         return PipelineConfig.from_recon(
-            data_dir, scan_id, csv_path, pfile_path=pfile, **kwargs)
+            data_dir, scan_id, csv_path, pfile_path=pfile,
+            generated_dir=Path(csv_path).parent, **kwargs)
     except ValueError as exc:
         raise SystemExit(f"error: {exc}") from exc
 

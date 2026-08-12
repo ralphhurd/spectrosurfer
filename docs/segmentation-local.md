@@ -23,6 +23,33 @@ labelled volume instead of the `.txt` files, stage 1 alone gives local control**
 
 ---
 
+## Where the files land, and how they are found
+
+`mrsi-segment --out-dir X` writes `<scan>_percentages_<token>.txt` into `X`, and
+`mrsi-pipeline --out-dir X` looks there **first**. The study directory then holds
+only the acquisition (T1, phase map, P-file) plus regions no segmentation can
+supply — `middle3x3`, `UR3x3`. Regions are **merged** across the two trees, so
+neither has to be complete.
+
+Resolution order for a region, first hit wins:
+
+1. `<out-dir>/<scan>_percentages_<token>.txt` — generated here
+2. `<data-dir>/<scan>_percentages_<token>.txt` — supplied with the study
+3. `<data-dir>/<scan>_percentages_<token>_external.txt` — hand-supplied
+4. `<data-dir>/<scan>_<token>_reduced.txt` — legacy
+
+⚠️ `_external` is deliberately **last, not first**. Segmentation is outside most
+users' expertise, so supplying a file must always be possible — but an external
+file that *overrode* a generated one would mean a stale hand-supplied list
+silently outranking a fresh local segmentation. As a fallback it does the right
+thing in both directions: it is used when nothing has been segmented, and it
+steps aside the moment `mrsi-segment` runs, with no file to delete.
+
+Discovery strips the suffix, so `put_external` is found as the region `put` —
+not as a separate region called `put_external`.
+
+---
+
 ## Stage 1 — the projection (built, `mrsi-segment`)
 
 ```bash

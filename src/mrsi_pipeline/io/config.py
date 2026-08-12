@@ -154,8 +154,9 @@ def discover_pfile(data_dir: str | Path) -> Path | None:
 EXTERNAL_SUFFIX = "_external"
 
 
-def discover_structure_tokens(data_dir: str | Path, scan_id: str) -> list[str]:
-    """Find every ROI region for ``scan_id`` in ``data_dir``.
+def discover_structure_tokens(data_dir: str | Path, scan_id: str,
+                              generated_dir: str | Path | None = None) -> list[str]:
+    """Find every ROI region for ``scan_id``, across both trees.
 
     Regions are discovered from **both** layouts — a full
     ``<scan_id>_percentages_<token>.txt`` or a reduced
@@ -167,7 +168,10 @@ def discover_structure_tokens(data_dir: str | Path, scan_id: str) -> list[str]:
     tokens = set()
 
     prefix = f"{scan_id}_percentages_"
-    for path in data_dir.glob(f"{prefix}*.txt"):
+    folders = [data_dir]
+    if generated_dir is not None:
+        folders.append(Path(generated_dir).expanduser())
+    for path in [p for f in folders if f.is_dir() for p in f.glob(f"{prefix}*.txt")]:
         token = path.stem[len(prefix):]
         if token.endswith(EXTERNAL_SUFFIX):
             token = token[: -len(EXTERNAL_SUFFIX)]
@@ -236,24 +240,40 @@ def looks_like_lcmodel_csv(path: Path) -> bool:
     return len(cells) >= 2 and cells[0] == "col" and cells[1] == "row"
 
 
-def resolve_csv_path(data_dir: Path, scan_id: str, csv_suffix: str) -> Path:
-    """Locate the LCModel CSV in ``data_dir``.
+def resolve_csv_path(data_dir: Path, scan_id: str, csv_suffix: str,
+                     generated_dir: Path | None = None) -> Path:
+    """Locate the LCModel CSV, preferring one this pipeline produced.
 
     The file may be named anything: it is identified by its ``Col , Row``
     header, so CSVs written by this program (results/QC) are ignored. An exact
     ``<scan_id><csv_suffix>`` match still wins if present.
-    """
-    exact = data_dir / f"{scan_id}{csv_suffix}"
-    if exact.exists():
-        return exact
 
-    candidates = sorted(p for p in data_dir.glob("*.csv") if looks_like_lcmodel_csv(p))
+    🔑 **``generated_dir`` is searched first.** ``mrsi-recon`` writes the CSV to
+    its ``--out-dir`` while the study directory holds only acquisition inputs, so
+    without this the results step cannot find a fit it just produced — the
+    inconsistency that made a study need a hand-copied CSV to be analysable.
+    """
+    searched = [Path(generated_dir)] if generated_dir is not None else []
+    searched.append(data_dir)
+
+    for folder in searched:
+        exact = folder / f"{scan_id}{csv_suffix}"
+        if exact.exists():
+            return exact
+
+    candidates = []
+    for folder in searched:
+        if folder.is_dir():
+            candidates += sorted(p for p in folder.glob("*.csv")
+                                 if looks_like_lcmodel_csv(p))
     if len(candidates) == 1:
         return candidates[0]
     if not candidates:
+        where = " or ".join(str(f) for f in searched)
         raise ValueError(
-            f"no LCModel CSV found in {data_dir} (expected a .csv whose header "
-            f"starts with 'Col , Row')"
+            f"no LCModel CSV found in {where} (expected a .csv whose header "
+            f"starts with 'Col , Row'). Run mrsi-recon into the output "
+            f"directory first."
         )
 
     # More than one: fall back to the conventional names, then a scan_id prefix.
@@ -358,6 +378,7 @@ class PipelineConfig:
         *,
         csv_suffix: str = DEFAULT_CSV_SUFFIX,
         structures: list[str] | None = None,
+        generated_dir: str | Path | None = None,
         **kwargs,
     ) -> "PipelineConfig":
         """Build a config from the files for ``scan_id`` in ``data_dir``.
@@ -369,12 +390,13 @@ class PipelineConfig:
         present (for the optional gm/(gm+wm) gate).
         """
         data_dir = Path(data_dir).expanduser()
+        gen = Path(generated_dir).expanduser() if generated_dir is not None else None
 
         def seg(token: str) -> Path:
-            return data_dir / f"{scan_id}_percentages_{token}.txt"
+            return resolve_structure_path(data_dir, scan_id, token, gen)
 
         if structures is None:
-            structures = discover_structure_tokens(data_dir, scan_id)
+            structures = discover_structure_tokens(data_dir, scan_id, gen)
             if not structures:
                 # Show the absolute location searched so a relative-path mistake
                 # (e.g. "testcsi_test" vs "~/Desktop/testcsi_test") is obvious.
@@ -384,7 +406,7 @@ class PipelineConfig:
                 )
 
         structure_paths = {
-            token: resolve_structure_path(data_dir, scan_id, token)
+            token: resolve_structure_path(data_dir, scan_id, token, gen)
             for token in structures
         }
         gm_path = seg(GM_TOKEN)
@@ -392,7 +414,7 @@ class PipelineConfig:
         # A caller-supplied pfile_path wins; otherwise discover one in the folder.
         kwargs.setdefault("pfile_path", discover_pfile(data_dir))
         return cls(
-            csv_path=resolve_csv_path(data_dir, scan_id, csv_suffix),
+            csv_path=resolve_csv_path(data_dir, scan_id, csv_suffix, gen),
             structure_paths=structure_paths,
             gm_path=gm_path if gm_path.exists() else None,
             wm_path=wm_path if wm_path.exists() else None,
@@ -408,33 +430,44 @@ class PipelineConfig:
         *,
         pfile_path: str | Path | None = None,
         structures: list[str] | None = None,
+        generated_dir: str | Path | None = None,
         **kwargs,
     ) -> "PipelineConfig":
         """Build a config around a CSV the recon just wrote.
 
         The two halves of a study live in different places once the fits are
-        produced here rather than imported: the segmentation ``.txt`` files stay
-        with the study, while the CSV lands in the output root. So the CSV is
-        passed in rather than discovered, and — unlike :meth:`from_scan_dir` —
-        no ``.csv`` is looked for in ``data_dir``. That lookup is the reason a
-        study holding only a P-file, a T1 and a phase map used to fail before
-        it had been fitted at all.
+        produced here rather than imported: the CSV lands in the output root, so
+        it is passed in rather than discovered, and — unlike
+        :meth:`from_scan_dir` — no ``.csv`` is looked for in ``data_dir``. That
+        lookup is the reason a study holding only a P-file, a T1 and a phase map
+        used to fail before it had been fitted at all.
+
+        The regions come from **both** places, ``generated_dir`` winning. Local
+        segmentation writes its ``.txt`` files beside the CSV, while regions
+        that no segmentation can supply — ``middle3x3``, ``UR3x3``, and any
+        hand-supplied ``_external`` list — stay with the study. Looking in only
+        one tree would drop half of a normal study's ROIs.
 
         ``from_scan_dir`` remains for the legacy path, where an externally
         produced CSV *is* the input.
         """
         data_dir = Path(data_dir).expanduser()
 
+        gen = Path(generated_dir).expanduser() if generated_dir is not None else None
+
         if structures is None:
-            structures = discover_structure_tokens(data_dir, scan_id)
+            structures = discover_structure_tokens(data_dir, scan_id, gen)
             if not structures:
+                where = f"{data_dir.resolve()}"
+                if gen is not None:
+                    where += f" or {gen.resolve()}"
                 raise ValueError(
                     f"no '{scan_id}_percentages_*.txt' region files found in "
-                    f"{data_dir.resolve()}"
+                    f"{where}"
                 )
 
         def seg(token: str) -> Path:
-            return data_dir / f"{scan_id}_percentages_{token}.txt"
+            return resolve_structure_path(data_dir, scan_id, token, gen)
 
         gm_path = seg(GM_TOKEN)
         wm_path = seg(WM_TOKEN)
@@ -442,7 +475,7 @@ class PipelineConfig:
         return cls(
             csv_path=Path(csv_path).expanduser(),
             structure_paths={
-                token: resolve_structure_path(data_dir, scan_id, token)
+                token: resolve_structure_path(data_dir, scan_id, token, gen)
                 for token in structures
             },
             gm_path=gm_path if gm_path.exists() else None,
