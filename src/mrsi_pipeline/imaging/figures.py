@@ -1,4 +1,4 @@
-"""Render Figure-2 panels A, B, D from a T1 volume, a phase map, and MRSI geometry.
+"""Render Figure-2 panels A, B, D, E from a T1 volume, a phase map, and MRSI geometry.
 
 Everything is assembled with matplotlib. Grayscale window/level is configurable
 (robust auto default); the phase LUT range defaults to ±219 Hz.
@@ -11,6 +11,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from .dicom import Volume
+from pathlib import Path
+
 from .grid import draw_polygons, macro_polygons, press_polygon, project_hull, subvoxel_polygons
 from .lut import DEFAULT_RANGE_HZ, phase_cmap_norm
 from .pfile import MRSIGeometry
@@ -176,6 +178,69 @@ def render_panel_B(t1: Volume, phase: Volume, geom: MRSIGeometry, *,
 
 
 # --- Panel D: color-coded grid over oblique T1 ----------------------------
+
+#: FreeSurfer's own colour table, so a structure looks as it does in ``freeview``
+#: and can be checked against the standard atlas by eye. Shipped with FastSurfer;
+#: any copy of ``FreeSurferColorLUT.txt`` will do.
+FREESURFER_LUT = Path.home() / "Desktop/FastSurfer/FastSurferCNN/config/FreeSurferColorLUT.txt"
+
+
+def read_freesurfer_lut(path=None) -> dict[int, tuple[float, float, float]]:
+    """``label id -> (r, g, b)`` in 0-1 from a FreeSurferColorLUT.txt."""
+    path = Path(path) if path else FREESURFER_LUT
+    out: dict[int, tuple[float, float, float]] = {}
+    for line in path.read_text().splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[0].isdigit():
+            out[int(parts[0])] = tuple(int(parts[i]) / 255.0 for i in (2, 3, 4))
+    return out
+
+
+def render_panel_E(t1: Volume, labels: Volume, geom: MRSIGeometry, *,
+                   fov: float = 90.0, px: int = 500, alpha: float = 0.45,
+                   lut=None, show_subvoxels: bool = True):
+    """**Panel E — the subcortical segmentation, zoomed, on the MRSI plane.**
+
+    The check this exists for is not "is the segmentation good" but **does it
+    match the anatomy where the spectra are sampled**. So it is drawn on the
+    *prescribed MRSI plane* rather than an axial — on an oblique prescription
+    those are different pictures — with the PRESS box and the analysed sub-voxel
+    grid over it. A tissue fraction is only meaningful if the structure it counts
+    is where this figure says it is.
+
+    Labels are sampled **nearest-neighbour**: interpolating a label map invents
+    ids that are in no atlas.
+    """
+    import matplotlib.pyplot as plt
+
+    lut = lut or read_freesurfer_lut()
+    plane = sample_plane(t1, geom.center, geom.row_dir, geom.col_dir, fov, fov, px, px)
+    seg = sample_plane(labels, geom.center, geom.row_dir, geom.col_dir,
+                       fov, fov, px, px, order=0)
+
+    ids = seg.image.astype(int)
+    rgb = np.zeros(ids.shape + (3,))
+    for lab in np.unique(ids):
+        if lab > 0:
+            rgb[ids == lab] = lut.get(lab, (1.0, 0.0, 1.0))
+    a = np.where(ids > 0, alpha, 0.0)[..., None]
+
+    good = t1.data[np.isfinite(t1.data) & (t1.data > 0)]
+    lo, hi = np.percentile(good, [1, 99])
+    grey = np.clip((plane.image - lo) / (hi - lo), 0, 1)[..., None]
+
+    fig, ax = plt.subplots(figsize=(6.5, 6.5), layout="constrained")
+    ax.imshow(grey * (1 - a) + rgb * a, origin="lower", extent=plane.extent)
+    if show_subvoxels:
+        draw_polygons(ax, subvoxel_polygons(geom, plane), lw=0.4, alpha=0.55)
+    press = press_polygon(geom, plane)
+    press = np.vstack([press, press[:1]])
+    ax.plot(press[:, 0], press[:, 1], color="yellow", lw=2.0)
+    _orientation_markers(ax, plane)
+    ax.set_title("E  subcortical segmentation, MRSI plane", fontsize=9)
+    ax.set_xticks([]); ax.set_yticks([])
+    return fig, {"plane": plane, "seg": seg}
+
 
 def render_panel_D(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
                    clip=None, fov: float = 100.0, px: int = 400,

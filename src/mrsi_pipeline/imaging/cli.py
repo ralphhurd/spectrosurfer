@@ -51,6 +51,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--export-editable", action="store_true",
                    help="Also write TIFF planes + ImageJ RoiSet.zip + JSON overlays.")
 
+    e = p.add_argument_group("panel E (the segmentation zoom)")
+    e.add_argument("--labels", type=Path,
+                   help="Segmentation volume for panel E. Found automatically in "
+                        "--out-dir when mrsi-segment has run there.")
+    e.add_argument("--fov-seg", type=float, default=90.0, help="Panel E FOV (mm).")
+    e.add_argument("--no-panel-e", action="store_true")
+
     c = p.add_argument_group("panel C (the spectral array)")
     c.add_argument("--panel-c", type=Path,
                    help="The recon's <scan>_panelC_spectra.png, copied in beside "
@@ -110,14 +117,26 @@ def main(argv: list[str] | None = None) -> int:
     if args.mask_frac <= 0:
         magnitude = None
 
+    labels = None
+    if not args.no_panel_e:
+        lab_path = args.labels
+        if lab_path is None and args.scan_id:
+            cached = (args.out_dir / f"{args.scan_id}_seg" / args.scan_id
+                      / "mri" / "aparc.DKTatlas+aseg.deep.mgz")
+            lab_path = cached if cached.is_file() else None
+        if lab_path is not None:
+            from ..segmentation.project import load_label_volume
+            labels = load_label_volume(lab_path)
+
     opts = RenderOptions(
         fov_oblique=args.fov_oblique, fov_ortho=args.fov_ortho, px=args.px,
         t1_window=args.t1_window, t1_level=args.t1_level,
         t1_clip=tuple(args.t1_clip) if args.t1_clip else None,
         phase_range=args.phase_range, mask_frac=args.mask_frac,
         show_subvoxels=not args.no_subvoxels, ab_plane=args.ab_plane,
+        fov_seg=args.fov_seg,
     )
-    result = generate_figures(geom, t1, phase, magnitude, opts)
+    result = generate_figures(geom, t1, phase, magnitude, opts, labels=labels)
 
     panel_c = None
     if not args.no_panel_c:
@@ -139,6 +158,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"wrote {p}", file=sys.stderr)
     if phase is None:
         print("no phase map: skipped panel B and phase_stats.csv", file=sys.stderr)
+    if labels is None and not args.no_panel_e:
+        print("no segmentation found: skipped panel E — run mrsi-segment into "
+              "the same --out-dir", file=sys.stderr)
     if panel_c is None and not args.no_panel_c:
         print("no panel C found: run mrsi-recon into the same --out-dir to include "
               "the spectral array", file=sys.stderr)

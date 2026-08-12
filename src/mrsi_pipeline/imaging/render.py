@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .dicom import Volume
-from .figures import render_panel_A, render_panel_B, render_panel_D
+from .figures import render_panel_A, render_panel_B, render_panel_D, render_panel_E
 from .pfile import MRSIGeometry
 from .phase_stats import phase_stats
 
@@ -25,7 +25,11 @@ class RenderOptions:
     show_macro: bool = True
     #: Second view in panels A/B: "oblique" (the MRSI plane, default) or "axial".
     ab_plane: str = "oblique"
-    show_macro: bool = True
+    #: Panel E's field of view (mm). Tighter than D's -- it is a zoom on the
+    #: subcortical structures, not a whole-slice view.
+    fov_seg: float = 90.0
+    #: Blend weight of the label colours over the T1 in panel E.
+    seg_alpha: float = 0.45
 
 
 @dataclass
@@ -36,13 +40,20 @@ class FigureResult:
     infoD: dict
     figB: object | None = None
     infoB: dict | None = None
+    figE: object | None = None
+    infoE: dict | None = None
     stats: object | None = None  # pandas DataFrame
 
 
 def generate_figures(geom: MRSIGeometry, t1: Volume, phase: Volume | None = None,
-                     magnitude: Volume | None = None, opts: RenderOptions | None = None
-                     ) -> FigureResult:
-    """Render panels A and D always, plus B and phase stats when a phase map is given."""
+                     magnitude: Volume | None = None, opts: RenderOptions | None = None,
+                     labels: Volume | None = None) -> FigureResult:
+    """Render panels A and D always; B and phase stats with a phase map, E with labels.
+
+    ``labels`` is a segmentation volume. Panel E is the check that the anatomy
+    the tissue fractions count is where the spectra are sampled, so it is only
+    meaningful once a study has been segmented — hence optional, like B.
+    """
     opts = opts or RenderOptions()
     wl = dict(window=opts.t1_window, level=opts.t1_level, clip=opts.t1_clip)
 
@@ -62,6 +73,10 @@ def generate_figures(geom: MRSIGeometry, t1: Volume, phase: Volume | None = None
         )
         res.stats = phase_stats(geom, phase, include_subvoxels=opts.show_subvoxels,
                                 magnitude=magnitude, mask_frac=opts.mask_frac)
+    if labels is not None:
+        res.figE, res.infoE = render_panel_E(
+            t1, labels, geom, fov=opts.fov_seg, px=opts.px,
+            alpha=opts.seg_alpha, show_subvoxels=opts.show_subvoxels)
     return res
 
 
@@ -120,6 +135,9 @@ def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
     if result.figB is not None:
         result.figB.savefig(out / f"{pre}panelB.png", dpi=dpi)
         written.append(out / f"{pre}panelB.png")
+    if result.figE is not None:
+        result.figE.savefig(out / f"{pre}panelE.png", dpi=dpi)
+        written.append(out / f"{pre}panelE.png")
     if result.stats is not None:
         result.stats.to_csv(out / f"{pre}phase_stats.csv", index=False)
         written.append(out / f"{pre}phase_stats.csv")
