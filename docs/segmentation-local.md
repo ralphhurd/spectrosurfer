@@ -114,6 +114,74 @@ different tools agree to 0.1 %.
 agree on its *total* to 0.1 % but correlate only 0.789 spatially, because a
 handful of small fractions dominate.
 
+## 🔍 testcsi25 explains the testcsi53 mismatch — obliquity, via *their* pipeline
+
+Running the same chain on the **non-oblique** legacy study is the control that
+identifies the cause.
+
+| | testcsi53 (oblique **13.53°**) | testcsi25 (**0°**) |
+|---|---|---|
+| `nacc` ours ÷ theirs | **0.081×** | **1.387×** |
+| `caud` | 1.414× | 0.932× |
+| `put` | 0.904× | 1.131× |
+| `thal` | 1.008× | 1.043× |
+| correlations | 0.868-0.990 | **0.972-0.997** |
+
+**On the non-oblique study our chain reproduces their files well** — every
+structure within ~±13 % bar accumbens. On the oblique one accumbens is out by
+12×.
+
+⟹ 🔑 **The obliquity mattered after all — not in *our* projection, which handles
+it, but in *theirs*, by forcing a reslice upstream.** Their projection appears to
+need axis-aligned data, so an oblique prescription requires a resliced T1 while a
+non-oblique one does not; the reslice interpolates, and segmentation of an
+interpolated volume degrades small structures. That is exactly the split
+observed, and it gives RH's reslice hypothesis a mechanism.
+
+Corroborating: their quantisation is **not consistent between studies** —
+testcsi53 is a clean N = 250, while **no fixed N up to 2000** explains
+testcsi25's values — and testcsi25 still uses the older
+`_subvoxel_value_selection` format. Different scripts, different eras, and only
+the oblique one shows the damage.
+
+## ✅ The lists were regenerated 2026-08-11 — and the endpoints barely move
+
+Paired test, same LCModel fits, only the tissue files swapped. Change in the
+reported `metab/(Cre+PCr)` over NAA/Glu/GPC+Pch/MYO:
+
+| study | median | 90th pct | max |
+|---|---|---|---|
+| testcsi53 | **0.0 %** | 3.1 % | 3.7 % |
+| testcsi25 | 2.0 % | 4.7 % | 7.4 % |
+
+🔑 **Fractions differ by up to 12×; endpoints move by a few per cent.** The
+tissue-weighted mean weights by fraction, so a structure's ratio is dominated by
+sub-voxels solidly inside it — exactly where the two segmentations agree
+(interior error 0.01-0.03). Disagreement lives at partial-volume edges, which
+carry little weight.
+
+⚠️ **And `nacc` never mattered**: it has **0.2 effective voxels on testcsi53 and
+0.0 on testcsi25** — below the tissue gate either way. The 12 × discrepancy that
+drove much of this investigation **affects no reported number**. `caud` is the
+one to watch (0.7 → 1.5 effective voxels, Gln −10.8 %), but at ~1 effective voxel
+it is barely measured on that study regardless.
+
+**What was written**, with the received files preserved:
+
+```
+mrsi_data/<study>/received_from_site/    <- everything they sent, untouched
+mrsi_data/<study>/*_percentages_*.txt    <- ours, from FastSurfer on the raw T1
+```
+
+The **geometric** masks (`all`, `middle3x3`, `UR3x3`, `center3x3`) are *not*
+segmentation-derived and were kept as-is. All four recovered conventions still
+hold exactly on the new files: `gm + wm ≤ 1` (max 1.000), `subcort` = sum of its
+five parts (max diff 0.0000), `ins ⊆ gm`.
+
+⚠️ **Scope:** one subject per prescription type, at the default tissue threshold
+of 0.1. A structure sitting mostly at partial volume in another subject could
+move more than these did.
+
 ## Stage 2 — the original plan (kept for the reasoning)
 
 ### Tool: FastSurfer, segmentation-only
