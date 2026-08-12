@@ -10,7 +10,7 @@
 #   noise      nominal only
 #   seeds      0-4 at every linewidth
 #
-# 15 cells: ~3.8 GB, ~8 minutes to fit.
+# 15 cells: ~3.8 GB, 5.5 minutes to fit on 18 workers.
 #
 # 🔑 **Why five seeds and not more conditions.** A single-seed cell is one draw,
 # not an estimate. The first cut of this set had one seed for five of its six

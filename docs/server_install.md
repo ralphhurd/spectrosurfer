@@ -478,13 +478,14 @@ SH
 reason: the variable is set in a startup file the remote command never reads.
 
 The script exits non-zero on a FAIL, so it can gate a deployment. Expect it to
-take longer than the 7 minutes it takes on a well-specified laptop — the recon
-is CPU-bound and scanner hosts usually have fewer cores; set `--workers` to
-match.
+take longer than the **5.5 minutes it takes on 18 workers** — the recon is
+CPU-bound and scanner hosts usually have fewer cores, so set `--workers` to the
+core count and scale the expectation with it.
 
 That is the **install QC**: it asks whether *this* install returns what went in,
 rather than whether two installs happen to agree — which is what you want when
-the far end is one you cannot debug. 15 cells, ~3.8 GB, **7 minutes**. The full
+the far end is one you cannot debug. 15 cells, ~3.8 GB, **5.5 minutes** on 18
+workers. The full
 `~/mrsi_data_sims` matrix (60 cells, ~15 GB, hours) exists for study work, not
 for routine checking.
 

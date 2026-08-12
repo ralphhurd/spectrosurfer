@@ -129,6 +129,50 @@ on it and reproduce their six files **to the last digit**. Any difference isolat
 a convention (boundary handling, gm/wm membership) rather than leaving us
 guessing.
 
+### 📥 Their volume arrived 2026-08-11 — the exact test does NOT pass, and the
+### geometry is not why
+
+`~/Desktop/aparc+aseg.mgz` for testcsi53: 256³ conformed, standard FreeSurfer
+ids, all six tokens present, 68 cortical labels.
+
+**What the projection gets right** — this is the load-bearing part:
+
+| check | result |
+|---|---|
+| correlation with their files, six ROI maps | **0.971** |
+| total labelled volume, ours ÷ theirs | **0.972** |
+| orientation / grid ordering | identity beats every flip and transpose by **5×** |
+| interior-voxel error | **0.01-0.03** |
+
+A wrong lattice, wrong frame, wrong `mask_value` order or a misaligned volume
+could not produce that. **Stage 1's geometry is sound and usable now.**
+
+**What does not match**, and it is not edges:
+
+* **`nacc` = 0.081 of theirs** — we find almost no accumbens. A tiny structure at
+  the slab edge; this is a definition difference, not a shift.
+* **`caud` = 1.41 of theirs** — 41 % *more* caudate, the opposite direction.
+* Partial-volume edge error 0.07-0.12 against 0.01-0.03 in interiors.
+
+❌ **Obliquity ELIMINATED as the cause** (RH's hypothesis, and the best remaining
+geometric one). The prescription is tilted **13.53°** about R, which shears a
+10 mm slab by **2.4 mm** — easily enough to matter. But re-projecting with
+axis-aligned boxes, i.e. pretending their script ignored the tilt, moves the mean
+disagreement only **0.0164 → 0.0159**, split 4-2 across tokens with no consistent
+direction. Had they ignored a 13.5° tilt the axis-aligned version would match
+*dramatically* better.
+
+⟹ Geometry is eliminated on four fronts, so the residual is **the segmentation
+itself**: a structure nearly absent in one and another 41 % larger is the
+signature of different label boundaries — a different FreeSurfer run or version —
+not a different projection.
+
+▶️ **The question that decides the next move:** was this `.mgz` produced by the
+**same run** as the `.txt` files? If it was regenerated later, everything above
+is explained and the exact test needs a *matched pair*. If it is the same run,
+their projection differs from ours in a way geometry cannot explain, and the next
+step is to ask what their script actually does rather than keep inferring.
+
 **For a locally-generated segmentation, exact agreement is not the criterion** —
 a different tool will label differently, and that is expected rather than a
 defect. The question that matters is downstream:
