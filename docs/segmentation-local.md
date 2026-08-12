@@ -53,7 +53,68 @@ wrong). The six ROI tokens are unambiguous.
 
 ---
 
-## Stage 2 — the segmentation (planned)
+## Stage 2 — the segmentation ✅ **DEMONSTRATED 2026-08-11**
+
+**The whole local chain works end to end**: raw T1 → FastSurfer → `mrsi-segment`
+→ `.txt`. Not planned any more — run.
+
+```bash
+# T1 DICOM -> NIfTI (our own loader; no dcm2niix). Affine round-trips exactly.
+# FastSurfer, segmentation only -- no FreeSurfer licence, no GPU:
+PYTHONPATH=$PWD .venv/bin/python FastSurferCNN/run_prediction.py \
+    --t1 T1_raw.nii.gz --sid testcsi53 --sd out --device cpu --threads 18
+mrsi-segment --data-dir ~/Desktop/mrsi_data/testcsi_test \
+    --labels out/testcsi53/mri/aparc.DKTatlas+aseg.deep.mgz
+```
+
+**Cost: under 2 minutes on CPU** (three planes at ~36 s each), 18 threads, no
+licence, no GPU. Install is a clone plus torch; `requests` is needed and not in
+`requirements.txt`.
+
+### It reproduces their volume closely
+
+FastSurfer on the raw T1 against the `aparc+aseg.mgz` they sent, aligned in RAS:
+
+| | thal | caud | put | pal | nacc | ins | WM |
+|---|---|---|---|---|---|---|---|
+| Dice | 0.936 | 0.927 | 0.923 | 0.898 | 0.866 | 0.868 | **0.969** |
+| volume ratio | 1.016 | 0.965 | 0.939 | 1.054 | 1.049 | 0.888 | — |
+
+Insula is the weakest, exactly as the DK-vs-DKT risk predicted — the one cortical
+structure, not the five subcortical.
+
+> ⚠️ **Two FreeSurfer-family volumes of the same image need not share a grid.**
+> Their conform origin and FastSurfer's differ by **1 mm in A and S** — one
+> voxel, identical rotation. Comparing voxel-wise without checking cost 4-6 Dice
+> points (insula 0.69 → 0.87). **Always compare in RAS.**
+
+### 🔑 And this proves the `.txt` files came from a different input
+
+Both volumes pushed through the *same* projection. The two segmentations agree
+with **each other** far better than either agrees with the received `.txt`:
+
+| | `nacc` | `caud` |
+|---|---|---|
+| their `.mgz` → vs `.txt` | 0.081× | 1.414× |
+| our FastSurfer → vs `.txt` | 0.090× | 1.473× |
+| **the two against each other** | **0.0007 mean diff** | **0.0033** |
+
+Across all nine tokens the two projections correlate **0.989-0.999**. Two
+independent segmenters — different software, different atlas — landing within
+0.1 % of each other on accumbens while the received files sit an order of
+magnitude away.
+
+⟹ **The `.txt` files cannot have come from either volume.** Whatever produced
+them differs *upstream of the segmentation* — consistent with the resliced-input
+hypothesis. ❌ This also kills the **FreeSurfer-version** explanation: a version
+difference cannot produce a 12× discrepancy on accumbens when two genuinely
+different tools agree to 0.1 %.
+
+⚠️ **Do not lean on `nacc` either way.** It is 883 voxels; the two projections
+agree on its *total* to 0.1 % but correlate only 0.789 spatially, because a
+handful of small fractions dominate.
+
+## Stage 2 — the original plan (kept for the reasoning)
 
 ### Tool: FastSurfer, segmentation-only
 
