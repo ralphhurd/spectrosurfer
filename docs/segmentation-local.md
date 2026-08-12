@@ -186,14 +186,61 @@ we have** — both predict *same geometry, different labels*. It needs a test.
 
 **Tests that would separate them, cheapest first:**
 
-1. **Does the `.mgz` align with the raw T1 DICOM?** Project its labels back onto
-   `32599_2_1.dicom` and check the boundaries land on intensity edges. If it does
-   align, the `.mgz` is from the raw acquisition — and if the `.txt` does *not*
-   reproduce from it, they came from different inputs.
-2. **Ask for the resliced T1**, or for the `.mgz` that sits beside the `.txt`
-   files in the same run. A matched pair settles it outright.
-3. **Ask which FreeSurfer version** — still unanswered, and it separates the two
-   hypotheses if the reslice question comes back negative.
+1. ✅ **DONE — the `.mgz` aligns with the RAW T1, decisively.** Sampling T1
+   intensity under small rigid shifts, WM-vs-ventricle contrast peaks at
+   **4.715 at zero shift** and falls away sharply and symmetrically (2.90 at
+   2 mm S, 2.50 at 2 mm I, 1.92/2.23 at ±4 mm A/P). A misregistered volume
+   cannot produce a peak that sharp centred on zero. ⟹ **that volume was
+   segmented from this T1, in native scanner RAS, with no reslice.**
+
+   ⚠️ A first attempt compared *centroids* and showed a spurious 25 mm offset —
+   the T1's threshold mask includes skull, scalp and neck across 172 slices
+   while the labels are brain-only. Contrast-under-shift is immune to that;
+   **do not use centroid overlap for this.**
+
+   ⟹ So the `.mgz` is **not** the resliced one. If the `.txt` did come from a
+   resliced run, then this volume is simply **from a different run than the
+   `.txt`** — the "not a matched pair" case, with the reslice explaining why the
+   two runs differ. RH's instinct survives; what is excluded is that the volume
+   *in hand* is the resliced one.
+2. ▶️ **Ask for the `.mgz` that sits beside the `.txt` files in the same run.**
+   Now the single highest-value request rather than one of three: it settles the
+   question outright, and if it is conformed from a resliced source its labels
+   should differ from this one **in the same structures and the same direction**.
+3. **Ask which FreeSurfer version** — still unanswered.
+
+---
+
+## Which T1 should FreeSurfer get: raw or resliced?
+
+**Raw**, and for this data the case is unusually clean.
+
+The T1 is 1 mm isotropic with direction cosines **exactly 0° off the scanner
+axes** — measured, not assumed. FreeSurfer's `conform` wants precisely that:
+256³, 1 mm, axis-aligned. So 256×256×172 → 256³ is a **pad and reorder, not a
+resample**; the raw input is interpolated **zero** times before segmentation.
+
+Reslicing costs two things:
+
+* **You interpolate twice.** FreeSurfer conforms internally regardless — visible
+  here, a 172-slice input coming back 256³. A resliced input is interpolated by
+  the reslice *and* by conform.
+* **Interpolation hurts exactly what broke.** It smooths boundaries and
+  correlates noise, and FreeSurfer's intensity normalisation and boundary
+  detection are tuned for acquired data. **Small structures suffer most** — the
+  signature in the mismatch (interiors 0.01-0.03 fine, `nacc` 0.081×,
+  `caud` 1.41×).
+
+🔑 **And the reslice is unnecessary here.** Its only purpose is to make an
+*axis-aligned* projection possible. `mrsi-segment` samples its lattice in the
+MRSI frame and maps through the affine, handling the 13.53° obliquity by
+construction. Reslicing to serve the projection would degrade the segmentation
+to solve a problem we do not have.
+
+⟹ **Run FreeSurfer on the raw T1 and project with the oblique-aware code:** zero
+interpolations before segmentation, one deliberate nearest-neighbour lookup at
+projection. If their `.txt` came from a resliced run, our numbers are not merely
+*different* from theirs but **better founded**.
 
 ▶️ **The question that decides the next move:** was this `.mgz` produced by the
 **same run** — and from the **same input image** — as the `.txt` files? If it was regenerated later, everything above
