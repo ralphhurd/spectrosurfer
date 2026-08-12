@@ -73,23 +73,33 @@ uv run python -m mrsi_pipeline.ui.app
 ```
 
 The tabs run in the order the work happens, each consuming the previous stage's
-output. Pick the study folder once — all three share it.
+output. Pick the study folder once — all four share it, and one output root
+(set on the Recon tab) receives everything they produce.
 
 1. **Recon + fit** — reconstructs the P-file, fits every sub-voxel with LCModel,
    then fits each anatomical region from the averaged FIDs. Writes the study
    CSV, panel C, and the per-sub-voxel gate report. This is where a study
    starts: **no externally produced LCModel CSV is needed**, and a folder holding
    only a P-file, a T1 and a phase map is the normal input.
-2. **Results** — the per-ROI metabolite analysis over the fits from step 1, plus
-   a **Sub-voxel gates** table showing which sub-voxels passed and, for the rest,
-   which gate they failed. **Load config…** / **Save config…** read and write the
-   same TOML the CLI's `--config` does, so settings move freely between them. See
+2. **Anatomy** — segments the T1 with FastSurfer (~2 min, CPU, no FreeSurfer
+   licence) and projects the labels onto the MRSI grid, writing the
+   `<scan>_percentages_<token>.txt` files step 3 consumes. The labelled volume is
+   cached, so a re-run only re-projects. Leave **Labelled volume** empty in the
+   normal case; fill it in to project a segmentation you were given instead of
+   producing one. See [docs/segmentation-local.md](docs/segmentation-local.md).
+3. **Results** — the per-ROI metabolite analysis over the fits from step 1 and
+   the tissue fractions from step 2, plus a **Sub-voxel gates** table showing
+   which sub-voxels passed and, for the rest, which gate they failed. **Load
+   config…** / **Save config…** read and write the same TOML the CLI's `--config`
+   does, so settings move freely between them. See
    [docs/segmentation.md](docs/segmentation.md) for the metabolite-set and gate choices.
-3. **Figure 2 (imaging)** — enter a data directory + **exam number** (e.g. `32599`)
+4. **Figure 2 (imaging)** — enter a data directory + **exam number** (e.g. `32599`)
    and it discovers the T1, phase-map, and P-file subdirectories, renders panels
-   A/B/D — and shows panel C from step 1 — with adjustable window/level and
+   A/B/D/E — and shows panel C from step 1 — with adjustable window/level and
    brain-mask fraction, and exports PNGs + phase stats + ImageJ overlays.
-   Requires the `imaging` extra. See
+   Panel E is the subcortical zoom with the segmentation, the sub-voxel grid and
+   the PRESS box, drawn from step 2's labelled volume; it is simply absent until
+   the study has been segmented. Requires the `imaging` extra. See
    [docs/figure2_imaging.md](docs/figure2_imaging.md) for a step-by-step guide.
 
 `mrsi-pipeline` on the command line still reads an externally produced CSV: that

@@ -162,15 +162,23 @@ def test_gui_load_invalid_config(qtbot, tmp_path):
 
 
 def test_tabs_run_in_the_order_the_work_happens(qtbot):
-    """Recon, then Results, then figures — the flow, not the history."""
+    """Recon, anatomy, results, figures — the flow, not the history.
+
+    Order is the contract, not the numbering: each stage consumes what the one
+    before it produced. Results needs both a fit (Recon) and tissue fractions
+    (Anatomy), so it must come after both.
+    """
     from mrsi_pipeline.ui.app import AppWindow
 
     win = AppWindow()
     qtbot.addWidget(win)
     labels = [win.tabs.tabText(i) for i in range(win.tabs.count())]
     assert labels[0].endswith("Recon + fit")
-    assert labels[1].endswith("Results")
-    assert win.tabs.indexOf(win.recon) < win.tabs.indexOf(win.segmentation)
+    assert labels[1].endswith("Anatomy")
+    assert labels[2].endswith("Results")
+    assert win.tabs.indexOf(win.recon) < win.tabs.indexOf(win.anatomy)
+    assert win.tabs.indexOf(win.anatomy) < win.tabs.indexOf(win.segmentation)
+    assert win.tabs.indexOf(win.segmentation) < win.tabs.indexOf(win.imaging)
 
 
 def test_recon_hands_its_csv_to_the_results_page(qtbot, tmp_path, monkeypatch):
@@ -214,3 +222,79 @@ def test_output_root_matches_the_cli_default(qtbot, tmp_path):
     study = tmp_path / "mrsi_data" / "study"
     tab.data_dir_edit.setText(str(study))
     assert tab.output_root() == default_output_root(study)
+
+
+def test_anatomy_shares_the_recon_output_root(qtbot, tmp_path):
+    """One output root for the whole study, owned by the Recon tab.
+
+    The pipeline reads generated files from the out-dir, so a stage writing
+    somewhere else would produce a study that cannot be analysed — a failure
+    that would show up as missing regions, not as an error.
+    """
+    from mrsi_pipeline.ui.app import AppWindow
+
+    win = AppWindow()
+    qtbot.addWidget(win)
+    out = tmp_path / "GUI_out"
+    win.recon.out_dir_edit.setText(str(out))
+    assert win.anatomy.output_root() == out
+    assert "--out-dir" in win.anatomy.build_argv()
+    argv = win.anatomy.build_argv()
+    assert argv[argv.index("--out-dir") + 1] == str(out)
+
+
+def test_anatomy_segments_unless_given_a_volume(qtbot, tmp_path):
+    """An empty "Labelled volume" segments; filling it in projects instead.
+
+    Those are different jobs — minutes vs seconds, non-reproducible vs exact —
+    so the command line must differ, not just the timing.
+    """
+    from mrsi_pipeline.ui.app import AppWindow
+
+    win = AppWindow()
+    qtbot.addWidget(win)
+    win.recon.out_dir_edit.setText(str(tmp_path / "out"))
+    win.anatomy.data_dir_edit.setText(str(tmp_path))
+    win.anatomy.scan_id_edit.setText("s01")
+
+    argv = win.anatomy.build_argv()
+    assert "--device" in argv and "--labels" not in argv
+
+    vol = tmp_path / "aparc+aseg.mgz"
+    vol.write_bytes(b"")
+    win.anatomy.labels_edit.setText(str(vol))
+    argv = win.anatomy.build_argv()
+    assert "--labels" in argv and "--device" not in argv
+    # Given a volume, that is the one panel E must be drawn from.
+    assert win.anatomy.labels_path() == vol
+
+
+def test_anatomy_hands_its_labels_to_panel_e(qtbot, tmp_path):
+    """Figure 2's panel E is drawn from the volume this study actually has."""
+    from mrsi_pipeline.ui.app import AppWindow
+
+    win = AppWindow()
+    qtbot.addWidget(win)
+    assert win.imaging.labels_getter == win.anatomy.labels_path
+    # Nothing segmented yet: panel E is absent, not an error.
+    assert win.anatomy.labels_path() is None
+
+
+def test_anatomy_finds_the_cached_segmentation(qtbot, tmp_path):
+    """A second session picks up the labelled volume the first one produced.
+
+    The segmentation is minutes long and cached, so the tab must locate it
+    without a re-run — otherwise a restart silently costs the user that time.
+    """
+    from mrsi_pipeline.segmentation.fastsurfer import SEG_RELPATH
+    from mrsi_pipeline.ui.app import AppWindow
+
+    win = AppWindow()
+    qtbot.addWidget(win)
+    out = tmp_path / "out"
+    cached = out / "s01_seg" / "s01" / SEG_RELPATH
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(b"")
+    win.recon.out_dir_edit.setText(str(out))
+    win.anatomy.scan_id_edit.setText("s01")
+    assert win.anatomy.labels_path() == cached

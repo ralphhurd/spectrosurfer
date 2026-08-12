@@ -73,6 +73,13 @@ class ImagingTab(QWidget):
         #: Supplied by AppWindow: where the recon put panel C, the spectral
         #: array. It is produced there because it needs the FIDs, not images.
         self.panel_c_getter = None
+        #: Supplied by AppWindow: the labelled volume this study has, from the
+        #: Anatomy tab. Panel E is the check that the anatomy being counted is
+        #: where the spectra are sampled, so it is drawn from the volume
+        #: actually used — hence a getter, which follows a re-segmentation.
+        self.labels_getter = None
+        self._labels_key = None
+        self._labels = None
         self._auto_wl = (300.0, 600.0)
         self._vol_key = None
         self._vols = None  # cached (geom, t1, phase, magnitude)
@@ -100,7 +107,7 @@ class ImagingTab(QWidget):
         root.addWidget(self._window_level_box())
 
         actions = QHBoxLayout()
-        self.render_btn = QPushButton("Render A/B/D")
+        self.render_btn = QPushButton("Render panels")
         self.render_btn.clicked.connect(self.render)
         self.export_btn = QPushButton("Export…")
         self.export_btn.clicked.connect(self._export)
@@ -260,6 +267,30 @@ class ImagingTab(QWidget):
             ab_plane=self.ab_plane_combo.currentData() or "oblique",
         )
 
+    def _load_labels(self):
+        """The segmentation volume for panel E, cached by path.
+
+        Returns ``None`` when the study has not been segmented — panel E is then
+        simply absent, exactly as panel B is without a phase map. A failure to
+        *read* a volume that is there is also swallowed: a bad label file must
+        not cost the user panels A, B and D as well.
+        """
+        getter = getattr(self, "labels_getter", None)
+        path = getter() if getter else None
+        if path is None:
+            self._labels_key, self._labels = None, None
+            return None
+        if str(path) == self._labels_key:
+            return self._labels
+        try:
+            from ..segmentation.project import load_label_volume
+
+            self._labels = load_label_volume(path)
+            self._labels_key = str(path)
+        except Exception:
+            self._labels_key, self._labels = None, None
+        return self._labels
+
     def _on_display_toggle(self):
         """Re-render (fast, from cached volumes) when a display-only toggle changes."""
         if self._result is not None:
@@ -295,7 +326,8 @@ class ImagingTab(QWidget):
                 self._vol_key, self._vols = key, (geom, t1, phase, magnitude)
                 self._t1max = float(t1.data.max())
             geom, t1, phase, magnitude = self._vols
-            result = generate_figures(geom, t1, phase, magnitude, opts)
+            result = generate_figures(geom, t1, phase, magnitude, opts,
+                                      labels=self._load_labels())
         except Exception as exc:
             self._vol_key = None
             self.status.setText(f"Error: {exc}")
@@ -314,7 +346,19 @@ class ImagingTab(QWidget):
         else:
             self._apply_window()  # preserve the user's window/level across toggles
         self.export_btn.setEnabled(True)
-        self.status.setText("Rendered A, D" + (", B + phase stats" if result.figB else " (no phase map)"))
+        # Name what was drawn *and* what was not: a missing panel is normal (no
+        # phase map, not segmented yet) and must not read as a silent failure.
+        drawn = ["A", "D"] + (["B"] if result.figB is not None else []) \
+            + (["E"] if result.figE is not None else [])
+        text = "Rendered " + ", ".join(sorted(drawn))
+        if result.figB is not None:
+            text += " + phase stats"
+        missing = [name for name, got in (("B (no phase map)", result.figB),
+                                          ("E (not segmented)", result.figE))
+                   if got is None]
+        if missing:
+            text += " — skipped " + ", ".join(missing)
+        self.status.setText(text)
 
     def _collect_gray_images(self, result):
         self._gray_images = list(result.infoA.get("gray", []))
@@ -374,6 +418,8 @@ class ImagingTab(QWidget):
         panels = [("A", result.figA), ("D", result.figD)]
         if result.figB is not None:
             panels.insert(1, ("B", result.figB))
+        if result.figE is not None:
+            panels.append(("E", result.figE))
         for name, fig in panels:
             page = QWidget()
             lay = QVBoxLayout(page)

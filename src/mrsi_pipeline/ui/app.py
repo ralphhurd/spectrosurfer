@@ -475,7 +475,7 @@ class MainWindow(QWidget):
 
 
 class AppWindow(QWidget):
-    """Top-level window: Segmentation analysis + Figure-2 imaging tabs."""
+    """Top-level window: recon, anatomy, results and the Figure-2 panels."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -486,18 +486,26 @@ class AppWindow(QWidget):
 
         layout = QVBoxLayout(self)
         from .recon_tab import ReconTab
+        from .segment_tab import SegmentTab
 
         self.recon = ReconTab()
         self.tabs = QTabWidget()
+        self.anatomy = SegmentTab()
+        #: ⚠️ ``self.segmentation`` is the **Results** page, and has been since
+        #: before there was any segmenting here. Renaming it would touch every
+        #: test; the tab that actually segments is ``self.anatomy``. Do not
+        #: confuse the two — they are adjacent tabs with near-identical names.
         self.segmentation = MainWindow()
         self.imaging = ImagingTab()
         # In the order the work happens: reconstruct and fit the sub-voxels,
-        # join them to the segmentation, then draw the figures. A P-file is
-        # required in any case, so the fits always originate here rather than
-        # being imported — which is why Results no longer asks for a CSV.
+        # segment the T1 to say what tissue each one holds, join the two, then
+        # draw the figures. A P-file is required in any case, so the fits always
+        # originate here rather than being imported — which is why Results no
+        # longer asks for a CSV.
         self.tabs.addTab(self.recon, "1 · Recon + fit")
-        self.tabs.addTab(self.segmentation, "2 · Results")
-        self.tabs.addTab(self.imaging, "3 · Figure 2 (imaging)")
+        self.tabs.addTab(self.anatomy, "2 · Anatomy")
+        self.tabs.addTab(self.segmentation, "3 · Results")
+        self.tabs.addTab(self.imaging, "4 · Figure 2 (imaging)")
         layout.addWidget(self.tabs)
 
         # Segmentation exports default into the folder the imaging tab last wrote
@@ -517,14 +525,25 @@ class AppWindow(QWidget):
         self.recon.data_dir_edit.textChanged.connect(
             lambda t: self._sync_dir(t, source="recon")
         )
+        self.anatomy.data_dir_edit.textChanged.connect(
+            lambda t: self._sync_dir(t, source="anat")
+        )
         # The Recon tab fits with the Segmentation tab's gates, so the two pages
         # cannot silently disagree about which sub-voxels count.
         self.recon.gates_getter = self.segmentation.current_gates
 
-        # Stage 1 hands its output to stage 2: where the fits went, and the CSV
-        # itself once a run completes.
+        # One output root for the whole study, owned by the Recon tab. The
+        # pipeline reads generated files from there, so a stage writing anywhere
+        # else would produce a study that cannot be analysed.
         self.segmentation.output_root_getter = self.recon.output_root
+        self.anatomy.output_root_getter = self.recon.output_root
         self.recon.run_finished.connect(self._on_recon_finished)
+
+        # Panel E is drawn from whatever labelled volume this study actually
+        # has — segmented here, or one that was supplied. Passing the getter
+        # rather than a path means the figure follows a re-segmentation.
+        self.imaging.labels_getter = self.anatomy.labels_path
+        self.anatomy.run_finished.connect(self._on_segment_finished)
 
     def _on_recon_finished(self, code: int) -> None:
         """Carry the new fits through to Results, and to Figure 2's panel C."""
@@ -537,6 +556,17 @@ class AppWindow(QWidget):
         if self.segmentation.result is not None:
             self.segmentation.run()
 
+    def _on_segment_finished(self, code: int) -> None:
+        """New tissue fractions: re-run Results if it has already been run.
+
+        Refresh only a page the user has already run, so a first-time user still
+        chooses when to move on rather than finding a table appear.
+        """
+        if code != 0:
+            return
+        if self.segmentation.result is not None:
+            self.segmentation.run()
+
     def _sync_dir(self, text: str, source: str) -> None:
         if self._syncing:
             return
@@ -545,7 +575,8 @@ class AppWindow(QWidget):
             img_edit = getattr(self.imaging, "dir_edit", None)
             for name, edit in (("seg", self.segmentation.data_dir_edit),
                                ("img", img_edit),
-                               ("recon", self.recon.data_dir_edit)):
+                               ("recon", self.recon.data_dir_edit),
+                               ("anat", self.anatomy.data_dir_edit)):
                 if name != source and edit is not None and edit.text() != text:
                     edit.setText(text)
             self._autofill_ids(text)
@@ -563,6 +594,7 @@ class AppWindow(QWidget):
         if scan_id:
             self.segmentation.scan_id_edit.setText(scan_id)
             self.recon.scan_id_edit.setText(scan_id)
+            self.anatomy.scan_id_edit.setText(scan_id)
         if getattr(self.imaging, "exam_edit", None) is not None:
             from ..imaging.discover import detect_exam
 

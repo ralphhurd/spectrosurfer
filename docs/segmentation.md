@@ -217,12 +217,18 @@ denom_crlb = 10
 See also [`figure2_imaging.md`](figure2_imaging.md) for the imaging (Figure 2)
 tab, and [`../data/README.md`](../data/README.md) for the expected input files.
 
-## Where the fits come from
+## Where the fits and the fractions come from
 
-The Results tab consumes the fits the **Recon + fit** tab produced — a study CSV
-named `<scan_id>_r_subcort.csv` in the recon's output root. Until that step has
-run the page says so rather than reporting an error: a folder holding only a
-P-file, a T1 and a phase map is the normal starting point, not a broken study.
+The Results tab consumes two things, both produced by earlier tabs into the same
+output root: the fits from **Recon + fit** — a study CSV named
+`<scan_id>_r_subcort.csv` — and the tissue fractions from **Anatomy**, the
+`<scan_id>_percentages_<token>.txt` files. Until those steps have run the page
+says so rather than reporting an error: a folder holding only a P-file, a T1 and
+a phase map is the normal starting point, not a broken study.
+
+Regions are merged across the study directory and the output root, so regions no
+segmentation can supply — `middle3x3`, `UR3x3` — stay with the study while the
+anatomy comes from the output root.
 
 The GUI does not accept an externally produced LCModel CSV. A P-file is required
 in any case, so the fits originate in the pipeline; `mrsi-pipeline` on the
