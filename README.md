@@ -83,10 +83,13 @@ output. Pick the study folder once — all four share it, and one output root
    only a P-file, a T1 and a phase map is the normal input.
 2. **Anatomy** — segments the T1 with FastSurfer (~2 min, CPU, no FreeSurfer
    licence) and projects the labels onto the MRSI grid, writing the
-   `<scan>_percentages_<token>.txt` files step 3 consumes. The labelled volume is
-   cached, so a re-run only re-projects. Leave **Labelled volume** empty in the
-   normal case; fill it in to project a segmentation you were given instead of
-   producing one. See [docs/segmentation-local.md](docs/segmentation-local.md).
+   `<scan>_percentages_<token>.txt` files step 3 consumes plus **panel E**, the
+   subcortical segmentation with the sub-voxel grid and PRESS box. A progress
+   bar tracks the segmentation, driven by FastSurfer's own per-plane log. The
+   labelled volume is cached, so a re-run only re-projects. Leave **Labelled
+   volume** empty in the normal case; fill it in to project a segmentation you
+   were given instead of producing one. See
+   [docs/segmentation-local.md](docs/segmentation-local.md).
 3. **Results** — the per-ROI metabolite analysis over the fits from step 1 and
    the tissue fractions from step 2, plus a **Sub-voxel gates** table showing
    which sub-voxels passed and, for the rest, which gate they failed. **Load
@@ -97,9 +100,10 @@ output. Pick the study folder once — all four share it, and one output root
    and it discovers the T1, phase-map, and P-file subdirectories, renders panels
    A/B/D/E — and shows panel C from step 1 — with adjustable window/level and
    brain-mask fraction, and exports PNGs + phase stats + ImageJ overlays.
-   Panel E is the subcortical zoom with the segmentation, the sub-voxel grid and
-   the PRESS box, drawn from step 2's labelled volume; it is simply absent until
-   the study has been segmented. Requires the `imaging` extra. See
+   Panel E is re-rendered live from step 2's labelled volume; it is simply
+   absent until the study has been segmented. Every panel — including the ones
+   step 1 and step 2 draw — is written to `<out-dir>/<exam>_figures/`. Requires
+   the `imaging` extra. See
    [docs/figure2_imaging.md](docs/figure2_imaging.md) for a step-by-step guide.
 
 `mrsi-pipeline` on the command line still reads an externally produced CSV: that

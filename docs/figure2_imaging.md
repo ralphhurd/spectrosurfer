@@ -34,15 +34,55 @@ HOSpatch"), and the **P-file** (`<exam>_*pfile.7/P*.7`) — and produces:
 All MRSI geometry (plane, FOV, grid size, PRESS box, oblique angle) comes from the
 P-file header, so oblique and orthogonal acquisitions are handled automatically.
 
+### Where the panels go
+
+**Every panel is written to `<out-dir>/<exam>_figures/`**, whichever tool draws
+it. The exam number is detected from the study directory by both the recon and
+the imaging step, so the two cannot file the same study's panels in two places:
+
+```
+out/32599_figures/32599_panelA.png    imaging   T1, three planes
+out/32599_figures/32599_panelB.png    imaging   B0 phase map
+out/32599_figures/32599_panelC.png    recon     spectral array
+out/32599_figures/32599_panelD.png    imaging   MRSI plane + grid
+out/32599_figures/32599_panelE.png    segment   subcortical segmentation
+out/32599_figures/editable/           imaging   TIFFs + ImageJ ROIs
+```
+
+A study whose directories carry no exam number falls back to
+`<scan_id>_figures`, and one with neither to a bare `figures`.
+
+⚠️ The **per-fit LCModel plots stay out of this directory** — they live in
+`<scan>_regions/` and `<scan>_fits/` beside the `.RAW`/`.COORD` they came from.
+That pairing is what makes them interpretable, and a dozen diagnostic pages
+would swamp the five panels that are the actual figure.
+
+### Panel E — the subcortical segmentation
+
+Drawn by `mrsi-segment`, for the same reason panel C is drawn by the recon: that
+is the step that has the labelled volume. It shows the segmentation on the
+prescribed MRSI plane with the PRESS box and the analysed sub-voxel grid over
+it — the check that the anatomy the tissue fractions count is where the spectra
+are actually sampled, which on an oblique prescription is not what an axial view
+would tell you.
+
+It is written as part of the projection it checks, not left to the imaging step:
+a figure that only appears if someone thinks to go and look is not evidence for
+anything. `--no-panel-e` skips it, and a failure to draw it (no matplotlib, no
+readable T1) prints a note and leaves the `.txt` files — those are the
+deliverable; the figure is the evidence for them.
+
+The imaging tab re-renders it live from the same volume, so it also appears
+there as a panel and in an imaging export.
+
 ### Panel C — the spectral array
 
-Panels A, B and D need images; panel C needs spectra, so it comes out of a recon
-run as `<scan_id>_panelC_spectra.png` alongside the results CSV. In the GUI it is
-picked up automatically after the Recon tab finishes. Disable it with
+Panels A, B, D and E need images; panel C needs spectra, so it comes out of a
+recon run rather than the imaging step. It is written straight into the figures
+directory as `<exam>_panelC.png` — a user who never opens the imaging page would
+otherwise find one panel loose at the output root and the rest filed. In the GUI
+it is picked up automatically after the Recon tab finishes. Disable it with
 `mrsi-recon --no-spectra-png`.
-
-`mrsi-figures` then files it with the other three, so the whole of Figure 2 ends
-up in one directory:
 
 ```bash
 mrsi-recon   --data-dir ~/Desktop/mrsi_data/testcsi_test --out-dir ~/Desktop/out
@@ -50,12 +90,15 @@ mrsi-figures --data-dir ~/Desktop/mrsi_data/testcsi_test --out-dir ~/Desktop/out
 # -> out/32599_figures/{32599_panelA,32599_panelB,32599_panelC,32599_panelD}.png
 ```
 
-It is **copied, not moved** — the recon owns that file and runs on its own. The
-scan id is detected from `--data-dir`, so a batch writing every study into one
-`--out-dir` still collects the right panel C per study without an extra flag;
-`--scan-id` overrides it, `--panel-c` names a file explicitly, `--no-panel-c`
-skips the step. Running `mrsi-figures` before any recon simply prints a note and
-writes A/B/D as before.
+`mrsi-figures` finds it already in place and copies nothing. The scan id is
+detected from `--data-dir`, so a batch writing every study into one `--out-dir`
+still collects the right panel C per study without an extra flag; `--scan-id`
+overrides it, `--panel-c` names a file explicitly, `--no-panel-c` skips the step.
+Running `mrsi-figures` before any recon simply prints a note and writes the rest.
+
+⚠️ A study fitted **before** this change has panel C at the output root as
+`<scan_id>_panelC_spectra.png`. That location is still read — re-running a recon
+to relocate one PNG would cost an hour of LCModel — but never written.
 
 Each sub-voxel is divided by **its own** measured noise SD, so the y axis is in
 units of noise and the shared scale compares SNR across the grid directly. On a

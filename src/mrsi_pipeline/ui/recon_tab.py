@@ -325,12 +325,20 @@ class ReconTab(QWidget):
         return path if path.exists() else None
 
     def panel_c_path(self) -> Path | None:
-        """Figure 2's panel C from the last run, if it was drawn."""
+        """Figure 2's panel C from the last run, if it was drawn.
+
+        Resolved through the shared finder, so a study fitted before panel C was
+        filed with the other panels is still found at the output root.
+        """
         root, scan_id = self.output_root(), self.scan_id_edit.text().strip()
         if not root or not scan_id:
             return None
-        path = root / f"{scan_id}_panelC_spectra.png"
-        return path if path.exists() else None
+        from ..imaging.discover import detect_exam
+        from ..imaging.render import find_panel_c
+
+        data_dir = self.data_dir_edit.text().strip()
+        exam = detect_exam(data_dir) if data_dir else None
+        return find_panel_c(root, scan_id, exam)
 
     def settings(self) -> dict:
         """Current recon settings, flat — the form the manifest records."""

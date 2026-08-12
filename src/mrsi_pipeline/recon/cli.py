@@ -327,10 +327,26 @@ def _settings_caption(args) -> str:
 
 def _render_spectra(args, result, fids, grid, noise, out_root: Path, scan_id: str,
                     hzppm: float):
-    """Panel C. Best-effort: a missing matplotlib must not fail a fitted run."""
+    """Panel C, into the study's figures directory.
+
+    Written where the other panels go rather than at the output root: panel C is
+    produced here, hours before anyone opens the imaging page, and a user who
+    never opens it would otherwise find one panel loose at the root and the rest
+    filed. The name matches what ``save_all`` would copy it to, so an imaging
+    export finds it already in place and copies nothing.
+
+    Best-effort: a missing matplotlib must not fail a fitted run.
+    """
+    from ..imaging.discover import detect_exam
+    from ..imaging.render import figures_dir
     from .spectra import MatplotlibMissing, render_spectral_grid
 
-    out = out_root / f"{scan_id}_panelC_spectra.png"
+    # The exam number, so this lands in the same directory the imaging panels
+    # will — the two must not name it differently for one study.
+    exam = detect_exam(args.data_dir) if args.data_dir else None
+    figs = figures_dir(out_root, exam, scan_id)
+    figs.mkdir(parents=True, exist_ok=True)
+    out = figs / f"{exam or scan_id}_panelC.png"
     try:
         render_spectral_grid(
             fids, grid, out,

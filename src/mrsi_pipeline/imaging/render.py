@@ -80,12 +80,37 @@ def generate_figures(geom: MRSIGeometry, t1: Volume, phase: Volume | None = None
     return res
 
 
-def find_panel_c(out_dir: str | Path, scan_id: str | None = None) -> Path | None:
-    """Locate a recon-produced panel C in ``out_dir``, if one is there.
+def figures_dir(out_root: str | Path, exam: str | None = None,
+                scan_id: str | None = None) -> Path:
+    """The one directory a study's figure panels belong in.
 
-    The recon writes ``<scan_id>_panelC_spectra.png`` at the root of its output
-    directory, because it is produced long before (and independently of) the
-    imaging panels. This finds it so ``save_all`` can file it with A/B/D.
+    ``<out-root>/<exam>_figures``, falling back to the scan id and then to a
+    bare ``figures``. Shared by the recon and the imaging path deliberately: the
+    recon draws panel C from the FIDs long before the imaging panels exist, and
+    if the two computed this name separately a study would end up with its
+    panels split across two directories named after the same scan.
+    """
+    tag = exam or scan_id
+    return Path(out_root) / (f"{tag}_figures" if tag else "figures")
+
+
+#: What the recon called panel C before it was filed with the other panels.
+#: Still read, never written — studies processed before that change have it.
+LEGACY_PANEL_C = "_panelC_spectra.png"
+
+
+def find_panel_c(out_dir: str | Path, scan_id: str | None = None,
+                 exam: str | None = None) -> Path | None:
+    """Locate a recon-produced panel C for this study, if one exists.
+
+    Panel C is produced by the recon, long before (and independently of) the
+    imaging panels, because it needs the FIDs rather than the images. This finds
+    it so ``save_all`` can file it with A/B/D/E.
+
+    Looked for in the figures directory first, then at the output root under the
+    legacy name — a study fitted before panel C was filed with the other panels
+    still has it there, and re-running the recon to relocate one PNG would cost
+    an hour of LCModel.
 
     Matching is by ``scan_id`` when one is known — an out-dir shared by a batch
     holds one panel C per study, and picking the wrong one would put another
@@ -93,10 +118,15 @@ def find_panel_c(out_dir: str | Path, scan_id: str | None = None) -> Path | None
     unambiguous match is accepted and anything else returns ``None``.
     """
     out_dir = Path(out_dir)
-    if scan_id:
-        named = out_dir / f"{scan_id}_panelC_spectra.png"
-        return named if named.is_file() else None
-    found = sorted(out_dir.glob("*_panelC_spectra.png"))
+    figs = figures_dir(out_dir, exam, scan_id)
+    if scan_id or exam:
+        for candidate in (figs / f"{exam or scan_id}_panelC.png",
+                          out_dir / f"{scan_id}{LEGACY_PANEL_C}" if scan_id else None):
+            if candidate is not None and candidate.is_file():
+                return candidate
+        return None
+    found = sorted(figs.glob("*_panelC.png")) or \
+        sorted(out_dir.glob(f"*{LEGACY_PANEL_C}"))
     return found[0] if len(found) == 1 else None
 
 
@@ -124,7 +154,7 @@ def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
     from .export import save_plane_tiff, save_polygons_json, save_rois
     from .grid import CellPolygon, macro_polygons, press_polygon, subvoxel_polygons
 
-    out = Path(out_dir) / (f"{exam}_figures" if exam else "figures")
+    out = figures_dir(out_dir, exam)
     out.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     pre = f"{exam}_" if exam else ""  # e.g. "32599_panelA.png"

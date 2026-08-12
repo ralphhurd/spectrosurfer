@@ -58,6 +58,10 @@ def build_parser() -> argparse.ArgumentParser:
     seg.add_argument("--resegment", action="store_true",
                      help="Re-run even if a labelled volume is already cached.")
 
+    p.add_argument("--no-panel-e", action="store_true",
+                   help="Skip Figure 2's panel E. It is drawn here for the same "
+                        "reason panel C is drawn by the recon: this is the step "
+                        "that has the labels.")
     p.add_argument("--sample-mm", type=float, default=1.0,
                    help="Lattice spacing. 1.0 reproduces the received files' "
                         "250 samples per 5x5x10 mm sub-voxel; finer costs time "
@@ -65,8 +69,19 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: list[str] | None = None) -> int:
+#: How the run splits when the T1 has to be segmented. Segmentation is minutes
+#: and the projection is seconds, so a bar that gave them equal weight would sit
+#: at 50 % for the whole job and then jump.
+SEGMENT_SHARE = 0.9
+
+
+def main(argv: list[str] | None = None, progress=None) -> int:
+    """``progress(fraction, stage)`` is optional; the GUI passes one, the CLI does not."""
     args = build_parser().parse_args(argv)
+
+    def report(fraction: float, stage: str) -> None:
+        if progress:
+            progress(max(0.0, min(1.0, fraction)), stage)
 
     from ..imaging.pfile import read_mrsi_geometry
     from ..io.config import detect_scan_id, discover_pfile
@@ -106,10 +121,12 @@ def main(argv: list[str] | None = None) -> int:
                 "you already have"
             )
         try:
-            result = segment(t1, out_dir, scan_id, home=args.fastsurfer,
-                             device=args.device, threads=args.threads,
-                             reuse=not args.resegment,
-                             progress=lambda m: print(f"# {m}", file=sys.stderr))
+            result = segment(
+                t1, out_dir, scan_id, home=args.fastsurfer,
+                device=args.device, threads=args.threads,
+                reuse=not args.resegment,
+                progress=lambda f, stage: report(f * SEGMENT_SHARE, stage),
+            )
         except FastSurferError as exc:
             raise SystemExit(f"error: {exc}")
         label_path = result.labels
@@ -128,11 +145,67 @@ def main(argv: list[str] | None = None) -> int:
           f"{vx:.2f} x {vy:.2f} x {geom.slice_thickness:.2f} mm, "
           f"{n} samples each (1/{n} quantisation)", file=sys.stderr)
 
-    written = project_study(labels, geom, out_dir, scan_id,
-                            tokens=args.tokens, sample_mm=args.sample_mm)
+    # When a volume was given there was no segmentation stage, so the projection
+    # owns the whole bar rather than its last tenth.
+    base = SEGMENT_SHARE if args.labels is None else 0.0
+    written = project_study(
+        labels, geom, out_dir, scan_id, tokens=args.tokens,
+        sample_mm=args.sample_mm,
+        progress=lambda f, stage: report(base + (1.0 - base) * f, stage),
+    )
     for token, path in written.items():
         print(f"wrote {path}", file=sys.stderr)
+
+    if not args.no_panel_e:
+        report(0.99, "drawing panel E")
+        _render_panel_e(args, labels, geom, out_dir, scan_id)
+    report(1.0, "done")
     return 0
+
+
+def _render_panel_e(args, labels, geom, out_dir: Path, scan_id: str) -> None:
+    """Figure 2's panel E, into the study's figures directory.
+
+    Drawn here for the same reason panel C is drawn by the recon: this is the
+    step that has the labelled volume. Producing it only from the imaging tab
+    would mean the check that the anatomy being counted is where the spectra are
+    sampled exists only if someone thinks to go and look — and it is precisely
+    the projection just written that it checks.
+
+    Best-effort: a missing matplotlib, or no T1 to draw on, must not fail a
+    projection that succeeded. The ``.txt`` files are the deliverable; the figure
+    is the evidence for them.
+    """
+    from ..imaging.discover import detect_exam, discover_exam_inputs
+    from ..imaging.render import figures_dir
+
+    t1_dir = args.t1
+    if t1_dir is None and args.data_dir:
+        exam = detect_exam(args.data_dir)
+        found = discover_exam_inputs(args.data_dir, exam) if exam else None
+        t1_dir = found.t1 if found else None
+    if t1_dir is None:
+        print("# panel E skipped: no T1 series found", file=sys.stderr)
+        return
+
+    exam = detect_exam(args.data_dir) if args.data_dir else None
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+
+        from ..imaging.dicom import load_dicom_series
+        from ..imaging.figures import render_panel_E
+
+        fig, _ = render_panel_E(load_dicom_series(t1_dir), labels, geom)
+    except Exception as exc:  # matplotlib absent, unreadable T1, missing LUT
+        print(f"# panel E skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return
+
+    figs = figures_dir(out_dir, exam, scan_id)
+    figs.mkdir(parents=True, exist_ok=True)
+    out = figs / f"{exam or scan_id}_panelE.png"
+    fig.savefig(out, dpi=150)
+    print(f"wrote {out}", file=sys.stderr)
 
 
 if __name__ == "__main__":  # pragma: no cover

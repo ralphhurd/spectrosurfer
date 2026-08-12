@@ -147,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
             # pass it; mrsi-pipeline detects it the same way.
             from ..io.config import detect_scan_id
             args.scan_id = detect_scan_id(args.data_dir)
-        panel_c = args.panel_c or find_panel_c(args.out_dir, args.scan_id)
+        panel_c = args.panel_c or find_panel_c(args.out_dir, args.scan_id, args.exam)
         if args.panel_c and not Path(args.panel_c).is_file():
             raise SystemExit(f"error: --panel-c {args.panel_c} does not exist")
 

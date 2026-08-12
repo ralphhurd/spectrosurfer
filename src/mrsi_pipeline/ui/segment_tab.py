@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
@@ -79,8 +80,18 @@ class SegmentTab(QWidget):
         actions = QHBoxLayout()
         self.run_btn = QPushButton("Segment && project")
         self.run_btn.clicked.connect(self.run)
+        # Determinate, driven by FastSurfer's own per-plane and per-batch log:
+        # this job runs for minutes, and an indeterminate bar on a job that long
+        # tells the user nothing about whether it is stuck.
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.setTextVisible(True)
+        self.progress.setFormat("%p%")
+        self.progress.setMaximumWidth(220)
         self.status = QLabel("")
         actions.addWidget(self.run_btn)
+        actions.addWidget(self.progress)
         actions.addWidget(self.status, stretch=1)
         root.addLayout(actions)
 
@@ -299,6 +310,7 @@ class SegmentTab(QWidget):
             return  # already running; the button is disabled, but be certain
 
         self.log.setPlainText("Running…")
+        self.progress.setValue(0)
         self.status.setText(
             "projecting…" if self.labels_edit.text().strip()
             else "segmenting — a few minutes on CPU…"
@@ -311,8 +323,13 @@ class SegmentTab(QWidget):
         self._worker = _SegmentWorker(self.build_argv())
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
+        self._worker.progress.connect(self._on_progress)
         self._worker.finished.connect(self._on_finished)
         self._thread.start()
+
+    def _on_progress(self, percent: int, stage: str) -> None:
+        self.progress.setValue(percent)
+        self.status.setText(stage)
 
     def _on_finished(self, code: int, log: str, error: str) -> None:
         self._thread.quit()
@@ -330,6 +347,7 @@ class SegmentTab(QWidget):
             self.run_finished.emit(code)
             QMessageBox.warning(self, "Segmentation error", error)
             return
+        self.progress.setValue(100 if code == 0 else self.progress.value())
         self.status.setText("Done." if code == 0 else f"Failed (exit {code}).")
         self.run_finished.emit(code)
 
@@ -352,6 +370,7 @@ def _row(edit: QLineEdit, button: QPushButton) -> QWidget:
 class _SegmentWorker(QObject):
     """Runs :func:`mrsi_pipeline.cli.segment.main` on a worker thread."""
 
+    progress = Signal(int, str)  # percent, stage
     finished = Signal(int, str, str)  # exit code, log text, error text
 
     def __init__(self, argv: list[str]) -> None:
@@ -368,10 +387,13 @@ class _SegmentWorker(QObject):
         code, error = 0, ""
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                code = segment.main(self._argv)
+                code = segment.main(self._argv, progress=self._report)
         except SystemExit as exc:  # argparse and the CLI's own error paths
             code, error = 2, str(exc) or "segmentation exited early"
         except Exception as exc:  # surface it rather than killing the window
             code, error = 1, f"{type(exc).__name__}: {exc}"
         text = (err.getvalue() + "\n" + out.getvalue()).strip()
         self.finished.emit(int(code or 0), text, error)
+
+    def _report(self, fraction: float, stage: str) -> None:
+        self.progress.emit(int(round(100 * fraction)), stage)

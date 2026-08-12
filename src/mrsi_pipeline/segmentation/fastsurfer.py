@@ -32,8 +32,10 @@ disagreeing with ours on the oblique study but not the non-oblique one. See
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -52,6 +54,34 @@ SEG_RELPATH = Path("mri") / "aparc.DKTatlas+aseg.deep.mgz"
 
 #: Generous: ~2 min on 18 CPU threads, but a small machine is much slower.
 DEFAULT_TIMEOUT_S = 3600
+
+#: FastSurfer predicts each of three orthogonal planes in turn, and those three
+#: passes are most of the runtime (~36 s each of ~2 min). Everything before them
+#: (load, conform) is seconds; everything after (view aggregation, mapping to
+#: FreeSurfer labels, saving) is the remainder. These bounds turn its log into a
+#: progress fraction — approximate by construction, but far better than a
+#: barber's pole on a job the user is told to wait minutes for.
+PLANES_START, PLANES_END = 0.05, 0.80
+
+#: ``[INFO: run_prediction.py:  385]: Run axial prediction`` — the per-plane
+#: milestone, on stdout.
+_PLANE_RE = re.compile(r"Run (\w+) prediction")
+#: tqdm's per-batch bar within a plane, on stderr: ``... 12/34 [00:04<00:10 ...``.
+#: Gives movement *inside* a plane, so the bar does not sit still for 36 s.
+_BATCH_RE = re.compile(r"(\d+)/(\d+)\s*\[")
+#: The tail: aggregation, label mapping, writing.
+#:
+#: ⚠️ Both of these also appear during **setup**, before any prediction runs:
+#: FastSurfer announces its view-aggregation device up front, and saves the
+#: *conformed* image long before it saves a segmentation. They are therefore
+#: only honoured once all three planes are done — see ``_run_streaming``. Taken
+#: at face value they drive the bar to 85 % in the first second and then it
+#: falls back to 4 %, which is worse than no bar at all.
+_AGGREGATION_RE = re.compile(r"view aggregation", re.I)
+_SAVING_RE = re.compile(r"Saving|Successfully saved", re.I)
+
+#: How many planes FastSurfer predicts before aggregating them.
+N_PLANES = 3
 
 
 class FastSurferError(RuntimeError):
@@ -108,6 +138,89 @@ def write_t1_nifti(t1_dir: Path, out: Path) -> Path:
     return out
 
 
+def _run_streaming(cmd, cwd, env, timeout: float, progress) -> tuple[int, str]:
+    """Run FastSurfer, reporting progress from its log as it goes.
+
+    Streamed rather than captured because the whole point is watching a job that
+    takes minutes. ⚠️ stdout and stderr are **merged**: the milestones are on one
+    and tqdm's bar on the other, and reading two pipes in one thread deadlocks
+    when either fills. tqdm also ends its lines with ``\r``, not ``\n``, so the
+    split has to cover both or the bar arrives as one line at the very end.
+    """
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env, text=True, bufsize=1,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    lines: list[str] = []
+    plane, batch = 0, 0.0
+    deadline = time.monotonic() + timeout
+    last_percent = -1
+    last_fraction = 0.0
+
+    def report(fraction: float, stage: str, *, milestone: bool = False) -> None:
+        """Report, throttled to whole percent — except for milestones.
+
+        A real run emits ~256 tqdm redraws per plane. Forwarding every one of
+        them would put ~770 updates through a Qt signal to move a bar 75 %, so
+        batch progress is dropped when the percent has not changed.
+
+        ⚠️ Milestones bypass the throttle. A plane can begin at the same percent
+        the previous plane ended on, and there the *label* is the information —
+        throttling on the number alone silently loses "predicting sagittal
+        plane" and leaves the user reading a stale stage.
+        """
+        nonlocal last_percent, last_fraction
+        if not progress:
+            return
+        # Never go backwards. The gating below is what keeps the fraction
+        # honest; this is the backstop, so an unanticipated log line can cost a
+        # stale label but can never make the bar retreat.
+        fraction = max(last_fraction, max(0.0, min(1.0, fraction)))
+        percent = int(round(100 * fraction))
+        if percent == last_percent and not milestone:
+            return
+        last_percent, last_fraction = percent, fraction
+        progress(fraction, stage)
+
+    report(0.01, "loading and conforming the T1", milestone=True)
+    try:
+        for chunk in proc.stdout:
+            if time.monotonic() > deadline:
+                proc.kill()
+                raise FastSurferError(
+                    f"FastSurfer exceeded its {timeout:.0f}s timeout"
+                )
+            for line in re.split(r"[\r\n]", chunk):
+                line = line.strip()
+                if not line:
+                    continue
+                span = (PLANES_END - PLANES_START) / N_PLANES
+                # ⚠️ tqdm redraws are kept OUT of the log. They are one bar
+                # rewritten in place ~770 times, and appending them buries the
+                # milestones — which are what a failure is actually read from.
+                if not _BATCH_RE.search(line):
+                    lines.append(line)
+                if (m := _PLANE_RE.search(line)):
+                    plane, batch = min(plane + 1, N_PLANES), 0.0
+                    report(PLANES_START + span * (plane - 1),
+                           f"predicting {m.group(1)} plane "
+                           f"({plane} of {N_PLANES})",
+                           milestone=True)
+                elif plane and (m := _BATCH_RE.search(line)):
+                    done, total = int(m.group(1)), int(m.group(2))
+                    if total:
+                        batch = done / total
+                        report(PLANES_START + span * (plane - 1 + batch),
+                               f"predicting plane {plane} of {N_PLANES} — "
+                               f"{done}/{total}")
+                elif plane >= N_PLANES and _AGGREGATION_RE.search(line):
+                    report(PLANES_END, "aggregating the three views", milestone=True)
+                elif plane >= N_PLANES and _SAVING_RE.search(line):
+                    report(0.95, "writing the labelled volume", milestone=True)
+    finally:
+        proc.stdout.close()
+        proc.wait()
+    return proc.returncode, "\n".join(lines)
+
+
 def segment(
     t1_dir: Path,
     out_dir: Path,
@@ -121,6 +234,9 @@ def segment(
     progress=None,
 ) -> SegmentationResult:
     """Segment ``t1_dir`` into ``out_dir/<scan_id>_seg``. Idempotent.
+
+    ``progress`` is called as ``progress(fraction, stage)`` — the same shape the
+    recon uses, so the GUI drives both with one bar.
 
     ``device`` is passed straight through: ``cpu`` today, ``cuda`` on a host that
     has one. It is a parameter and not a constant so a GPU host can be adopted
@@ -152,15 +268,13 @@ def segment(
     ]
     if threads:
         cmd += ["--threads", str(threads)]
-    if progress:
-        progress(f"segmenting {scan_id} on {device} — a few minutes")
-
     env = dict(os.environ, PYTHONPATH=str(home))
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
-                          cwd=str(home), env=env)
-    if proc.returncode != 0 or not labels.exists():
-        tail = "\n".join((proc.stderr or proc.stdout).strip().splitlines()[-15:])
+    code, log = _run_streaming(cmd, str(home), env, timeout, progress)
+    if code != 0 or not labels.exists():
+        tail = "\n".join(log.strip().splitlines()[-15:])
         raise FastSurferError(
-            f"FastSurfer failed on {scan_id} (exit {proc.returncode}).\n{tail}"
+            f"FastSurfer failed on {scan_id} (exit {code}).\n{tail}"
         )
+    if progress:
+        progress(1.0, "segmented")
     return SegmentationResult(labels=labels, reused=False, t1_nifti=nifti)

@@ -23,6 +23,26 @@ labelled volume instead of the `.txt` files, stage 1 alone gives local control**
 
 ---
 
+## Watching it run
+
+`mrsi-segment` reports progress, and the GUI's Anatomy tab shows it as a bar.
+It is **determinate**, parsed from FastSurfer's own log: three plane predictions
+are most of the runtime (~36 s each of ~2 min), and tqdm's per-batch counter
+inside each one keeps the bar moving rather than letting it sit still for 36 s
+and read as a hang.
+
+⚠️ Two of FastSurfer's log lines appear **during setup as well as at the end** —
+it announces its view-aggregation device up front, and saves the *conformed*
+image long before it saves a segmentation. Matched at face value they drove the
+bar to 85 % in the first second, after which it fell back to 4 %. They are only
+honoured once all three planes are done. Found on a real run, not in review, and
+pinned by `tests/test_segment_progress.py`.
+
+The planes come out **coronal, sagittal, axial** — not in the order one would
+guess, so the stage label reports whichever plane the log names.
+
+---
+
 ## Where the files land, and how they are found
 
 `mrsi-segment --out-dir X` writes `<scan>_percentages_<token>.txt` into `X`, and

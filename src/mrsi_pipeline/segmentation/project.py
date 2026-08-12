@@ -203,21 +203,31 @@ def project_study(
     tokens=None,
     label_sets=None,
     sample_mm: float = 1.0,
+    progress=None,
 ) -> dict[str, Path]:
-    """Write a percentages file per token. Returns ``token -> path``."""
+    """Write a percentages file per token. Returns ``token -> path``.
+
+    ``progress`` is called as ``progress(fraction, stage)``. The lattice sampling
+    is the expensive part and is done once for all tokens, so it gets most of the
+    range and the per-token loop shares the rest.
+    """
     label_sets = label_sets or default_label_sets()
     tokens = list(tokens or label_sets)
     unknown = [t for t in tokens if t not in label_sets]
     if unknown:
         raise ValueError(f"no label set defined for {unknown}; known: {sorted(label_sets)}")
 
+    if progress:
+        progress(0.0, "sampling the label lattice")
     sampled = sample_labels(labels, geom, sample_mm=sample_mm)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     written = {}
-    for token in tokens:
+    for i, token in enumerate(tokens):
         values = fractions(sampled, label_sets[token])
         written[token] = write_percentages(
             out_dir / f"{scan_id}_percentages_{token}.txt", values
         )
+        if progress:
+            progress(0.7 + 0.3 * (i + 1) / len(tokens), f"wrote {token}")
     return written

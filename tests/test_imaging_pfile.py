@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import types
 from pathlib import Path
 
 import numpy as np
@@ -115,3 +116,73 @@ def test_find_panel_c_prefers_scan_id_over_a_lone_match(tmp_path):
     (tmp_path / "testcsi25_panelC_spectra.png").write_bytes(b"b")
     assert find_panel_c(tmp_path) is None  # ambiguous without a scan id
     assert find_panel_c(tmp_path, "testcsi25") == tmp_path / "testcsi25_panelC_spectra.png"
+
+
+def test_panel_c_is_found_in_the_figures_directory(tmp_path):
+    """Where the recon writes it now — beside the other panels."""
+    from mrsi_pipeline.imaging.render import figures_dir, find_panel_c
+
+    figs = figures_dir(tmp_path, "32599", "testcsi53")
+    assert figs == tmp_path / "32599_figures"
+    figs.mkdir()
+    (figs / "32599_panelC.png").write_bytes(b"")
+    assert find_panel_c(tmp_path, "testcsi53", "32599") == figs / "32599_panelC.png"
+
+
+def test_figures_dir_falls_back_to_the_scan_id(tmp_path):
+    """A study whose directories carry no exam number still gets one home."""
+    from mrsi_pipeline.imaging.render import figures_dir
+
+    assert figures_dir(tmp_path, None, "testcsi53") == tmp_path / "testcsi53_figures"
+    assert figures_dir(tmp_path) == tmp_path / "figures"
+
+
+def test_legacy_panel_c_is_still_found(tmp_path):
+    """A study fitted before the move keeps working.
+
+    Re-running the recon to relocate one PNG would cost an hour of LCModel, so
+    the old root location stays readable — read, never written.
+    """
+    from mrsi_pipeline.imaging.render import find_panel_c
+
+    (tmp_path / "testcsi53_panelC_spectra.png").write_bytes(b"")
+    assert find_panel_c(tmp_path, "testcsi53", "32599") == \
+        tmp_path / "testcsi53_panelC_spectra.png"
+
+
+def test_recon_writes_panel_c_into_the_figures_directory(tmp_path, monkeypatch):
+    """The recon files panel C with the other panels, not at the output root.
+
+    A user who never opens the imaging page would otherwise find one panel loose
+    at the root and the rest filed — which is how it behaved, and what this
+    pins. The renderer is stubbed: what is under test is *where* it is told to
+    write, not the plot.
+    """
+    import argparse
+
+    from mrsi_pipeline.recon import cli
+    from mrsi_pipeline.recon import spectra
+
+    study = tmp_path / "study"
+    (study / "32599_2_1.dicom").mkdir(parents=True)
+    (study / "32599_5_1_pfile.7").mkdir()
+    out_root = tmp_path / "out"
+    out_root.mkdir()
+
+    seen = {}
+
+    def fake_render(fids, grid, out, **kwargs):
+        seen["out"] = Path(out)
+        Path(out).write_bytes(b"")
+
+    monkeypatch.setattr(spectra, "render_spectral_grid", fake_render)
+
+    args = argparse.Namespace(data_dir=study, fermi=False, ecc=False, ecc_zf=False,
+                              ecc_extrapolation="linear", fermi_diameter=75.0,
+                              fermi_transition=40.0)
+    result = types.SimpleNamespace(
+        layout=types.SimpleNamespace(spectral_width=2000.0))
+    noise = types.SimpleNamespace(variance=1.0)
+    cli._render_spectra(args, result, None, None, noise, out_root, "testcsi53", 127.765)
+
+    assert seen["out"] == out_root / "32599_figures" / "32599_panelC.png"
