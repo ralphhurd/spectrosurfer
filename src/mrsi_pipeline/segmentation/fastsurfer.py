@@ -24,9 +24,11 @@ so a resliced input is interpolated *twice*, and interpolation costs small
 structures most. It is also unnecessary here: :mod:`~mrsi_pipeline.segmentation.project`
 samples in the MRSI frame and handles obliquity by construction. Reslicing to
 suit a projection would degrade the segmentation to solve a problem we do not
-have — and doing so is the most likely explanation for the other site's files
-disagreeing with ours on the oblique study but not the non-oblique one. See
-``docs/segmentation-local.md``.
+have.
+
+This is not a precaution: the other site's files *were* produced from a resliced
+T1 (confirmed with them 2026-08-13), which is why they disagreed with ours on the
+oblique study and not on the orthogonal one. See ``docs/segmentation-local.md``.
 """
 
 from __future__ import annotations

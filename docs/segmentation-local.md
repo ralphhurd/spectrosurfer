@@ -343,7 +343,28 @@ itself**: a structure nearly absent in one and another 41 % larger is the
 signature of different label boundaries — a different FreeSurfer run or version —
 not a different projection.
 
-### 🔑 Leading hypothesis: the `.txt` may come from a **resliced** T1
+### ✅ CONFIRMED: the `.txt` files came from a **resliced** T1
+
+**RH confirmed this with the other site on 2026-08-13.** It is no longer an
+inference from the numbers — it is the answer, and it closes the investigation
+below. Everything from here down is the reasoning that got there, kept because
+it records which tests discriminate and which do not.
+
+Two consequences worth carrying forward:
+
+* **The `.mgz` and the `.txt` are from different input images.** The volume they
+  sent was segmented from the raw T1 (proven by the contrast-under-shift test
+  below); the `.txt` files were not. So the two were never comparable, and no
+  amount of re-projecting the `.mgz` could have reproduced the `.txt`.
+* **This is why the oblique study disagreed and the orthogonal one did not.**
+  An orthogonal prescription needs no reslice, so testcsi25 went through their
+  pipeline essentially unresliced and reproduced well; testcsi53 did not.
+
+⟹ Locally generated lists are the correct ones for both studies, and the
+[raw-vs-resliced answer](#which-t1-should-freesurfer-get-raw-or-resliced) is a
+confirmed requirement rather than a precaution.
+
+### The reasoning that led there (hypothesis, 2026-08-11)
 
 RH, 2026-08-11: the FreeSurfer run behind the `.txt` files may have been done on
 a **resliced** T1 rather than the raw acquisition — that reslice exists on their

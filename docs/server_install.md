@@ -339,8 +339,10 @@ consequences worth knowing before you start:
 cd ~
 git clone https://github.com/Deep-MI/FastSurfer.git
 cd FastSurfer
-uv venv                       # its own venv: FastSurfer pins torch/numpy
-                              # versions that need not match this package's
+uv venv --allow-existing      # its own venv: FastSurfer pins torch/numpy
+                              # versions that need not match this package's.
+                              # --allow-existing so a re-run after an
+                              # interrupted install resumes instead of dying
 uv pip install --torch-backend=cpu -r requirements.txt      # CPU host
 # uv pip install --torch-backend=auto -r requirements.txt   # host with a GPU
 ```
