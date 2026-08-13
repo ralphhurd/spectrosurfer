@@ -182,12 +182,33 @@ def render_panel_B(t1: Volume, phase: Volume, geom: MRSIGeometry, *,
 #: FreeSurfer's own colour table, so a structure looks as it does in ``freeview``
 #: and can be checked against the standard atlas by eye. Shipped with FastSurfer;
 #: any copy of ``FreeSurferColorLUT.txt`` will do.
-FREESURFER_LUT = Path.home() / "Desktop/FastSurfer/FastSurferCNN/config/FreeSurferColorLUT.txt"
+LUT_RELPATH = Path("FastSurferCNN") / "config" / "FreeSurferColorLUT.txt"
 
 
-def read_freesurfer_lut(path=None) -> dict[int, tuple[float, float, float]]:
+def lut_path(home=None) -> Path:
+    """Locate ``FreeSurferColorLUT.txt`` inside a FastSurfer checkout.
+
+    ⚠️ Resolved through :func:`~mrsi_pipeline.segmentation.fastsurfer.default_home`
+    rather than hardcoded. It *was* hardcoded to ``~/Desktop/FastSurfer``, which
+    is a macOS-shaped path: on a headless server the segmentation ran fine and
+    then panel E alone failed with a FileNotFoundError naming a Desktop that host
+    does not have.
+    """
+    from ..segmentation.fastsurfer import default_home
+
+    return (Path(home).expanduser() if home else default_home()) / LUT_RELPATH
+
+
+def read_freesurfer_lut(path=None, home=None) -> dict[int, tuple[float, float, float]]:
     """``label id -> (r, g, b)`` in 0-1 from a FreeSurferColorLUT.txt."""
-    path = Path(path) if path else FREESURFER_LUT
+    path = Path(path) if path else lut_path(home)
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"FreeSurfer colour table not found at {path}. Panel E uses "
+            f"FreeSurfer's own colours so a structure can be checked by eye "
+            f"against the standard atlas, so there is no sensible substitute. "
+            f"Set $FASTSURFER_HOME (or pass --fastsurfer) to the checkout."
+        )
     out: dict[int, tuple[float, float, float]] = {}
     for line in path.read_text().splitlines():
         parts = line.split()
@@ -198,7 +219,7 @@ def read_freesurfer_lut(path=None) -> dict[int, tuple[float, float, float]]:
 
 def render_panel_E(t1: Volume, labels: Volume, geom: MRSIGeometry, *,
                    fov: float = 90.0, px: int = 500, alpha: float = 0.45,
-                   lut=None, show_subvoxels: bool = True):
+                   lut=None, show_subvoxels: bool = True, home=None):
     """**Panel E — the subcortical segmentation, zoomed, on the MRSI plane.**
 
     The check this exists for is not "is the segmentation good" but **does it
@@ -213,7 +234,7 @@ def render_panel_E(t1: Volume, labels: Volume, geom: MRSIGeometry, *,
     """
     import matplotlib.pyplot as plt
 
-    lut = lut or read_freesurfer_lut()
+    lut = lut or read_freesurfer_lut(home=home)
     # ⚠️ Same axes as panel D, via the shared helper: the vertical is **-col_dir**,
     # which is what puts anterior/superior at the top. Sampling +col_dir here
     # rendered panel E flipped relative to every other panel in Figure 2 — P/I

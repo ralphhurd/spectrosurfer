@@ -163,11 +163,17 @@ def test_segment_writes_panel_e_into_the_figures_directory(tmp_path, monkeypatch
     monkeypatch.setattr("mrsi_pipeline.imaging.dicom.load_dicom_series",
                         lambda d: object())
 
+    # ⚠️ Mirror the real parser's fields. A Namespace missing one raises
+    # AttributeError inside a best-effort handler that reports "panel E
+    # skipped" — so an incomplete fake here hides exactly the class of bug this
+    # test exists to catch (a missing --fastsurfer is how panel E failed on the
+    # server while the segmentation itself succeeded).
     args = argparse.Namespace(t1=study / "32599_2_1.dicom", data_dir=study,
-                              no_panel_e=False)
+                              no_panel_e=False, fastsurfer=None)
     segment._render_panel_e(args, object(), object(), out_dir, "testcsi53")
 
-    assert seen["out"] == out_dir / "32599_figures" / "32599_panelE.png"
+    assert seen["out"] == out_dir / "32599_figures" / "32599_panelE.png", \
+        "panel E was skipped -- check the captured stderr for the reason"
 
 
 def test_panel_e_failure_does_not_fail_the_projection(tmp_path, monkeypatch, capsys):

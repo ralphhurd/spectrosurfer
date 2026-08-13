@@ -47,6 +47,13 @@ import numpy as np
 HOME_ENV_VAR = "FASTSURFER_HOME"
 DEFAULT_HOME = Path.home() / "Desktop" / "FastSurfer"
 
+#: Fallbacks tried when ``$FASTSURFER_HOME`` is unset, in order. ``~/FastSurfer``
+#: comes first because it is the conventional place on a **server**: a headless
+#: Linux host has no ``Desktop``, so a Desktop-only default made every server
+#: install depend on an environment variable that non-interactive ssh does not
+#: even source. That cost a 36-minute segmentation its panel E.
+DEFAULT_HOMES = (Path.home() / "FastSurfer", DEFAULT_HOME)
+
 #: The segmentation-only entry point, relative to the checkout.
 PREDICT = Path("FastSurferCNN") / "run_prediction.py"
 
@@ -100,8 +107,18 @@ class SegmentationResult:
 
 
 def default_home() -> Path:
+    """The FastSurfer checkout: ``$FASTSURFER_HOME``, else the first that exists.
+
+    Falls back to :data:`DEFAULT_HOME` when none is present, so the error message
+    names a concrete path rather than a list.
+    """
     env = os.environ.get(HOME_ENV_VAR)
-    return Path(env).expanduser() if env else DEFAULT_HOME
+    if env:
+        return Path(env).expanduser()
+    for candidate in DEFAULT_HOMES:
+        if candidate.is_dir():
+            return candidate
+    return DEFAULT_HOME
 
 
 def find_python(home: Path) -> Path:

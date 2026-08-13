@@ -113,3 +113,43 @@ def test_panel_e_labels_anterior_superior_at_the_top():
 
     import matplotlib.pyplot as plt
     plt.close(fig)
+
+
+def test_lut_follows_fastsurfer_home(tmp_path, monkeypatch):
+    """The colour table is found where FastSurfer actually is, not on a Desktop.
+
+    Hardcoding `~/Desktop/FastSurfer` meant a headless server segmented fine —
+    36 minutes of it — and then failed on panel E alone, with an error naming a
+    Desktop directory that host does not have.
+    """
+    from mrsi_pipeline.imaging.figures import lut_path
+
+    home = tmp_path / "FastSurfer"
+    monkeypatch.setenv("FASTSURFER_HOME", str(home))
+    assert lut_path() == home / "FastSurferCNN/config/FreeSurferColorLUT.txt"
+    # An explicit home (the --fastsurfer flag) still wins over the environment.
+    other = tmp_path / "elsewhere"
+    assert lut_path(other) == other / "FastSurferCNN/config/FreeSurferColorLUT.txt"
+
+
+def test_missing_lut_says_what_to_set(tmp_path, monkeypatch):
+    """A bare FileNotFoundError on a path the user never chose is unactionable."""
+    import pytest
+
+    from mrsi_pipeline.imaging.figures import read_freesurfer_lut
+
+    monkeypatch.setenv("FASTSURFER_HOME", str(tmp_path / "nope"))
+    with pytest.raises(FileNotFoundError, match="FASTSURFER_HOME"):
+        read_freesurfer_lut()
+
+
+def test_server_fallback_prefers_home_over_desktop(tmp_path, monkeypatch):
+    """~/FastSurfer is the conventional server location; a server has no Desktop."""
+    from mrsi_pipeline.segmentation import fastsurfer
+
+    monkeypatch.delenv("FASTSURFER_HOME", raising=False)
+    server = tmp_path / "FastSurfer"
+    server.mkdir()
+    monkeypatch.setattr(fastsurfer, "DEFAULT_HOMES",
+                        (server, tmp_path / "Desktop" / "FastSurfer"))
+    assert fastsurfer.default_home() == server

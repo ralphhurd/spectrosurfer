@@ -200,7 +200,8 @@ def _render_panel_e(args, labels, geom, out_dir: Path, scan_id: str) -> None:
         from ..imaging.dicom import load_dicom_series
         from ..imaging.figures import render_panel_E
 
-        fig, _ = render_panel_E(load_dicom_series(t1_dir), labels, geom)
+        fig, _ = render_panel_E(load_dicom_series(t1_dir), labels, geom,
+                                home=args.fastsurfer)
     except Exception as exc:  # matplotlib absent, unreadable T1, missing LUT
         print(f"# panel E skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
         return
