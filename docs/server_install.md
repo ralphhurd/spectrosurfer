@@ -341,11 +341,44 @@ git clone https://github.com/Deep-MI/FastSurfer.git
 cd FastSurfer
 uv venv                       # its own venv: FastSurfer pins torch/numpy
                               # versions that need not match this package's
-uv pip install -r requirements.txt
+uv pip install --torch-backend=cpu -r requirements.txt      # CPU host
+# uv pip install --torch-backend=auto -r requirements.txt   # host with a GPU
 ```
+
+> ⚠️ **`--torch-backend` matters on Linux, and only on Linux.** `requirements.txt`
+> pins `torch==2.7.1` but deliberately leaves the *wheel variant* unpinned. On a
+> Linux host the default resolution is the **CUDA** build, which drags in the
+> `nvidia-*` runtime packages: about **2–3 GB** installed, versus ~200 MB for the
+> CPU wheel, and all of it useless on a machine with no GPU. macOS has only one
+> wheel, so this never appears there — do not carry a working Mac command over
+> unchanged. Use `auto` if the host really does have a GPU; check with
+> `nvidia-smi`.
 
 The network checkpoints (~64 MB) download on first use; on a host with no route
 out, copy `~/FastSurfer/checkpoints/` from a machine that has run it once.
+
+<details>
+<summary>Host with no route out at all</summary>
+
+Send the checkout and the checkpoints, but **never the `.venv`** — it holds
+compiled, platform-specific wheels, so a macOS-arm64 venv is inert on a
+Linux-x86_64 server. It is also the bulk of the size: of ~925 MB installed,
+~824 MB is the venv, 64 MB the checkpoints and only ~37 MB the code.
+
+```bash
+rsync -av --exclude .venv ~/Desktop/FastSurfer/ user@host:~/FastSurfer/
+```
+
+The venv must then be built on the host, which needs PyPI. If that is also
+unreachable, stage the wheels from a machine with the *same OS and architecture*:
+
+```bash
+uv pip download --torch-backend=cpu -r requirements.txt -d wheels/   # matching host
+rsync -av wheels/ user@host:~/FastSurfer/wheels/
+# on the host:
+uv venv && uv pip install --no-index --find-links wheels -r requirements.txt
+```
+</details>
 
 > **Its venv is deliberately separate.** `mrsi-segment` locates and runs that
 > interpreter itself, so the two dependency sets never have to be reconciled.
