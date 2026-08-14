@@ -62,10 +62,33 @@ S'   = S - beta * pure  scaled, to leave a chosen residual
 `W - S` is **water only**, because both signals carry the same metabolites and
 they cancel in the difference. That is what removes the baseline artifacts which
 *scale with the water resonance* — something a metabolite-blind filter such as
-HLSVD cannot do, having no way to know which baseline belongs to water. The
-target is a small residual, **not zero**: the residual carries voxel temperature
-(its shift against NAA) and, through its line shape, deoxy-Hb. Measured on the
-example study, 1.90 % → 1.00 % and 2.78 % → 1.02 %.
+HLSVD cannot do, having no way to know which baseline belongs to water.
+
+🔑 **The default target is ZERO, because this output is for the fit.** RH,
+2026-08-14: *"PWS should be run just prior to fitting. Residual water does not
+need to be retained at this point. Residual water only adds a bit of work to
+LCModel's spline."*
+
+"Residual water by design" is a statement about the **acquisition** — leave 1–5 %
+so the water *exists* to be measured, since it carries voxel temperature (its
+shift against NAA) and, through its line shape, deoxy-Hb. It says nothing about
+what the fit should see. Both uses are served: `SVSResult.fid` has the water
+removed, and **`SVSResult.fid_before_pws` retains it** for those measurements.
+`--target-residual` keeps some if wanted.
+
+Measured on the example study: 1.90 % → **0.03 %** and 2.78 % → **0.22 %** — not
+exactly zero, because `residual_fraction` low-passes a reference that also holds
+metabolites and so carries ~1–2 % relative leakage. The effect on the fits is
+small: caudate FWHM 0.186 → 0.172, NAA 0.683 → 0.715, and the three failures
+persist.
+
+> ⚠️ **PWS assumes `pure = W − S` is a *scaled copy* of the same water.** RH: if
+> the suppression remainder is T1-weighted differently from the full water, that
+> assumption fails and the subtraction leaves structure behind. CHESS flip angles
+> are chosen to include CSF and give a relatively T1-insensitive residual, which
+> would make this mild; VAPOR probably not. **Unresolved for these data** — the
+> header names the PSD (`PROBE-sL3` / `presscsi`) but carries no
+> suppression-method field, so which was used is not established here.
 
 > ⚠️ **Frequency alignment is implemented and OFF by default.** It was expected
 > to help and did not: drift is only ~1.5 Hz on both voxels, and enabling it made
