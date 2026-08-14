@@ -316,3 +316,51 @@ def test_the_fit_gets_the_water_removed_and_the_measurement_keeps_it():
     from mrsi_pipeline.svs.recon import residual_fraction
     assert residual_fraction(result.fid_before_pws, result.water, sw) == \
         pytest.approx(alpha, rel=0.05)
+
+
+# --- the lineshape ratio: a direct test of PWS's assumption ---------------
+
+def test_lineshape_ratio_is_one_when_the_residual_is_a_scaled_copy():
+    """Uniform suppression leaves the lineshape untouched, so the ratio is 1."""
+    from mrsi_pipeline.svs.recon import lineshape_ratio
+
+    sw, n, hz = 5000.0, 4096, 127.8
+    t = np.arange(n) / sw
+    water = np.exp(-t * 20.0) * np.exp(2j * np.pi * 0.0 * t)
+    assert lineshape_ratio(0.03 * water, water, sw, hz) == pytest.approx(1.0, abs=0.02)
+
+
+def test_lineshape_ratio_catches_compartment_selective_suppression():
+    """Two water compartments, one suppressed harder — the ratio must move.
+
+    This is the measured failure at caudate: the residual came back 2.06x the
+    reference's linewidth because suppression stripped the narrow, long-T2
+    component while the unsuppressed reference kept it. PWS subtracts a scaled
+    ``W - S`` and is only valid when that cannot happen.
+    """
+    from mrsi_pipeline.svs.recon import lineshape_ratio
+
+    sw, n, hz = 5000.0, 4096, 127.8
+    t = np.arange(n) / sw
+    narrow = np.exp(-t * 5.0).astype(complex)     # long T2, e.g. CSF
+    broad = np.exp(-t * 40.0).astype(complex)     # short T2, e.g. tissue
+    reference = narrow + broad
+    # Suppression that removes the narrow component far more effectively.
+    residual = 0.002 * narrow + 0.05 * broad
+    assert lineshape_ratio(residual, reference, sw, hz) > 1.5
+
+
+def test_reconstruct_reports_the_lineshape_ratio():
+    from mrsi_pipeline.svs.recon import PWS_LINESHAPE_WARN, reconstruct
+
+    sw, n = 5000.0, 2048
+    t = np.arange(n) / sw
+    water = np.exp(-t * 20.0).astype(complex)
+    metab = 0.02 * np.exp(-t * 25.0) * np.exp(2j * np.pi * 340.0 * t)
+    cycle = np.array([0, 0, np.pi, np.pi, 0, 0, np.pi, np.pi])
+    result = reconstruct(
+        [((water + metab)[None, :] * np.exp(1j * cycle)[:, None],
+          np.stack([0.03 * water + metab] * 4))],
+        spectral_width=sw, hzppm=127.8)
+    assert result.lineshape_ratio == pytest.approx(1.0, abs=0.05)
+    assert result.lineshape_ratio < PWS_LINESHAPE_WARN

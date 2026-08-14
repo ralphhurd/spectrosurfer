@@ -82,13 +82,47 @@ metabolites and so carries ~1–2 % relative leakage. The effect on the fits is
 small: caudate FWHM 0.186 → 0.172, NAA 0.683 → 0.715, and the three failures
 persist.
 
-> ⚠️ **PWS assumes `pure = W − S` is a *scaled copy* of the same water.** RH: if
-> the suppression remainder is T1-weighted differently from the full water, that
-> assumption fails and the subtraction leaves structure behind. CHESS flip angles
-> are chosen to include CSF and give a relatively T1-insensitive residual, which
-> would make this mild; VAPOR probably not. **Unresolved for these data** — the
-> header names the PSD (`PROBE-sL3` / `presscsi`) but carries no
-> suppression-method field, so which was used is not established here.
+### 🔑 The lineshape ratio — a direct test of PWS's assumption
+
+PWS assumes the residual water **is a scaled copy** of the unsuppressed water. If
+suppression takes one compartment preferentially it is not, and the subtraction
+removes the wrong lineshape. `SVSResult.lineshape_ratio` measures exactly that —
+residual FWHM ÷ reference FWHM, on the **pre-subtraction** spectrum:
+
+| | reference FWHM | residual FWHM | ratio | water half-decay |
+|---|---|---|---|---|
+| svs8 (clean) | 0.1528 | 0.1528 | **1.00** | 44.8 → 41.6 ms |
+| svs9 (caudate) | 0.1719 | **0.3534** | **2.06** | 39.4 → **20.0 ms** |
+
+Window-independent (3.9–5.5 and 4.3–5.1 agree to the digit) and corroborated in
+the time domain. **At caudate the residual is a different signal from the
+reference**, at exactly the voxel whose fit fails. The residual is *broader*, so
+suppression stripped the narrow long-T2 component — CSF — while the reference
+kept it. The CLI warns above `PWS_LINESHAPE_WARN` (1.25).
+
+⚠️ **Prefer this to the CSF fraction.** CSF fraction is a proxy and a poor one:
+`UR3x3` is 36 % CSF and fits all five metabolites. This measures the failure.
+
+> ### 📋 Protocol proposal (RH, 2026-08-14)
+> CHESS flip angles are chosen to include CSF, giving a relatively T1-insensitive
+> residual; the sLASER default moved to VAPOR, and whether this study switched
+> back is **being checked** — the header names the PSD (`PROBE-sL3` /
+> `presscsi`) but no suppression method.
+>
+> RH's proposal is better than chasing T1-insensitivity: **null the CSF** (which
+> holds only trace metabolites) and **keep the residual from GM/WM**, so the
+> residual comes from the compartment the metabolites come from. At 3 T the T1
+> ratio is generous — CSF ~4.3 s against GM ~1.3 and WM ~0.85.
+>
+> ⚠️ **The reference must be nulled too.** The measurement above shows the damage
+> is done by the *mismatch*, not by CSF as such. Nulling CSF in the suppressed
+> acquisition while leaving the reference fully unsuppressed leaves `W − S`
+> carrying CSF that `S` does not — the same asymmetry, opposite sign. Both halves
+> have to refer to the same compartment, i.e. an IR-nulled water reference.
+>
+> Unresolved: whether the broad 20 ms residual at caudate is tissue water or
+> **out-of-volume** water. If extra-voxel, it is the SPF hypothesis arriving from
+> a third direction.
 
 > ⚠️ **Frequency alignment is implemented and OFF by default.** It was expected
 > to help and did not: drift is only ~1.5 Hz on both voxels, and enabling it made

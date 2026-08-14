@@ -34,7 +34,17 @@ from ..segmentation.project import default_label_sets, fractions, sample_box
 #: third and fourth (14/15), generic CSF (24), choroid plexus (31/63).
 CSF_LABELS = frozenset({4, 5, 14, 15, 24, 31, 43, 44, 63})
 
-#: Above this, treat an SVS fit as suspect. 🔑 This is the measured explanation
+#: Above this, flag the voxel as **at risk**. ⚠️ Context, not a cause.
+#:
+#: Prefer :data:`~mrsi_pipeline.svs.recon.PWS_LINESHAPE_WARN`, which measures the
+#: failure directly (residual water linewidth ÷ reference linewidth: 1.00 at the
+#: clean voxel, 2.06 at caudate). CSF fraction is a proxy, and a demonstrably
+#: poor one — the MRSI region over the same caudate is 36 % CSF and fits all five
+#: metabolites. A high CSF fraction says "this placement is difficult"; it does
+#: not say the fit is wrong.
+#:
+#: Kept because it is anatomical and available before any spectrum is fitted,
+#: which makes it useful at prescription time. 🔑 This is the measured explanation
 #: for single-voxel spectroscopy being unreliable in **caudate** — the structure
 #: borders the lateral ventricle, so a 13 mm box cannot avoid it. In the example
 #: study the caudate voxel is 12.1 % ventricle and the putamen/pallidum voxel is

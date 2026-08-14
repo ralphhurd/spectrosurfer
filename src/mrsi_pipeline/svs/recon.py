@@ -87,6 +87,30 @@ from .pfile import SVSLayout, read_coil_frames, read_svs_layout, split_frames
 #: the residual here costs nothing that the residual was wanted for.
 DEFAULT_TARGET_RESIDUAL = 0.0
 
+#: ppm window the water line is measured in. Tight enough to exclude the 4.0-4.3
+#: metabolite region; the measurement is insensitive to the exact bounds
+#: (3.9-5.5 and 4.3-5.1 agree to the digit on both example voxels).
+WATER_BAND_PPM = (4.3, 5.1)
+
+#: Above this, treat pure water subtraction as unreliable for the voxel.
+#:
+#: 🔑 **This is a direct test of the assumption PWS rests on**, not a proxy for
+#: it. PWS builds ``pure = W - S`` and subtracts a scaled copy, which is only
+#: valid if the residual water *is* a scaled copy of the unsuppressed water. If
+#: suppression takes one compartment preferentially, it is not, and the
+#: subtraction removes the wrong lineshape.
+#:
+#: Measured on the example study: the clean voxel gives **1.00** (residual FWHM
+#: 0.1528 ppm against reference 0.1528) and the caudate voxel **2.06** (0.3534
+#: against 0.1719), corroborated in the time domain by a half-decay that falls
+#: 39.4 -> 20.0 ms. The residual there is *broader*, i.e. suppression stripped
+#: the narrow long-T2 component — CSF — while the reference kept it.
+#:
+#: ⚠️ Prefer this to the CSF fraction in ``compose.py``. CSF fraction is a proxy
+#: and a demonstrably poor one: the MRSI region over the same caudate is 36 % CSF
+#: and fits all five metabolites. This measures the failure itself.
+PWS_LINESHAPE_WARN = 1.25
+
 
 @dataclass
 class SVSResult:
@@ -105,6 +129,9 @@ class SVSResult:
     #: (line shape) measurements need, and it is why the fit can have the water
     #: removed completely without losing anything.
     fid_before_pws: np.ndarray | None = None
+    #: Residual water FWHM ÷ unsuppressed water FWHM, on the pre-PWS spectrum.
+    #: 1.0 means PWS's assumption holds; see :data:`PWS_LINESHAPE_WARN`.
+    lineshape_ratio: float = float("nan")
     #: Residual water before PWS, as a fraction of the unsuppressed reference.
     #: The protocol aims for 1-5 % by design; well outside that is worth knowing.
     residual_before: float = float("nan")
@@ -287,6 +314,41 @@ def ecc_each_frame(frames: np.ndarray, sw: float, *,
     return frames * np.exp(-1j * phase)
 
 
+def water_fwhm_ppm(fid: np.ndarray, sw: float, hzppm: float,
+                   band: tuple[float, float] = WATER_BAND_PPM) -> float:
+    """FWHM of the water resonance, in ppm, from the magnitude spectrum."""
+    from ..recon.prewhiten import ppm_axis
+
+    fid = np.asarray(fid)
+    spectrum = np.abs(np.fft.fftshift(np.fft.fft(fid)))
+    ppm = ppm_axis(fid.shape[-1], sw, hzppm)
+    mask = (ppm > min(band)) & (ppm < max(band))
+    if not mask.any():
+        return float("nan")
+    segment, axis = spectrum[mask], ppm[mask]
+    above = axis[segment >= segment.max() / 2.0]
+    return float(abs(above.max() - above.min())) if above.size > 1 else float("nan")
+
+
+def lineshape_ratio(residual: np.ndarray, water: np.ndarray, sw: float,
+                    hzppm: float,
+                    band: tuple[float, float] = WATER_BAND_PPM) -> float:
+    """Residual water linewidth ÷ unsuppressed water linewidth.
+
+    **1.0 means the residual is a scaled copy of the full water**, which is what
+    :func:`pure_water_subtraction` assumes. Departure means suppression took one
+    compartment preferentially, so the residual and the reference are different
+    signals and subtracting one from the other removes the wrong lineshape.
+
+    ⚠️ Measure on the **pre-subtraction** spectrum
+    (:attr:`SVSResult.fid_before_pws`). Measuring after PWS would ask whether the
+    subtraction worked on its own output.
+    """
+    reference = water_fwhm_ppm(water, sw, hzppm, band)
+    got = water_fwhm_ppm(residual, sw, hzppm, band)
+    return float(got / reference) if reference else float("nan")
+
+
 def residual_fraction(metab: np.ndarray, water: np.ndarray, sw: float,
                       lowpass_hz: float = DEFAULT_LOWPASS_HZ) -> float:
     """Residual water in ``metab`` as a fraction of the unsuppressed ``water``.
@@ -385,6 +447,7 @@ def reconstruct(
     metab = metab_frames.mean(axis=0)
     water = water_frames.mean(axis=0)
 
+    shape = lineshape_ratio(metab, water, spectral_width, hzppm)
     before = residual_fraction(metab, water, spectral_width, lowpass_hz)
     before_pws = metab
     after = None
@@ -401,7 +464,8 @@ def reconstruct(
         )
 
     return SVSResult(
-        fid=metab, water=water, fid_before_pws=before_pws, n_coils=n_coils,
+        fid=metab, water=water, fid_before_pws=before_pws,
+        lineshape_ratio=shape, n_coils=n_coils,
         n_water=n_water, n_average=n_average,
         spectral_width=spectral_width, hzppm=hzppm, ecc_applied=ecc_applied,
         residual_before=before, residual_after=after,

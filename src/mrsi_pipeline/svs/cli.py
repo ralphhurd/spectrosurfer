@@ -28,7 +28,8 @@ from ..lcmodel.regional import RegionCombination, fit_regions, summary_frame
 from ..recon.cli import _default_basis
 from .compose import CSF_WARN_FRACTION, compose, volume_ml, write_composition
 from .pfile import NotSingleVoxel, read_svs_layout
-from .recon import DEFAULT_TARGET_RESIDUAL, SVSResult, reconstruct_pfile
+from .recon import (DEFAULT_TARGET_RESIDUAL, PWS_LINESHAPE_WARN, SVSResult,
+                    reconstruct_pfile)
 
 #: ``<exam>_<series>_<n>...pfile.7`` — the Flywheel layout.
 _SERIES_RE = re.compile(r"^(\d+)_(\d+)_")
@@ -167,7 +168,16 @@ def run(args: argparse.Namespace) -> int:
                  if result.residual_after is not None else "not subtracted")
         print(f"# svs{series}: {result.n_coils} coils, {result.n_average} averages, "
               f"{volume_ml(geom):.2f} mL, residual water "
-              f"{100 * result.residual_before:.2f}% -> {after}", file=sys.stderr)
+              f"{100 * result.residual_before:.2f}% -> {after}, "
+              f"lineshape ratio {result.lineshape_ratio:.2f}", file=sys.stderr)
+        if result.lineshape_ratio > PWS_LINESHAPE_WARN:
+            print(f"# WARNING svs{series}: the residual water is "
+                  f"{result.lineshape_ratio:.2f}x the linewidth of the "
+                  f"unsuppressed reference, so it is NOT a scaled copy of it. "
+                  f"Pure water subtraction assumes it is, and eddy-current "
+                  f"correction assumes the residual describes the metabolites' "
+                  f"compartment. Treat this voxel's fit as provisional.",
+                  file=sys.stderr)
 
         results[series] = result
         geometries[series] = geom
