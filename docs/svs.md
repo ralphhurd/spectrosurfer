@@ -82,12 +82,20 @@ metabolites and so carries ~1–2 % relative leakage. The effect on the fits is
 small: caudate FWHM 0.186 → 0.172, NAA 0.683 → 0.715, and the three failures
 persist.
 
-### 🔑 The lineshape ratio — a direct test of PWS's assumption
+### 🔑 The lineshape ratio — is the residual a valid eddy-current proxy?
 
-PWS assumes the residual water **is a scaled copy** of the unsuppressed water. If
-suppression takes one compartment preferentially it is not, and the subtraction
-removes the wrong lineshape. `SVSResult.lineshape_ratio` measures exactly that —
-residual FWHM ÷ reference FWHM, on the **pre-subtraction** spectrum:
+**This is what residual water is for.** RH, 2026-08-14: *"residual water as an
+eddy current proxy is what remains important"* — PWS is artifact suppression
+rather than perfect removal, the MRSI works fine with the residual it keeps, and
+recent gradient systems need the correction less and less. The ECC role is the
+one that endures.
+
+ECC assumes the residual water **shares the metabolites' field environment**.
+`SVSResult.lineshape_ratio` tests that: residual FWHM ÷ reference FWHM on the
+**pre-subtraction** spectrum. A residual with a different linewidth from the bulk
+water is, by construction, reporting a different field — so it cannot describe
+the metabolites' phase. (It also happens to be the assumption PWS rests on, but
+that is now the secondary use.)
 
 | | reference FWHM | residual FWHM | ratio | water half-decay |
 |---|---|---|---|---|
@@ -114,15 +122,23 @@ kept it. The CLI warns above `PWS_LINESHAPE_WARN` (1.25).
 > residual comes from the compartment the metabolites come from. At 3 T the T1
 > ratio is generous — CSF ~4.3 s against GM ~1.3 and WM ~0.85.
 >
-> ⚠️ **The reference must be nulled too.** The measurement above shows the damage
-> is done by the *mismatch*, not by CSF as such. Nulling CSF in the suppressed
-> acquisition while leaving the reference fully unsuppressed leaves `W − S`
-> carrying CSF that `S` does not — the same asymmetry, opposite sign. Both halves
-> have to refer to the same compartment, i.e. an IR-nulled water reference.
+> **CSF is actively harmful to the ECC proxy**, not merely diluting: it is a
+> different compartment with a different susceptibility environment, and being
+> long-T2 it is *over*-weighted in a phase estimate relative to the volume it
+> occupies. Nulling it makes the residual report the field the metabolites
+> actually experience.
+>
+> ⚠️ **Correction to an earlier version of this note**, which said the reference
+> had to be IR-nulled as well. That was a PWS-symmetry argument, and it
+> over-weighted PWS. For the ECC proxy — the role that matters — only the
+> *residual* needs to be tissue-only, so **nulling the suppressed side alone is
+> sufficient**. Nulling the reference too would additionally preserve `W − S`
+> symmetry for artifact suppression, but that is a second-order gain and PWS is
+> a nicety that better gradients keep making smaller.
 >
 > Unresolved: whether the broad 20 ms residual at caudate is tissue water or
-> **out-of-volume** water. If extra-voxel, it is the SPF hypothesis arriving from
-> a third direction.
+> **out-of-volume** water. Either way it is a bad ECC proxy; if extra-voxel, it
+> is the SPF hypothesis arriving from a third direction.
 
 > ⚠️ **Frequency alignment is implemented and OFF by default.** It was expected
 > to help and did not: drift is only ~1.5 Hz on both voxels, and enabling it made

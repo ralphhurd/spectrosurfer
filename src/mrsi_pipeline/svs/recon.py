@@ -94,17 +94,21 @@ WATER_BAND_PPM = (4.3, 5.1)
 
 #: Above this, treat pure water subtraction as unreliable for the voxel.
 #:
-#: 🔑 **This is a direct test of the assumption PWS rests on**, not a proxy for
-#: it. PWS builds ``pure = W - S`` and subtracts a scaled copy, which is only
-#: valid if the residual water *is* a scaled copy of the unsuppressed water. If
-#: suppression takes one compartment preferentially, it is not, and the
-#: subtraction removes the wrong lineshape.
+#: 🔑 **This asks whether the residual is a valid eddy-current proxy** — the role
+#: RH identifies as the enduring one for residual water, PWS being artifact
+#: suppression rather than perfect removal and needed less as gradients improve.
+#: ECC assumes the residual shares the metabolites' field environment; a residual
+#: whose linewidth differs from the bulk water is reporting a *different field*
+#: and cannot describe their phase. It is also the assumption PWS rests on
+#: (``pure = W - S`` scaled), but that is the secondary use.
 #:
 #: Measured on the example study: the clean voxel gives **1.00** (residual FWHM
 #: 0.1528 ppm against reference 0.1528) and the caudate voxel **2.06** (0.3534
 #: against 0.1719), corroborated in the time domain by a half-decay that falls
 #: 39.4 -> 20.0 ms. The residual there is *broader*, i.e. suppression stripped
-#: the narrow long-T2 component — CSF — while the reference kept it.
+#: the narrow long-T2 component — CSF — while the reference kept it. ⚠️ CSF is
+#: actively harmful here rather than merely diluting: different compartment,
+#: different susceptibility, and long-T2 so *over*-weighted in a phase estimate.
 #:
 #: ⚠️ Prefer this to the CSF fraction in ``compose.py``. CSF fraction is a proxy
 #: and a demonstrably poor one: the MRSI region over the same caudate is 36 % CSF
