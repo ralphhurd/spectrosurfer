@@ -283,3 +283,36 @@ def test_the_water_cycle_is_where_water_groups_says_it_is():
         away = np.angle(np.exp(1j * (np.angle(water[flipped, 0]) - metab_phase)))
         assert np.all(np.abs(near) < np.pi / 3), f"{name}: non-inverted off phase"
         assert np.all(np.abs(away) > 2 * np.pi / 3), f"{name}: inverted not inverted"
+
+
+def test_the_fit_gets_the_water_removed_and_the_measurement_keeps_it():
+    """Default target is zero, and the pre-subtraction spectrum survives.
+
+    The two uses pull opposite ways: LCModel wants no residual water (it only
+    loads the spline), while voxel temperature and deoxy-Hb line shape are
+    *measured on* that residual. Serving both means removing it from ``fid`` and
+    retaining ``fid_before_pws`` — so a regression that dropped either would
+    silently cost one of them.
+    """
+    from mrsi_pipeline.svs.recon import DEFAULT_TARGET_RESIDUAL, reconstruct
+
+    assert DEFAULT_TARGET_RESIDUAL == 0.0
+
+    sw, n = 5000.0, 1024
+    t = np.arange(n) / sw
+    water = np.exp(-t * 8.0) * np.exp(2j * np.pi * 1.0 * t)
+    metab = 0.02 * np.exp(-t * 25.0) * np.exp(2j * np.pi * 340.0 * t)
+    alpha = 0.05
+    # One coil, the 4-pair water cycle, a handful of identical averages.
+    cycle = np.array([0, 0, np.pi, np.pi, 0, 0, np.pi, np.pi])
+    water_frames = (water + metab)[None, :] * np.exp(1j * cycle)[:, None]
+    metab_frames = np.stack([alpha * water + metab] * 4)
+
+    result = reconstruct([(water_frames, metab_frames)],
+                         spectral_width=sw, hzppm=127.8)
+    assert result.residual_before == pytest.approx(alpha, rel=0.05)
+    assert result.residual_after < 0.01          # removed from the fit
+    assert result.fid_before_pws is not None     # kept for the measurement
+    from mrsi_pipeline.svs.recon import residual_fraction
+    assert residual_fraction(result.fid_before_pws, result.water, sw) == \
+        pytest.approx(alpha, rel=0.05)

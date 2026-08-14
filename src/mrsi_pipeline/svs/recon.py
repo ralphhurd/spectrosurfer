@@ -38,10 +38,12 @@ removes the water resonance *and the baseline artifacts that scale with it* —
 which a metabolite-blind filter such as HLSVD cannot do, because it has no way
 to know which baseline structure belongs to water.
 
-⚠️ The target is a **small residual, not zero**. Residual water carries voxel
-temperature (its shift against NAA) and, through its line shape, deoxy-Hb.
-Removing it completely would discard both, and over-rotating a metabolite-level
-residual perturbs the baseline. The abstract's example takes 6.5 % to 1 %.
+⚠️ **The default target is ZERO, because this output is for the fit.** Residual
+water carries voxel temperature and deoxy-Hb line shape, so it is left in the
+*acquisition* by design — but those are measured on
+:attr:`SVSResult.fid_before_pws`, which is retained. What LCModel is handed has
+no use for the residual beyond loading its spline. Pass ``--target-residual`` to
+keep some (the abstract's worked example takes 6.5 % to 1 %).
 
 **Per-average frequency alignment is available but OFF by default**
 (:func:`align_frequency`). It is the residual-water phase/frequency correction
@@ -71,10 +73,19 @@ from ..recon.ecc import DEFAULT_LOWPASS_HZ, Extrapolation, ecc_phase, water_refe
 from .pfile import SVSLayout, read_coil_frames, read_svs_layout, split_frames
 
 #: Residual water to leave behind, as a fraction of the unsuppressed reference.
-#: Not zero: the residual carries voxel temperature and deoxy-Hb line shape, and
-#: over-rotating a metabolite-level residual perturbs the baseline. 1 % is the
-#: abstract's worked example (6.5 % -> 1 %, about 5x NAA).
-DEFAULT_TARGET_RESIDUAL = 0.01
+#:
+#: 🔑 **Zero, because this is the signal handed to LCModel.** "Residual water by
+#: design" (ISMRM 2213) is a statement about the *acquisition* — leave 1-5 % so
+#: the water exists to be measured, since it carries voxel temperature and
+#: deoxy-Hb line shape. It is **not** a statement about what the fit should see,
+#: where residual water only adds work to LCModel's spline. RH, 2026-08-14:
+#: *"PWS should be run just prior to fitting. Residual water does not need to be
+#: retained at this point."*
+#:
+#: The measurement and the fit are served separately: the water reference and the
+#: **pre-subtraction** spectrum are both kept on :class:`SVSResult`, so removing
+#: the residual here costs nothing that the residual was wanted for.
+DEFAULT_TARGET_RESIDUAL = 0.0
 
 
 @dataclass
@@ -89,6 +100,11 @@ class SVSResult:
     spectral_width: float
     hzppm: float
     ecc_applied: bool
+    #: The corrected spectrum **before** PWS, i.e. still carrying its residual
+    #: water. This is what the temperature (water-NAA shift) and deoxy-Hb
+    #: (line shape) measurements need, and it is why the fit can have the water
+    #: removed completely without losing anything.
+    fid_before_pws: np.ndarray | None = None
     #: Residual water before PWS, as a fraction of the unsuppressed reference.
     #: The protocol aims for 1-5 % by design; well outside that is worth knowing.
     residual_before: float = float("nan")
@@ -370,6 +386,7 @@ def reconstruct(
     water = water_frames.mean(axis=0)
 
     before = residual_fraction(metab, water, spectral_width, lowpass_hz)
+    before_pws = metab
     after = None
     if pws:
         if not ecc_applied:
@@ -384,7 +401,7 @@ def reconstruct(
         )
 
     return SVSResult(
-        fid=metab, water=water, n_coils=n_coils,
+        fid=metab, water=water, fid_before_pws=before_pws, n_coils=n_coils,
         n_water=n_water, n_average=n_average,
         spectral_width=spectral_width, hzppm=hzppm, ecc_applied=ecc_applied,
         residual_before=before, residual_after=after,

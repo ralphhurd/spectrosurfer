@@ -80,9 +80,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "LCModel's linewidth worse on both voxels.")
     r.add_argument("--target-residual", type=float, default=DEFAULT_TARGET_RESIDUAL,
                    help="Residual water to leave, as a fraction of the "
-                        "unsuppressed reference (default %(default)s). Not zero: "
-                        "the residual carries voxel temperature and deoxy-Hb "
-                        "line shape.")
+                        "unsuppressed reference (default %(default)s = remove it "
+                        "all). The fit has no use for residual water beyond "
+                        "loading LCModel's spline; the pre-subtraction spectrum "
+                        "is kept for the temperature and line-shape "
+                        "measurements that do need it.")
 
     f = p.add_argument_group("fitting and anatomy")
     f.add_argument("--basis", type=Path, help="LCModel basis; defaults to $MRSI_BASIS.")
