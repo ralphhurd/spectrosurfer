@@ -166,3 +166,82 @@ def test_reconstruction_puts_naa_above_the_noise():
     naa = peak(1.9, 2.15)
     assert naa > 10, f"NAA only {naa:.1f}x noise — check the frame alignment"
     assert naa > peak(3.15, 3.28), "NAA should exceed choline in brain"
+
+
+# --- pure water subtraction ----------------------------------------------
+
+def test_pws_cancels_metabolites_and_hits_the_target():
+    """``W - S`` is water-only, so the subtraction is metabolite-neutral.
+
+    Built from a synthetic water + metabolite pair where the answer is known:
+    the reference holds the full water, the suppressed spectrum holds a known
+    fraction of it, and both hold the *same* metabolite signal.
+    """
+    from mrsi_pipeline.svs.recon import pure_water_subtraction
+
+    sw, n = 5000.0, 2048
+    t = np.arange(n) / sw
+    water = np.exp(-t * 8.0) * np.exp(2j * np.pi * 1.0 * t)      # at the carrier
+    metab = 0.02 * np.exp(-t * 25.0) * np.exp(2j * np.pi * 340.0 * t)  # far off
+    alpha = 0.065
+
+    got, before, after = pure_water_subtraction(
+        alpha * water + metab, water + metab, sw, target_residual=0.01)
+    assert before == pytest.approx(alpha, rel=0.02)
+    assert after == pytest.approx(0.01, rel=0.05)
+    # The metabolite must survive untouched: it is common to both signals, so it
+    # cancels in W - S and the subtraction cannot reach it. What is left is the
+    # metabolite plus exactly the target residual water — not the metabolite
+    # alone, which is what leaving 1 % by design means.
+    # Tolerance is a few per cent, not machine precision, and the reason is in
+    # the method: residual_fraction low-passes a reference that also contains
+    # metabolites, so a little metabolite leaks into the water estimate and the
+    # scale factor inherits ~1-2 % relative error. Real data has far more water
+    # than this synthetic pair, so the leakage there is smaller still.
+    expected = metab + 0.01 * water
+    assert np.abs(got - expected).max() < 0.05 * np.abs(metab).max()
+
+
+def test_pws_declines_when_already_below_target():
+    """Subtracting further would over-rotate — the baseline damage to avoid."""
+    from mrsi_pipeline.svs.recon import pure_water_subtraction
+
+    sw, n = 5000.0, 512
+    t = np.arange(n) / sw
+    water = np.exp(-t * 8.0).astype(complex)
+    got, before, after = pure_water_subtraction(
+        0.005 * water, water, sw, target_residual=0.01)
+    assert before == after and np.allclose(got, 0.005 * water)
+
+
+def test_pws_refuses_an_unsuppressed_input():
+    """A residual at 100 % means water and metabolite frames were swapped."""
+    from mrsi_pipeline.svs.recon import pure_water_subtraction
+
+    sw, n = 5000.0, 512
+    water = np.exp(-np.arange(n) / sw * 8.0).astype(complex)
+    with pytest.raises(ValueError, match="not suppressed"):
+        pure_water_subtraction(water, water, sw)
+
+
+def test_frequency_alignment_keeps_the_voxel_offset():
+    """Align to the median, not to zero.
+
+    The water shift against NAA is the voxel temperature measurement; zeroing it
+    here would discard it silently.
+    """
+    from mrsi_pipeline.svs.recon import align_frequency, frame_frequencies
+
+    sw, n = 5000.0, 1024
+    t = np.arange(n) / sw
+    base = np.exp(-t * 10.0)
+    offsets = 12.0 + np.array([-1.5, 0.0, 1.5, 0.5])   # 12 Hz voxel offset
+    frames = np.stack([base * np.exp(2j * np.pi * f * t) for f in offsets])
+
+    before = frame_frequencies(frames, sw)
+    got = frame_frequencies(align_frequency(frames, sw), sw)
+    # State the reduction, not an absolute floor: a low-pass on a short record
+    # leaves a little edge effect, and pinning that would make the test about
+    # the filter rather than about the alignment.
+    assert got.std() < 0.25 * before.std()
+    assert np.median(got) == pytest.approx(12.0, abs=0.5)   # voxel offset kept

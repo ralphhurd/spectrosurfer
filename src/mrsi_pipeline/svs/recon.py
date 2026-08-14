@@ -1,11 +1,14 @@
-"""Single-voxel reconstruction: water-referenced combination, ECC, average.
+"""Single-voxel reconstruction: combine, per-frame ECC, pure water subtraction.
 
-Four steps, and the first two are where SVS differs from MRSI::
+Five steps, following Hurd et al., *Utility of Residual Water in Proton MR
+Spectroscopy* (ISMRM 2213)::
 
-    per coil:  average the water frames -> W_c ;  average the suppressed -> M_c
-    combine:   weight and phase from W_c, applied to M_c   (not from M_c itself)
-    ECC:       phase from the combined W, removed from the combined M
-    result:    one FID, ready for the same LCModel control and basis as the MRSI
+    per coil:   de-cycle and average the water frames -> W_c
+    combine:    weight and phase from W_c, applied to every frame  (keeping frames)
+    frequency:  align each frame's residual water onto the median offset
+    ECC:        per frame, from THAT FRAME's own residual water
+    average:    the corrected frames
+    PWS:        subtract a scaled pure-water signal built as W - S
 
 **Why the water reference changes the combination.** The MRSI path derives each
 channel's phase and weight from the metabolite signal's own first point, because
@@ -17,11 +20,38 @@ The weighting is deliberately the **same estimator** as MRSI's — amplitude
 squared, i.e. ``sum(w^2 * s) / sum(w^2)`` — so an SVS-versus-MRSI comparison is
 not confounded by a different combiner. Only the *source* of ``w`` changes.
 
-⚠️ **Frequency drift across the 196 averages is not corrected.** They are summed
-as acquired. Drift over a ~6.5 minute acquisition broadens the line, and
-linewidth is a reported endpoint, so this is a known refinement rather than a
-settled choice. Per-average frequency/phase alignment would go in
-:func:`average_frames`, which is why it is a separate function.
+**ECC is applied per frame, from each frame's own residual water.** The protocol
+leaves 1-5 % of the water signal *by design*, so every suppressed average
+carries a strong internal reference — and correcting each average separately
+also removes the frame-to-frame phase drift that would otherwise broaden the
+line on averaging. This is why the frames are kept through coil combination
+rather than averaged per channel first.
+
+**Pure water subtraction (PWS), Figure 1 of the abstract.** After ECC::
+
+    pure = W - S            water reference minus suppressed spectrum
+    S'   = S - beta * pure  scaled, to leave a chosen residual
+
+The subtraction ``W - S`` is the point: both carry the *same* metabolite signal,
+so the metabolites cancel and what remains is **water only**. Subtracting that
+removes the water resonance *and the baseline artifacts that scale with it* —
+which a metabolite-blind filter such as HLSVD cannot do, because it has no way
+to know which baseline structure belongs to water.
+
+⚠️ The target is a **small residual, not zero**. Residual water carries voxel
+temperature (its shift against NAA) and, through its line shape, deoxy-Hb.
+Removing it completely would discard both, and over-rotating a metabolite-level
+residual perturbs the baseline. The abstract's example takes 6.5 % to 1 %.
+
+**Per-average frequency alignment is available but OFF by default**
+(:func:`align_frequency`). It is the residual-water phase/frequency correction
+of Webb et al. 1994 and it was expected to help. ⚠️ **It did not.** Measured
+drift on both example acquisitions is small — ~1.5 Hz scatter, 0.05 ppm
+peak-to-peak — and switching it on made LCModel's reported linewidth *worse* on
+both voxels (0.067 to 0.086 ppm, and 0.186 to 0.201). Frame-to-frame frequency
+is not what limits these acquisitions, and correcting an estimate that is mostly
+noise adds jitter rather than removing it. Turn it on only for data whose drift
+has been measured and is large.
 
 The core works from an **iterable of per-coil frame pairs**, not from a path.
 That is what lets a simulated acquisition enter the same path as a real one, the
@@ -37,22 +67,33 @@ from typing import Iterable, Iterator
 
 import numpy as np
 
-from ..recon.ecc import DEFAULT_LOWPASS_HZ, Extrapolation, phase_from_water
+from ..recon.ecc import DEFAULT_LOWPASS_HZ, Extrapolation, ecc_phase, water_reference
 from .pfile import SVSLayout, read_coil_frames, read_svs_layout, split_frames
+
+#: Residual water to leave behind, as a fraction of the unsuppressed reference.
+#: Not zero: the residual carries voxel temperature and deoxy-Hb line shape, and
+#: over-rotating a metabolite-level residual perturbs the baseline. 1 % is the
+#: abstract's worked example (6.5 % -> 1 %, about 5x NAA).
+DEFAULT_TARGET_RESIDUAL = 0.01
 
 
 @dataclass
 class SVSResult:
     """The combined FID, plus what it took to get there."""
 
-    fid: np.ndarray  # (points,) complex, ECC applied
-    water: np.ndarray  # (points,) complex, combined water reference
+    fid: np.ndarray  # (points,) complex, ECC applied, water subtracted
+    water: np.ndarray  # (points,) complex, combined unsuppressed reference
     n_coils: int
     n_water: int
     n_average: int
     spectral_width: float
     hzppm: float
     ecc_applied: bool
+    #: Residual water before PWS, as a fraction of the unsuppressed reference.
+    #: The protocol aims for 1-5 % by design; well outside that is worth knowing.
+    residual_before: float = float("nan")
+    #: And after. ``None`` when PWS was not applied.
+    residual_after: float | None = None
 
     @property
     def points(self) -> int:
@@ -107,33 +148,41 @@ def coherence(frames: np.ndarray) -> float:
 
 def combine_with_water(pairs: Iterable[tuple[np.ndarray, np.ndarray]]
                        ) -> tuple[np.ndarray, np.ndarray, int]:
-    """Combine channels using water for phase and weight.
+    """Combine channels using water for phase and weight, **keeping the frames**.
 
     ``pairs`` yields ``(water_frames, metabolite_frames)`` per coil, each
     ``(n_frames, points)``. Streaming, so a 32-channel file never has to be
-    resident at once. Returns ``(metabolite, water, n_coils)``.
+    resident at once. Returns ``(metabolite_frames, water_frames, n_coils)``,
+    both still per-frame.
+
+    ⚠️ Frames are **not** averaged here. Per-frame ECC has to happen after the
+    channels are combined (a single frame in one channel is too noisy to phase
+    on) but before averaging (that is the drift it corrects), so this is the one
+    point in the pipeline where both axes must still be open.
     """
     total = water_total = None
     weight_sum = 0.0
     n_coils = 0
 
     for water_frames, metab_frames in pairs:
-        w = average_frames(water_frames)
-        m = average_frames(metab_frames)
-        if w.shape != m.shape:
+        water_frames = np.asarray(water_frames)
+        metab_frames = np.asarray(metab_frames)
+        if water_frames.shape[-1] != metab_frames.shape[-1]:
             raise ValueError(
-                f"water {w.shape} and metabolite {m.shape} differ in length; "
-                f"they must come from the same acquisition"
+                f"water {water_frames.shape} and metabolite {metab_frames.shape} "
+                f"differ in length; they must come from the same acquisition"
             )
-        # Phase and weight from WATER, applied to the metabolite signal.
+        # De-cycle the reference before using it: see align_frames.
+        w = average_frames(water_frames)
         phase = np.angle(w[0])
         weight = float(np.abs(w[0])) ** 2
-        rotation = np.exp(-1j * phase)
+        rotation = np.exp(-1j * phase) * weight
+
         if total is None:
-            total = np.zeros_like(m, dtype=np.complex128)
-            water_total = np.zeros_like(w, dtype=np.complex128)
-        total += m * rotation * weight
-        water_total += w * rotation * weight
+            total = np.zeros_like(metab_frames, dtype=np.complex128)
+            water_total = np.zeros_like(water_frames, dtype=np.complex128)
+        total += metab_frames * rotation
+        water_total += align_frames(water_frames) * rotation
         weight_sum += weight
         n_coils += 1
 
@@ -147,6 +196,136 @@ def combine_with_water(pairs: Iterable[tuple[np.ndarray, np.ndarray]]
     return total / weight_sum, water_total / weight_sum, n_coils
 
 
+#: Points used to estimate a frame's water frequency. Early FID only, where the
+#: residual water dominates everything else and has not yet decayed into noise.
+_FREQ_FIT_POINTS = 400
+
+
+def frame_frequencies(frames: np.ndarray, sw: float,
+                      lowpass_hz: float = DEFAULT_LOWPASS_HZ,
+                      points: int = _FREQ_FIT_POINTS) -> np.ndarray:
+    """Each frame's water offset in Hz, from its residual water.
+
+    Lag-one autocorrelation: ``arg(sum(conj(w[n]) * w[n+1])) * sw / 2pi``.
+
+    ⚠️ **Not a fit to the unwrapped phase.** That was the first implementation
+    and it was unstable — ``np.unwrap`` over a few hundred noisy points takes
+    different branches before and after a correction, so the estimator was not
+    even idempotent: demodulating by its own estimate and re-measuring made the
+    scatter *worse* (1.76 to 1.94 Hz on the corner voxel). The autocorrelation
+    form needs no unwrapping and weights each point by its own amplitude, so the
+    strong early FID dominates automatically.
+    """
+    frames = np.atleast_2d(np.asarray(frames))
+    n = min(points, frames.shape[-1])
+    water = water_reference(frames, sw, lowpass_hz)[..., :n]
+    lag = np.sum(np.conj(water[..., :-1]) * water[..., 1:], axis=-1)
+    return np.angle(lag) * sw / (2.0 * np.pi)
+
+
+def align_frequency(frames: np.ndarray, sw: float,
+                    lowpass_hz: float = DEFAULT_LOWPASS_HZ) -> np.ndarray:
+    """Demodulate each frame onto a common water frequency.
+
+    Frequency alignment is not a by-product of ECC: ECC removes each frame's
+    water *phase function*, but its per-frame estimate is too noisy for the
+    linear term to come out reliably, so the offset is corrected explicitly and
+    first — the residual-water phase/frequency correction of Webb et al. 1994.
+
+    ⚠️ **Measured on the example study, the effect is small.** Frame-to-frame
+    scatter is ~1.3-1.6 Hz on *both* voxels and alignment reduces the total
+    spread only slightly (0.051 to 0.046 ppm on one, and it is within noise on
+    the other). An earlier version of this docstring claimed a two-fold
+    difference between the two acquisitions and a 0.15 ppm spread; that came
+    from an unwrap-based estimator that was itself unstable, and it is **not
+    true**. Frequency drift does not explain a broad voxel in this data.
+
+    Frames are aligned to their **median** frequency rather than to zero, so the
+    voxel keeps its true offset — that shift against NAA is the temperature
+    measurement, and zeroing it here would silently discard it.
+    """
+    frames = np.atleast_2d(np.asarray(frames))
+    offsets = frame_frequencies(frames, sw, lowpass_hz)
+    delta = offsets - np.median(offsets)
+    t = np.arange(frames.shape[-1]) / sw
+    return frames * np.exp(-2j * np.pi * delta[:, None] * t[None, :])
+
+
+def ecc_each_frame(frames: np.ndarray, sw: float, *,
+                   extrapolation: Extrapolation = "linear",
+                   lowpass_hz: float = DEFAULT_LOWPASS_HZ) -> np.ndarray:
+    """Correct every frame from **its own** residual water.
+
+    Klose internal referencing, applied per average rather than once to the
+    mean. Two things fall out of doing it this way: the eddy-current phase is
+    removed (the point), and the frame-to-frame phase drift is removed with it,
+    because each frame ends up referenced to its own water. That makes the
+    subsequent average coherent without a separate alignment step.
+
+    This is only possible because the protocol leaves residual water **by
+    design**. On a fully suppressed acquisition each frame's water is at the
+    metabolite level and this would be fitting phase to noise.
+    """
+    frames = np.atleast_2d(np.asarray(frames))
+    phase = ecc_phase(frames, sw, extrapolation=extrapolation, lowpass_hz=lowpass_hz)
+    return frames * np.exp(-1j * phase)
+
+
+def residual_fraction(metab: np.ndarray, water: np.ndarray, sw: float,
+                      lowpass_hz: float = DEFAULT_LOWPASS_HZ) -> float:
+    """Residual water in ``metab`` as a fraction of the unsuppressed ``water``.
+
+    Measured on the low-passed signal at ``t=0``, i.e. the water integral, which
+    is what "1-5 % residual" refers to — not a peak-height ratio, which would
+    also be reading line width.
+    """
+    ref = np.abs(water_reference(np.asarray(water), sw, lowpass_hz)[..., 0])
+    got = np.abs(water_reference(np.asarray(metab), sw, lowpass_hz)[..., 0])
+    return float(got / ref) if ref else float("nan")
+
+
+def pure_water_subtraction(
+    metab: np.ndarray,
+    water: np.ndarray,
+    sw: float,
+    *,
+    target_residual: float = DEFAULT_TARGET_RESIDUAL,
+    lowpass_hz: float = DEFAULT_LOWPASS_HZ,
+) -> tuple[np.ndarray, float, float]:
+    """Figure 1's PWS. Returns ``(corrected, residual_before, residual_after)``.
+
+    🔑 ``pure = water - metab`` is **water only**, because both carry the same
+    metabolite signal and it cancels in the difference. That is what lets this
+    remove the baseline artifacts which scale with the water resonance —
+    information a metabolite-blind filter does not have.
+
+    With ``a`` the residual fraction and ``r`` the target, the scale follows
+    from ``pure = (1 - a) * W_full``::
+
+        a * W_full - beta * (1 - a) * W_full = r * W_full
+        beta = (a - r) / (1 - a)
+
+    Requires ECC to have been applied to both first, so their water is on a
+    common phase; otherwise the difference does not cancel the metabolites.
+    """
+    metab = np.asarray(metab)
+    water = np.asarray(water)
+    before = residual_fraction(metab, water, sw, lowpass_hz)
+    if not np.isfinite(before) or before <= target_residual:
+        # Already at or below target — subtracting would over-rotate, which is
+        # exactly the baseline damage the method exists to avoid.
+        return metab, before, before
+    if before >= 1.0:
+        raise ValueError(
+            f"residual water is {before:.1%} of the reference, i.e. the "
+            f"'suppressed' spectrum is not suppressed. Check that the water and "
+            f"metabolite frames were not swapped."
+        )
+    beta = (before - target_residual) / (1.0 - before)
+    corrected = metab - beta * (water - metab)
+    return corrected, before, residual_fraction(corrected, water, sw, lowpass_hz)
+
+
 def reconstruct(
     pairs: Iterable[tuple[np.ndarray, np.ndarray]],
     *,
@@ -155,30 +334,60 @@ def reconstruct(
     n_water: int = 0,
     n_average: int = 0,
     ecc: bool = True,
+    align_freq: bool = False,
+    pws: bool = True,
+    target_residual: float = DEFAULT_TARGET_RESIDUAL,
     extrapolation: Extrapolation = "linear",
     lowpass_hz: float = DEFAULT_LOWPASS_HZ,
 ) -> SVSResult:
-    """Combine, correct and average — the whole post-acquisition path.
+    """Combine, correct per frame, average, and subtract water.
 
-    ⚠️ The acquired water reference is passed to :func:`phase_from_water`
-    **without low-passing**. Low-passing is how the MRSI path *isolates*
-    residual water from a metabolite FID; an unsuppressed acquisition is already
-    water, and filtering it again would only discard the wings of the very
-    signal being measured. ``lowpass_hz`` is accepted so the setting round-trips
-    into the manifest, not because it is applied here.
+    Order is not interchangeable: ECC must precede both the average (it is what
+    makes the frames coherent) and the subtraction (it is what puts the two
+    signals' water on a common phase, without which ``W - S`` does not cancel
+    the metabolites).
     """
-    metab, water, n_coils = combine_with_water(pairs)
+    metab_frames, water_frames, n_coils = combine_with_water(pairs)
+
+    # Frequency first, then phase: ECC's per-frame phase estimate is made on the
+    # water, so removing the frequency spread beforehand is what lets the two
+    # corrections compose instead of fighting.
+    if align_freq:
+        metab_frames = align_frequency(metab_frames, spectral_width, lowpass_hz)
+        water_frames = align_frequency(water_frames, spectral_width, lowpass_hz)
 
     ecc_applied = False
     if ecc:
-        phase = phase_from_water(water, extrapolation=extrapolation)
-        metab = metab * np.exp(-1j * phase)
+        metab_frames = ecc_each_frame(metab_frames, spectral_width,
+                                      extrapolation=extrapolation,
+                                      lowpass_hz=lowpass_hz)
+        water_frames = ecc_each_frame(water_frames, spectral_width,
+                                      extrapolation=extrapolation,
+                                      lowpass_hz=lowpass_hz)
         ecc_applied = True
+
+    metab = metab_frames.mean(axis=0)
+    water = water_frames.mean(axis=0)
+
+    before = residual_fraction(metab, water, spectral_width, lowpass_hz)
+    after = None
+    if pws:
+        if not ecc_applied:
+            raise ValueError(
+                "pure water subtraction requires ECC: without it the reference "
+                "and the suppressed spectrum are on different water phases, so "
+                "their difference does not cancel the metabolites"
+            )
+        metab, before, after = pure_water_subtraction(
+            metab, water, spectral_width,
+            target_residual=target_residual, lowpass_hz=lowpass_hz,
+        )
 
     return SVSResult(
         fid=metab, water=water, n_coils=n_coils,
         n_water=n_water, n_average=n_average,
         spectral_width=spectral_width, hzppm=hzppm, ecc_applied=ecc_applied,
+        residual_before=before, residual_after=after,
     )
 
 

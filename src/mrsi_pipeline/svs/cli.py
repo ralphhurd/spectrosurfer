@@ -1,0 +1,253 @@
+"""``mrsi-svs`` — reconstruct, fit and locate every single-voxel series in a study.
+
+    uv run mrsi-svs --data-dir ~/Desktop/MRS_data/testcsi_test --out-dir ~/out
+
+Single-voxel series are discovered the same way everything else in this package
+is: by looking at the study directory. Every ``<exam>_<series>_*pfile.7`` whose
+acquisition matrix is 1x1 is an SVS voxel; the MRSI file in the same folder is
+skipped by that test, not by a naming convention.
+
+Everything downstream of the combined FID is the MRSI code unchanged — the same
+LCModel control and basis, the same ``fit_regions``, the same figure panels and
+the same output root. What is written is named for the series, so a study with
+two voxels and an MRSI grid has three sets of fits that never collide.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from ..imaging.pfile import MRSIGeometry, read_mrsi_geometry
+from ..lcmodel.control import LCModelControl
+from ..lcmodel.regional import RegionCombination, fit_regions, summary_frame
+from ..recon.cli import _default_basis
+from .compose import CSF_WARN_FRACTION, compose, volume_ml, write_composition
+from .pfile import NotSingleVoxel, read_svs_layout
+from .recon import DEFAULT_TARGET_RESIDUAL, SVSResult, reconstruct_pfile
+
+#: ``<exam>_<series>_<n>...pfile.7`` — the Flywheel layout.
+_SERIES_RE = re.compile(r"^(\d+)_(\d+)_")
+
+
+def discover_svs(data_dir: str | Path) -> list[tuple[str, Path]]:
+    """``(series, pfile)`` for every single-voxel acquisition in ``data_dir``.
+
+    Sorted by series number. A P-file that is not single-voxel is skipped
+    silently — that is the MRSI acquisition, and it is *expected* to be there.
+    """
+    found: list[tuple[int, str, Path]] = []
+    for folder in sorted(Path(data_dir).expanduser().glob("*pfile.7")):
+        match = _SERIES_RE.match(folder.name)
+        for pfile in sorted(folder.glob("P*.7")):
+            try:
+                read_svs_layout(pfile)
+            except NotSingleVoxel:
+                continue
+            series = match.group(2) if match else pfile.stem
+            found.append((int(series) if match else 0, str(series), pfile))
+            break
+    return [(series, path) for _, series, path in sorted(found)]
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--data-dir", type=Path, required=True,
+                   help="Study directory holding the T1, phase map and P-files.")
+    p.add_argument("--out-dir", type=Path, required=True,
+                   help="Where everything derived is written. Use the same "
+                        "directory as mrsi-recon and mrsi-segment.")
+    p.add_argument("--scan-id", help="Defaults to the study's detected scan id.")
+    p.add_argument("--series", action="append",
+                   help="Restrict to these series numbers; repeatable.")
+
+    r = p.add_argument_group("reconstruction")
+    r.add_argument("--no-ecc", action="store_true",
+                   help="Skip per-frame eddy-current correction. Also disables "
+                        "PWS, which depends on it.")
+    r.add_argument("--no-pws", action="store_true",
+                   help="Skip pure water subtraction and fit the residual as "
+                        "acquired.")
+    r.add_argument("--align-frequency", action="store_true",
+                   help="Align each average onto the median water frequency "
+                        "before ECC. OFF by default: measured drift on the "
+                        "example study is only ~1.5 Hz and enabling this made "
+                        "LCModel's linewidth worse on both voxels.")
+    r.add_argument("--target-residual", type=float, default=DEFAULT_TARGET_RESIDUAL,
+                   help="Residual water to leave, as a fraction of the "
+                        "unsuppressed reference (default %(default)s). Not zero: "
+                        "the residual carries voxel temperature and deoxy-Hb "
+                        "line shape.")
+
+    f = p.add_argument_group("fitting and anatomy")
+    f.add_argument("--basis", type=Path, help="LCModel basis; defaults to $MRSI_BASIS.")
+    f.add_argument("--lcmodel", type=Path, help="LCModel binary.")
+    f.add_argument("--labels", type=Path,
+                   help="Labelled volume for the tissue composition. Defaults to "
+                        "the one mrsi-segment cached under --out-dir.")
+    f.add_argument("--sample-mm", type=float, default=1.0,
+                   help="Projection lattice spacing (default %(default)s).")
+    f.add_argument("--no-fit", action="store_true", help="Reconstruct only.")
+    f.add_argument("--no-figures", action="store_true")
+    return p
+
+
+def cached_labels(out_dir: Path, scan_id: str) -> Path | None:
+    """The labelled volume ``mrsi-segment`` left under ``out_dir``, if any."""
+    from ..segmentation.fastsurfer import SEG_RELPATH
+
+    path = out_dir / f"{scan_id}_seg" / scan_id / SEG_RELPATH
+    return path if path.exists() else None
+
+
+def _combination(series: str, result: SVSResult) -> RegionCombination:
+    """Wrap one voxel as the thing ``fit_regions`` fits.
+
+    ⚠️ ``mask_values``/``weights`` are MRSI provenance — which sub-voxels went
+    into a regional average, at what weights. A single voxel has none: it is one
+    acquisition, not a combination. They are set to a single unit weight so the
+    reported ``n_voxels``/``effective_voxels`` read 1, which is true, rather
+    than 0, which would look like a failed combination.
+    """
+    return RegionCombination(region=f"svs{series}", fid=result.fid,
+                             mask_values=[1], weights=[1.0])
+
+
+def run(args: argparse.Namespace) -> int:
+    from ..io.config import detect_scan_id
+
+    data_dir = args.data_dir.expanduser()
+    out_dir = args.out_dir.expanduser()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    scan_id = args.scan_id or detect_scan_id(data_dir) or data_dir.name
+
+    voxels = discover_svs(data_dir)
+    if args.series:
+        wanted = {str(s) for s in args.series}
+        voxels = [(s, p) for s, p in voxels if s in wanted]
+    if not voxels:
+        print(f"error: no single-voxel P-files under {data_dir}", file=sys.stderr)
+        return 1
+
+    labels = None
+    if not args.no_figures or True:  # composition needs them too
+        chosen = args.labels or cached_labels(out_dir, scan_id)
+        if chosen and Path(chosen).exists():
+            from ..segmentation.project import load_label_volume
+            labels = load_label_volume(chosen)
+        else:
+            print("# no labelled volume — skipping composition and panel E. "
+                  "Run mrsi-segment into the same --out-dir first.", file=sys.stderr)
+
+    combos: list[RegionCombination] = []
+    results: dict[str, SVSResult] = {}
+    geometries: dict[str, MRSIGeometry] = {}
+
+    for series, pfile in voxels:
+        geom = read_mrsi_geometry(pfile)
+        result = reconstruct_pfile(
+            pfile, ecc=not args.no_ecc,
+            pws=not (args.no_pws or args.no_ecc),
+            align_freq=args.align_frequency,
+            target_residual=args.target_residual,
+        )
+        after = ("%.2f%%" % (100 * result.residual_after)
+                 if result.residual_after is not None else "not subtracted")
+        print(f"# svs{series}: {result.n_coils} coils, {result.n_average} averages, "
+              f"{volume_ml(geom):.2f} mL, residual water "
+              f"{100 * result.residual_before:.2f}% -> {after}", file=sys.stderr)
+
+        results[series] = result
+        geometries[series] = geom
+        combos.append(_combination(series, result))
+
+        if labels is not None:
+            composition = compose(labels, geom, sample_mm=args.sample_mm)
+            path = write_composition(
+                out_dir / f"{scan_id}_svs{series}_composition.csv",
+                composition, geom, sample_mm=args.sample_mm)
+            top = sorted(composition.items(), key=lambda kv: -kv[1])[:3]
+            print(f"wrote {path}  ({', '.join(f'{k} {v:.0%}' for k, v in top)})",
+                  file=sys.stderr)
+            csf = composition.get("csf", 0.0)
+            if csf > CSF_WARN_FRACTION:
+                print(f"# WARNING svs{series}: {csf:.0%} of this voxel is "
+                      f"CSF/ventricle. Single-voxel fits degrade here — the "
+                      f"water reference and the metabolites stop coming from "
+                      f"the same tissue, which ECC and PWS both assume. Compare "
+                      f"against the MRSI sub-voxels before believing it.",
+                      file=sys.stderr)
+
+    if not args.no_fit:
+        first = results[voxels[0][0]]
+        template = LCModelControl(
+            basis=args.basis or _default_basis(), raw=Path("/dev/null"),
+            title=scan_id, hzpppm=first.hzppm,
+            deltat=1.0 / first.spectral_width, nunfil=first.points)
+        fits = fit_regions(combos, template, out_dir / f"{scan_id}_svs",
+                           scan_id=scan_id, binary=args.lcmodel,
+                           note="single voxel")
+        frame = summary_frame(combos, fits)
+        if not frame.empty:
+            path = out_dir / f"{scan_id}_svs_results.csv"
+            frame.to_csv(path, index=False)
+            print(f"wrote {path}", file=sys.stderr)
+            print(frame.to_string(index=False))
+
+    if not args.no_figures:
+        _render(args, data_dir, out_dir, scan_id, geometries, labels)
+    return 0
+
+
+def _render(args, data_dir: Path, out_dir: Path, scan_id: str,
+            geometries: dict[str, MRSIGeometry], labels) -> None:
+    """A box view per voxel, and a segmentation view where labels exist.
+
+    Best-effort, like the recon's panel C: the fits are the deliverable and a
+    missing T1 or matplotlib must not discard them.
+    """
+    try:
+        from ..imaging.dicom import load_dicom_series
+        from ..imaging.discover import detect_exam, discover_exam_inputs
+        from ..imaging.figures import render_panel_D, render_panel_E
+        from ..imaging.render import figures_dir
+
+        exam = detect_exam(data_dir)
+        found = discover_exam_inputs(data_dir, exam) if exam else None
+        if found is None or found.t1 is None:
+            print("# no T1 series found — skipping SVS figures", file=sys.stderr)
+            return
+        t1 = load_dicom_series(found.t1)
+        figs = figures_dir(out_dir, exam, scan_id)
+        figs.mkdir(parents=True, exist_ok=True)
+        prefix = exam or scan_id
+
+        for series, geom in geometries.items():
+            # The box is small, so the view is tighter than the MRSI panels'.
+            fov = float(np.max(geom.press_size)) * 4.0
+            fig, _ = render_panel_D(t1, geom, fov=fov, show_subvoxels=False,
+                                    show_macro=False)
+            path = figs / f"{prefix}_svs{series}_box.png"
+            fig.savefig(path, dpi=150)
+            print(f"wrote {path}", file=sys.stderr)
+            if labels is not None:
+                fig, _ = render_panel_E(t1, labels, geom, fov=fov,
+                                        show_subvoxels=False)
+                path = figs / f"{prefix}_svs{series}_seg.png"
+                fig.savefig(path, dpi=150)
+                print(f"wrote {path}", file=sys.stderr)
+    except Exception as exc:  # pragma: no cover - best effort
+        print(f"# SVS figures skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
+
+
+def main(argv: list[str] | None = None) -> int:
+    return run(build_parser().parse_args(argv))
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

@@ -1,0 +1,108 @@
+"""What tissue is in the PRESS box.
+
+The single-voxel counterpart of
+:func:`~mrsi_pipeline.segmentation.project.project_study`, and deliberately the
+same measurement: both sample a box on the same 1 mm lattice, in the acquisition
+frame, and count labels. An SVS composition and an MRSI sub-voxel composition
+are therefore comparable without a correction factor — which matters, because
+comparing the two is the reason these acquisitions exist.
+
+The output shape is different, and that is the only difference. MRSI writes one
+file per region holding a fraction per sub-voxel; a single voxel has no grid, so
+one file holds every region's fraction for the one box.
+
+⚠️ **An SVS box and an MRSI macro block are not the same volume.** In the
+example study the box is 13x13x10 mm (1.69 mL) against 15x15x10 mm (2.25 mL) for
+a 3x3 block, and the MRSI point-spread function is wider than its nominal voxel
+(Fermi FWHM 1.47 acquired voxels), so its effective volume is larger still. That
+is why this reports composition rather than asserting equivalence: the numbers
+are what let a comparison be interpreted, not decoration.
+"""
+
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+
+import numpy as np
+
+from ..imaging.dicom import Volume
+from ..imaging.pfile import MRSIGeometry
+from ..segmentation.project import default_label_sets, fractions, sample_box
+
+#: FreeSurfer CSF and ventricle labels: lateral (4/43), inferior lateral (5/44),
+#: third and fourth (14/15), generic CSF (24), choroid plexus (31/63).
+CSF_LABELS = frozenset({4, 5, 14, 15, 24, 31, 43, 44, 63})
+
+#: Above this, treat an SVS fit as suspect. 🔑 This is the measured explanation
+#: for single-voxel spectroscopy being unreliable in **caudate** — the structure
+#: borders the lateral ventricle, so a 13 mm box cannot avoid it. In the example
+#: study the caudate voxel is 12.1 % ventricle and the putamen/pallidum voxel is
+#: 0.0 %, and it is the caudate one whose fit degrades (LCModel FWHM 0.186 ppm
+#: against 0.067, with three metabolites failing at 999 %SD).
+#:
+#: Why it hurts SVS and not MRSI: ECC and pure water subtraction both assume the
+#: water reference and the metabolites come from the *same* tissue. Chemical
+#: shift displacement is a large fraction of a 13 mm voxel and a small fraction
+#: of the 45x50 mm MRSI PRESS box, so in SVS the water's excited sub-volume can
+#: sit in the ventricle while NAA's does not — and then ``W - S`` no longer
+#: cancels the metabolites. In MRSI the phase encoding localises *within* the
+#: box, so displaced signal lands in a neighbouring sub-voxel and is resolved
+#: rather than folded in. The raised residual water is the fingerprint: 2.78 %
+#: in the caudate voxel against 1.90 % in the other.
+CSF_WARN_FRACTION = 0.05
+
+
+def compose(
+    labels: Volume,
+    geom: MRSIGeometry,
+    *,
+    label_sets=None,
+    sample_mm: float = 1.0,
+) -> dict[str, float]:
+    """``token -> volume fraction`` for the PRESS box of ``geom``.
+
+    Sampled once and every token derived from that one lattice, so the tokens
+    stay exactly consistent with each other — ``subcort`` equals the sum of its
+    five parts to the last digit rather than to rounding.
+    """
+    label_sets = dict(label_sets or default_label_sets())
+    # CSF is not one of the MRSI tokens, but for a single voxel it is the number
+    # that predicts whether the fit can be believed — see CSF_WARN_FRACTION.
+    label_sets.setdefault("csf", CSF_LABELS)
+    sampled = sample_box(
+        labels, geom.press_center, geom.row_dir, geom.col_dir, geom.normal,
+        tuple(float(v) for v in geom.press_size), sample_mm,
+    )
+    row = sampled[None, :]
+    return {token: float(fractions(row, ids)[0]) for token, ids in label_sets.items()}
+
+
+def volume_ml(geom: MRSIGeometry) -> float:
+    """PRESS box volume in mL, from its own prescribed dimensions."""
+    return float(np.prod(np.asarray(geom.press_size, dtype=float)) / 1000.0)
+
+
+def write_composition(path: str | Path, composition: dict[str, float],
+                      geom: MRSIGeometry, *, sample_mm: float = 1.0) -> Path:
+    """One CSV per voxel: a row per region, plus the geometry that produced it.
+
+    The box dimensions travel with the fractions on purpose. A fraction is
+    meaningless for comparison without the volume it is a fraction *of*, and
+    that is exactly the thing that differs between an SVS voxel and the MRSI
+    block it is being compared with.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    size = np.asarray(geom.press_size, dtype=float)
+    with path.open("w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["region", "fraction"])
+        for token, value in sorted(composition.items()):
+            writer.writerow([token, f"{value:.6f}"])
+        writer.writerow([])
+        writer.writerow(["box_mm", "x".join(f"{v:g}" for v in size)])
+        writer.writerow(["volume_ml", f"{volume_ml(geom):.3f}"])
+        writer.writerow(["sample_mm", f"{sample_mm:g}"])
+        writer.writerow(["center_ras", " ".join(f"{v:.2f}" for v in geom.press_center)])
+    return path
