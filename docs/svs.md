@@ -100,29 +100,43 @@ can only happen if the water's phase does not describe the metabolites'.
 >
 > **It is not that displacement is "a bigger fraction of a small voxel".** That
 > claim was here and it is **false**: fractional chemical shift displacement is
-> `Δf/BW` and is independent of box size. Measured from the header — RF
-> bandwidths **8000 / 12000 Hz** (`rhi_user20/21`, identical in both series),
-> water−NAA 343.8 Hz — it is **4.3 % / 2.9 % for both**, i.e. **0.56 mm** across
-> the 13 mm voxel and **1.9 mm** across the 45 mm PRESS box. Larger in absolute
-> terms for MRSI.
->
-> ⚠️ The bandwidth field assignment is inferred: `user8/9/10` decode exactly to
-> the known voxel dimensions and `user11/12/13` to its centre, which validates
-> the block, and 8000/12000 Hz are the only bandwidth-shaped values in it. A
-> reversed-gradient acquisition would certify it.
+> `Δf/BW` and is independent of box size. From the header — RF bandwidths
+> **8000 / 12000 Hz** (`rhi_user20/21`), water−NAA 343.8 Hz — it is **4.3 % /
+> 2.9 % for both**: 0.56 mm across the 13 mm voxel, 1.9 mm across the 45 mm
+> PRESS box. Larger in absolute terms for MRSI.
 
-**What is actually asymmetric** is how the two methods sub-divide space. MRSI's
-sub-voxels come from **phase encoding**, which is not frequency-selective and
-therefore carries *no* displacement: an interior sub-voxel's water and NAA come
-from exactly the same volume, and the shift misregisters only the outer edge of
-the PRESS box — both analysed regions are interior. In SVS the voxel *is* the
-frequency-selected box, so the whole measurement carries the shift and there is
-no sub-voxel structure to confine it to an edge.
+### 🔑 The sequence is the same one, with phase encodes
 
-The second, now equally-ranked candidate: SVS rejects **out-of-volume** signal by
-chopped phase cycling, while MRSI rejects it spatially. That is precisely what a
-sensitive point filter fixes (below), which makes SVS-vs-SPF the discriminating
-experiment rather than a confirmatory one.
+RH confirms, and the header diff shows it: the MRSI **is** the single-voxel
+sequence with phase encoding added. Every RF parameter is byte-identical — flip
+angles (60 / 7 / 180), bandwidths, slice thickness, prescription centre, spectral
+width, points. Only four things change: acquisition matrix (16×16 vs 1×1),
+averages (32 vs 196), box size (45×50 vs 13×13 mm) and the water-reference
+bookkeeping.
+
+**That is what makes the comparison interpretable.** Every RF-dependent
+effect — slice profile, chemical shift displacement of the excited box,
+out-of-volume leakage through imperfect profiles — is produced by the *same
+pulses* in both arms. So none of them can, by itself, explain a difference
+between the arms.
+
+⟹ **The whole SVS-vs-MRSI difference reduces to how the analysed volume is
+finally defined:**
+
+| | analysed volume defined by | consequences |
+|---|---|---|
+| **SVS** | the frequency-selective RF box | carries the chemical shift displacement; out-of-volume signal must be *cancelled* by phase cycling |
+| **MRSI** | **phase encoding** within that box | phase encoding is not frequency-selective, so the sub-voxel is displacement-**free**; out-of-volume signal is *resolved* spatially into other sub-voxels |
+
+An interior sub-voxel's water and NAA therefore come from exactly the same
+volume, and the RF box's displacement misregisters only its outer edge — both
+analysed regions are interior. In SVS the box *is* the measurement.
+
+This is also why **SPF is the right comparator**: it is the same sequence with
+phase encodes, reconstructed as one voxel, so its analysed volume is
+phase-encoding-defined too. SVS vs SPF at one prescription differs in **exactly
+one variable** — RF-defined against phase-encoding-defined — with the pulse
+sequence literally unchanged.
 
 Whether 0.56 mm at a sharp ventricle boundary is enough to do this damage is
 **not established** — it is about a third of svs9's CSF content. A

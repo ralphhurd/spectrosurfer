@@ -54,14 +54,16 @@ CSF_LABELS = frozenset({4, 5, 14, 15, 24, 31, 43, 44, 63})
 #: BOTH, i.e. 0.56 mm for the 13 mm voxel and 1.9 mm for the 45 mm box — larger
 #: in absolute terms for MRSI.
 #:
-#: What is genuinely asymmetric: MRSI's sub-voxels come from **phase encoding**,
-#: which is not frequency-selective and so carries **no** displacement. Interior
-#: sub-voxels see water and metabolites from exactly the same volume, and the
-#: shift misregisters only the box edge. In SVS the voxel *is* the
-#: frequency-selected box, so the whole measurement carries it — and SVS also
-#: relies on phase cycling rather than spatial encoding to reject out-of-volume
-#: signal, which is the other candidate. See ``docs/svs.md``; the residual water
-#: is the fingerprint either way (2.78 % here against 1.90 %).
+#: 🔑 The MRSI **is this sequence with phase encodes added** — every RF parameter
+#: is byte-identical in the two headers (flip angles, bandwidths, slice
+#: thickness, centre, spectral width). So every RF-dependent effect is produced
+#: by the same pulses in both arms and cannot by itself explain a difference
+#: between them. What is left is how the analysed volume is *defined*: by the
+#: frequency-selective RF box in SVS, and by **phase encoding** in MRSI. Phase
+#: encoding is not frequency-selective, so an MRSI sub-voxel is
+#: displacement-free and rejects out-of-volume signal spatially, where SVS must
+#: cancel it by phase cycling. See ``docs/svs.md``; the residual water is the
+#: fingerprint either way (2.78 % here against 1.90 %).
 CSF_WARN_FRACTION = 0.05
 
 
