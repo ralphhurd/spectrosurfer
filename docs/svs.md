@@ -87,15 +87,51 @@ MRSI in the first place. The example study measures it:
 
 Caudate borders the lateral ventricle, so a 13 mm box **cannot avoid** it. ECC
 and PWS both assume the water reference and the metabolites come from the *same
-tissue*. Chemical shift displacement is a large fraction of a 13 mm voxel and a
-small fraction of the 45×50 mm MRSI PRESS box, so in SVS the water's excited
-sub-volume can sit in the ventricle while NAA's does not — and then `W - S` no
-longer cleanly cancels the metabolites. In MRSI the phase encoding localises
-*within* the box, so displaced signal lands in a neighbouring sub-voxel and is
-resolved rather than folded in.
+tissue*, and at this voxel that assumption visibly fails — turning ECC **off**
+narrows the line from 0.186 to 0.115 ppm and recovers GPC+Pch at 13 %SD, which
+can only happen if the water's phase does not describe the metabolites'.
+
+> ### ⚠️ Two tempting explanations are ruled out
+>
+> **It is not simply CSF.** The MRSI region over the same caudate (`UR3x3`) is
+> **36.3 % CSF**, three times svs9's 12.1 %, and fits all five metabolites at
+> 6–30 %SD. A CSF load that wrecks a single voxel is tolerated by MRSI over the
+> same anatomy.
+>
+> **It is not that displacement is "a bigger fraction of a small voxel".** That
+> claim was here and it is **false**: fractional chemical shift displacement is
+> `Δf/BW` and is independent of box size. Measured from the header — RF
+> bandwidths **8000 / 12000 Hz** (`rhi_user20/21`, identical in both series),
+> water−NAA 343.8 Hz — it is **4.3 % / 2.9 % for both**, i.e. **0.56 mm** across
+> the 13 mm voxel and **1.9 mm** across the 45 mm PRESS box. Larger in absolute
+> terms for MRSI.
+>
+> ⚠️ The bandwidth field assignment is inferred: `user8/9/10` decode exactly to
+> the known voxel dimensions and `user11/12/13` to its centre, which validates
+> the block, and 8000/12000 Hz are the only bandwidth-shaped values in it. A
+> reversed-gradient acquisition would certify it.
+
+**What is actually asymmetric** is how the two methods sub-divide space. MRSI's
+sub-voxels come from **phase encoding**, which is not frequency-selective and
+therefore carries *no* displacement: an interior sub-voxel's water and NAA come
+from exactly the same volume, and the shift misregisters only the outer edge of
+the PRESS box — both analysed regions are interior. In SVS the voxel *is* the
+frequency-selected box, so the whole measurement carries the shift and there is
+no sub-voxel structure to confine it to an edge.
+
+The second, now equally-ranked candidate: SVS rejects **out-of-volume** signal by
+chopped phase cycling, while MRSI rejects it spatially. That is precisely what a
+sensitive point filter fixes (below), which makes SVS-vs-SPF the discriminating
+experiment rather than a confirmatory one.
+
+Whether 0.56 mm at a sharp ventricle boundary is enough to do this damage is
+**not established** — it is about a third of svs9's CSF content. A
+two-compartment simulation can vary CSF fraction and water/metabolite offset
+independently, which the real data cannot.
 
 The raised residual water is the fingerprint. `compose()` reports a `csf` token
-and the CLI warns above `CSF_WARN_FRACTION` (5 %).
+and the CLI warns above `CSF_WARN_FRACTION` (5 %) — a useful flag, but read it as
+"this voxel is at risk", not as the cause.
 
 ## Sensitive point filter — why focal MRSI is the better acquisition
 

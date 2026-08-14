@@ -41,15 +41,27 @@ CSF_LABELS = frozenset({4, 5, 14, 15, 24, 31, 43, 44, 63})
 #: 0.0 %, and it is the caudate one whose fit degrades (LCModel FWHM 0.186 ppm
 #: against 0.067, with three metabolites failing at 999 %SD).
 #:
-#: Why it hurts SVS and not MRSI: ECC and pure water subtraction both assume the
-#: water reference and the metabolites come from the *same* tissue. Chemical
-#: shift displacement is a large fraction of a 13 mm voxel and a small fraction
-#: of the 45x50 mm MRSI PRESS box, so in SVS the water's excited sub-volume can
-#: sit in the ventricle while NAA's does not — and then ``W - S`` no longer
-#: cancels the metabolites. In MRSI the phase encoding localises *within* the
-#: box, so displaced signal lands in a neighbouring sub-voxel and is resolved
-#: rather than folded in. The raised residual water is the fingerprint: 2.78 %
-#: in the caudate voxel against 1.90 % in the other.
+#: ⚠️ **The mechanism is NOT settled, and CSF fraction alone does not explain
+#: it.** The MRSI region covering the same caudate (``UR3x3``) is **36.3 %** CSF
+#: — three times svs9's 12.1 % — and fits all five metabolites. So a CSF load
+#: that wrecks a single voxel is tolerated by MRSI over the same anatomy.
+#:
+#: An earlier version of this note blamed chemical shift displacement, on the
+#: grounds that it is "a large fraction of a 13 mm voxel and a small fraction of
+#: the 45x50 mm PRESS box". **That is false**: the displacement *fraction* is
+#: ``df/BW`` and does not depend on box size at all. Measured from the header
+#: (RF bandwidths 8000/12000 Hz, water-NAA 343.8 Hz) it is 4.3 % / 2.9 % for
+#: BOTH, i.e. 0.56 mm for the 13 mm voxel and 1.9 mm for the 45 mm box — larger
+#: in absolute terms for MRSI.
+#:
+#: What is genuinely asymmetric: MRSI's sub-voxels come from **phase encoding**,
+#: which is not frequency-selective and so carries **no** displacement. Interior
+#: sub-voxels see water and metabolites from exactly the same volume, and the
+#: shift misregisters only the box edge. In SVS the voxel *is* the
+#: frequency-selected box, so the whole measurement carries it — and SVS also
+#: relies on phase cycling rather than spatial encoding to reject out-of-volume
+#: signal, which is the other candidate. See ``docs/svs.md``; the residual water
+#: is the fingerprint either way (2.78 % here against 1.90 %).
 CSF_WARN_FRACTION = 0.05
 
 
