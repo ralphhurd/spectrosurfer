@@ -140,6 +140,101 @@ kept it. The CLI warns above `PWS_LINESHAPE_WARN` (1.25).
 > **out-of-volume** water. Either way it is a bad ECC proxy; if extra-voxel, it
 > is the SPF hypothesis arriving from a third direction.
 
+### 🔑 The mechanism that survives every test (RH, 2026-08-14)
+
+Everything measured so far is explained by one chain, and it is an **acquisition**
+mechanism, not a processing one.
+
+1. **The focal high-order shim buys local flatness with remote excursions.**
+   Inside both boxes the field is ~10 Hz (0.07 ppm). Across the brain —
+   FastSurfer mask, 135 647 voxels — **30.7 % is beyond ±50 Hz, 6.6 % beyond
+   ±100 Hz, 1.25 % beyond ±150 Hz**. At 150 Hz water lands at **3.5 ppm**: inside
+   the metabolite band.
+2. **Water shifted that far leaves the suppression stop band** (~50-150 Hz) and
+   is therefore **not suppressed at all**.
+3. 🔑 **It is excited where the orthogonal slices intersect in their TRANSITION
+   BANDS** — RH: *"the intersection of orthogonal slices is most important in the
+   transition bands where signal is poorly inverted."* Incomplete inversion
+   leaves coherences that crushers and phase cycling only partly remove. Those
+   regions hug the box, a few millimetres out.
+
+   This is documented, not speculative: RH, *Artifacts in MR Spectroscopy*
+   (CUP 2009), §"Slice order and spectroscopic imaging acquisition mode" and
+   Fig. 3.3. The named pathways are **SE-2,3** (0–180–180, the echo from the two
+   refocusing pulses intersecting), **SE-1,3** (90–0–180) and **F3** (0–0–180,
+   the FID from the final pulse's plane). The chapter states the cause directly:
+
+   > *"it is possible to have large lipid and water coherences shifted out of
+   > the suppression stop band, placing a large burden on the spoiler
+   > gradients … Water, shifted out of the water stop band, and lipids at
+   > air–water–lipid interfaces are often the source of these hard-to-spoil
+   > signals."*
+
+   and that the consequence is precisely what we observe:
+
+   > *"these more subtle artifacts can be more difficult to 'read' through and
+   > can be confounding to quantification algorithms."*
+4. **Leverage does the rest.** Water is ~5000x the metabolite concentration, so
+   the 1.25 % population needs only ~0.02 % excitation efficiency to rival NAA.
+
+#### Why this fits observations that killed everything else
+
+* **The coil-profile test found nothing** — and that is *consistent*, not
+  contradictory. Transition bands are millimetres outside the box, where array
+  sensitivity is identical; the test's stated limit is that it excludes only
+  *distant* sources. Measured: residual-vs-reference coherence 0.991 (svs9),
+  0.979 (svs8), and the "broad-only" vector is exactly the orthogonal complement
+  of the projection (√(1−0.995²) = 0.100 against 0.100 measured), i.e. noise.
+* **The residual water is asymmetric at caudate and only there.** Its reference
+  is symmetric (1.00) while its residual skews to **0.61** with the centroid
+  50 mppm off the peak; svs8's residual is symmetric. A frequency-selected subset
+  of the water is exactly what escaping-the-stop-band produces.
+* **It is upstream of all processing**, which is why the simulation (within-voxel
+  only) could not reproduce the failure, why `ECCDON`, the water-frame grouping
+  and the residual target all changed nothing, and why **SAGE fails too**.
+* **SPF removes it** — phase encoding resolves adjacent contamination into other
+  sub-voxels instead of folding it in.
+
+#### The protocol fix (RH)
+
+**Switch HOS off for water suppression, back on for sampling.** With the shim off,
+remote water returns toward the stop band and is suppressed; with it on, the local
+shim is preserved for acquisition. Practical with **very low inductance AC/DC
+shims**, which can switch fast enough.
+
+#### Why svs9 fails where svs8 does not, at the same shim
+
+I had this down as untested — the field map is one map, shared by both voxels.
+The chapter answers it: **the artifact is location-dependent.**
+
+> *"Slice order is not always sufficient and can be dependent on location and
+> shim."*
+
+The two prescriptions sit 20 mm apart, so their slab intersections — and hence
+their transition-band volumes — fall on different tissue, with different local
+field and different lipid proximity. Whatever slice order the sequence uses is
+optimal for at most one of them. ⚠️ Still not *measured* here; but it is an
+expected behaviour of the mechanism rather than a gap in it.
+
+Two further points from the chapter worth carrying:
+
+* **Bigger crushers are not the fix.** *"Larger crusher gradients are generally
+  not the answer, as that approach can lead to other artifacts."* So this cannot
+  be spoiled away.
+* **Extended-FOV MRSI is the documented remedy**, and SPF is its single-voxel
+  form: *"Extended field of view (FOV) MRSI can include the out-of-volume
+  sources of unwanted signal and resolve and thus eliminate these artifacts.
+  This strategy can also be applied to single-voxel methods, using SI
+  acquisition mode (SIAM)."* The experiment we are proposing is the one the
+  chapter already prescribes.
+
+⚠️ **A measurement error worth not repeating.** The first pass at the field
+statistics masked on non-zero phase, which admitted background air where phase is
+random. That produced a flat distribution that looked like phase wrapping and
+would have been reported as ±220 Hz excursions. Masking on the FastSurfer labels
+gives a properly peaked, unwrapped distribution and much smaller numbers. **Mask
+a field map on anatomy, never on the field's own values.**
+
 ### 🔑 How much does the unsuppressed reference actually buy?
 
 Outside absolute quantitation, **very little** — measured, not assumed. Both
