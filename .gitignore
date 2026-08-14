@@ -61,3 +61,12 @@ htmlcov/
 .DS_Store
 .idea/
 .vscode/
+
+# Subject-derived volumes. The repo holds CODE ONLY; all data stays external.
+# docs/aparc+aseg.mgz was committed and pushed before this rule existed and had
+# to be scrubbed from history (2026-08-14) -- the second such purge, after the
+# brain images on 2026-07-21. The .docx/.pdf rules had done their job; there was
+# simply no rule for volumes.
+*.mgz
+*.nii
+*.nii.gz
