@@ -23,8 +23,25 @@ average:    the corrected frames
 PWS:        subtract a scaled pure-water signal built as W - S
 ```
 
-**The water reference is phase-cycled.** Its 8 frames sit in two groups 180°
-apart, so averaging as acquired gives coherence **0.149**. That does not merely
+**The water reference is phase-cycled**, and it is four pairs rather than one
+block (RH, from the SAGE display; confirmed against the file):
+
+| frames | what | phase at t=0 | \|t=0\| |
+|---|---|---|---|
+| 1–2 | metabolite phase, Tx at water | **+90°** | 4.05e6 |
+| 3–4 | inversion of 1–2 | −104° | **4.93e6** |
+| 5–6 | reference at Rx Tx | **+92°** | 4.00e6 |
+| 7–8 | inversion of 5–6 | −104° | **4.85e6** |
+
+The suppressed averages sit at **+94°**, so the non-inverted pairs are the ones
+at metabolite phase. The inverted frames are ~22 % *larger*, so they are not
+simply −1× the others — there is an additive term the ± pair exists to cancel.
+⚠️ **Cancelling it explicitly was tried and changes nothing measurable here**:
+`(mean(non-inverted) − mean(inverted))/2` moves the reference by under 1 % on
+every coil and leaves peak-to-off-resonance at 76–77 either way. `water_groups()`
+exposes the pairs for an acquisition where that term is larger.
+
+Averaging the 8 as acquired gives coherence **0.149**. That does not merely
 weaken the reference — it randomises it, and since the reference supplies every
 channel's phase and weight, the *metabolite* combination collapses with it. The
 first working version produced a spectrum with no NAA at all, only residual

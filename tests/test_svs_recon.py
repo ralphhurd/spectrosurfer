@@ -245,3 +245,41 @@ def test_frequency_alignment_keeps_the_voxel_offset():
     # the filter rather than about the alignment.
     assert got.std() < 0.25 * before.std()
     assert np.median(got) == pytest.approx(12.0, abs=0.5)   # voxel offset kept
+
+
+def test_water_groups_only_claims_a_structure_it_knows():
+    """Guessing a cycle structure would put the reference at the wrong phase."""
+    from mrsi_pipeline.svs.pfile import SVSLayout, water_groups
+
+    def layout(n_water):
+        return SVSLayout(offset=0, n_coils=1, frames_per_coil=n_water + 2,
+                         points=8, n_water=n_water, n_average=1)
+
+    groups = water_groups(layout(8))
+    assert groups["metab_phase"] == ([0, 1], [2, 3])
+    assert groups["rx_tx"] == ([4, 5], [6, 7])
+    assert water_groups(layout(4)) == {}      # unknown layout -> no claim
+    assert water_groups(layout(16)) == {}
+
+
+@pytest.mark.skipif(_pfile(8) is None, reason=f"SVS example data not under {DATA_DIR}")
+def test_the_water_cycle_is_where_water_groups_says_it_is():
+    """The documented pairs must match the file, or the note is fiction.
+
+    Non-inverted pairs carry the metabolite phase; inverted ones sit ~180
+    degrees away. Checked against the data because the structure came from a
+    display, and a mislabelled pair would hand the combination a reference at
+    the wrong phase.
+    """
+    from mrsi_pipeline.svs.pfile import (read_coil_frames, read_svs_layout,
+                                         split_frames, water_groups)
+
+    layout = read_svs_layout(_pfile(8))
+    water, metab = split_frames(read_coil_frames(_pfile(8), 0, layout), layout)
+    metab_phase = np.angle(metab[:, 0].mean())
+
+    for name, (keep, flipped) in water_groups(layout).items():
+        near = np.angle(np.exp(1j * (np.angle(water[keep, 0]) - metab_phase)))
+        away = np.angle(np.exp(1j * (np.angle(water[flipped, 0]) - metab_phase)))
+        assert np.all(np.abs(near) < np.pi / 3), f"{name}: non-inverted off phase"
+        assert np.all(np.abs(away) > 2 * np.pi / 3), f"{name}: inverted not inverted"

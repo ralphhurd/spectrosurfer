@@ -13,6 +13,27 @@ Measured on ``32599_8_1_pfile.7`` (and identical for series 9)::
     frames 1-8     unsuppressed water       ~40x larger early-FID amplitude
     frames 9-204   196 suppressed averages  matches rhi_user4 = 196
 
+**The 8 water frames are not homogeneous** (RH, from the SAGE display). They are
+four pairs::
+
+    frames 1-2   metabolite phase, Tx at water    +90 deg,  |t0| 4.05e6
+    frames 3-4   inversion of 1-2                -104 deg,  |t0| 4.93e6
+    frames 5-6   reference at Rx Tx               +92 deg,  |t0| 4.00e6
+    frames 7-8   inversion of 5-6                -104 deg,  |t0| 4.85e6
+
+The **non-inverted** pairs carry the metabolite phase — the 196 suppressed
+averages sit at +94 deg, matching 1-2 and 5-6 rather than 3-4 and 7-8. Note the
+inverted frames are ~22 % *larger*, so they are not simply ``-1x`` the others:
+there is an additive component that the +/- pair exists to cancel.
+
+⚠️ **Measured: cancelling it explicitly makes no practical difference here.**
+Combining as ``(mean(non-inverted) - mean(inverted)) / 2`` instead of
+phase-aligning all eight and averaging changes the reference by **under 1 %** on
+every coil tried, and leaves the peak-to-off-resonance ratio at 76-77 either
+way. The additive term is small against water. The simpler path is kept, and
+this note exists so the equivalence is known to have been *tested* rather than
+assumed — on an acquisition where that term is larger, revisit it.
+
 ⚠️ **The split is verified against the data, not merely read from the header.**
 ``rhi_user4`` gives the suppressed count, and the water frames follow by
 subtraction — but getting that boundary wrong would put water frames into the
@@ -143,6 +164,22 @@ def read_coil_frames(path: str | Path, coil: int,
         )
     data = raw[0::2].astype(np.complex128) + 1j * raw[1::2].astype(np.float64)
     return data.reshape(layout.frames_per_coil - 1, layout.points)
+
+
+#: The water reference's four pairs, as frame indices into the water block.
+#: ``(non_inverted, inverted)`` for the metabolite-phase group and the Rx/Tx
+#: reference group. Only valid for the 8-frame layout; see the module note.
+WATER_PAIRS_8 = {"metab_phase": ([0, 1], [2, 3]), "rx_tx": ([4, 5], [6, 7])}
+
+
+def water_groups(layout: SVSLayout) -> dict[str, tuple[list[int], list[int]]]:
+    """The water reference's ``(non-inverted, inverted)`` index pairs, if known.
+
+    Empty for any layout other than the 8-frame one this study uses — better to
+    return nothing than to guess a cycle structure, since selecting the wrong
+    frames would silently give the combination a reference at the wrong phase.
+    """
+    return dict(WATER_PAIRS_8) if layout.n_water == 8 else {}
 
 
 def split_frames(frames: np.ndarray, layout: SVSLayout,
