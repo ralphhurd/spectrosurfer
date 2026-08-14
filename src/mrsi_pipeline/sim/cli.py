@@ -90,6 +90,25 @@ def build_parser() -> argparse.ArgumentParser:
     gates.add_argument("--metabolite", default="Glu")
     gates.add_argument("--n-voxels", type=int, default=20)
 
+    csf = subs.add_parser("csf", help="Single-voxel two-compartment sweep: does "
+                                     "CSF break the fit, or does displaced "
+                                     "water? The real data cannot separate "
+                                     "them; this holds one fixed at a time.")
+    common(csf, replicates=1)
+    csf.add_argument("--fractions", type=float, nargs="+", default=None,
+                     help="CSF volume fractions (default 0, 0.12, 0.25, 0.36 — "
+                          "0.12 is svs9's measured value and 0.36 is UR3x3's, "
+                          "the MRSI region that fits despite MORE CSF).")
+    csf.add_argument("--displacements", type=float, nargs="+", default=None,
+                     help="Signed water/metabolite offsets in mm (default 0, "
+                          "+/-0.56, +/-1.0, 2.0). 0.56 mm is the measured value "
+                          "for a 13 mm box at 8 kHz.")
+    csf.add_argument("--voxel-mm", type=float, default=13.0)
+    csf.add_argument("--target-snr", type=float, default=7.0,
+                     help="Calibrated on the clean voxel; 7 matches the real "
+                          "single-voxel acquisitions.")
+    csf.add_argument("--seeds", type=int, default=2)
+
     pair = subs.add_parser("pair", help="A matched no-ECC / +ECC pair of LCModel "
                                        "plots from ONE phantom and ONE noise "
                                        "realisation, for putting beside real ones.")
@@ -210,6 +229,25 @@ def main(argv: list[str] | None = None) -> int:
                           replicates=args.replicates, workers=args.workers,
                           lcmodel=args.lcmodel, **shared)
         path = write_points(points, out / "arm2_results.csv", args.metabolite)
+
+    elif args.arm == "csf":
+        from .svs_csf import (DEFAULT_DISPLACEMENTS, DEFAULT_FRACTIONS,
+                              run_csf, to_frame)
+
+        def report(done, total, tag):
+            print(f"# [{done}/{total}] {tag}", file=sys.stderr)
+
+        cells = run_csf(
+            truth, out, basis_path=basis_path,
+            points=args.points, dwell=1.0 / args.spectral_width,
+            hzppm=args.hzppm,
+            fractions=tuple(args.fractions or DEFAULT_FRACTIONS),
+            displacements=tuple(args.displacements or DEFAULT_DISPLACEMENTS),
+            seeds=args.seeds, target_snr=args.target_snr,
+            voxel_mm=args.voxel_mm, lcmodel=args.lcmodel, progress=report)
+        frame = to_frame(cells, truth)
+        path = out / "svs_csf_results.csv"
+        frame.to_csv(path, index=False)
 
     elif args.arm == "pair":
         from .illustrate import DEFAULT_SCALE, illustrate_pair
