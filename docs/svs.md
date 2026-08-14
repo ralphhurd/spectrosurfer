@@ -1,0 +1,125 @@
+# Single-voxel spectroscopy (`mrsi-svs`)
+
+Single-voxel series arrive in the **same exam** as the MRSI — Flywheel delivers
+them as extra `<exam>_<series>_*pfile.7` directories beside the T1, the phase map
+and the MRSI P-file. They share the PSD, TE, TR and spectral width, and therefore
+the basis, so they are part of this pipeline rather than a program of their own.
+One study, one segmentation, one output root, one LCModel control file.
+
+```bash
+uv run mrsi-svs --data-dir ~/Desktop/MRS_data/testcsi_test --out-dir ~/out
+```
+
+Discovery is by acquisition matrix, not by naming: a P-file with `matrix == (1,1)`
+is a voxel, the 16×16 one in the same folder is the MRSI and is skipped.
+
+## What the recon does, and why
+
+```
+per coil:   de-cycle and average the water frames -> W_c
+combine:    weight and phase from W_c, applied to every frame  (frames kept)
+ECC:        per frame, from THAT FRAME's own residual water
+average:    the corrected frames
+PWS:        subtract a scaled pure-water signal built as W - S
+```
+
+**The water reference is phase-cycled.** Its 8 frames sit in two groups 180°
+apart, so averaging as acquired gives coherence **0.149**. That does not merely
+weaken the reference — it randomises it, and since the reference supplies every
+channel's phase and weight, the *metabolite* combination collapses with it. The
+first working version produced a spectrum with no NAA at all, only residual
+water. `coherence()` reports this: ~0.15 means cycling, ~0.94 means drift.
+
+**ECC is per frame, from each frame's own residual water.** The protocol leaves
+1–5 % water *by design*, so every average carries a strong internal reference,
+and correcting each separately removes frame-to-frame phase drift as well.
+
+**Pure water subtraction** implements Figure 1 of *Utility of Residual Water in
+Proton MR Spectroscopy* (ISMRM 2213):
+
+```
+pure = W - S            water reference minus suppressed spectrum
+S'   = S - beta * pure  scaled, to leave a chosen residual
+```
+
+`W - S` is **water only**, because both signals carry the same metabolites and
+they cancel in the difference. That is what removes the baseline artifacts which
+*scale with the water resonance* — something a metabolite-blind filter such as
+HLSVD cannot do, having no way to know which baseline belongs to water. The
+target is a small residual, **not zero**: the residual carries voxel temperature
+(its shift against NAA) and, through its line shape, deoxy-Hb. Measured on the
+example study, 1.90 % → 1.00 % and 2.78 % → 1.02 %.
+
+> ⚠️ **Frequency alignment is implemented and OFF by default.** It was expected
+> to help and did not: drift is only ~1.5 Hz on both voxels, and enabling it made
+> LCModel's linewidth *worse* on both (0.067 → 0.086 ppm, 0.186 → 0.201). Enable
+> with `--align-frequency` only for data whose drift has been measured.
+
+## Why SVS fails in caudate
+
+RH's standing observation — SVS unreliable in caudate — is what motivated focal
+MRSI in the first place. The example study measures it:
+
+| | svs8 (putamen/pallidum) | svs9 (caudate) |
+|---|---|---|
+| top labels | put 50 %, pal 31 %, WM 18 % | caud 44 %, WM 26 %, **lat. ventricle 12 %** |
+| CSF/ventricle | **0.0 %** | **12.1 %** |
+| residual water | 1.90 % | **2.78 %** |
+| LCModel FWHM | 0.067 ppm | **0.186 ppm** |
+| core metabolites | all fitted | Gln, MYO, GPC+Pch at 999 %SD |
+
+Caudate borders the lateral ventricle, so a 13 mm box **cannot avoid** it. ECC
+and PWS both assume the water reference and the metabolites come from the *same
+tissue*. Chemical shift displacement is a large fraction of a 13 mm voxel and a
+small fraction of the 45×50 mm MRSI PRESS box, so in SVS the water's excited
+sub-volume can sit in the ventricle while NAA's does not — and then `W - S` no
+longer cleanly cancels the metabolites. In MRSI the phase encoding localises
+*within* the box, so displaced signal lands in a neighbouring sub-voxel and is
+resolved rather than folded in.
+
+The raised residual water is the fingerprint. `compose()` reports a `csf` token
+and the CLI warns above `CSF_WARN_FRACTION` (5 %).
+
+## Sensitive point filter — why focal MRSI is the better acquisition
+
+This is the same mechanism seen from the other side. **Sensitive point methods
+exclude out-of-volume signal** (Hinshaw 1976). Prescribing sLASER with a 2D MRSI
+as a *spatial filter* — 8×8, FOV 120 mm, filtered to 15×15 mm, reconstructed as a
+single voxel — replaces chopped phase cycling; the approach has been described as
+SIAM. Supplemental figure S2_2 of the HiSuc study shows the result across six
+piglets: SV spectra carry a rolling baseline through 0.5–1.5 ppm and scatter
+between subjects, SPF spectra sit flat and overlay tightly, both between subjects
+and between repeats within one subject.
+
+⚠️ **SPF is used less than SVS for one reason: it has no unsuppressed water
+reference.** Without it there is no water-referenced coil combination, no
+acquired-reference ECC, no PWS and no route to absolute quantification.
+
+**That gap is closable in this study design, and the geometry already permits
+it.** `svs8`'s PRESS centre is **0.00 mm** from the MRSI grid centre with
+identical direction cosines — its unsuppressed water reference is co-located with
+the MRSI `middle3x3` region. So the focal-MRSI regional spectrum could be given
+the water-referenced treatment the SVS path already implements:
+
+* water-referenced coil combination in place of the legacy magnitude-weighted one;
+* acquired-reference ECC instead of residual-water ECC;
+* PWS on the regional spectrum.
+
+⚠️ Two caveats before anyone builds it. The volumes are **not** matched — 13×13×10
+(1.69 mL) against a 15×15×10 3×3 block (2.25 mL), and the MRSI PSF is wider than
+nominal (Fermi FWHM 1.47 acquired voxels) — so the reference is co-located but not
+co-extensive. And it only applies where a voxel was prescribed: `svs9` sits 20 mm
+from the grid centre and is no reference for anything else.
+
+## Outputs
+
+```
+<scan>_svs<N>_composition.csv     region -> volume fraction, plus box mm and mL
+<scan>_svs_results.csv            one row per series x metabolite, ratios to Cre+PCr
+<scan>_svs/                       .RAW/.CONTROL/.tab/.csv/.PS/.png per voxel
+<exam>_figures/<exam>_svs<N>_box.png, _svs<N>_seg.png
+```
+
+Absolute (water-scaled) quantification is deliberately **out of scope** for now;
+the water reference is retained on `SVSResult.water` so it can be added without
+re-reconstructing.
