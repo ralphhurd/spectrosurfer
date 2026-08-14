@@ -90,6 +90,11 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--labels", type=Path,
                    help="Labelled volume for the tissue composition. Defaults to "
                         "the one mrsi-segment cached under --out-dir.")
+    f.add_argument("--fig-fov", type=float, default=None,
+                   help="Field of view (mm) for the per-voxel figures. Default "
+                        "is 3x the largest box dimension ACROSS ALL voxels, so "
+                        "every panel in a study is at the same zoom and they "
+                        "can be compared directly.")
     f.add_argument("--sample-mm", type=float, default=1.0,
                    help="Projection lattice spacing (default %(default)s).")
     f.add_argument("--no-fit", action="store_true", help="Reconstruct only.")
@@ -227,9 +232,15 @@ def _render(args, data_dir: Path, out_dir: Path, scan_id: str,
         figs.mkdir(parents=True, exist_ok=True)
         prefix = exam or scan_id
 
+        # ⚠️ ONE field of view for every voxel in the study, not one per voxel.
+        # Derived per-voxel it would silently differ whenever two boxes differ in
+        # size, and two panels at different zoom invite exactly the comparison
+        # they cannot support. The figures are square because the sampled plane
+        # is square; keep it that way.
+        fov = args.fig_fov or 3.0 * max(
+            float(np.max(g.press_size)) for g in geometries.values())
+
         for series, geom in geometries.items():
-            # The box is small, so the view is tighter than the MRSI panels'.
-            fov = float(np.max(geom.press_size)) * 4.0
             fig, _ = render_panel_D(t1, geom, fov=fov, show_subvoxels=False,
                                     show_macro=False,
                                     title=f"SVS {series} — PRESS box on T1")
