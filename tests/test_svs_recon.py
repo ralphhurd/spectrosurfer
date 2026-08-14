@@ -1,0 +1,168 @@
+"""Single-voxel reading and reconstruction.
+
+The synthetic tests run everywhere. The ones touching real P-files skip unless
+the example study is present, in the same style as ``test_integration.py`` — no
+data is committed.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+DATA_DIR = Path(os.environ.get(
+    "MRSI_SVS_TEST_DATA", "/Users/ralphh/Desktop/MRS_data/testcsi_test"))
+
+
+def _pfile(series: int) -> Path | None:
+    found = sorted((DATA_DIR / f"32599_{series}_1_pfile.7").glob("P*.7"))
+    return found[0] if found else None
+
+
+# --- frame alignment: the phase-cycling trap ------------------------------
+
+def test_align_frames_recovers_a_phase_cycled_reference():
+    """A 2-step cycle cancels on averaging; alignment must recover it.
+
+    This is not hypothetical. Both example series carry an 8-frame water
+    reference in two groups 180 degrees apart, and averaging it as acquired
+    gives coherence 0.149 — the reference is destroyed, and with it every
+    channel's phase and weight.
+    """
+    from mrsi_pipeline.svs.recon import align_frames, average_frames, coherence
+
+    rng = np.random.default_rng(0)
+    base = rng.normal(size=64) + 1j * rng.normal(size=64)
+    base[0] = 10.0 + 3.0j  # a definite t=0 phase to cycle about
+    cycle = np.array([0, 0, np.pi, np.pi, 0, 0, np.pi, np.pi])
+    frames = base[None, :] * np.exp(1j * cycle)[:, None]
+
+    assert coherence(frames) < 0.2          # as acquired: cancels
+    assert coherence(align_frames(frames)) == pytest.approx(1.0)
+    # and the recovered mean is the underlying frame, not a fraction of it
+    assert np.allclose(average_frames(frames), base)
+
+
+def test_align_frames_keeps_each_coil_on_its_own_phase():
+    """Alignment must not rotate coils onto a common phase.
+
+    Doing so would erase the inter-coil phase difference that the water-
+    referenced combination exists to exploit — the combination would then sum
+    channels that are already aligned and gain nothing.
+    """
+    from mrsi_pipeline.svs.recon import align_frames
+
+    base = np.array([1.0 + 0j, 0.5, 0.25])
+    for coil_phase in (0.0, 1.1, -2.4):
+        frames = np.stack([base * np.exp(1j * coil_phase)] * 4)
+        out = align_frames(frames)
+        assert np.angle(out[0, 0]) == pytest.approx(coil_phase)
+
+
+# --- the ECC split --------------------------------------------------------
+
+def test_phase_from_water_matches_ecc_phase():
+    """The refactor is behaviour-preserving for the MRSI path."""
+    from mrsi_pipeline.recon.ecc import ecc_phase, phase_from_water, water_reference
+
+    rng = np.random.default_rng(1)
+    t = np.arange(512)
+    fid = (np.exp(-t / 200.0) * np.exp(2j * np.pi * 0.001 * t)
+           + 0.01 * (rng.normal(size=512) + 1j * rng.normal(size=512)))
+    sw = 5000.0
+    assert np.allclose(ecc_phase(fid, sw), phase_from_water(water_reference(fid, sw)))
+
+
+# --- the box lattice ------------------------------------------------------
+
+def test_sample_box_fractions_on_a_known_volume():
+    """Half-and-half labelling gives a half fraction."""
+    from mrsi_pipeline.imaging.dicom import Volume
+    from mrsi_pipeline.segmentation.project import fractions, sample_box
+
+    data = np.zeros((40, 40, 40), dtype=np.int16)
+    data[:, 20:, :] = 17            # label 17 fills +y
+    aff = np.eye(4); aff[:3, 3] = [-20, -20, -20]
+    vol = Volume(data=data, affine=aff)
+
+    # The box centre sits half a voxel below the label boundary (world y = 0) so
+    # the 10 samples straddle it 5/5 with none landing *on* it. A sample exactly
+    # on the boundary is resolved by np.rint's banker's rounding, which would
+    # make this assertion about rounding rather than about sampling.
+    got = sample_box(vol, [0.5, -0.5, 0.5], np.array([1.0, 0, 0]),
+                     np.array([0, 1.0, 0]), np.array([0, 0, 1.0]),
+                     (10.0, 10.0, 10.0), sample_mm=1.0)
+    assert got.size == 1000
+    assert fractions(got[None, :], {17})[0] == pytest.approx(0.5)
+
+
+def test_sample_labels_still_uses_the_shared_lattice():
+    """sample_labels must be the same measurement as sample_box, per cell."""
+    from mrsi_pipeline.imaging.dicom import Volume
+    from mrsi_pipeline.imaging.pfile import MRSIGeometry
+    from mrsi_pipeline.segmentation.project import sample_box, sample_labels
+
+    data = np.zeros((60, 60, 60), dtype=np.int16)
+    data[25:35, 25:35, 25:35] = 11
+    aff = np.eye(4); aff[:3, 3] = [-30, -30, -30]
+    vol = Volume(data=data, affine=aff)
+    geom = MRSIGeometry(
+        center=np.zeros(3), row_dir=np.array([1.0, 0, 0]), col_dir=np.array([0, 1.0, 0]),
+        normal=np.array([0, 0, 1.0]), fov=(32.0, 32.0), slice_thickness=10.0,
+        matrix=(16, 16), zerofill=32, press_center=np.zeros(3),
+        press_size=np.array([15.0, 15.0, 10.0]), psd="probe", revision=30.0,
+    )
+    grid = sample_labels(vol, geom)
+    ix, iy = geom.analyzed_indices()[0]
+    vx, vy = geom.voxel_size
+    direct = sample_box(vol, geom.cell_center(ix, iy), geom.row_dir, geom.col_dir,
+                        geom.normal, (vx, vy, geom.slice_thickness))
+    assert np.array_equal(grid[0], direct)
+
+
+# --- real data ------------------------------------------------------------
+
+@pytest.mark.skipif(_pfile(8) is None, reason=f"SVS example data not under {DATA_DIR}")
+def test_reads_the_real_frame_split():
+    from mrsi_pipeline.svs.pfile import read_coil_frames, read_svs_layout, split_frames
+
+    layout = read_svs_layout(_pfile(8))
+    assert (layout.n_water, layout.n_average, layout.n_coils) == (8, 196, 32)
+    water, metab = split_frames(read_coil_frames(_pfile(8), 0, layout), layout)
+    assert water.shape == (8, 4096) and metab.shape == (196, 4096)
+
+
+@pytest.mark.skipif(_pfile(5) is None, reason=f"MRSI example data not under {DATA_DIR}")
+def test_mrsi_pfile_is_refused():
+    """Reading a 16x16 acquisition as averages would average across space."""
+    from mrsi_pipeline.svs.pfile import NotSingleVoxel, read_svs_layout
+
+    with pytest.raises(NotSingleVoxel, match="16x16"):
+        read_svs_layout(_pfile(5))
+
+
+@pytest.mark.skipif(_pfile(8) is None, reason=f"SVS example data not under {DATA_DIR}")
+def test_reconstruction_puts_naa_above_the_noise():
+    """The end-to-end check that the phase cycle is handled.
+
+    With the cycle left in, this spectrum has no NAA at all — every peak sits
+    within 66 Hz of the carrier, i.e. is residual water. NAA being the tallest
+    metabolite resonance is the cheapest statement that the recon is sound.
+    """
+    from mrsi_pipeline.recon.prewhiten import ppm_axis
+    from mrsi_pipeline.svs.recon import reconstruct_pfile
+
+    result = reconstruct_pfile(_pfile(8))
+    spectrum = np.abs(np.fft.fftshift(np.fft.fft(result.fid)))
+    ppm = ppm_axis(result.points, result.spectral_width, result.hzppm)
+    noise = spectrum[(ppm > 9) & (ppm < 11)].std()
+
+    def peak(lo, hi):
+        return spectrum[(ppm > lo) & (ppm < hi)].max() / noise
+
+    naa = peak(1.9, 2.15)
+    assert naa > 10, f"NAA only {naa:.1f}x noise — check the frame alignment"
+    assert naa > peak(3.15, 3.28), "NAA should exceed choline in brain"

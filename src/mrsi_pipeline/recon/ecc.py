@@ -103,7 +103,32 @@ def ecc_phase(
       to what SAGE appears to do late in the FID, and is what produces the
       pseudo-random tail phase behind the decorrelation in §2.3.
     """
-    water = water_reference(fid, sw, lowpass_hz)
+    return phase_from_water(
+        water_reference(fid, sw, lowpass_hz),
+        extrapolation=extrapolation, hold_index=hold_index, floor=floor,
+    )
+
+
+def phase_from_water(
+    water: np.ndarray,
+    *,
+    extrapolation: Extrapolation = "linear",
+    hold_index: int | None = None,
+    floor: float = DEFAULT_WATER_FLOOR,
+) -> np.ndarray:
+    """The phase to remove, given the water signal itself.
+
+    Split out of :func:`ecc_phase` so the water can come from **an acquired
+    unsuppressed reference** rather than from the metabolite FID's own residual.
+    Single-voxel acquisitions collect that reference explicitly (8 unsuppressed
+    frames ahead of the suppressed averages), and it is a far better estimate
+    than residual water: it is ~40x larger and is not contaminated by the
+    metabolites it is being used to correct.
+
+    ⚠️ ``water`` must already be isolated. :func:`ecc_phase` low-passes the FID
+    to get there; an acquired reference needs no isolation and must not be
+    low-passed a second time on the assumption that it does.
+    """
     phase = np.unwrap(np.angle(water), axis=-1)
 
     if extrapolation == "none":

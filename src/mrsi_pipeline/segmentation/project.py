@@ -122,6 +122,56 @@ def lattice_offsets(extent: float, n: int) -> np.ndarray:
     return (np.arange(n) + 0.5) * step - extent / 2.0
 
 
+def box_offsets(row_dir, col_dir, normal, size, sample_mm: float = 1.0) -> np.ndarray:
+    """``(n_samples, 3)`` lattice offsets filling a box of ``size`` mm.
+
+    Built in the **acquisition frame** from the box's own direction cosines, so
+    obliquity is handled by construction rather than by resampling the anatomy
+    first. ``size`` is ``(along row_dir, along col_dir, along normal)``.
+
+    Shared by the MRSI sub-voxel grid and the single-voxel PRESS box: they differ
+    only in extent and in how many centres the lattice is placed at, so deriving
+    both from one function keeps a sub-voxel fraction and an SVS fraction
+    commensurable rather than merely similar.
+    """
+    counts = [int(round(extent / sample_mm)) for extent in size]
+    if min(counts) < 1:
+        raise ValueError(
+            f"sample_mm={sample_mm} is coarser than the box "
+            f"({size[0]:.2f} x {size[1]:.2f} x {size[2]:.2f} mm)"
+        )
+    da, db, dc = (lattice_offsets(e, n) for e, n in zip(size, counts))
+    return (
+        da[:, None, None, None] * row_dir
+        + db[None, :, None, None] * col_dir
+        + dc[None, None, :, None] * normal
+    ).reshape(-1, 3)
+
+
+def sample_at(labels: Volume, center, offsets: np.ndarray) -> np.ndarray:
+    """Label id at ``center + offsets``; ``0`` outside the volume."""
+    shape = np.array(labels.data.shape)
+    idx = np.rint(labels.world_to_voxel(np.asarray(center) + offsets)).astype(int)
+    inside = np.all((idx >= 0) & (idx < shape), axis=-1)
+    vals = np.zeros(len(idx), dtype=np.int32)
+    if inside.any():
+        i, j, k = idx[inside].T
+        vals[inside] = labels.data[i, j, k]
+    return vals
+
+
+def sample_box(labels: Volume, center, row_dir, col_dir, normal, size,
+               sample_mm: float = 1.0) -> np.ndarray:
+    """Label id at every lattice point of one box — e.g. a single-voxel PRESS box.
+
+    ``(n_samples,)``. The single-voxel counterpart of :func:`sample_labels`, and
+    deliberately the same lattice: an SVS composition and an MRSI sub-voxel
+    composition are then the same measurement at different extents.
+    """
+    return sample_at(labels, center,
+                     box_offsets(row_dir, col_dir, normal, size, sample_mm))
+
+
 def sample_labels(
     labels: Volume,
     geom: MRSIGeometry,
@@ -143,40 +193,13 @@ def sample_labels(
     Points outside the volume are labelled ``0`` (unknown), which no token claims.
     """
     vx, vy = geom.voxel_size
-    nx = int(round(vx / sample_mm))
-    ny = int(round(vy / sample_mm))
-    nz = int(round(geom.slice_thickness / sample_mm))
-    if min(nx, ny, nz) < 1:
-        raise ValueError(
-            f"sample_mm={sample_mm} is coarser than a sub-voxel "
-            f"({vx:.2f} x {vy:.2f} x {geom.slice_thickness:.2f} mm)"
-        )
-
-    da = lattice_offsets(vx, nx)
-    db = lattice_offsets(vy, ny)
-    dc = lattice_offsets(geom.slice_thickness, nz)
-    # (n_samples, 3) offsets in the MRSI frame, so obliquity is handled by
-    # construction rather than by resampling the anatomy first.
-    offsets = (
-        da[:, None, None, None] * geom.row_dir
-        + db[None, :, None, None] * geom.col_dir
-        + dc[None, None, :, None] * geom.normal
-    ).reshape(-1, 3)
-
-    shape = np.array(labels.data.shape)
-    out = np.zeros((0, offsets.shape[0]), dtype=np.int32)
-    rows = []
-    for ix, iy in geom.analyzed_indices(n_cols, n_rows):
-        pts = geom.cell_center(ix, iy) + offsets
-        idx = np.rint(labels.world_to_voxel(pts)).astype(int)
-        inside = np.all((idx >= 0) & (idx < shape), axis=-1)
-        vals = np.zeros(len(idx), dtype=np.int32)
-        if inside.any():
-            i, j, k = idx[inside].T
-            vals[inside] = labels.data[i, j, k]
-        rows.append(vals)
-    out = np.array(rows, dtype=np.int32)
-    return out
+    offsets = box_offsets(geom.row_dir, geom.col_dir, geom.normal,
+                          (vx, vy, geom.slice_thickness), sample_mm)
+    return np.array(
+        [sample_at(labels, geom.cell_center(ix, iy), offsets)
+         for ix, iy in geom.analyzed_indices(n_cols, n_rows)],
+        dtype=np.int32,
+    )
 
 
 def fractions(sampled: np.ndarray, label_ids) -> np.ndarray:
