@@ -140,6 +140,41 @@ kept it. The CLI warns above `PWS_LINESHAPE_WARN` (1.25).
 > **out-of-volume** water. Either way it is a bad ECC proxy; if extra-voxel, it
 > is the SPF hypothesis arriving from a third direction.
 
+### 🔑 How much does the unsuppressed reference actually buy?
+
+Outside absolute quantitation, **very little** — measured, not assumed. Both
+example voxels were reconstructed three ways, everything downstream identical,
+varying only where coil phase and weight come from:
+
+| combination driven by | svs8 mean \|diff\| | svs9 mean \|diff\| |
+|---|---|---|
+| residual water (no reference) | 3.2 % | 1.6 % |
+| NAA band only (no water at all) | 4.7 % | 2.1 % |
+
+All of it inside the CRLBs — NAA's own %SD is 8, and the single 13 % outlier is
+Gln at ~55 % SD. This reproduces Webb et al. 1994 and the abstract's note that
+the reference "may be replaced, at good SNR, by the N-acetyl signal of NAA".
+
+Taking the uses one at a time:
+
+| use | needs the reference? |
+|---|---|
+| eddy-current correction | **no** — per-frame, from each frame's own residual |
+| coil combination | **no** — residual or NAA does the job (table above) |
+| pure water subtraction | yes, but PWS is artifact suppression; the MRSI works without it and better gradients keep shrinking the need |
+| `residual_fraction`, `lineshape_ratio` | yes, as a denominator — but diagnostic, not corrective |
+| **absolute / water-scaled quantitation** | **yes, and only this** |
+
+⟹ **This relaxes the SPF experiment.** The stated reason SPF is used less than
+SVS — no unsuppressed reference — is much weaker than it sounds. SPF can drive
+its own ECC and coil combination from residual water. A separate non-SPF water
+reference is **optional for ratio work**, not a precondition; acquire one only if
+absolute concentrations are wanted.
+
+⚠️ What SPF would lose is `lineshape_ratio`, whose denominator is the reference.
+A reference-free variant asks nearly the same question: compare the residual
+water FWHM against the **metabolite** FWHM LCModel reports. Not implemented.
+
 > ⚠️ **Frequency alignment is implemented and OFF by default.** It was expected
 > to help and did not: drift is only ~1.5 Hz on both voxels, and enabling it made
 > LCModel's linewidth *worse* on both (0.067 → 0.086 ppm, 0.186 → 0.201). Enable
