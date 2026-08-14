@@ -190,9 +190,15 @@ def run(args: argparse.Namespace) -> int:
 
     if not args.no_fit:
         first = results[voxels[0][0]]
+        # ⚠️ ECCDON=.FALSE. whenever this pipeline has already corrected.
+        # control.py's default is .TRUE. to reproduce the lab's reference file
+        # bit-for-bit, and that reference specifies no FILH2O -- so LCModel's own
+        # eddy-current correction is either inert or unaudited. With per-frame
+        # ECC applied here it would be a SECOND, different correction on top of
+        # ours. Left .TRUE. through the first SVS fits; see docs/svs.md.
         template = LCModelControl(
             basis=args.basis or _default_basis(), raw=Path("/dev/null"),
-            title=scan_id, hzpppm=first.hzppm,
+            title=scan_id, hzpppm=first.hzppm, eccdon=args.no_ecc,
             deltat=1.0 / first.spectral_width, nunfil=first.points)
         fits = fit_regions(combos, template, out_dir / f"{scan_id}_svs",
                            scan_id=scan_id, binary=args.lcmodel,
