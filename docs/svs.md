@@ -95,21 +95,36 @@ and between repeats within one subject.
 reference.** Without it there is no water-referenced coil combination, no
 acquired-reference ECC, no PWS and no route to absolute quantification.
 
-**That gap is closable in this study design, and the geometry already permits
-it.** `svs8`'s PRESS centre is **0.00 mm** from the MRSI grid centre with
-identical direction cosines — its unsuppressed water reference is co-located with
-the MRSI `middle3x3` region. So the focal-MRSI regional spectrum could be given
-the water-referenced treatment the SVS path already implements:
+The geometry of *this* study would permit closing that gap: `svs8`'s PRESS centre
+is **0.00 mm** from the MRSI grid centre with identical direction cosines, so its
+unsuppressed water reference is co-located with the MRSI `middle3x3` region and
+could in principle drive water-referenced combination, ECC and PWS on the focal
+MRSI.
 
-* water-referenced coil combination in place of the legacy magnitude-weighted one;
-* acquired-reference ECC instead of residual-water ECC;
-* PWS on the regional spectrum.
+> ### ❌ Decided against — the MRSI recon stays as it is (RH, 2026-08-14)
+>
+> **Unsuppressed water will not be present in every study.** A recon path that
+> depended on it would run one way where a single-voxel series happens to have
+> been acquired and another way where it has not — which is the
+> two-conditions-that-cannot-be-pooled problem this project has already paid for
+> once, in the segmentation lists. The MRSI recon's internal residual-water ECC
+> works everywhere and stays the single path.
+>
+> This is **not** a judgement that the idea is wrong; it is that the input cannot
+> be relied on. Do not re-open it on the strength of the geometry alone.
+>
+> 📋 **Protocol note for future acquisitions.** The right place to fix this is at
+> the scanner, not in the recon: acquire a **separate non-SPF water reference**
+> intended to serve the SPF acquisition. An SPF series cannot supply its own —
+> that absence is the whole limitation — so it has to be a distinct acquisition.
+> If that becomes standard, revisit this with the reference as a *reliable* input
+> rather than an incidental one.
 
-⚠️ Two caveats before anyone builds it. The volumes are **not** matched — 13×13×10
-(1.69 mL) against a 15×15×10 3×3 block (2.25 mL), and the MRSI PSF is wider than
-nominal (Fermi FWHM 1.47 acquired voxels) — so the reference is co-located but not
-co-extensive. And it only applies where a voxel was prescribed: `svs9` sits 20 mm
-from the grid centre and is no reference for anything else.
+Two things any future attempt still has to handle. The volumes are **not**
+matched — 13×13×10 (1.69 mL) against a 15×15×10 3×3 block (2.25 mL), and the MRSI
+PSF is wider than nominal (Fermi FWHM 1.47 acquired voxels) — so a co-located
+reference is not a co-extensive one. And it only applies where a voxel was
+prescribed: `svs9` sits 20 mm from the grid centre and is a reference for nothing.
 
 ## Outputs
 
