@@ -219,7 +219,8 @@ def read_freesurfer_lut(path=None, home=None) -> dict[int, tuple[float, float, f
 
 def render_panel_E(t1: Volume, labels: Volume, geom: MRSIGeometry, *,
                    fov: float = 90.0, px: int = 500, alpha: float = 0.45,
-                   lut=None, show_subvoxels: bool = True, home=None):
+                   lut=None, show_subvoxels: bool = True, home=None,
+                   title: str | None = None):
     """**Panel E — the subcortical segmentation, zoomed, on the MRSI plane.**
 
     The check this exists for is not "is the segmentation good" but **does it
@@ -262,14 +263,17 @@ def render_panel_E(t1: Volume, labels: Volume, geom: MRSIGeometry, *,
     press = np.vstack([press, press[:1]])
     ax.plot(press[:, 0], press[:, 1], color="yellow", lw=2.0)
     _orientation_markers(ax, plane)
-    ax.set_title("E  subcortical segmentation, MRSI plane", fontsize=9)
+    # Titled by the caller when it is not Figure 2's panel E: the same render
+    # serves a single-voxel PRESS box, and labelling that "E" would be wrong.
+    ax.set_title(title or "E  subcortical segmentation, MRSI plane", fontsize=9)
     ax.set_xticks([]); ax.set_yticks([])
     return fig, {"plane": plane, "seg": seg}
 
 
 def render_panel_D(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
                    clip=None, fov: float = 100.0, px: int = 400,
-                   show_subvoxels: bool = True, show_macro: bool = True):
+                   show_subvoxels: bool = True, show_macro: bool = True,
+                   title: str | None = None):
     import matplotlib.pyplot as plt
 
     win = resolve_window(t1.data, level, window, clip)
@@ -289,5 +293,5 @@ def render_panel_D(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
     press = press_polygon(geom, pl)
     press = np.vstack([press, press[:1]])
     ax.plot(press[:, 0], press[:, 1], color="yellow", lw=2.0)
-    ax.set_title("D  analyzed voxel grid", fontsize=9)
+    ax.set_title(title or "D  analyzed voxel grid", fontsize=9)
     return fig, {"oblique": pl, "window": win, "gray": [gray]}

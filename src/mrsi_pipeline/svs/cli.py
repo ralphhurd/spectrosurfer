@@ -231,13 +231,15 @@ def _render(args, data_dir: Path, out_dir: Path, scan_id: str,
             # The box is small, so the view is tighter than the MRSI panels'.
             fov = float(np.max(geom.press_size)) * 4.0
             fig, _ = render_panel_D(t1, geom, fov=fov, show_subvoxels=False,
-                                    show_macro=False)
+                                    show_macro=False,
+                                    title=f"SVS {series} — PRESS box on T1")
             path = figs / f"{prefix}_svs{series}_box.png"
             fig.savefig(path, dpi=150)
             print(f"wrote {path}", file=sys.stderr)
             if labels is not None:
-                fig, _ = render_panel_E(t1, labels, geom, fov=fov,
-                                        show_subvoxels=False)
+                fig, _ = render_panel_E(
+                    t1, labels, geom, fov=fov, show_subvoxels=False,
+                    title=f"SVS {series} — PRESS box on the segmentation")
                 path = figs / f"{prefix}_svs{series}_seg.png"
                 fig.savefig(path, dpi=150)
                 print(f"wrote {path}", file=sys.stderr)
