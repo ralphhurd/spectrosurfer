@@ -83,10 +83,16 @@ def discover_exam_inputs(data_dir: str | Path, exam: str) -> ExamInputs:
     result = ExamInputs(exam=str(exam))
 
     # P-file: <exam>_*_pfile.7 directory containing a P*.7 file.
-    for pdir in sorted(data_dir.glob(f"{exam}_*pfile.7")):
+    # Skip single-voxel series: one study directory may hold the MRSI and its
+    # SVS acquisitions together, and Figure 2 is about the MRSI grid. See
+    # io.config.discover_pfile for the ordering trap this shares.
+    from ..io.config import series_number
+    from ..svs.pfile import is_single_voxel
+
+    for pdir in sorted(data_dir.glob(f"{exam}_*pfile.7"), key=series_number):
         if pdir.is_dir():
             p7 = sorted(pdir.glob("P*.7"))
-            if p7:
+            if p7 and is_single_voxel(p7[0]) is not True:
                 result.pfile = p7[0]
                 break
 

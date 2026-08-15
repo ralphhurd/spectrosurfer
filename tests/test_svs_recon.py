@@ -364,3 +364,48 @@ def test_reconstruct_reports_the_lineshape_ratio():
         spectral_width=sw, hzppm=127.8)
     assert result.lineshape_ratio == pytest.approx(1.0, abs=0.05)
     assert result.lineshape_ratio < PWS_LINESHAPE_WARN
+
+
+# --- one study directory holding MRSI and SVS together --------------------
+
+def test_discover_pfile_orders_series_numerically(tmp_path):
+    """Lexical order puts series 11 before series 5 — and that picks the wrong file.
+
+    Not cosmetic: with five series in one directory the MRSI recon would have
+    reconstructed a single-voxel acquisition, silently.
+    """
+    from mrsi_pipeline.io.config import all_pfiles, series_number
+
+    for series in (5, 8, 9, 11, 12):
+        d = tmp_path / f"32599_{series}_1_pfile.7"
+        d.mkdir()
+        (d / f"P{series:05d}.7").write_bytes(b"")
+    assert [series_number(p.parent)[0] for p in all_pfiles(tmp_path)] == [5, 8, 9, 11, 12]
+
+
+@pytest.mark.skipif(_pfile(8) is None, reason=f"SVS example data not under {DATA_DIR}")
+def test_the_two_tools_split_one_directory():
+    """MRSI discovery skips single-voxel files and SVS discovery skips the MRSI."""
+    from mrsi_pipeline.imaging.pfile import read_mrsi_geometry
+    from mrsi_pipeline.io.config import discover_pfile
+    from mrsi_pipeline.svs.cli import discover_svs
+
+    mrsi = discover_pfile(DATA_DIR)
+    assert mrsi is not None
+    assert read_mrsi_geometry(mrsi).matrix != (1, 1), "picked a single-voxel file"
+
+    series = [s for s, _ in discover_svs(DATA_DIR)]
+    assert series and mrsi.parent.name.split("_")[1] not in series
+
+
+def test_is_single_voxel_distinguishes_unreadable_from_not_single(tmp_path):
+    """None means "could not tell" — which must not be read as "not single voxel".
+
+    That distinction is what stops a corrupt or truncated file from being
+    silently adopted as the MRSI acquisition.
+    """
+    from mrsi_pipeline.svs.pfile import is_single_voxel
+
+    junk = tmp_path / "P00000.7"
+    junk.write_bytes(b"not a pfile")
+    assert is_single_voxel(junk) is None

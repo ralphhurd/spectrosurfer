@@ -6,6 +6,8 @@ the CLI, and the GUI without pulling in pandas.
 
 from __future__ import annotations
 
+import re
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -128,23 +130,75 @@ def detect_scan_id(data_dir: str | Path) -> str | None:
     return None
 
 
-def discover_pfile(data_dir: str | Path) -> Path | None:
-    """Find the GE P-file in a study directory, if one is present.
+def series_number(path: Path) -> tuple[int, str]:
+    """Sort key for ``<exam>_<series>_*`` directories, **numeric on the series**.
 
-    The pfile lives in a ``<exam>_*pfile.7/`` subdirectory holding a ``P*.7``
-    file (the same layout the imaging tab discovers). Pure globbing — no GE
-    header parsing here — so the dependency-light config module can record the
-    path without pulling in the optional ``imaging`` extra.
+    ⚠️ Plain lexical sorting puts ``32599_11_1_pfile.7`` before
+    ``32599_5_1_pfile.7``. Once a study carries more than nine series that is not
+    cosmetic: it changes which P-file discovery returns.
     """
+    match = re.match(r"^(\d+)_(\d+)_", path.name)
+    return (int(match.group(2)), path.name) if match else (1 << 30, path.name)
+
+
+def all_pfiles(data_dir: str | Path) -> list[Path]:
+    """Every ``P*.7`` under a ``*pfile.7/`` subdirectory, in series order."""
     data_dir = Path(data_dir).expanduser()
     if not data_dir.is_dir():
+        return []
+    found = []
+    for pdir in sorted((p for p in data_dir.glob("*pfile.7") if p.is_dir()),
+                       key=series_number):
+        p7 = sorted(pdir.glob("P*.7"))
+        if p7:
+            found.append(p7[0])
+    return found
+
+
+def discover_pfile(data_dir: str | Path) -> Path | None:
+    """Find the **MRSI** P-file in a study directory, if one is present.
+
+    🔑 One study directory may hold the MRSI *and* its single-voxel series —
+    ``<exam>_5_1_pfile.7`` beside ``<exam>_8_1``, ``_9_1``, ``_11_1``, ``_12_1``.
+    Single-voxel files are skipped here, and ``mrsi-svs`` skips this one, so both
+    tools can be pointed at the same folder.
+
+    ⚠️ **This used to return the first match in lexical order**, which with more
+    than nine series meant ``32599_11_1`` (single voxel) rather than
+    ``32599_5_1`` (the MRSI) — the MRSI recon would then have silently
+    reconstructed a single-voxel acquisition. Two things prevent that now:
+    numeric ordering, and an actual check of the acquisition matrix.
+
+    The matrix check needs the GE header parser, which lives behind the optional
+    ``imaging`` extra. Without it the ordering still applies and a warning is
+    issued — better a stated guess than a silent one.
+    """
+    candidates = all_pfiles(data_dir)
+    if not candidates:
         return None
-    for pdir in sorted(data_dir.glob("*pfile.7")):
-        if pdir.is_dir():
-            p7 = sorted(pdir.glob("P*.7"))
-            if p7:
-                return p7[0]
-    return None
+    try:
+        from ..svs.pfile import is_single_voxel
+    except Exception:
+        warnings.warn(
+            "cannot check acquisition matrix (needs the 'imaging' extra); "
+            f"assuming {candidates[0].parent.name} is the MRSI acquisition",
+            RuntimeWarning, stacklevel=2)
+        return candidates[0]
+
+    unknown = []
+    for path in candidates:
+        single = is_single_voxel(path)
+        if single is False:
+            return path
+        if single is None:
+            unknown.append(path)
+    if unknown:
+        warnings.warn(
+            f"no MRSI P-file identified in {Path(data_dir).name}; "
+            f"{unknown[0].parent.name} could not be read, using it",
+            RuntimeWarning, stacklevel=2)
+        return unknown[0]
+    return None  # every P-file here is single voxel
 
 
 #: Marks a tissue file supplied by hand rather than generated here — typically

@@ -142,6 +142,23 @@ def read_svs_layout(path: str | Path) -> SVSLayout:
     return layout
 
 
+def is_single_voxel(path: str | Path) -> bool | None:
+    """Is this P-file a single voxel? ``None`` when the header cannot be read.
+
+    The discriminator both discovery paths use to let one study directory hold
+    the MRSI *and* its single-voxel series. ``None`` rather than ``False`` on a
+    failure so a caller can tell "not single voxel" from "could not tell" — the
+    difference between skipping a file and silently reconstructing the wrong one.
+    """
+    try:
+        read_svs_layout(path)
+    except NotSingleVoxel:
+        return False
+    except Exception:
+        return None
+    return True
+
+
 def read_coil_frames(path: str | Path, coil: int,
                      layout: SVSLayout | None = None) -> np.ndarray:
     """One coil's frames as ``(frames_per_coil - 1, points)`` complex.
