@@ -94,13 +94,13 @@ class ReconTab(QWidget):
         # when the study has none, which also tells the user at a glance whether
         # this exam carries any.
         self.svs_btn = QPushButton("Single voxels")
-        self.svs_btn.setToolTip(
-            "Reconstruct and fit every single-voxel (SVS) series in this study: "
-            "water-referenced coil combination, per-frame ECC, pure water "
-            "subtraction, then the same LCModel basis and control as the MRSI.\n\n"
-            "Needs the study segmented first for tissue composition and panel E, "
-            "exactly as the MRSI does.")
         self.svs_btn.clicked.connect(self.run_svs)
+        # ⚠️ Explicitly disabled until a study is chosen. Qt buttons default to
+        # enabled, so without this the button is live before anything has been
+        # discovered and then flips off — the one state worse than "off" is
+        # "off after briefly looking on".
+        self.svs_btn.setEnabled(False)
+        self._sync_svs()
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
@@ -304,9 +304,35 @@ class ReconTab(QWidget):
         if path:
             self.data_dir_edit.setText(path)
 
+    #: What the single-voxel button does, shown when it is available.
+    _SVS_TIP = ("Reconstruct and fit every single-voxel (SVS) series in this "
+                "study: water-referenced coil combination, per-frame ECC, pure "
+                "water subtraction, then the same LCModel basis and control as "
+                "the MRSI.\n\nSegment the study first for tissue composition "
+                "and panel E, exactly as the MRSI needs.")
+
     def _sync_svs(self) -> None:
-        """Enable the single-voxel button only when the study has such series."""
-        self.svs_btn.setEnabled(self.has_single_voxels())
+        """Enable the single-voxel button, and say why when it is disabled.
+
+        🔑 **A greyed button with no reason is a support question.** The usual
+        cause is simply that this study has no single-voxel series — several
+        do not, including the original ``mrsi_data/testcsi_test`` that the
+        manual's examples use, where the SVS acquisitions live in a different
+        copy of the study. The tooltip now names the directory it looked in.
+        """
+        data_dir = self.data_dir_edit.text().strip()
+        found = self.has_single_voxels()
+        self.svs_btn.setEnabled(found)
+        if found:
+            self.svs_btn.setToolTip(self._SVS_TIP)
+        elif not data_dir:
+            self.svs_btn.setToolTip("Choose a study directory first.")
+        else:
+            self.svs_btn.setToolTip(
+                f"No single-voxel (1x1) P-file in {data_dir}.\n\nThe MRSI "
+                f"acquisition alone does not enable this: a study needs its own "
+                f"SVS series, delivered as extra <exam>_<series>_*pfile.7 "
+                f"directories beside the MRSI's.")
 
     def _discover(self) -> None:
         from ..io.config import detect_scan_id, discover_pfile
@@ -465,7 +491,13 @@ class ReconTab(QWidget):
             from ..svs.cli import discover_svs
 
             return bool(discover_svs(data_dir))
-        except Exception:
+        except Exception as exc:
+            # ⚠️ Do not let a real failure look like "this study has none".
+            # Reading P-file headers can fail for its own reasons, and silently
+            # returning False would present that as a study without SVS.
+            self.svs_btn.setToolTip(
+                f"Could not read the P-file headers in {data_dir}:\n"
+                f"{type(exc).__name__}: {exc}")
             return False
 
     def run_svs(self) -> None:

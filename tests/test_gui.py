@@ -334,3 +334,28 @@ def test_svs_argv_omits_the_grid_only_settings(qtbot, tmp_path):
     for grid_only in ("--no-fermi", "--fermi-diameter", "--workers",
                       "--prewhiten", "--ecc-zf", "--reuse"):
         assert grid_only not in argv, f"{grid_only} is meaningless for a voxel"
+
+
+def test_svs_button_says_why_it_is_disabled(qtbot, tmp_path):
+    """A greyed button with no reason is a support question.
+
+    The usual cause is benign — this study has no single-voxel series — but the
+    user cannot tell that from a grey button, and several real studies are in
+    exactly that state.
+    """
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+
+    # Before anything is chosen: off, and says so rather than looking broken.
+    assert not tab.svs_btn.isEnabled()
+    assert "study directory" in tab.svs_btn.toolTip()
+
+    study = tmp_path / "no-svs-here"
+    study.mkdir()
+    tab.data_dir_edit.setText(str(study))
+    assert not tab.svs_btn.isEnabled()
+    tip = tab.svs_btn.toolTip()
+    assert str(study) in tip, "the tooltip must name the directory it looked in"
+    assert "single-voxel" in tip
