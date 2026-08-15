@@ -89,6 +89,18 @@ class ReconTab(QWidget):
         actions = QHBoxLayout()
         self.run_btn = QPushButton("Reconstruct && fit")
         self.run_btn.clicked.connect(self.run)
+        # Single-voxel series live in the same study directory, so reconstructing
+        # them is one more button rather than a trip to the terminal. Disabled
+        # when the study has none, which also tells the user at a glance whether
+        # this exam carries any.
+        self.svs_btn = QPushButton("Single voxels")
+        self.svs_btn.setToolTip(
+            "Reconstruct and fit every single-voxel (SVS) series in this study: "
+            "water-referenced coil combination, per-frame ECC, pure water "
+            "subtraction, then the same LCModel basis and control as the MRSI.\n\n"
+            "Needs the study segmented first for tissue composition and panel E, "
+            "exactly as the MRSI does.")
+        self.svs_btn.clicked.connect(self.run_svs)
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
@@ -97,6 +109,7 @@ class ReconTab(QWidget):
         self.progress.setMaximumWidth(220)
         self.status = QLabel("")
         actions.addWidget(self.run_btn)
+        actions.addWidget(self.svs_btn)
         actions.addWidget(self.progress)
         actions.addWidget(self.status, stretch=1)
         root.addLayout(actions)
@@ -291,6 +304,10 @@ class ReconTab(QWidget):
         if path:
             self.data_dir_edit.setText(path)
 
+    def _sync_svs(self) -> None:
+        """Enable the single-voxel button only when the study has such series."""
+        self.svs_btn.setEnabled(self.has_single_voxels())
+
     def _discover(self) -> None:
         from ..io.config import detect_scan_id, discover_pfile
 
@@ -299,6 +316,7 @@ class ReconTab(QWidget):
         self.pfile_label.setText(pfile.name if pfile else "— none found —")
         if pfile and not self.scan_id_edit.text().strip():
             self.scan_id_edit.setText(detect_scan_id(data_dir) or "")
+        self._sync_svs()
 
     # --- what this stage hands to the next -------------------------------
 
@@ -419,6 +437,41 @@ class ReconTab(QWidget):
             argv += ["--gm-gate", "--gm-min", str(g.gm_min)]
         return argv
 
+    def build_svs_argv(self) -> list[str]:
+        """The ``mrsi-svs`` command line these controls describe.
+
+        Deliberately a *subset* of the fields: data dir, output root, scan id,
+        basis. The recon settings above it (Fermi, ECC, prewhitening, workers)
+        are k-space and grid concepts that a single voxel does not have, so
+        passing them would imply a control that does not exist.
+        """
+        argv = ["--data-dir", self.data_dir_edit.text().strip()]
+        if self.out_dir_edit.text().strip():
+            argv += ["--out-dir", self.out_dir_edit.text().strip()]
+        else:
+            argv += ["--out-dir", str(self.output_root())]
+        if self.scan_id_edit.text().strip():
+            argv += ["--scan-id", self.scan_id_edit.text().strip()]
+        if self.basis_edit.text().strip():
+            argv += ["--basis", self.basis_edit.text().strip()]
+        return argv
+
+    def has_single_voxels(self) -> bool:
+        """Whether this study holds any single-voxel series."""
+        data_dir = self.data_dir_edit.text().strip()
+        if not data_dir:
+            return False
+        try:
+            from ..svs.cli import discover_svs
+
+            return bool(discover_svs(data_dir))
+        except Exception:
+            return False
+
+    def run_svs(self) -> None:
+        """Reconstruct and fit the single-voxel series."""
+        self._start(self.build_svs_argv(), kind="svs")
+
     def run(self) -> None:
         if not self.data_dir_edit.text().strip():
             self.status.setText("Choose a study directory first.")
@@ -426,16 +479,26 @@ class ReconTab(QWidget):
         if self._thread is not None:
             return  # already running; the button is disabled, but be certain
 
+        self._start(self.build_argv(), kind="recon")
+
+    def _start(self, argv: list[str], *, kind: str) -> None:
+        if not self.data_dir_edit.text().strip():
+            self.status.setText("Choose a study directory first.")
+            return
+        if self._thread is not None:
+            return
+
         self.log.setPlainText("Running…")
         self.progress.setValue(0)
         self.status.setText("starting…")
         self.run_btn.setEnabled(False)
+        self.svs_btn.setEnabled(False)
 
         # The fit is minutes long, so it runs off the GUI thread: a frozen window
         # is indistinguishable from a hung one, and this tab's whole point is
         # watching a long job.
         self._thread = QThread(self)
-        self._worker = _ReconWorker(self.build_argv())
+        self._worker = _ReconWorker(argv, kind=kind)
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
         self._worker.progress.connect(self._on_progress)
@@ -454,13 +517,14 @@ class ReconTab(QWidget):
         self._worker = None
 
         self.run_btn.setEnabled(True)
+        self.svs_btn.setEnabled(self.has_single_voxels())
         if log:
             self.log.setPlainText(log)
             self.log.verticalScrollBar().setValue(0)
         if error:
             self.status.setText(f"Error: {error}")
             self.run_finished.emit(code)
-            QMessageBox.warning(self, "Recon error", error)
+            QMessageBox.warning(self, "Reconstruction error", error)
             return
         self.progress.setValue(100 if code == 0 else self.progress.value())
         self.status.setText("Done." if code == 0 else f"Failed (exit {code}).")
@@ -483,7 +547,8 @@ class _ReconWorker(QObject):
     progress = Signal(int, str)
     finished = Signal(int, str, str)  # exit code, log text, error text
 
-    def __init__(self, argv: list[str]) -> None:
+    def __init__(self, argv: list[str], *, kind: str = "recon") -> None:
+        self._kind = kind
         super().__init__()
         self._argv = argv
 
@@ -491,13 +556,23 @@ class _ReconWorker(QObject):
         import contextlib
         import io
 
-        from ..recon import cli
+        if self._kind == "svs":
+            from ..svs import cli
+        else:
+            from ..recon import cli
 
         out, err = io.StringIO(), io.StringIO()
         code, error = 0, ""
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                code = cli.main(self._argv, progress=self._report)
+                if self._kind == "svs":
+                    # mrsi-svs has no progress callback: it is a handful of
+                    # voxels, not 99 sub-voxels, so there is nothing to report
+                    # between "started" and "done".
+                    self.progress.emit(0, "reconstructing single voxels…")
+                    code = cli.main(self._argv)
+                else:
+                    code = cli.main(self._argv, progress=self._report)
         except SystemExit as exc:  # argparse and _config_for both use it
             # NoRegionFiles no longer reaches here — cli.run() handles it and
             # returns 0, so an unsegmented study finishes cleanly with a note

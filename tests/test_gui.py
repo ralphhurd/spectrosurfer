@@ -298,3 +298,39 @@ def test_anatomy_finds_the_cached_segmentation(qtbot, tmp_path):
     win.recon.out_dir_edit.setText(str(out))
     win.anatomy.scan_id_edit.setText("s01")
     assert win.anatomy.labels_path() == cached
+
+
+def test_svs_button_is_enabled_only_for_a_study_that_has_single_voxels(qtbot, tmp_path):
+    """The button doubles as an answer to "does this exam carry SVS at all?"."""
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+
+    study = tmp_path / "study"
+    study.mkdir()
+    tab.data_dir_edit.setText(str(study))
+    assert not tab.svs_btn.isEnabled()          # nothing there
+    assert tab.has_single_voxels() is False
+
+
+def test_svs_argv_omits_the_grid_only_settings(qtbot, tmp_path):
+    """Fermi, ECC, prewhitening and workers are k-space concepts.
+
+    A single voxel has no k-space, so passing them would imply a control that
+    does not exist. The SVS command line is deliberately a subset.
+    """
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.data_dir_edit.setText(str(tmp_path))
+    tab.out_dir_edit.setText(str(tmp_path / "out"))
+    tab.scan_id_edit.setText("testcsi53")
+
+    argv = tab.build_svs_argv()
+    assert "--data-dir" in argv and "--out-dir" in argv
+    assert argv[argv.index("--scan-id") + 1] == "testcsi53"
+    for grid_only in ("--no-fermi", "--fermi-diameter", "--workers",
+                      "--prewhiten", "--ecc-zf", "--reuse"):
+        assert grid_only not in argv, f"{grid_only} is meaningless for a voxel"
