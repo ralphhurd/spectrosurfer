@@ -186,3 +186,33 @@ def test_recon_writes_panel_c_into_the_figures_directory(tmp_path, monkeypatch):
     cli._render_spectra(args, result, None, None, noise, out_root, "testcsi53", 127.765)
 
     assert seen["out"] == out_root / "32599_figures" / "32599_panelC.png"
+
+
+def test_cell_16_16_is_the_prescription_centre():
+    """The isocenter cell is (16,16), and it is geometry, not convention.
+
+    ``center_index`` is ``zerofill // 2``, and ``cell_center`` is defined so
+    that cell is exactly at ``geom.center`` — the prescription centre read from
+    the P-file. Pinning it synthetically means the integration test is no longer
+    the only thing standing between a numbering change and silently shifted
+    labels, and unlike that test this needs no data on disk.
+    """
+    import numpy as np
+
+    from mrsi_pipeline.imaging.pfile import MRSIGeometry
+
+    geom = MRSIGeometry(
+        center=np.array([23.5, 1.9, -14.2]), row_dir=np.array([-1.0, 0, 0]),
+        col_dir=np.array([0.0, -0.972, -0.234]), normal=np.array([0, 0, 1.0]),
+        fov=(160.0, 160.0), slice_thickness=10.0, matrix=(16, 16), zerofill=32,
+        press_center=np.array([23.5, 1.9, -14.2]),
+        press_size=np.array([45.0, 50.0, 10.0]), psd="PROBE-sL3", revision=30.0,
+    )
+    assert geom.center_index == 16
+    assert np.allclose(geom.cell_center(16, 16), geom.center)
+    # One cell away is one voxel away — no half-cell offset hiding in there.
+    assert np.linalg.norm(geom.cell_center(17, 16) - geom.center) == \
+        pytest.approx(geom.voxel_size[0])
+
+    cols = sorted({ix for ix, _ in geom.analyzed_indices()})
+    assert cols[0] == 12 and cols[-1] == 20, "9-wide grid must be 12..20"

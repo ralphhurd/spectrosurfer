@@ -21,7 +21,7 @@ DATA_DIR = Path(os.environ.get("MRSI_TEST_DATA", "/Users/ralphh/Desktop/mrsi_dat
 #: that is now the real division: the study directory holds the acquisition
 #: (P-file, T1, phase map), everything analysable is produced into an out-dir.
 OUT_DIR = Path(os.environ.get("MRSI_TEST_OUT",
-                             "/Users/ralphh/Desktop/out/recon_testcsi53"))
+                             "/Users/ralphh/Desktop/out/manual_testcsi53"))
 SCAN_ID = "testcsi53"
 
 def _reference_csv_present() -> bool:
@@ -81,14 +81,23 @@ def test_mask_value_join_direction(result):
 def test_isocenter_is_grid_center(result):
     """Cheap QC gate from recon-plan §3.5: isocenter must sit at the grid center.
 
-    Currently (17,17) for this study after the recon-numbering fix. This is the
-    assertion that catches an upstream regression — an off-by-one here produces
-    entirely plausible numbers, so it must be checked explicitly rather than
-    inferred from results looking reasonable.
+    🔑 **It is (16,16), and that is geometry rather than convention.**
+    ``center_index`` is ``zerofill // 2`` = 16 for a 32x32 grid, and
+    ``cell_center(16, 16)`` lands **0.000 mm** from the P-file's prescription
+    centre; cell (17,17) is 7.07 mm away, one diagonal voxel.
+
+    ⚠️ This test asserted **17** until 2026-08-15, and passed — because
+    ``MRSI_TEST_OUT`` pointed at an output directory from 30 July whose labels
+    were written under a different numbering. Current code produces 12..20.
+    A test reading a stale artifact validates the artifact, not the code; the
+    default now points at a freshly reconstructed output.
+
+    An off-by-one here produces entirely plausible numbers, which is why it is
+    checked explicitly rather than inferred from results looking reasonable.
     """
     g = result.grid
-    assert (g.col_min + g.col_max) / 2 == pytest.approx(17.0)
-    assert (g.row_min + g.row_max) / 2 == pytest.approx(17.0)
+    assert (g.col_min + g.col_max) / 2 == pytest.approx(16.0)
+    assert (g.row_min + g.row_max) / 2 == pytest.approx(16.0)
 
 
 def test_caudate_selection_matches_workbook():
