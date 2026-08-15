@@ -111,6 +111,66 @@ kept it. The CLI warns above `PWS_LINESHAPE_WARN` (1.25).
 ⚠️ **Prefer this to the CSF fraction.** CSF fraction is a proxy and a poor one:
 `UR3x3` is 36 % CSF and fits all five metabolites. This measures the failure.
 
+### 🔑 The re-shimmed pair (series 11/12) — and why it is not the clean test it looks
+
+testcsi53 carries **four** single-voxel series: 8 and 9 under the MRSI's shim,
+then 11 and 12 at the same two prescriptions after re-shimming. Series 11 is the
+caudate voxel with **identical composition to series 9** — caud 44 %, 12.1 % CSF.
+
+| caudate | svs9 | svs11 |
+|---|---|---|
+| lineshape ratio | **2.06** | **1.11** |
+| LCModel FWHM | 0.172 | **0.086** |
+| GPC+Pch | fail (999 %SD) | **0.248 @ 14** |
+| MYO | fail (999 %SD) | **0.659 @ 29** |
+| Gln | fail (999 %SD) | 0.226 @ 75 |
+
+**Three metabolites go from total failure to fitted at the same CSF fraction**,
+which is an independent third refutation of the CSF explanation. The
+`lineshape_ratio` moved 2.06 → 1.11, i.e. the metric introduced to predict this
+did predict it. The centre voxel, which had nothing to fix, got marginally
+*worse* (svs8 → svs12: FWHM 0.067 → 0.076).
+
+> ⚠️ **What changed is NOT established, and an earlier version of this note said
+> it was.** It claimed only 1st-order shims were re-optimised, and concluded the
+> off-resonance water must therefore be local rather than remote. The data do not
+> support that:
+>
+> * series 4 is **`GE HOSpatch FOV28`**, 128×128 at 3.29 mm;
+> * series 10, acquired 52 minutes later and immediately before series 11, is
+>   **`GE HOS FOV28`**, 64×64 at **6.59 mm**.
+>
+> A different shim *routine*, at half the resolution in every dimension. RH's
+> reading: series 10 probably ran **before the HOS patch, over the single-voxel
+> mask** — a shim-optimisation input, not a verification, and too coarse to be
+> useful as a field map either way.
+>
+> ⟹ **There is no map of the field under which series 11 and 12 were acquired.**
+> The svs9-vs-svs11 improvement cannot be attributed to any particular shim
+> order. Pending the operator's confirmation, treat it as "re-shimmed, details
+> unknown".
+
+#### Shim is a confound in the existing comparison too
+
+The MRSI shims over its **slab**; a single voxel shims over the **voxel**. So
+SVS-vs-MRSI has never been a shim-matched comparison, and the re-shimmed pair
+shows the effect is large enough to matter. Add it to the limits.
+
+#### ⚠️ Requirements for the proposed SVS-vs-SPF run
+
+The appeal of that experiment is that it varies **exactly one thing**. Shim will
+destroy that unless it is controlled:
+
+1. **Acquire both arms under one shim**, on one prescription, without
+   re-shimming between them. If the shim is to be studied, give it its own arm
+   rather than letting it ride along.
+2. **Record the shim mask** — voxel or slab — for every acquisition. It differs
+   between SVS and MRSI by construction.
+3. **Acquire a verification field map after any re-shim**, at the `HOSpatch`
+   resolution (3.29 mm), not the 6.59 mm mapping resolution. Without it the
+   field the data were taken under is unknown, which is where this pair ended up.
+4. Keep the **duplicates** for a noise floor, as already planned.
+
 > ### 📋 Protocol proposal (RH, 2026-08-14)
 > CHESS flip angles are chosen to include CSF, giving a relatively T1-insensitive
 > residual; the sLASER default moved to VAPOR, and whether this study switched
