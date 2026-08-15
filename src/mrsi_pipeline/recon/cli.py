@@ -193,7 +193,7 @@ def main(argv: list[str] | None = None,
     The callback exists for the GUI: fitting a grid is minutes, and a frozen
     window is indistinguishable from a hung one.
     """
-    from ..io.config import detect_scan_id, discover_pfile
+    from ..io.config import NoRegionFiles, detect_scan_id, discover_pfile
     from ..lcmodel.assemble import write_assembled_csv
     from ..lcmodel.control import LCModelControl, basis_hzpppm
     from ..lcmodel.study import fit_grid, summarize
@@ -279,7 +279,20 @@ def main(argv: list[str] | None = None,
     # study while the CSV we just wrote lives in the output root, and
     # from_scan_dir would also insist on finding an existing CSV — the very thing
     # this path exists to stop needing.
-    config = _config_for(data_dir, scan_id, csv_path, pfile, _gates_from(args))
+    try:
+        config = _config_for(data_dir, scan_id, csv_path, pfile, _gates_from(args))
+    except NoRegionFiles as exc:
+        # 🔑 No region files yet is the NORMAL state of a freshly downloaded
+        # study, not an error. The fits are the expensive deliverable and they
+        # are already on disk; refusing to finish here reported "Error" over a
+        # successful 99-voxel run and left the user with no idea the CSV was
+        # written. Say what is missing and what produces it.
+        print(f"# ROI join skipped: {exc}", file=sys.stderr)
+        print(f"# The fits are complete and written to {csv_path}. Run the "
+              f"Anatomy tab (or mrsi-segment) into this output directory to "
+              f"produce the region files, then the Results tab.", file=sys.stderr)
+        report(1.0, "fits done; segment the study to get ROI results")
+        return 0
     pipeline = run_pipeline(config, spatial_noise=noise)
     _write_gate_report(pipeline, config.gates, out_root, scan_id)
 
@@ -527,11 +540,15 @@ def _config_for(data_dir: Path, scan_id: str, csv_path: Path, pfile: Path,
     """
     from ..io.config import PipelineConfig
 
+    from ..io.config import NoRegionFiles
+
     kwargs = {"gates": gates} if gates is not None else {}
     try:
         return PipelineConfig.from_recon(
             data_dir, scan_id, csv_path, pfile_path=pfile,
             generated_dir=Path(csv_path).parent, **kwargs)
+    except NoRegionFiles:
+        raise  # a stage, not a failure — the caller decides
     except ValueError as exc:
         raise SystemExit(f"error: {exc}") from exc
 

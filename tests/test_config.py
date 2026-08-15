@@ -87,3 +87,49 @@ def test_tokens_are_discovered_across_both_trees(tmp_path):
     tokens = discover_structure_tokens(data, "s", gen)
     assert set(tokens) == {"middle3x3", "put", "caud"}
     assert tokens.count("put") == 1
+
+
+def test_scan_id_falls_back_to_the_directory_name(tmp_path):
+    """A freshly downloaded study has no derived files to name itself from.
+
+    🔑 Every other source in detect_scan_id is a *derived* file, so a study that
+    has only been downloaded returned None and callers used the literal string
+    "scan". Two such studies sharing an output directory then wrote
+    scan_r_subcort.csv over each other, silently — the same collision this
+    project has already been bitten by once.
+    """
+    from mrsi_pipeline.io.config import detect_scan_id
+
+    study = tmp_path / "testcsi52"
+    (study / "32440_4_1_pfile.7").mkdir(parents=True)
+    assert detect_scan_id(study) == "testcsi52"
+
+    # ⚠️ But only for a directory that holds an acquisition. An empty one still
+    # returns None, so a mistyped path is reported as such instead of running on
+    # under a plausible-looking name.
+    empty = tmp_path / "not-a-study"
+    empty.mkdir()
+    assert detect_scan_id(empty) is None
+
+    # A derived file still wins — it carries the id the analysis already used.
+    (study / "testcsi53_percentages_gm.txt").write_text("mask_value tissue%\n1 1.0\n")
+    assert detect_scan_id(study) == "testcsi53"
+
+
+def test_missing_regions_is_its_own_type(tmp_path):
+    """"Not segmented yet" must be distinguishable from "something is wrong".
+
+    It was a bare ValueError converted to SystemExit, so the recon reported a
+    hard error over a completed fit whose CSV was already written.
+    """
+    import pytest
+
+    from mrsi_pipeline.io.config import NoRegionFiles, PipelineConfig
+
+    study = tmp_path / "study"
+    study.mkdir()
+    csv = study / "s_r_subcort.csv"
+    csv.write_text("Col , Row , NAA\n13 , 13 , 1.0\n")
+    with pytest.raises(NoRegionFiles):
+        PipelineConfig.from_recon(study, "s", csv)
+    assert issubclass(NoRegionFiles, ValueError)  # old handlers still work

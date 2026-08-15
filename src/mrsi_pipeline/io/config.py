@@ -112,11 +112,35 @@ REDUCED_SUFFIX = "_subvoxel_value_selection.txt"
 KNOWN_ROI_ORDER = ["put", "caud", "pal", "thal", "ins", "nacc"]
 
 
+class NoRegionFiles(ValueError):
+    """A study has no tissue-fraction files yet.
+
+    🔑 **Not a failure — a stage.** A freshly downloaded study has a T1, a phase
+    map and P-files and nothing else, so this is its *normal* state until
+    ``mrsi-segment`` runs. It gets its own type so callers can tell "you have not
+    segmented this yet" from "something is wrong", which they could not do when
+    it was a bare ``ValueError`` converted to ``SystemExit``: the recon reported
+    a hard error over a completed 99-voxel fit whose CSV was already on disk.
+    """
+
+
 def detect_scan_id(data_dir: str | Path) -> str | None:
-    """Infer the segmentation scan id from the files in a study directory.
+    """Infer the scan id for a study directory.
 
     Looks for ``<scan>_r_subcort*.csv``, then ``<scan>_percentages_*.txt``, then
-    ``<scan>_<token>_subvoxel_value_selection.txt``.
+    ``<scan>_<token>_subvoxel_value_selection.txt``, and finally falls back to
+    the **directory's own name**.
+
+    🔑 **The fallback is what makes a freshly downloaded study safe.** Every
+    other source here is a *derived* file, so a study that has only been
+    downloaded — a T1, a phase map and P-files, nothing analysed yet — matched
+    none of them and returned ``None``. Callers then used the literal string
+    ``"scan"``, so **every unsegmented study wrote `scan_r_subcort.csv`,
+    `scan_fits/`, `scan_recon_manifest.json`**, and two of them sharing an output
+    directory silently overwrote each other. That is the same collision this
+    project has already been bitten by once, arriving from a different
+    direction. The directory name is stable, study-specific and is what the user
+    types into the GUI anyway.
     """
     data_dir = Path(data_dir).expanduser()
     if not data_dir.is_dir():
@@ -127,7 +151,13 @@ def detect_scan_id(data_dir: str | Path) -> str | None:
         return f.name.split("_percentages_")[0]
     for f in sorted(data_dir.glob("*_subvoxel_value_selection.txt")):
         return f.name.replace("_subvoxel_value_selection.txt", "").rsplit("_", 1)[0]
-    return None
+
+    # ⚠️ Only fall back for a directory that actually holds an acquisition. An
+    # empty or wrong directory must still return None so the caller can say so
+    # plainly — naming it after itself would let a typo'd path run on and fail
+    # later with something less obvious.
+    looks_like_a_study = any(data_dir.glob("*pfile.7")) or any(data_dir.glob("*.dicom"))
+    return data_dir.name or None if looks_like_a_study else None
 
 
 def series_number(path: Path) -> tuple[int, str]:
@@ -515,7 +545,7 @@ class PipelineConfig:
                 where = f"{data_dir.resolve()}"
                 if gen is not None:
                     where += f" or {gen.resolve()}"
-                raise ValueError(
+                raise NoRegionFiles(
                     f"no '{scan_id}_percentages_*.txt' region files found in "
                     f"{where}"
                 )

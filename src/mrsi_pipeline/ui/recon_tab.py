@@ -499,6 +499,9 @@ class _ReconWorker(QObject):
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 code = cli.main(self._argv, progress=self._report)
         except SystemExit as exc:  # argparse and _config_for both use it
+            # NoRegionFiles no longer reaches here — cli.run() handles it and
+            # returns 0, so an unsegmented study finishes cleanly with a note
+            # instead of raising a dialog over a completed fit.
             code, error = 2, str(exc) or "the recon exited early"
         except Exception as exc:  # surface it rather than killing the window
             code, error = 1, f"{type(exc).__name__}: {exc}"
