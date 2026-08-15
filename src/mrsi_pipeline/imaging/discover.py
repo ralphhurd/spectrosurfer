@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+
+from ..io.config import series_number
 from pathlib import Path
 
 
@@ -31,10 +33,29 @@ def detect_exam(data_dir: str | Path) -> str | None:
 class SeriesDir:
     path: Path
     description: str
+    #: In-plane matrix and slice thickness, when the DICOM carried them. Used to
+    #: choose between several phase maps — see :func:`discover_exam_inputs`.
+    rows: int = 0
+    slice_mm: float = 0.0
 
     @property
     def label(self) -> str:
-        return f"{self.path.name}  ({self.description})"
+        detail = f"  {self.rows}x{self.rows}, {self.slice_mm:g} mm" if self.rows else ""
+        return f"{self.path.name}  ({self.description}){detail}"
+
+    @property
+    def resolution_key(self) -> tuple:
+        """Sort key: finer in-plane first, then thinner slices, then later series.
+
+        🔑 **Resolution, not series number.** A study can carry more than one B0
+        map and they are not equivalent: a *shim-optimisation input* is acquired
+        coarse and fast, while the map worth rendering and measuring from is the
+        fine one. testcsi53 has both — `GE HOSpatch FOV28` at 128x128 / 3.29 mm
+        (series 4) and `GE HOS FOV28` at 64x64 / 6.59 mm (series 10) — and the
+        coarse one is the *later* series, so "latest wins" picks the wrong map.
+        """
+        return (self.rows, -self.slice_mm if self.slice_mm else 0,
+                series_number(self.path)[0])
 
 
 @dataclass
@@ -48,6 +69,21 @@ class ExamInputs:
 
     def missing(self) -> list[str]:
         return [k for k in ("t1", "phase", "pfile") if getattr(self, k) is None]
+
+
+def _series_geometry(dicom_dir: Path) -> tuple[int, float]:
+    """``(rows, slice_mm)`` from the first readable DICOM, or ``(0, 0.0)``."""
+    import pydicom
+
+    for f in sorted(dicom_dir.glob("*")):
+        if f.name.endswith("DS_Store"):
+            continue
+        try:
+            ds = pydicom.dcmread(str(f), stop_before_pixels=True, force=True)
+            return int(getattr(ds, "Rows", 0) or 0), float(getattr(ds, "SliceThickness", 0) or 0)
+        except Exception:
+            continue
+    return 0, 0.0
 
 
 def _first_dicom_description(dicom_dir: Path) -> str:
@@ -76,8 +112,15 @@ def _is_phase(desc: str) -> bool:
 def discover_exam_inputs(data_dir: str | Path, exam: str) -> ExamInputs:
     """Find the T1, phase-map, and P-file for ``exam`` under ``data_dir``.
 
-    When multiple phase series exist, the highest series number is taken as the
-    default (the final focal shim); all candidates are returned for overriding.
+    When several phase series exist the **finest** is the default, not the latest:
+    a coarse map is usually a shim-optimisation input rather than the field one
+    would render or measure from. All candidates are returned, sorted best-first,
+    so a caller can offer the choice — the GUI does, and ``mrsi-figures`` takes
+    ``--phase``.
+
+    ⚠️ This used to sort candidate *names* lexically and take the last, which
+    put ``<exam>_4_2`` after ``<exam>_10_2`` and so contradicted its own
+    docstring. Fixing that alone would have selected the coarse map.
     """
     data_dir = Path(data_dir).expanduser()
     result = ExamInputs(exam=str(exam))
@@ -86,7 +129,6 @@ def discover_exam_inputs(data_dir: str | Path, exam: str) -> ExamInputs:
     # Skip single-voxel series: one study directory may hold the MRSI and its
     # SVS acquisitions together, and Figure 2 is about the MRSI grid. See
     # io.config.discover_pfile for the ordering trap this shares.
-    from ..io.config import series_number
     from ..svs.pfile import is_single_voxel
 
     for pdir in sorted(data_dir.glob(f"{exam}_*pfile.7"), key=series_number):
@@ -103,6 +145,8 @@ def discover_exam_inputs(data_dir: str | Path, exam: str) -> ExamInputs:
         desc = _first_dicom_description(d)
         sd = SeriesDir(path=d, description=desc)
         if _is_phase(desc):
+            sd.rows, sd.slice_mm = _series_geometry(d)
+        if _is_phase(desc):
             result.phase_candidates.append(sd)
         elif _is_t1(desc):
             result.t1_candidates.append(sd)
@@ -110,6 +154,7 @@ def discover_exam_inputs(data_dir: str | Path, exam: str) -> ExamInputs:
     if result.t1_candidates:
         result.t1 = result.t1_candidates[0].path
     if result.phase_candidates:
-        # highest series number = final focal shim
-        result.phase = sorted(result.phase_candidates, key=lambda s: s.path.name)[-1].path
+        # Finest map wins; see SeriesDir.resolution_key for why not "latest".
+        result.phase_candidates.sort(key=lambda s: s.resolution_key, reverse=True)
+        result.phase = result.phase_candidates[0].path
     return result

@@ -95,6 +95,18 @@ def _resolve_inputs(args):
                 f"error: could not find inputs for exam {args.exam} in {args.data_dir} "
                 f"(missing {ex.missing()}); pass --pfile/--t1/--phase explicitly"
             )
+        # ⚠️ Say which phase map was chosen when there is more than one. The GUI
+        # offers a dropdown; on the command line an unannounced pick is how a
+        # study gets rendered from a coarse shim-optimisation map without anyone
+        # noticing. --phase overrides.
+        if not args.phase and len(ex.phase_candidates) > 1:
+            chosen = next((c for c in ex.phase_candidates if c.path == phase), None)
+            print(f"# phase map: {chosen.label if chosen else phase.name} "
+                  f"(finest of {len(ex.phase_candidates)}; --phase to override)",
+                  file=sys.stderr)
+            for c in ex.phase_candidates:
+                if c.path != phase:
+                    print(f"#      also: {c.label}", file=sys.stderr)
         return pfile, t1, phase
     if not (args.pfile and args.t1):
         raise SystemExit("error: give --data-dir + --exam, or --pfile + --t1 (+ --phase)")

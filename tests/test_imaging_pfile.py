@@ -216,3 +216,31 @@ def test_cell_16_16_is_the_prescription_centre():
 
     cols = sorted({ix for ix, _ in geom.analyzed_indices()})
     assert cols[0] == 12 and cols[-1] == 20, "9-wide grid must be 12..20"
+
+
+def test_phase_map_is_chosen_by_resolution_not_series_number(tmp_path):
+    """Two B0 maps are not equivalent: the coarse one is a shim input.
+
+    testcsi53 carries `GE HOSpatch FOV28` at 128x128 / 3.29 mm (series 4) and
+    `GE HOS FOV28` at 64x64 / 6.59 mm (series 10). The coarse map is the LATER
+    series, so "latest wins" picks the wrong one — and the old code sorted names
+    lexically, putting `_4_` after `_10_`, which contradicted its own docstring
+    and only accidentally gave the right answer.
+    """
+    from mrsi_pipeline.imaging.discover import SeriesDir
+
+    fine = SeriesDir(path=tmp_path / "32599_4_2.dicom",
+                     description="GE HOSpatch FOV28", rows=128, slice_mm=3.29)
+    coarse = SeriesDir(path=tmp_path / "32599_10_2.dicom",
+                       description="GE HOS FOV28", rows=64, slice_mm=6.59)
+    best = sorted([coarse, fine], key=lambda s: s.resolution_key, reverse=True)[0]
+    assert best is fine, "the finer map must win despite the lower series number"
+
+    # Equal resolution falls back to the later series, numerically.
+    a = SeriesDir(path=tmp_path / "32599_4_2.dicom", description="x",
+                  rows=128, slice_mm=3.29)
+    b = SeriesDir(path=tmp_path / "32599_10_2.dicom", description="x",
+                  rows=128, slice_mm=3.29)
+    assert sorted([a, b], key=lambda s: s.resolution_key, reverse=True)[0] is b
+
+    assert "128x128" in fine.label and "3.29 mm" in fine.label
