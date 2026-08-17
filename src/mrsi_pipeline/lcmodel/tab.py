@@ -157,19 +157,50 @@ def _sections(lines: list[str]) -> dict[str, list[str]]:
     return found
 
 
+class NoConcentrations(ValueError):
+    """LCModel wrote a ``.tab`` but no concentrations.
+
+    Not a format change and not a parsing failure: LCModel is reporting that it
+    could not fit this voxel, and its diagnostics say so. Typed so a caller can
+    tell "this one voxel failed" from "the file format moved under us" — the
+    first is a voxel to exclude and carry on past, the second is a bug. Both
+    used to raise a bare ``ValueError``, so one bad sub-voxel aborted a
+    99-voxel study and discarded 98 good fits.
+    """
+
+    def __init__(self, path: Path, diagnostics: list[str]) -> None:
+        self.path = path
+        self.diagnostics = diagnostics
+        detail = "; ".join(diagnostics) if diagnostics else "no FATAL diagnostic"
+        super().__init__(f"{path.name}: LCModel produced no $$CONC ({detail})")
+
+
+def _fatal_diagnostics(sections: dict[str, list[str]]) -> list[str]:
+    """The FATAL rows of ``$$DIAG``, e.g. ``1 FATAL TWOREG 4``.
+
+    Passed through verbatim rather than interpreted. The codes name LCModel's
+    own internals (``TWOREG``; ``RFALSI`` is its regula-falsi root finder) and
+    the manual is where to look them up — inventing an explanation here would
+    be guessing at another program's failure.
+    """
+    return [" ".join(row.split())
+            for row in sections.get("DIAG", []) if "FATAL" in row]
+
+
 def parse_tab(path: str | Path) -> TabResult:
     """Parse a ``.tab`` file into a :class:`TabResult`.
 
     Raises ``ValueError`` when a required section is missing or a concentration
     row does not match the expected shape — a format change must surface as an
-    error, not as silently dropped metabolites.
+    error, not as silently dropped metabolites. The one case that is *not* a
+    format problem raises :class:`NoConcentrations`: a fit LCModel abandoned.
     """
     path = Path(path)
     lines = path.read_text().splitlines()
     sections = _sections(lines)
 
     if "CONC" not in sections:
-        raise ValueError(f"{path.name}: no $$CONC section")
+        raise NoConcentrations(path, _fatal_diagnostics(sections))
 
     concentrations: list[Concentration] = []
     for row in sections["CONC"]:
@@ -190,7 +221,9 @@ def parse_tab(path: str | Path) -> TabResult:
             )
         )
     if not concentrations:
-        raise ValueError(f"{path.name}: $$CONC section held no metabolite rows")
+        # Same situation as a missing section: LCModel wrote the table and put
+        # nothing in it. Typed the same way so callers need one except clause.
+        raise NoConcentrations(path, _fatal_diagnostics(sections))
 
     misc = [ln for ln in sections.get("MISC", []) if ln.strip()]
     fwhm, snr = math.nan, math.nan

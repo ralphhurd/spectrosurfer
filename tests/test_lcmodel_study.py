@@ -215,3 +215,112 @@ def test_real_fit_of_a_small_grid(tmp_path):
     # Same FID twice -> identical fits, and the known reference values.
     assert table.extras["fwhm_ppm"].tolist() == pytest.approx([0.053, 0.053])
     assert table.extras["snr"].tolist() == pytest.approx([19.0, 19.0])
+
+
+# --- a voxel LCModel refuses to fit --------------------------------------
+
+
+#: The $$DIAG block from testcsi30_c12_r21, the corner sub-voxel that made a
+#: 99-voxel study abort. Reproduced verbatim: TWOREG is FATAL there while it is
+#: only "info" in 37 other cells of the same study, so the severity — not the
+#: presence of the code — is what distinguishes a failure.
+FATAL_TAB = (
+    " LCModel (Version 6.3-1N)\n testcsi30 col=12 row=21\n\n"
+    "$$DIAG  4 lines in following diagnostic table:\n"
+    "   1 warning   MYBASI  8\n"
+    "   1 info      RFALSI  5\n"
+    "   1 warning   RFALSI  9\n"
+    "   1 FATAL     TWOREG  4\n"
+)
+
+
+def test_a_fatal_voxel_is_reported_not_raised(tmp_path):
+    """LCModel's FATAL raises NoConcentrations, carrying its diagnostic."""
+    from mrsi_pipeline.lcmodel.tab import NoConcentrations, parse_tab
+
+    tab = tmp_path / "testcsi30_c12_r21.tab"
+    tab.write_text(FATAL_TAB)
+    with pytest.raises(NoConcentrations) as caught:
+        parse_tab(tab)
+    assert "TWOREG" in str(caught.value)
+    assert caught.value.diagnostics == ["1 FATAL TWOREG 4"]
+
+
+def test_a_malformed_tab_is_still_a_hard_error(tmp_path):
+    """Only an abandoned fit is demoted; a format change must still raise.
+
+    The two used to be the same bare ValueError. Distinguishing them is the
+    whole point: one sub-voxel to skip, versus the parser reading a file it no
+    longer understands.
+    """
+    from mrsi_pipeline.lcmodel.tab import NoConcentrations, parse_tab
+
+    tab = tmp_path / "broken.tab"
+    tab.write_text(" LCModel\n t\n\n$$CONC 2 lines\n"
+                   "    Conc.  %SD /Cre+PC  Metabolite\n nonsense row\n")
+    with pytest.raises(ValueError) as caught:
+        parse_tab(tab)
+    assert not isinstance(caught.value, NoConcentrations)
+
+
+def test_one_fatal_voxel_does_not_lose_the_others(tmp_path, monkeypatch):
+    """98 good fits survive one bad one, and the bad one is reported."""
+    from mrsi_pipeline.lcmodel.study import FailedFit
+
+    real = study_mod.run_control
+
+    def fake_run(control, *, binary=None, timeout=None, keep_scratch=False):
+        from mrsi_pipeline.lcmodel.raw import read_raw
+
+        fid, _ = read_raw(control.raw)
+        if float(fid[0].real) == 1.0:          # one designated bad sub-voxel
+            control.tab.write_text(FATAL_TAB)
+            control.csv.write_text("")
+            return None
+        control.csv.write_text(
+            "Row, Col, NAA, NAA %SD, NAA/Cre+PCr\n  1,  1, 1.0,  5, 1.0\n")
+        control.tab.write_text(
+            " LCModel (Version 6.3-1N)\n t\n\n$$CONC 2 lines\n"
+            "    Conc.  %SD /Cre+PC  Metabolite\n"
+            " 1.0000E+00   5%   1.000 NAA\n"
+            "$$MISC 1 lines\n  FWHM = 0.050 ppm    S/N =  20\n")
+        return None
+
+    monkeypatch.setattr(study_mod, "run_control", fake_run)
+    grid = GridSpec(col_min=1, col_max=3, row_min=1, row_max=1)
+    failures: list[FailedFit] = []
+    fits = fit_grid(_fids(3), grid, _template(tmp_path), tmp_path,
+                    scan_id="s", failures=failures)
+
+    assert [(f.col, f.row) for f in failures] == [(2, 1)]
+    assert "TWOREG" in failures[0].reason
+
+    # The RECTANGLE IS INTACT: the bad voxel is present and blank, not absent.
+    # A hole here would make derive_grid refuse the study, and worse, any code
+    # pairing rows with anatomy by position would silently shift.
+    assert len(fits) == 3
+    bad = next(f for f in fits if (f.col, f.row) == (2, 1))
+    assert bad.failed and not any(v for v in bad.values or [""])
+    assert all(not f.failed for f in fits if (f.col, f.row) != (2, 1))
+    assert real is not None
+
+
+def test_a_failed_voxel_writes_a_blank_row(tmp_path):
+    """It reaches the CSV as blanks under the study header, keeping the shape."""
+    import csv as _csv
+
+    from mrsi_pipeline.lcmodel.assemble import VoxelFit, write_assembled_csv
+
+    good = VoxelFit(col=1, row=1,
+                    columns=["NAA", "NAA %SD", "NAA/Cre+PCr"],
+                    values=["1.0", "5", "1.0"], fwhm_ppm=0.05, snr=20.0)
+    fits = [good, VoxelFit.unfitted(2, 1)]
+    path = write_assembled_csv(fits, tmp_path / "s.csv")
+    rows = list(_csv.reader(path.open()))
+
+    assert rows[0][2:5] == ["NAA", "NAA %SD", "NAA/Cre+PCr"]
+    assert len(rows) == 3, "both sub-voxels must have a row"
+    blank = rows[2]
+    assert blank[:2] == ["2", "1"]
+    assert all(cell == "" for cell in blank[2:]), \
+        "values, FWHM and S/N all blank -- the gates are what exclude it"

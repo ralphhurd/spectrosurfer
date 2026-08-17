@@ -254,11 +254,26 @@ def main(argv: list[str] | None = None,
         report(_STAGE_RECON + _STAGE_FITS * p.done / max(p.total, 1),
                f"fitting sub-voxel {p.done}/{p.total}")
 
+    failures: list = []
     fits = fit_grid(fids, grid, template, out_root, scan_id=scan_id,
                     binary=args.lcmodel, workers=args.workers,
-                    reuse_existing=args.reuse, progress=on_voxel)
-    print(f"# fitted {len(fits)} sub-voxels in {time.time() - started:.0f}s | "
+                    reuse_existing=args.reuse, progress=on_voxel,
+                    failures=failures)
+    # ⚠️ ``fits`` includes a blank placeholder for each failure, so it is the
+    # GRID size, not the number fitted. Subtract, or the line claims to have
+    # fitted voxels LCModel gave up on and the totals do not add up.
+    fitted = len(fits) - len(failures)
+    print(f"# fitted {fitted} sub-voxels in {time.time() - started:.0f}s | "
           f"{summarize(fits)}", file=sys.stderr)
+    if failures:
+        # Named, with LCModel's own diagnostic, and never merely counted. These
+        # sub-voxels are blank in the CSV, so everything downstream works from a
+        # smaller N; say so here rather than leave it to be inferred.
+        print(f"# {len(failures)} of {len(fits)} sub-voxels DROPPED — LCModel "
+              f"could not fit them (blank rows keep the grid rectangular):",
+              file=sys.stderr)
+        for bad in failures:
+            print(f"#   ({bad.col},{bad.row}) {bad.reason}", file=sys.stderr)
 
     if args.spectra_png:
         report(_STAGE_RECON + _STAGE_FITS, "drawing panel C")
@@ -268,7 +283,7 @@ def main(argv: list[str] | None = None,
     csv_path = write_assembled_csv(fits, out_root / f"{scan_id}_r_subcort.csv")
     print(f"wrote {csv_path}", file=sys.stderr)
     _write_manifest(out_root / f"{scan_id}_recon_manifest.json", args, pfile,
-                    result, noise, csv_path, fits=fits)
+                    result, noise, csv_path, fits=fits, failures=failures)
 
     if args.no_aggregate:
         report(1.0, "done")
@@ -595,7 +610,7 @@ def _default_basis() -> Path:
 
 
 def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path,
-                    fits=None) -> Path:
+                    fits=None, failures=None) -> Path:
     from ..lcmodel.control import basis_hzpppm
     from ..lcmodel.runner import default_binary
 
@@ -609,6 +624,13 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
     payload = {
         "pfile": str(pfile),
         "csv": str(csv_path),
+        # Sub-voxels LCModel would not fit. They are missing from the CSV, so
+        # the manifest is where a result copied out of context can still say
+        # that its N is short and which cells are absent.
+        "dropped_subvoxels": [
+            {"col": f.col, "row": f.row, "reason": f.reason}
+            for f in (failures or [])
+        ],
         # Which fitter produced this. ⚠️ Not cosmetic: LCModel versions differ
         # between machines (6.3-1J, -1N and -1R were all in play across a laptop
         # and one server), and a results CSV alone could not say which one made

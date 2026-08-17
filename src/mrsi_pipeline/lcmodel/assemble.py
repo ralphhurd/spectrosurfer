@@ -28,6 +28,7 @@ and :func:`write_assembled_csv` refuses to emit a header it did not build itself
 from __future__ import annotations
 
 import csv
+import math
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -96,6 +97,12 @@ class VoxelFit:
     #: (6.3-1J, -1N and -1R were all in play across one laptop and one server)
     #: and numbers from different versions are not poolable without checking.
     version: str = ""
+    #: LCModel produced no numbers for this sub-voxel. The row is still written
+    #: — blank — because the grid must stay a complete rectangle: rows are paired
+    #: with anatomy by position, so a missing cell shifts every later voxel onto
+    #: the wrong structure with no numerical symptom. Blank values fail the
+    #: gates, which is how the voxel actually leaves the analysis.
+    failed: bool = False
 
     @classmethod
     def from_outputs(
@@ -107,6 +114,17 @@ class VoxelFit:
             col=int(col), row=int(row), columns=columns, values=values,
             fwhm_ppm=tab.fwhm_ppm, snr=tab.snr, version=tab.version,
         )
+
+    @classmethod
+    def unfitted(cls, col: int, row: int) -> "VoxelFit":
+        """A placeholder for a sub-voxel LCModel abandoned.
+
+        Carries no columns of its own — the study header is not known until
+        every voxel is in — so the blanks are filled against the reference in
+        :func:`write_assembled_csv`.
+        """
+        return cls(col=int(col), row=int(row), columns=[], values=[],
+                   fwhm_ppm=math.nan, snr=math.nan, failed=True)
 
 
 
@@ -123,11 +141,18 @@ def _metabolites_of(columns: Sequence[str]) -> list[str]:
 
 
 def _reference_columns(fits: Sequence["VoxelFit"]) -> list[str]:
-    """Header to write, preferring one whose ratios are against Cre+PCr."""
-    for fit in fits:
+    """Header to write, preferring one whose ratios are against Cre+PCr.
+
+    Abandoned sub-voxels are skipped: they have no columns, and one of them
+    landing first would otherwise define the study header as empty.
+    """
+    fitted = [f for f in fits if not f.failed]
+    if not fitted:
+        raise ValueError("every sub-voxel failed to fit; nothing to assemble")
+    for fit in fitted:
         if any(c.endswith(f"/{DENOMINATOR}") for c in fit.columns):
             return list(fit.columns)
-    return list(fits[0].columns)
+    return list(fitted[0].columns)
 
 
 def _harmonise(fit: "VoxelFit", reference: Sequence[str]) -> int:
@@ -169,6 +194,13 @@ def write_assembled_csv(fits: Sequence[VoxelFit], path: str | Path) -> Path:
     reference = _reference_columns(fits)
     rescaled = 0
     for fit in fits:
+        if fit.failed:
+            # Blank across the whole header rather than through _harmonise,
+            # which compares metabolite sets and would read "no metabolites at
+            # all" as a basis mismatch.
+            fit.columns = list(reference)
+            fit.values = [""] * len(reference)
+            continue
         if list(fit.columns) != reference:
             rescaled += _harmonise(fit, reference)
 
@@ -192,6 +224,7 @@ def write_assembled_csv(fits: Sequence[VoxelFit], path: str | Path) -> Path:
         for fit in ordered:
             writer.writerow([
                 fit.col, fit.row, *fit.values,
-                f"{fit.fwhm_ppm:.6f}", f"{fit.snr:.6f}",
+                "" if fit.failed else f"{fit.fwhm_ppm:.6f}",
+                "" if fit.failed else f"{fit.snr:.6f}",
             ])
     return path
