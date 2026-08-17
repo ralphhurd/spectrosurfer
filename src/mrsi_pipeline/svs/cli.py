@@ -26,7 +26,8 @@ from ..imaging.pfile import MRSIGeometry, read_mrsi_geometry
 from ..lcmodel.control import LCModelControl
 from ..lcmodel.regional import RegionCombination, fit_regions, summary_frame
 from ..recon.cli import _default_basis
-from .compose import CSF_WARN_FRACTION, compose, volume_ml, write_composition
+from .compose import (CSF_WARN_FRACTION, compose, coverage_note, volume_ml,
+                      write_composition)
 from .pfile import NotSingleVoxel, read_svs_layout
 from ..cli.help_format import NoHyphenBreakRawDescription
 from .recon import (DEFAULT_TARGET_RESIDUAL, PWS_LINESHAPE_WARN, SVSResult,
@@ -201,6 +202,12 @@ def run(args: argparse.Namespace) -> int:
                       f"the same tissue, which ECC and PWS both assume. Compare "
                       f"against the MRSI sub-voxels before believing it.",
                       file=sys.stderr)
+            # Said out loud, because the alternative is a reader inferring it
+            # from a column of zeros -- or worse, reading a sliver of overlap
+            # as the target structure.
+            note = coverage_note(composition)
+            if note:
+                print(f"# NOTE svs{series}: {note}.", file=sys.stderr)
 
     if not args.no_fit:
         first = results[voxels[0][0]]

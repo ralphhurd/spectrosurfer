@@ -65,6 +65,39 @@ SUBCORTICAL = {
 #: Cortical insula in the Desikan-Killiany (``aparc+aseg``) and DKT numbering.
 INSULA = (1035, 2035)
 
+#: Structures outside the basal-ganglia five that SVS is routinely prescribed
+#: on. They were always resolved in the labelled volume — hippocampus and
+#: amygdala sit in :data:`OTHER_GREY`, the cingulate divisions inside
+#: :data:`CORTEX` — and were simply summed into ``gm`` and never reported, so a
+#: voxel aimed at one of them came back with every named structure at 0.000,
+#: which says nothing about where it was.
+#:
+#: These are reporting tokens layered over ``gm``, exactly as ``ins`` is. They
+#: do NOT change ``gm``, and they are NOT added to ``subcort``, which stays the
+#: sum of the five basal-ganglia labels.
+HIPPOCAMPUS = (17, 53)
+AMYGDALA = (18, 54)
+
+#: Anterior and posterior cingulate as the DKT parcellation divides them. Each
+#: is a union of two labels rather than one — worth knowing when comparing with
+#: a study that drew the boundary elsewhere.
+ACC = (1002, 2002, 1026, 2026)   # caudal + rostral anterior cingulate
+PCC = (1023, 2023, 1010, 2010)   # posterior + isthmus cingulate
+
+#: The frontal DKT parcels a DLPFC voxel actually lands in, reported
+#: individually so a composite can be built downstream.
+#:
+#: ⚠️ There is deliberately NO ``dlpfc`` token. DLPFC is a functional region,
+#: not a parcel: it has no DKT label and is approximated by some mixture of
+#: these three, with the mixture differing between groups. A token defined here
+#: would be a convention this tool invented, printed in the same column and with
+#: the same authority as ``thal``, which is a real anatomical label. Reporting
+#: the constituents lets the composite be stated explicitly by whoever owns the
+#: definition — and lets two studies that chose differently still be compared.
+ROSTRAL_MIDDLE_FRONTAL = (1027, 2027)
+CAUDAL_MIDDLE_FRONTAL = (1003, 2003)
+SUPERIOR_FRONTAL = (1028, 2028)
+
 #: Cortical ribbon: the ``ctx-?h-*`` ranges of a parcellation, plus the plain
 #: ``aseg`` cortex labels for volumes that carry no parcellation.
 CORTEX = frozenset({3, 42}) | frozenset(range(1000, 1036)) | frozenset(range(2000, 2036))
@@ -85,6 +118,14 @@ def default_label_sets() -> dict[str, frozenset[int]]:
         tok: frozenset(ids) for tok, ids in SUBCORTICAL.items()
     }
     sets["ins"] = frozenset(INSULA)
+    # Layered over gm like `ins`, and deliberately NOT folded into `subcort`.
+    sets["hippo"] = frozenset(HIPPOCAMPUS)
+    sets["amyg"] = frozenset(AMYGDALA)
+    sets["acc"] = frozenset(ACC)
+    sets["pcc"] = frozenset(PCC)
+    sets["rmidfront"] = frozenset(ROSTRAL_MIDDLE_FRONTAL)
+    sets["cmidfront"] = frozenset(CAUDAL_MIDDLE_FRONTAL)
+    sets["supfront"] = frozenset(SUPERIOR_FRONTAL)
     subcort = frozenset().union(*(sets[t] for t in SUBCORTICAL))
     sets["subcort"] = subcort
     # gm holds ALL grey matter: measured on testcsi53, both `ins` and `subcort`
@@ -235,6 +276,10 @@ def project_study(
     range and the per-token loop shares the rest.
     """
     label_sets = label_sets or default_label_sets()
+    # Captured BEFORE the default is filled in: "the caller named these" and
+    # "the caller named nothing so we used everything" have to stay
+    # distinguishable, and after the next line they would not be.
+    explicit = tokens is not None
     tokens = list(tokens or label_sets)
     unknown = [t for t in tokens if t not in label_sets]
     if unknown:
@@ -246,11 +291,24 @@ def project_study(
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     written = {}
+    absent = []
     for i, token in enumerate(tokens):
         values = fractions(sampled, label_sets[token])
+        # ⚠️ A structure that is nowhere in the slab gets NO file. Not tidiness:
+        # an all-zero percentages file becomes an ROI reporting "0 sub-voxels
+        # passed", which reads like a structure that was measured and gated out
+        # — the way `nacc` legitimately does — rather than one the slab never
+        # covered. Cortical tokens on a subcortical grid would add four of those
+        # to every study. Asked for a token by name, write it regardless: then
+        # the empty file is the answer to a question that was actually put.
+        if not explicit and not values.any():
+            absent.append(token)
+            continue
         written[token] = write_percentages(
             out_dir / f"{scan_id}_percentages_{token}.txt", values
         )
         if progress:
             progress(0.7 + 0.3 * (i + 1) / len(tokens), f"wrote {token}")
+    if absent and progress:
+        progress(1.0, f"not in this slab: {', '.join(sorted(absent))}")
     return written

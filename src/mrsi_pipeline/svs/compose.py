@@ -76,6 +76,43 @@ CSF_LABELS = frozenset({4, 5, 14, 15, 24, 31, 43, 44, 63})
 #: fingerprint either way (2.78 % here against 1.90 %).
 CSF_WARN_FRACTION = 0.05
 
+#: Tokens that name a structure, as opposed to the aggregates (``subcort``,
+#: ``gm``, ``wm``, ``csf``) that describe tissue class. Disjoint, so summable.
+NAMED_STRUCTURES = ("thal", "caud", "put", "pal", "nacc", "ins",
+                    "hippo", "amyg", "acc", "pcc",
+                    "rmidfront", "cmidfront", "supfront")
+
+#: Below this, say the vocabulary does not cover the voxel rather than leaving
+#: it to be inferred from a column of zeros.
+#:
+#: ⚠️ The failure this exists for is not a blank file, it is a CONFIDENT one. A
+#: voxel prescribed on hippocampus came back reading ``thal 0.015`` — a real
+#: sliver of overlap, in the same format and with the same authority as the 0.74
+#: that means "this IS the thalamus". Skimming a batch, a reader sees a named
+#: structure and moves on. A prompt to look, not a verdict: the number is the
+#: fact and the threshold only decides when it speaks up.
+NAMED_WARN_FRACTION = 0.05
+
+
+def named_total(composition: dict[str, float]) -> float:
+    """How much of the voxel any named structure accounts for."""
+    return float(sum(composition.get(t, 0.0) for t in NAMED_STRUCTURES))
+
+
+def coverage_note(composition: dict[str, float]) -> str:
+    """What the vocabulary can and cannot say about this voxel, or ``""``."""
+    total = named_total(composition)
+    if total >= NAMED_WARN_FRACTION:
+        return ""
+    named = {t: composition.get(t, 0.0) for t in NAMED_STRUCTURES}
+    biggest = max(named, key=named.get)
+    detail = (f"the largest is {biggest} at {named[biggest]:.1%}"
+              if named[biggest] > 0 else "every named structure is 0.0%")
+    return (f"no named structure covers this voxel: {total:.1%} in total, "
+            f"{detail}. It is {composition.get('gm', 0.0):.0%} gm / "
+            f"{composition.get('wm', 0.0):.0%} wm, so the label vocabulary "
+            f"most likely does not include what it was aimed at")
+
 
 def compose(
     labels: Volume,
@@ -125,6 +162,10 @@ def write_composition(path: str | Path, composition: dict[str, float],
         for token, value in sorted(composition.items()):
             writer.writerow([token, f"{value:.6f}"])
         writer.writerow([])
+        # Written for every voxel, not only the ones that trip the threshold:
+        # a group analysis needs the number for all of them to filter on, and a
+        # field that appears only on failures is one nobody's reader parses.
+        writer.writerow(["named_total", f"{named_total(composition):.6f}"])
         writer.writerow(["box_mm", "x".join(f"{v:g}" for v in size)])
         writer.writerow(["volume_ml", f"{volume_ml(geom):.3f}"])
         writer.writerow(["sample_mm", f"{sample_mm:g}"])

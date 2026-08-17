@@ -151,3 +151,115 @@ def test_written_file_round_trips_through_the_reader(tmp_path):
     back = parse_segmentation_txt(path)
     assert len(back) == 81
     assert np.allclose(back.to_numpy(), values, atol=5e-7)
+
+
+# --- the cortical / medial-temporal vocabulary ---------------------------
+
+
+def test_new_tokens_do_not_disturb_gm_or_subcort():
+    """They are reporting tokens layered over gm, exactly as `ins` is.
+
+    ⚠️ The invariants that must survive: `subcort` is the five basal-ganglia
+    labels and nothing else, and `gm` is unchanged because these labels were
+    always inside it. Break either and every previously published number moves.
+    """
+    from mrsi_pipeline.segmentation.project import (
+        OTHER_GREY, SUBCORTICAL, default_label_sets)
+
+    sets = default_label_sets()
+    five = frozenset().union(*(frozenset(ids) for ids in SUBCORTICAL.values()))
+    assert sets["subcort"] == five
+
+    for token in ("hippo", "amyg", "acc", "pcc",
+                  "rmidfront", "cmidfront", "supfront"):
+        assert sets[token], f"{token} has no labels"
+        assert sets[token] <= sets["gm"], f"{token} must be inside gm"
+        assert not (sets[token] & sets["subcort"]), f"{token} leaked into subcort"
+        assert not (sets[token] & sets["wm"]), f"{token} overlaps white matter"
+
+    # hippocampus and amygdala were already in gm via OTHER_GREY
+    assert sets["hippo"] <= OTHER_GREY and sets["amyg"] <= OTHER_GREY
+
+
+def test_named_structures_are_disjoint():
+    """They are summed into `named_total`, so overlap would double-count."""
+    from mrsi_pipeline.segmentation.project import default_label_sets
+    from mrsi_pipeline.svs.compose import NAMED_STRUCTURES
+
+    sets = default_label_sets()
+    seen: dict[int, str] = {}
+    for token in NAMED_STRUCTURES:
+        for label in sets[token]:
+            assert label not in seen, \
+                f"label {label} is in both {seen[label]} and {token}"
+            seen[label] = token
+
+
+def test_no_dlpfc_token():
+    """DLPFC is a functional region, not a parcel — the constituents are here.
+
+    RH's call: use the DKT labels and build the composite downstream. A token
+    named `dlpfc` would print a local convention in the same column, and with
+    the same authority, as a real anatomical label.
+    """
+    from mrsi_pipeline.segmentation.project import default_label_sets
+
+    sets = default_label_sets()
+    assert "dlpfc" not in sets
+    assert {"rmidfront", "cmidfront", "supfront"} <= set(sets)
+
+
+def test_a_voxel_outside_the_vocabulary_says_so():
+    """The failure mode is a CONFIDENT answer, not a blank one."""
+    from mrsi_pipeline.svs.compose import coverage_note, named_total
+
+    # testcsi30 svs22 as it read BEFORE hippocampus was a token: a sliver of
+    # thalamus overlap, reported like a target structure.
+    stranded = {"thal": 0.0151, "gm": 0.6369, "wm": 0.2434, "csf": 0.0912}
+    assert named_total(stranded) < 0.05
+    note = coverage_note(stranded)
+    assert "no named structure covers this voxel" in note
+    assert "thal" in note and "1.5%" in note
+
+    # and once hippocampus is in the vocabulary, it is covered and stays quiet
+    resolved = dict(stranded, hippo=0.40)
+    assert coverage_note(resolved) == ""
+
+
+def test_a_structure_absent_from_the_slab_gets_no_file(tmp_path, monkeypatch):
+    """No file, rather than an all-zero one that reads as a gated-out ROI.
+
+    ⚠️ The distinction that matters: `nacc` reporting "0/3 passed" means real
+    tissue failed the gates. An all-zero cortical file on a subcortical grid
+    would look identical downstream while meaning something else entirely —
+    the slab never covered it.
+    """
+    import numpy as np
+
+    from mrsi_pipeline.segmentation import project as proj
+
+    monkeypatch.setattr(proj, "sample_labels",
+                        lambda labels, geom, sample_mm=1.0:
+                        np.full((4, 250), 11, dtype=np.int32))   # all caudate
+    written = proj.project_study(object(), object(), tmp_path, "s",
+                                 label_sets={"caud": frozenset({11}),
+                                             "acc": frozenset({1002})})
+    assert "caud" in written
+    assert "acc" not in written, "an absent structure must not be written"
+    assert not (tmp_path / "s_percentages_acc.txt").exists()
+
+
+def test_naming_an_absent_token_still_writes_it(tmp_path, monkeypatch):
+    """Asked for by name, the empty file answers a question that was put."""
+    import numpy as np
+
+    from mrsi_pipeline.segmentation import project as proj
+
+    monkeypatch.setattr(proj, "sample_labels",
+                        lambda labels, geom, sample_mm=1.0:
+                        np.full((4, 250), 11, dtype=np.int32))
+    written = proj.project_study(object(), object(), tmp_path, "s",
+                                 tokens=["acc"],
+                                 label_sets={"caud": frozenset({11}),
+                                             "acc": frozenset({1002})})
+    assert "acc" in written and (tmp_path / "s_percentages_acc.txt").exists()
