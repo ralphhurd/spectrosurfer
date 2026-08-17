@@ -11,12 +11,14 @@ from ..io.config_file import load_config_file
 from ..pipeline import run_pipeline
 from ..qc.report import scan_summary
 from ..reporting.writer import results_to_string, write_results
+from .help_format import NoHyphenBreak
 
 __all__ = ["build_parser", "config_from_args", "load_config_file", "main"]
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
+        formatter_class=NoHyphenBreak,
         prog="mrsi-pipeline",
         description="Join tissue segmentation to LCModel fits into per-ROI "
         "metabolite summaries.",
@@ -43,6 +45,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--metabolite-set",
         choices=["core", "alt", "all"],
         default="core",
+        help="core = NAA, Gln, Glu, GPC+Pch, MYO. A core name the CSV does "
+             "not have is dropped with a warning; an alt name that is "
+             "missing is an error.",
     )
     sel.add_argument(
         "--alt-metabolites",
@@ -66,12 +71,15 @@ def build_parser() -> argparse.ArgumentParser:
                      "that column is left blank rather than assuming a full sqrt(N).")
 
     g = p.add_argument_group("gates")
-    g.add_argument("--tissue-threshold", type=float, default=0.1)
+    g.add_argument("--tissue-threshold", type=float, default=0.1,
+                   help="Minimum tissue fraction for a sub-voxel to count.")
     g.add_argument("--metab-crlb", type=float, default=None,
                    help="CRLB limit on the metabolite under study. OFF by default: it selects on the value, not the quality (rho(ratio,%%SD) -0.5 to -0.9; kept sub-voxels average 94-205%% higher than rejected ones). Give a number, e.g. 30, to reproduce prior work.")
-    g.add_argument("--denom-crlb", type=float, default=10.0)
+    g.add_argument("--denom-crlb", type=float, default=10.0,
+                   help="%%SD limit on the denominator, Cre+PCr.")
     g.add_argument("--gm-gate", action="store_true", help="Enable gm/(gm+wm) gate.")
-    g.add_argument("--gm-min", type=float, default=0.5)
+    g.add_argument("--gm-min", type=float, default=0.5,
+                   help="gm/(gm+wm) floor, used with --gm-gate.")
 
     out = p.add_argument_group("output")
     out.add_argument("--out", type=Path, help="Write results to this .csv or .json.")

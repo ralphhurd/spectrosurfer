@@ -28,6 +28,7 @@ from ..lcmodel.regional import RegionCombination, fit_regions, summary_frame
 from ..recon.cli import _default_basis
 from .compose import CSF_WARN_FRACTION, compose, volume_ml, write_composition
 from .pfile import NotSingleVoxel, read_svs_layout
+from ..cli.help_format import NoHyphenBreakRawDescription
 from .recon import (DEFAULT_TARGET_RESIDUAL, PWS_LINESHAPE_WARN, SVSResult,
                     reconstruct_pfile)
 
@@ -57,7 +58,7 @@ def discover_svs(data_dir: str | Path) -> list[tuple[str, Path]]:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+                                formatter_class=NoHyphenBreakRawDescription)
     p.add_argument("--data-dir", type=Path, required=True,
                    help="Study directory holding the T1, phase map and P-files.")
     p.add_argument("--out-dir", type=Path, required=True,
@@ -101,7 +102,8 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--sample-mm", type=float, default=1.0,
                    help="Projection lattice spacing (default %(default)s).")
     f.add_argument("--no-fit", action="store_true", help="Reconstruct only.")
-    f.add_argument("--no-figures", action="store_true")
+    f.add_argument("--no-figures", action="store_true",
+                   help="Skip the per-voxel figures.")
     return p
 
 

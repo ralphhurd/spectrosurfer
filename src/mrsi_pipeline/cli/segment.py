@@ -23,10 +23,12 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from .help_format import NoHyphenBreak
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
+        formatter_class=NoHyphenBreak,
         prog="mrsi-segment",
         description="Project a FreeSurfer segmentation onto the MRSI grid.",
     )
@@ -50,17 +52,22 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Which tokens to write (default: all known).")
     seg = p.add_argument_group("segmenting the T1 (when --labels is omitted)")
     seg.add_argument("--t1", type=Path, help="T1 DICOM series. Discovered from "
-                                             "--data-dir when omitted.")
+                                             "--data-dir when omitted. Give it "
+                                             "the RAW series, never a resliced "
+                                             "one.")
     seg.add_argument("--fastsurfer", type=Path,
                      help="FastSurfer checkout. Defaults to $FASTSURFER_HOME, "
                           "else ~/Desktop/FastSurfer. Not vendored, exactly as "
                           "the LCModel binary is not.")
     seg.add_argument("--device", default="cpu",
-                     help="cpu (default) or cuda. ⚠️ Metal/mps is NOT a "
-                          "supported FastSurfer device.")
-    seg.add_argument("--threads", type=int, default=0, help="0 = FastSurfer's default.")
+                     help="cpu (default) or cuda. Metal/mps is NOT a "
+                          "supported FastSurfer device, so an Apple GPU does "
+                          "not help; ~2 min on CPU either way.")
+    seg.add_argument("--threads", type=int, default=0, help="FastSurfer worker threads. 0 = FastSurfer's default.")
     seg.add_argument("--resegment", action="store_true",
-                     help="Re-run even if a labelled volume is already cached.")
+                     help="Re-run even if a labelled volume is already "
+                          "cached. Segmentation is cached per study, so "
+                          "normally a re-run only re-projects.")
 
     p.add_argument("--no-panel-e", action="store_true",
                    help="Skip Figure 2's panel E. It is drawn here for the same "

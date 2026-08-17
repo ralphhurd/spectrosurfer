@@ -34,10 +34,12 @@ from typing import Callable
 import numpy as np
 
 from .fermi import DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT
+from ..cli.help_format import NoHyphenBreak
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
+        formatter_class=NoHyphenBreak,
         prog="mrsi-recon",
         description="Reconstruct and fit a study from its GE P-file.",
     )

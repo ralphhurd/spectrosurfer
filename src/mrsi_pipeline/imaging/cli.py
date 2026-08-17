@@ -15,10 +15,12 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from ..cli.help_format import NoHyphenBreak
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
+        formatter_class=NoHyphenBreak,
         prog="mrsi-figures",
         description="Render Figure-2 panels A/B/D and per-voxel phase stats.",
     )
@@ -27,16 +29,23 @@ def build_parser() -> argparse.ArgumentParser:
                    "Auto-detected from --data-dir when omitted.")
     p.add_argument("--pfile", type=Path, help="GE P-file (geometry). Overrides discovery.")
     p.add_argument("--t1", type=Path, help="T1 DICOM series directory. Overrides discovery.")
-    p.add_argument("--phase", type=Path, help="HOS phase-map DICOM series (for B + stats).")
-    p.add_argument("--out-dir", required=True, type=Path)
+    p.add_argument("--phase", type=Path, help="HOS phase-map DICOM series (for B + "
+                        "stats). Several maps are NOT equivalent: a coarse one "
+                        "is a shim input. The FINEST is chosen, not the "
+                        "latest, and the run prints which.")
+    p.add_argument("--out-dir", required=True, type=Path,
+                   help="Where the panels and phase stats are written.")
 
     p.add_argument("--fov-oblique", type=float, default=100.0, help="Panel D FOV (mm).")
     p.add_argument("--fov-ortho", type=float, default=200.0, help="Panels A/B FOV (mm).")
-    p.add_argument("--px", type=int, default=400)
+    p.add_argument("--px", type=int, default=400,
+                   help="Panel size in pixels.")
 
     g = p.add_argument_group("grayscale window/level")
-    g.add_argument("--t1-window", type=float)
-    g.add_argument("--t1-level", type=float)
+    g.add_argument("--t1-window", type=float,
+                   help="Greyscale window for the T1.")
+    g.add_argument("--t1-level", type=float,
+                   help="Greyscale level for the T1.")
     g.add_argument("--t1-clip", type=float, nargs=2, metavar=("LO", "HI"),
                    help="Percentiles for the T1 window, e.g. 1 99.")
     p.add_argument("--phase-range", type=float, default=219.0, help="±Hz for the LUT.")
@@ -56,12 +65,16 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Segmentation volume for panel E. Found automatically in "
                         "--out-dir when mrsi-segment has run there.")
     e.add_argument("--fov-seg", type=float, default=90.0, help="Panel E FOV (mm).")
-    e.add_argument("--no-panel-e", action="store_true")
+    e.add_argument("--no-panel-e", action="store_true",
+                   help="Skip panel E. It is drawn by mrsi-segment, "
+                        "which is the step that has the labels.")
 
     c = p.add_argument_group("panel C (the spectral array)")
     c.add_argument("--panel-c", type=Path,
                    help="The recon's <scan>_panelC_spectra.png, copied in beside "
-                        "A/B/D. Found automatically in --out-dir when omitted.")
+                        "A/B/D/E. Found automatically in --out-dir when "
+                        "omitted; the recon now writes it straight into "
+                        "<exam>_figures/.")
     c.add_argument("--scan-id",
                    help="Scan id used to pick this study's panel C out of a shared "
                         "--out-dir. Auto-detected from --data-dir when omitted, so "
