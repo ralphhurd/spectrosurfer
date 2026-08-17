@@ -76,3 +76,50 @@ def test_named_total_still_counts_what_was_omitted(tmp_path):
     assert shown <= got["named_total"] + 1e-9
     # and the difference IS the omitted trace, not a rounding artefact
     assert abs(got["named_total"] - shown - 0.0019) < 1e-6
+
+
+def test_the_first_four_rows_are_fixed(tmp_path):
+    """gm, wm, csf, subcort in that order, for every voxel.
+
+    🔑 A positional guarantee so downstream code can index into the head of the
+    file. The structure rows below them differ voxel to voxel — a hippocampus
+    voxel and a putamen voxel share none — so only this prefix has a stable
+    meaning by row number.
+    """
+    import csv as _csv
+
+    from mrsi_pipeline.svs import compose as C
+
+    class Geom:
+        press_size = (15.0, 20.0, 15.0)
+        press_center = (24.8, 60.3, 26.0)
+
+    def head(comp):
+        path = C.write_composition(tmp_path / "v.csv", comp, Geom())
+        rows = list(_csv.reader(path.open()))
+        assert rows[0] == ["region", "fraction"]
+        return [r[0] for r in rows[1:5]]
+
+    cortical = {"supfront": 0.227, "rmidfront": 0.185, "gm": 0.412,
+                "wm": 0.419, "csf": 0.0, "subcort": 0.0}
+    subcortical = {"put": 0.198, "caud": 0.196, "gm": 0.574, "wm": 0.267,
+                   "csf": 0.160, "subcort": 0.545}
+    assert head(cortical) == list(C.ALWAYS_REPORTED)
+    assert head(subcortical) == list(C.ALWAYS_REPORTED)
+    assert list(C.ALWAYS_REPORTED) == ["gm", "wm", "csf", "subcort"]
+
+
+def test_a_missing_tissue_class_is_still_a_row(tmp_path):
+    """Absent from the input, present as 0.000 — the prefix cannot shrink."""
+    import csv as _csv
+
+    from mrsi_pipeline.svs import compose as C
+
+    class Geom:
+        press_size = (15.0, 15.0, 15.0)
+        press_center = (0.0, 0.0, 0.0)
+
+    path = C.write_composition(tmp_path / "v.csv", {"gm": 0.5}, Geom())
+    rows = list(_csv.reader(path.open()))
+    assert [r[0] for r in rows[1:5]] == list(C.ALWAYS_REPORTED)
+    assert rows[2][1] == "0.000000"    # wm, absent from the input

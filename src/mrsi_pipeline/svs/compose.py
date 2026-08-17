@@ -93,11 +93,19 @@ NAMED_STRUCTURES = ("thal", "caud", "put", "pal", "nacc", "ins",
 #: fact and the threshold only decides when it speaks up.
 NAMED_WARN_FRACTION = 0.05
 
-#: Tissue-class totals, always written whatever their value. A ``csf`` row that
-#: vanished when it fell below the trace threshold would be worse than useless:
-#: it is the number :data:`CSF_WARN_FRACTION` is about, and a reader who did not
-#: find it would not know whether it was small or simply not measured. ``subcort``
-#: at 0.000 likewise says "no basal ganglia here", which is an answer.
+#: Tissue-class totals, always written whatever their value, **always these four
+#: and always in this order, as the first four rows after the header**.
+#:
+#: 🔑 That is a positional guarantee, not a formatting preference. The named
+#: structures below them come and go with the anatomy — a hippocampus voxel and
+#: a putamen voxel share no structure rows at all — so row *n* means nothing in
+#: general. These four are the part a reader or a script can index into.
+#:
+#: A ``csf`` row that vanished when it fell below the trace threshold would be
+#: worse than useless: it is the number :data:`CSF_WARN_FRACTION` is about, and
+#: a reader who did not find it could not tell whether it was small or simply
+#: not measured. ``subcort`` at 0.000 likewise says "no basal ganglia here",
+#: which is an answer.
 ALWAYS_REPORTED = ("gm", "wm", "csf", "subcort")
 
 #: Named structures below this are left out of the file. A 13-row block in which
@@ -176,8 +184,13 @@ def write_composition(path: str | Path, composition: dict[str, float],
     with path.open("w", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(["region", "fraction"])
+        # The four tissue classes first, in a fixed order, so the head of the
+        # file is the same shape for every voxel and can be indexed into.
+        for token in ALWAYS_REPORTED:
+            writer.writerow([token, f"{composition.get(token, 0.0):.6f}"])
+        # Then whichever structures are actually present, alphabetically.
         for token, value in sorted(composition.items()):
-            if token not in ALWAYS_REPORTED and value <= TRACE_FRACTION:
+            if token in ALWAYS_REPORTED or value <= TRACE_FRACTION:
                 continue
             writer.writerow([token, f"{value:.6f}"])
         writer.writerow([])
