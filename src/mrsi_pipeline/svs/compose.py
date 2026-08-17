@@ -93,6 +93,23 @@ NAMED_STRUCTURES = ("thal", "caud", "put", "pal", "nacc", "ins",
 #: fact and the threshold only decides when it speaks up.
 NAMED_WARN_FRACTION = 0.05
 
+#: Tissue-class totals, always written whatever their value. A ``csf`` row that
+#: vanished when it fell below the trace threshold would be worse than useless:
+#: it is the number :data:`CSF_WARN_FRACTION` is about, and a reader who did not
+#: find it would not know whether it was small or simply not measured. ``subcort``
+#: at 0.000 likewise says "no basal ganglia here", which is an answer.
+ALWAYS_REPORTED = ("gm", "wm", "csf", "subcort")
+
+#: Named structures below this are left out of the file. A 13-row block in which
+#: nine rows read 0.000 buries the two that matter; the box clips a corner of
+#: half the brain and almost none of it is the target.
+#:
+#: ⚠️ Nothing is lost quantitatively: :func:`named_total` is computed over the
+#: FULL composition, so the trace content is still accounted for and the shown
+#: structures sum to no more than it. If those two disagree, the difference is
+#: the structures omitted here.
+TRACE_FRACTION = 0.01
+
 
 def named_total(composition: dict[str, float]) -> float:
     """How much of the voxel any named structure accounts for."""
@@ -160,6 +177,8 @@ def write_composition(path: str | Path, composition: dict[str, float],
         writer = csv.writer(handle)
         writer.writerow(["region", "fraction"])
         for token, value in sorted(composition.items()):
+            if token not in ALWAYS_REPORTED and value <= TRACE_FRACTION:
+                continue
             writer.writerow([token, f"{value:.6f}"])
         writer.writerow([])
         # Written for every voxel, not only the ones that trip the threshold:
