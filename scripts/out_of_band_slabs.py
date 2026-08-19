@@ -52,10 +52,38 @@ PHASE_RANGE = 220.0  # Hz, the map's own range
 #: Water suppression stop band (RH). Past this the water is NOT suppressed.
 STOP_BAND_HZ = 75.0
 
-#: Transition width as a fraction of slab thickness, straddling each nominal
-#: edge. ⚠️ ASSUMED -- see the module note. 0.15 means the profile rolls off
-#: over 15 % of the slab, half inside the nominal edge and half outside.
+#: Fallback transition width, as a fraction of slab thickness straddling each
+#: nominal edge, used ONLY when no pulse duration is supplied. ⚠️ ASSUMED.
 TRANSITION_FRAC = 0.15
+
+#: Profile constant in ``Δf_transition ≈ k / T``. A pulse of duration ``T``
+#: cannot have a transition sharper than about ``1/T``; k is where the specific
+#: profile enters (a plain sinc is worse than an SLR pulse of the same length).
+#: k = 1 is the optimistic end, so the bands drawn are a LOWER bound on width.
+PROFILE_K = 1.0
+
+
+def transition_fraction(bandwidth_hz, pulse_ms, k=PROFILE_K):
+    """Transition width as a fraction of slab thickness, from the pulse.
+
+    A slice-selective pulse of bandwidth ``BW`` on gradient ``G`` maps
+    frequency to position as ``Δz = Δf / (γG)``, and the slab is
+    ``L = BW / (γG)``. So a transition of width ``Δf`` in frequency is
+    ``Δf / BW`` of the slab -- the gradient cancels, and the answer depends
+    only on the TIME-BANDWIDTH PRODUCT:
+
+        fraction = (k / T) / BW = k / (T · BW) = k / TBW
+
+    A 4 ms excitation at 8 kHz is TBW 32, so ~3 % of the slab: far sharper
+    than the 15 % fallback. Sharper edges do not make the transition
+    unimportant -- refocusing is still poor across it, which is the point --
+    but they do change how much unsuppressed water sits there, so the real
+    pulse durations matter.
+    """
+    if not pulse_ms or not bandwidth_hz:
+        return None
+    tbw = (pulse_ms / 1000.0) * bandwidth_hz
+    return float(k / tbw) if tbw > 0 else None
 
 RED, BLUE, GREEN = "#e8442a", "#2a6fe8", "#12a150"
 
@@ -91,7 +119,7 @@ def slab_distance(plane, axis, centre):
     return U, V, d0 + a * U + b * V
 
 
-def draw(ax, t1p, php, magp, geom, pair, win, cmap, norm, trans_frac):
+def draw(ax, t1p, php, magp, geom, pair, win, cmap, norm):
     ax.imshow(t1p.image, cmap="gray", vmin=win.vmin, vmax=win.vmax,
               extent=t1p.extent, origin="lower")
     bad = np.abs(php.image) < 1e-3
@@ -102,68 +130,177 @@ def draw(ax, t1p, php, magp, geom, pair, win, cmap, norm, trans_frac):
     im = ax.imshow(np.ma.masked_where(bad, php.image), cmap=cmap, norm=norm,
                    extent=php.extent, origin="lower", alpha=0.85)
 
-    for axis, half, colour in pair:
-        U, V, D = slab_distance(php, axis, geom.press_center)
-        w = trans_frac * half                    # half-width of the transition
+    for sl in pair:
+        U, V, D = slab_distance(php, sl.axis, geom.press_center)
+        half, colour, w = sl.half, sl.colour, sl.w
         # The passband barely tinted, the TRANSITION bands in solid colour.
         # That weighting is the message: the edges are where refocusing fails,
         # so they carry the ink. (White was tried and washes out against a
         # saturated phase map; matplotlib draws no hatch through "none".)
         ax.contourf(U, V, np.abs(D), levels=[0, half - w], colors=[colour],
                     alpha=0.08)
-        ax.contourf(U, V, np.abs(D), levels=[half - w, half + w],
-                    colors=[colour], alpha=0.55)
+        if w > 0:
+            # Refocusing slabs only. The excitation slab has w = 0 by
+            # construction, and [half, half] is not an increasing level pair.
+            ax.contourf(U, V, np.abs(D), levels=[half - w, half + w],
+                        colors=[colour], alpha=0.55)
         ax.contour(U, V, D, levels=[-half, half], colors=[colour],
-                   linewidths=0.8, alpha=0.9)
+                   linewidths=1.1 if w == 0 else 0.8, alpha=0.9,
+                   linestyles="--" if w == 0 else "-")
     box = project_hull(t1p, geom.press_corners_3d())
     ax.plot(box[:, 0], box[:, 1], color="white", lw=1.6)
     ax.set_xticks([]), ax.set_yticks([])
     return im
 
 
-def slab_stats(phase, mask, geom, trans_frac):
-    """Unsuppressed-water burden per slab, and in its transition band."""
-    idx = np.indices(phase.data.shape).reshape(3, -1).T
-    world = (np.concatenate([idx, np.ones((len(idx), 1))], axis=1)
-             @ phase.affine.T)[:, :3]
-    d = world - np.asarray(geom.press_center, float)
-    flat = phase.data.reshape(-1)
-    keep0 = (mask.reshape(-1) if mask is not None
-             else np.ones_like(flat, bool)) & np.isfinite(flat)
-    hot = np.abs(flat) > STOP_BAND_HZ
+def lattice(phase, mag, geom, step=1.0, extent=220.0):
+    """Phase and brain mask on a fine isotropic lattice about the voxel.
 
-    bodies, transitions = [], []
-    for axis, half in zip((geom.row_dir, geom.col_dir, geom.normal),
-                          np.asarray(geom.press_size, float) / 2.0):
-        dist = np.abs(d @ np.asarray(axis, float))
-        w = trans_frac * half
-        bodies.append(dist <= half)
-        transitions.append((dist > half - w) & (dist <= half + w))
+    ⚠️ Not optional. A refocusing transition band can be a few TENTHS of a
+    millimetre, while the phase map's voxels are ~2 mm: counting map voxels
+    inside such a band gives 0 % or 46 % depending on whether a voxel centre
+    happens to fall in it. Interpolating onto a 1 mm lattice makes the number
+    depend on the field rather than on the map's sampling grid.
+    """
+    from scipy.ndimage import map_coordinates
+
+    n = int(extent / step)
+    a = (np.arange(n) - n / 2 + 0.5) * step
+    G = np.stack(np.meshgrid(a, a, a, indexing="ij"), axis=-1).reshape(-1, 3)
+    world = np.asarray(geom.press_center, float) + G
+    ijk = phase.world_to_voxel(world)
+    vals = map_coordinates(phase.data, [ijk[:, 0], ijk[:, 1], ijk[:, 2]],
+                           order=1, mode="constant", cval=np.nan)
+    keep = np.isfinite(vals)
+    if mag is not None:
+        mijk = mag.world_to_voxel(world)
+        m = map_coordinates(mag.data.astype(float),
+                            [mijk[:, 0], mijk[:, 1], mijk[:, 2]],
+                            order=1, mode="constant", cval=0.0)
+        pos = mag.data[mag.data > 0]
+        if pos.size:
+            keep = keep & (m > 0.08 * float(np.percentile(pos, 95)))
+    return world, vals, keep
+
+
+def band_points(geom, slabs, key, in_plane=1.0, across=9, extent=220.0):
+    """Sample points filling one slab's transition shell, in ITS OWN frame.
+
+    ⚠️ A global lattice cannot do this. The shell is a few tenths of a
+    millimetre thick, so ANY isotropic lattice either misses it entirely (nan)
+    or catches a chance slice of it. Sampling across the shell explicitly makes
+    the count independent of how thin it is.
+    """
+    sl = slabs[key]
+    others = [slabs[k].axis for k in ("row", "col", "normal") if k != key]
+    n = int(extent / in_plane)
+    a = (np.arange(n) - n / 2 + 0.5) * in_plane
+    A, B = np.meshgrid(a, a)
+    plane = (A[..., None] * others[0] + B[..., None] * others[1]).reshape(-1, 3)
+    offs = np.linspace(sl.half - sl.w, sl.half + sl.w, across)
+    pts = [np.asarray(geom.press_center, float) + plane + sign * t * sl.axis
+           for sign in (1.0, -1.0) for t in offs]
+    return np.concatenate(pts, axis=0)
+
+
+def sample_at(phase, mag, pts):
+    """Phase (Hz) and in-brain mask interpolated at arbitrary world points."""
+    from scipy.ndimage import map_coordinates
+
+    ijk = phase.world_to_voxel(pts)
+    vals = map_coordinates(phase.data, [ijk[:, 0], ijk[:, 1], ijk[:, 2]],
+                           order=1, mode="constant", cval=np.nan)
+    keep = np.isfinite(vals)
+    if mag is not None:
+        mijk = mag.world_to_voxel(pts)
+        m = map_coordinates(mag.data.astype(float),
+                            [mijk[:, 0], mijk[:, 1], mijk[:, 2]],
+                            order=1, mode="constant", cval=0.0)
+        pos = mag.data[mag.data > 0]
+        if pos.size:
+            keep = keep & (m > 0.08 * float(np.percentile(pos, 95)))
+    return vals, keep
+
+
+def slab_stats(phase, mag, geom, slabs):
+    """Unsuppressed-water burden per slab, and in the refocusing transitions."""
+    world, vals, keep = lattice(phase, mag, geom)
+    d = world - np.asarray(geom.press_center, float)
+    hot = np.abs(vals) > STOP_BAND_HZ
 
     def pct(sel):
-        sel = sel & keep0
-        return 100.0 * float((sel & hot).sum()) / max(int(sel.sum()), 1)
+        sel = sel & keep
+        n = int(sel.sum())
+        return (100.0 * float((sel & hot).sum()) / n) if n else float("nan")
 
+    bodies, transitions = [], {}
+    for key in ("row", "col", "normal"):
+        sl = slabs[key]
+        dist = np.abs(d @ sl.axis)
+        bodies.append(dist <= sl.half)
+        if sl.w > 0:      # refocusing only -- see slabs_for
+            v, k = sample_at(phase, mag, band_points(geom, slabs, key))
+            nk = int(k.sum())
+            transitions[key] = (100.0 * float((np.abs(v[k]) > STOP_BAND_HZ).sum()) / nk
+                                if nk else float("nan"))
     voxel = bodies[0] & bodies[1] & bodies[2]
-    return {
-        "voxel": pct(voxel),
-        "slabs": [pct(b) for b in bodies],
-        "transitions": [pct(t) for t in transitions],
-        # Volume actually sitting in a transition band AND unsuppressed, as a
-        # multiple of the voxel's own volume -- the "how much extra" number.
-        "trans_vs_voxel": [
-            float(((t & keep0 & hot).sum()) / max(int((voxel & keep0).sum()), 1))
-            for t in transitions],
-    }
+    return {"voxel": pct(voxel),
+            "slabs": [pct(b) for b in bodies],
+            "transitions": transitions}
 
 
-def views_for(geom):
+class Slab:
+    """One slice-selective slab: its axis, half-thickness, and pulse."""
+
+    def __init__(self, axis, half, colour, name, pulse, bandwidth, frac):
+        self.axis = np.asarray(axis, float)
+        self.half = float(half)
+        self.colour = colour
+        self.name = name
+        self.pulse = pulse            # "exc" or "ref"
+        self.bandwidth = bandwidth
+        self.frac = frac              # transition width / slab thickness
+        self.w = frac * float(half)   # transition half-width, mm
+
+
+def slabs_for(geom, pfile, opts):
+    """The three slabs, each with the transition width its own pulse implies.
+
+    ⚠️ WHICH axis the 90° excitation selects is not in the header, so it is a
+    setting (``--exc-axis``, default ``normal``). It matters because the two
+    pulses have different bandwidths -- 8000 vs 12000 Hz here -- so they do not
+    produce the same transition width even at the same duration.
+    """
+    bw = pulse_bandwidths(pfile) or (None, None)
     r, c, n = (np.asarray(v, float) for v in
                (geom.row_dir, geom.col_dir, geom.normal))
-    hr, hc, hn = np.asarray(geom.press_size, float) / 2.0
-    return [("xy  (the slice plane)", r, c, [(r, hr, RED), (c, hc, BLUE)]),
-            ("xz", r, n, [(r, hr, RED), (n, hn, GREEN)]),
-            ("yz", c, n, [(c, hc, BLUE), (n, hn, GREEN)])]
+    halves = np.asarray(geom.press_size, float) / 2.0
+    axes = {"row": (r, halves[0], RED), "col": (c, halves[1], BLUE),
+            "normal": (n, halves[2], GREEN)}
+    out = {}
+    for key, (axis, half, colour) in axes.items():
+        is_exc = key == opts["exc_axis"]
+        band = bw[0] if is_exc else bw[1]
+        ms = opts["pulse_exc_ms"] if is_exc else opts["pulse_ref_ms"]
+        frac = transition_fraction(band, ms, opts["profile_k"])
+        # ⚠️ The EXCITATION transition band does not matter (RH): magnetization
+        # tipped there is still in-band transverse magnetization -- signal at a
+        # reduced flip angle, not a spurious pathway. It is the REFOCUSING
+        # transitions that misbehave, because imperfect refocusing is what
+        # generates the unwanted coherences. So the excitation slab gets no
+        # transition band at all.
+        out[key] = Slab(axis, half, colour, key, "exc" if is_exc else "ref",
+                        band, 0.0 if is_exc
+                        else (frac if frac is not None else opts["fallback"]))
+    return out
+
+
+def views_for(geom, slabs):
+    S = slabs
+    return [("xy  (the slice plane)", S["row"].axis, S["col"].axis,
+             [S["row"], S["col"]]),
+            ("xz", S["row"].axis, S["normal"].axis, [S["row"], S["normal"]]),
+            ("yz", S["col"].axis, S["normal"].axis, [S["col"], S["normal"]])]
 
 
 def load(study, pfile):
@@ -173,44 +310,87 @@ def load(study, pfile):
     return t1, phase, mag, read_mrsi_geometry(pfile)
 
 
-def caption(geom, pfile, st):
+def caption(geom, pfile, st, slabs, opts):
     box = "x".join(f"{v:g}" for v in np.asarray(geom.press_size, float))
     bw = pulse_bandwidths(pfile)
     bwtxt = (f"exc {bw[0]:.0f} / ref {bw[1]:.0f} Hz" if bw else "bandwidths n/a")
+    derived = opts["pulse_exc_ms"] or opts["pulse_ref_ms"]
+    widths = "/".join(f"{slabs[k].w * 2:.2f}" for k in ("row", "col", "normal")
+                      if slabs[k].w > 0)
+    how = ("from pulse duration" if derived
+           else f"ASSUMED {opts['fallback']:.0%} of slab")
     return (f"PRESS {box} mm   {bwtxt}\n"
             f"unsuppressed (>{STOP_BAND_HZ:g} Hz): voxel {st['voxel']:.0f} %  |  "
             f"slabs {'/'.join(f'{v:.0f}' for v in st['slabs'])} %  |  "
-            f"transition bands {'/'.join(f'{v:.0f}' for v in st['transitions'])} %")
+            f"refocus transitions "
+            f"{'/'.join(f'{k} {v:.0f}' for k, v in st['transitions'].items())} %\n"
+            f"transition widths {widths} mm ({how})")
 
 
-def figure_for(label, study, pfile, out_dir, trans_frac):
+def histogram(ax, phase, mask, geom, slabs):
+    """|Δf| in each slab and in the voxel, against the 75 Hz stop band."""
+    idx = np.indices(phase.data.shape).reshape(3, -1).T
+    world = (np.concatenate([idx, np.ones((len(idx), 1))], axis=1)
+             @ phase.affine.T)[:, :3]
+    d = world - np.asarray(geom.press_center, float)
+    flat = phase.data.reshape(-1)
+    keep = ((mask.reshape(-1) if mask is not None else np.ones_like(flat, bool))
+            & np.isfinite(flat))
+    bodies = []
+    for key in ("row", "col", "normal"):
+        sl = slabs[key]
+        bodies.append(np.abs(d @ sl.axis) <= sl.half)
+        vals = np.abs(flat[bodies[-1] & keep])
+        if vals.size:
+            ax.hist(vals, bins=60, range=(0, PHASE_RANGE), histtype="step",
+                    density=True, color=sl.colour, lw=1.5, label=f"{key} slab")
+    vox = np.abs(flat[bodies[0] & bodies[1] & bodies[2] & keep])
+    if vox.size:
+        ax.hist(vox, bins=60, range=(0, PHASE_RANGE), histtype="stepfilled",
+                density=True, color="0.35", alpha=0.55, label="voxel")
+    ax.axvspan(STOP_BAND_HZ, PHASE_RANGE, color="0.85", alpha=0.45, zorder=0)
+    ax.axvline(STOP_BAND_HZ, color="0.25", lw=1.2)
+    ax.annotate(f"{STOP_BAND_HZ:g} Hz\nstop band", (STOP_BAND_HZ, 0.97),
+                xycoords=("data", "axes fraction"), fontsize=7.5,
+                ha="left", va="top", xytext=(4, 0), textcoords="offset points")
+    ax.set_xlabel("|Δf| (Hz)"), ax.set_ylabel("density")
+    ax.set_title("off-resonance; shaded = unsuppressed", fontsize=10)
+    ax.legend(fontsize=7, frameon=False)
+
+
+def figure_for(label, study, pfile, out_dir, opts):
     t1, phase, mag, geom = load(study, pfile)
+    slabs = slabs_for(geom, pfile, opts)
     win = resolve_window(t1.data, None, None, None)
     cmap, norm = phase_cmap_norm(-PHASE_RANGE, PHASE_RANGE)
-    st = slab_stats(phase, brain_mask(mag) if mag else None, geom, trans_frac)
+    mask = brain_mask(mag) if mag else None
+    st = slab_stats(phase, mag, geom, slabs)
 
-    fig, axes = plt.subplots(1, 3, figsize=(13.2, 4.8), layout="constrained")
+    fig, axes = plt.subplots(1, 4, figsize=(16.4, 4.6),
+                             gridspec_kw={"width_ratios": [1, 1, 1, 0.85]},
+                             layout="constrained")
     im = None
-    for ax, (title, u, v, pair) in zip(axes, views_for(geom)):
+    for ax, (title, u, v, pair) in zip(axes[:3], views_for(geom, slabs)):
         t1p = sample_plane(t1, geom.press_center, u, v, FOV, FOV, PX, PX)
         php = sample_plane(phase, geom.press_center, u, v, FOV, FOV, PX, PX)
         magp = (sample_plane(mag, geom.press_center, u, v, FOV, FOV, PX, PX)
                 if mag else None)
-        im = draw(ax, t1p, php, magp, geom, pair, win, cmap, norm, trans_frac)
+        im = draw(ax, t1p, php, magp, geom, pair, win, cmap, norm)
         ax.set_title(title, fontsize=10)
-    fig.suptitle(f"{label}\n{caption(geom, pfile, st)}", fontsize=10)
-    fig.colorbar(im, ax=axes, fraction=0.02, pad=0.01, label="Hz")
+    histogram(axes[3], phase, mask, geom, slabs)
+    fig.suptitle(f"{label}\n{caption(geom, pfile, st, slabs, opts)}", fontsize=9.5)
+    fig.colorbar(im, ax=axes[:3], fraction=0.02, pad=0.01, label="Hz")
     out = Path(out_dir) / f"out_of_band_{Path(pfile).parent.name}.png"
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, dpi=170)
     plt.close(fig)
     print(f"wrote {out.name}  voxel {st['voxel']:.0f}%  slabs "
-          f"{'/'.join(f'{v:.0f}' for v in st['slabs'])}%  transition "
-          f"{'/'.join(f'{v:.0f}' for v in st['transitions'])}%")
+          f"{'/'.join(f'{v:.0f}' for v in st['slabs'])}%  refocus-transitions "
+          f"{'/'.join(f'{k}={v:.0f}' for k, v in st['transitions'].items())}%")
     return out
 
 
-def combined(rows, out_dir, trans_frac):
+def combined(rows, out_dir, opts):
     """One slide: a row per prescription, the three slab pairs across it.
 
     ⚠️ Percentages compare slabs WITHIN a study, never between: testcsi_test
@@ -225,14 +405,15 @@ def combined(rows, out_dir, trans_frac):
         t1, phase, mag, geom = load(study, pfile)
         win = resolve_window(t1.data, None, None, None)
         cmap, norm = phase_cmap_norm(-PHASE_RANGE, PHASE_RANGE)
-        st = slab_stats(phase, brain_mask(mag) if mag else None, geom, trans_frac)
-        for col, (title, u, v, pair) in enumerate(views_for(geom)):
+        slabs = slabs_for(geom, pfile, opts)
+        st = slab_stats(phase, mag, geom, slabs)
+        for col, (title, u, v, pair) in enumerate(views_for(geom, slabs)):
             ax = axes[row, col]
             t1p = sample_plane(t1, geom.press_center, u, v, FOV, FOV, PX, PX)
             php = sample_plane(phase, geom.press_center, u, v, FOV, FOV, PX, PX)
             magp = (sample_plane(mag, geom.press_center, u, v, FOV, FOV, PX, PX)
                     if mag else None)
-            im = draw(ax, t1p, php, magp, geom, pair, win, cmap, norm, trans_frac)
+            im = draw(ax, t1p, php, magp, geom, pair, win, cmap, norm)
             if row == 0:
                 ax.set_title(title.split()[0], fontsize=11)
         # Short name on the spine; the numbers as text INSIDE the panel. As a
@@ -241,15 +422,19 @@ def combined(rows, out_dir, trans_frac):
         axes[row, 0].axis("on")
         axes[row, 0].set_xticks([]), axes[row, 0].set_yticks([])
         axes[row, 0].text(
-            0.02, 0.02, caption(geom, pfile, st).replace("   ", "  "),
+            0.02, 0.02, caption(geom, pfile, st, slabs, opts).replace("   ", "  "),
             transform=axes[row, 0].transAxes, fontsize=7.5, color="white",
             va="bottom", ha="left",
             bbox=dict(facecolor="black", alpha=0.55, edgecolor="none", pad=2))
     fig.suptitle(
         "The voxel is the intersection; the excited volume is three slabs.\n"
-        f"Solid edge bands = the transition band ({trans_frac:.0%} of slab, "
-        f"ASSUMED), where refocusing is poor and water past the "
-        f"{STOP_BAND_HZ:g} Hz stop band is unsuppressed.", fontsize=11)
+        "Solid edges = refocusing slabs, drawn with their transition band at "
+        "its computed width (often sub-mm, so a hairline). Dashed = the "
+        "excitation slab, whose transition does not matter: the magnetization "
+        "there is still in-band.\n"
+        f"The number is what counts: the fraction of water on the refocusing "
+        f"edge that is past the {STOP_BAND_HZ:g} Hz stop band, hence "
+        f"unsuppressed.", fontsize=10)
     fig.colorbar(im, ax=axes, fraction=0.02, pad=0.01, label="Hz")
     out = Path(out_dir) / "out_of_band_slide.png"
     fig.savefig(out, dpi=170)
@@ -259,12 +444,36 @@ def combined(rows, out_dir, trans_frac):
 
 
 def main(argv):
-    args = [a for a in argv[1:] if not a.startswith("--")]
-    trans = TRANSITION_FRAC
-    if "--transition-frac" in argv:
-        trans = float(argv[argv.index("--transition-frac") + 1])
-        args = [a for a in args if a != str(trans)]
-    out_dir = Path(args[0]).expanduser() if args else Path.home() / "Desktop/slides"
+    import argparse
+
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("out_dir", nargs="?", default=str(Path.home() / "Desktop/slides"))
+    ap.add_argument("--pulse-exc-ms", type=float, default=None,
+                    help="Excitation pulse duration (ms). Given, the transition "
+                         "width is COMPUTED as k/(T*BW) rather than assumed. "
+                         "Not in the P-file header -- 243 fields, none is a "
+                         "pulse duration -- so it has to come from the sequence.")
+    ap.add_argument("--pulse-ref-ms", type=float, default=None,
+                    help="Refocusing pulse duration (ms). Its bandwidth differs "
+                         "from the excitation's (12000 vs 8000 Hz here), so the "
+                         "two give different transition widths.")
+    ap.add_argument("--exc-axis", default="normal",
+                    choices=["row", "col", "normal"],
+                    help="Which axis the 90 deg excitation selects; the other "
+                         "two are refocused. NOT in the header, so it is a "
+                         "setting (default: normal).")
+    ap.add_argument("--profile-k", type=float, default=PROFILE_K,
+                    help="Constant in transition ~ k/T. k=1 is optimistic, so "
+                         "the drawn bands are a lower bound on width.")
+    ap.add_argument("--transition-frac", type=float, default=TRANSITION_FRAC,
+                    help="Fallback fraction, used only when no pulse duration "
+                         "is given.")
+    a = ap.parse_args(argv[1:])
+    opts = {"pulse_exc_ms": a.pulse_exc_ms, "pulse_ref_ms": a.pulse_ref_ms,
+            "exc_axis": a.exc_axis, "profile_k": a.profile_k,
+            "fallback": a.transition_frac}
+    out_dir = Path(a.out_dir).expanduser()
+
     test = Path.home() / "Desktop/MRS_data/testcsi_test"
     legacy = Path.home() / "Desktop/mrsi_data/testcsi_legacy"
     # ⚠️ Series 11 and 12 are REPEAT prescriptions of 9 and 8, re-shimmed, so
@@ -277,8 +486,8 @@ def main(argv):
             ("testcsi_legacy MRSI s4 14x14", legacy,
              legacy / "25364_4_1_pfile.7/P60928.7")]
     for label, study, pfile in rows:
-        figure_for(label, study, pfile, out_dir, trans)
-    combined(rows, out_dir, trans)
+        figure_for(label, study, pfile, out_dir, opts)
+    combined(rows, out_dir, opts)
     return 0
 
 
