@@ -513,8 +513,18 @@ def column_histogram(ax, phase, mag, geom, slabs):
     inrow = np.abs(d @ slabs["row"].axis) <= slabs["row"].half
     incol = np.abs(d @ slabs["col"].axis) <= slabs["col"].half
     innrm = np.abs(d @ slabs["normal"].axis) <= slabs["normal"].half
+    # ⚠️ ALL THREE pairwise columns, not just one. Two slabs crossing make a
+    # column, and there are three such pairs. Only xy is the two REFOCUSING
+    # slabs (the SE-2,3 pathway); xz and yz pair the excitation with one
+    # refocusing pulse, which is the SE-1,3 family -- also two-pulse echoes,
+    # also unsuppressed water, and they were missing from this panel.
     groups = [("whole head", keep, "0.6", 1.0, "step"),
-              ("column (refocus \u2229)", keep & inrow & incol, "#b8860b", 1.8, "step"),
+              ("xy column (ref\u2229ref)", keep & inrow & incol,
+               "#b8860b", 1.8, "step"),
+              ("xz column (exc\u2229ref)", keep & inrow & innrm,
+               "#0f8b8d", 1.4, "step"),
+              ("yz column (exc\u2229ref)", keep & incol & innrm,
+               "#8b1e8b", 1.4, "step"),
               ("voxel", keep & inrow & incol & innrm, "0.25", 1.0, "fill")]
     for name, sel, colour, lw, kind in groups:
         v = np.abs(vals[sel])
