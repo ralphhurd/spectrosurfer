@@ -337,7 +337,10 @@ def views_for(geom, slabs, frame="prescription"):
                     if steep_enough(sl, u, v)]
             out.append((f"{name}  (not the ACPC plane)", u, v, keep))
         return out
-    return [("xy  =  the prescribed ACPC plane", S["row"].axis, S["col"].axis,
+    # ⚠️ xy uses MINUS col_dir so anterior/superior is at the top, the same
+    # layout as figures._oblique_plane and as acpc_axes. xz and yz already put
+    # +normal (superior) up and +col (posterior) right, so they are correct.
+    return [("xy  =  the prescribed ACPC plane", S["row"].axis, -S["col"].axis,
              [S["row"], S["col"]]),
             ("xz", S["row"].axis, S["normal"].axis, [S["row"], S["normal"]]),
             ("yz", S["col"].axis, S["normal"].axis, [S["col"], S["normal"]])]
@@ -484,6 +487,7 @@ def figure_for(label, study, pfile, out_dir, opts, frame="prescription"):
         magp = (sample_plane(mag, geom.press_center, u, v, FOV, FOV, PX, PX)
                 if mag else None)
         im = draw(ax, t1p, php, magp, geom, pair, win, cmap, norm)
+        _orientation_markers(ax, t1p)
         ax.set_title(title, fontsize=10)
     histogram(axes[3], phase, mask, geom, slabs)
     tilt = np.degrees(np.arccos(np.clip(abs(np.asarray(geom.normal, float) @ _S), -1, 1)))
@@ -695,6 +699,7 @@ def combined(rows, out_dir, opts):
             magp = (sample_plane(mag, geom.press_center, u, v, FOV, FOV, PX, PX)
                     if mag else None)
             im = draw(ax, t1p, php, magp, geom, pair, win, cmap, norm)
+            _orientation_markers(ax, t1p)
             if row == 0:
                 ax.set_title(title.split()[0], fontsize=11)
         # Short name on the spine; the numbers as text INSIDE the panel. As a
@@ -704,18 +709,15 @@ def combined(rows, out_dir, opts):
         axes[row, 0].set_xticks([]), axes[row, 0].set_yticks([])
         axes[row, 0].text(
             0.02, 0.02, caption(geom, pfile, st, slabs, opts).replace("   ", "  "),
-            transform=axes[row, 0].transAxes, fontsize=7.5, color="white",
-            va="bottom", ha="left",
-            bbox=dict(facecolor="black", alpha=0.55, edgecolor="none", pad=2))
+            transform=axes[row, 0].transAxes, fontsize=6.4, color="white",
+            va="bottom", ha="left", linespacing=1.35,
+            bbox=dict(facecolor="black", alpha=0.6, edgecolor="none", pad=2))
     fig.suptitle(
         "The voxel is the intersection; the excited volume is three slabs.\n"
-        "Solid edges = refocusing slabs, drawn with their transition band at "
-        "its computed width (often sub-mm, so a hairline). Dashed = the "
-        "excitation slab, whose transition does not matter: the magnetization "
-        "there is still in-band.\n"
-        f"The number is what counts: the fraction of water on the refocusing "
-        f"edge that is past the {STOP_BAND_HZ:g} Hz stop band, hence "
-        f"unsuppressed.", fontsize=10)
+        "Solid = refocusing slabs (transition band at its computed width, "
+        "often sub-mm).  Dashed = excitation, whose transition does not "
+        f"matter.\nFigures are the fraction past the {STOP_BAND_HZ:g} Hz stop "
+        "band, hence unsuppressed.", fontsize=11)
     fig.colorbar(im, ax=axes, fraction=0.02, pad=0.01, label="Hz")
     out = Path(out_dir) / "out_of_band_slide.png"
     fig.savefig(out, dpi=170)
@@ -781,7 +783,7 @@ def main(argv):
         for label, study, pfile in rows:
             figure_for(label, study, pfile, out_dir, opts)
             figure_for(label, study, pfile, out_dir, opts, frame="scanner")
-            if r not in pair:
+            if (label, study, pfile) not in pair:
                 acpc_figure(label, study, pfile, out_dir, opts)
         combined(rows, out_dir, opts)
     return 0
