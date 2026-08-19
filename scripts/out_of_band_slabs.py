@@ -295,8 +295,30 @@ def slabs_for(geom, pfile, opts):
     return out
 
 
-def views_for(geom, slabs):
+#: Scanner axes, RAS+.
+_R, _A, _S = (np.array([1.0, 0, 0]), np.array([0, 1.0, 0]),
+              np.array([0, 0, 1.0]))
+
+
+def views_for(geom, slabs, frame="prescription"):
+    """The three view planes.
+
+    ``prescription`` spans the slabs' own axes, so xy IS the prescribed plane.
+    ⚠️ That frame CANNOT show obliquity -- it rotates it out by construction,
+    and an ACPC-oblique prescription looks exactly like an axial one. It misled
+    a reader into thinking the caudate voxel had been prescribed axially when
+    its normal is 13.53 deg off axial and identical to the MRSI's.
+
+    ``scanner`` spans true sagittal/coronal/axial, so a tilted slab is drawn
+    tilted. Use it whenever the question is how the prescription sits in the
+    head rather than what the slabs do to each other.
+    """
     S = slabs
+    if frame == "scanner":
+        allslabs = [S["row"], S["col"], S["normal"]]
+        return [("sagittal", -_A, _S, allslabs),
+                ("coronal", -_R, _S, allslabs),
+                ("axial", -_R, _A, allslabs)]
     return [("xy  (the slice plane)", S["row"].axis, S["col"].axis,
              [S["row"], S["col"]]),
             ("xz", S["row"].axis, S["normal"].axis, [S["row"], S["normal"]]),
@@ -358,7 +380,7 @@ def histogram(ax, phase, mask, geom, slabs):
     ax.legend(fontsize=7, frameon=False)
 
 
-def figure_for(label, study, pfile, out_dir, opts):
+def figure_for(label, study, pfile, out_dir, opts, frame="prescription"):
     t1, phase, mag, geom = load(study, pfile)
     slabs = slabs_for(geom, pfile, opts)
     win = resolve_window(t1.data, None, None, None)
@@ -370,7 +392,7 @@ def figure_for(label, study, pfile, out_dir, opts):
                              gridspec_kw={"width_ratios": [1, 1, 1, 0.85]},
                              layout="constrained")
     im = None
-    for ax, (title, u, v, pair) in zip(axes[:3], views_for(geom, slabs)):
+    for ax, (title, u, v, pair) in zip(axes[:3], views_for(geom, slabs, frame)):
         t1p = sample_plane(t1, geom.press_center, u, v, FOV, FOV, PX, PX)
         php = sample_plane(phase, geom.press_center, u, v, FOV, FOV, PX, PX)
         magp = (sample_plane(mag, geom.press_center, u, v, FOV, FOV, PX, PX)
@@ -378,9 +400,12 @@ def figure_for(label, study, pfile, out_dir, opts):
         im = draw(ax, t1p, php, magp, geom, pair, win, cmap, norm)
         ax.set_title(title, fontsize=10)
     histogram(axes[3], phase, mask, geom, slabs)
-    fig.suptitle(f"{label}\n{caption(geom, pfile, st, slabs, opts)}", fontsize=9.5)
+    tilt = np.degrees(np.arccos(np.clip(abs(np.asarray(geom.normal, float) @ _S), -1, 1)))
+    fig.suptitle(f"{label}   [{frame} frame, prescription {tilt:.1f}\u00b0 off axial]"
+                 f"\n{caption(geom, pfile, st, slabs, opts)}", fontsize=9.5)
     fig.colorbar(im, ax=axes[:3], fraction=0.02, pad=0.01, label="Hz")
-    out = Path(out_dir) / f"out_of_band_{Path(pfile).parent.name}.png"
+    tag = "" if frame == "prescription" else f"_{frame}"
+    out = Path(out_dir) / f"out_of_band_{Path(pfile).parent.name}{tag}.png"
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, dpi=170)
     plt.close(fig)
@@ -487,6 +512,7 @@ def main(argv):
              legacy / "25364_4_1_pfile.7/P60928.7")]
     for label, study, pfile in rows:
         figure_for(label, study, pfile, out_dir, opts)
+        figure_for(label, study, pfile, out_dir, opts, frame="scanner")
     combined(rows, out_dir, opts)
     return 0
 
