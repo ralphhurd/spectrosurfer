@@ -490,6 +490,40 @@ def figure_for(label, study, pfile, out_dir, opts, frame="prescription"):
     return out
 
 
+def column_histogram(ax, phase, mag, geom, slabs):
+    """|Δf| in the voxel, in the column, and in the head, against 75 Hz.
+
+    The column -- the two refocusing slabs' intersection -- is the population
+    that matters: it is where the two-pulse pathways come from. Showing it
+    beside the voxel is the whole comparison in one panel.
+    """
+    world, vals, keep = lattice(phase, mag, geom)
+    d = world - np.asarray(geom.press_center, float)
+    inrow = np.abs(d @ slabs["row"].axis) <= slabs["row"].half
+    incol = np.abs(d @ slabs["col"].axis) <= slabs["col"].half
+    innrm = np.abs(d @ slabs["normal"].axis) <= slabs["normal"].half
+    groups = [("whole head", keep, "0.6", 1.0, "step"),
+              ("column (refocus \u2229)", keep & inrow & incol, "#b8860b", 1.8, "step"),
+              ("voxel", keep & inrow & incol & innrm, "0.25", 1.0, "fill")]
+    for name, sel, colour, lw, kind in groups:
+        v = np.abs(vals[sel])
+        v = v[np.isfinite(v)]
+        if not v.size:
+            continue
+        ax.hist(v, bins=60, range=(0, PHASE_RANGE), density=True,
+                histtype="stepfilled" if kind == "fill" else "step",
+                color=colour, lw=lw, alpha=0.55 if kind == "fill" else 1.0,
+                label=f"{name}  ({100*float((v > STOP_BAND_HZ).mean()):.0f}% out)")
+    ax.axvspan(STOP_BAND_HZ, PHASE_RANGE, color="0.85", alpha=0.45, zorder=0)
+    ax.axvline(STOP_BAND_HZ, color="0.25", lw=1.2)
+    ax.annotate(f"{STOP_BAND_HZ:g} Hz", (STOP_BAND_HZ, 0.97),
+                xycoords=("data", "axes fraction"), fontsize=8, ha="left",
+                va="top", xytext=(4, 0), textcoords="offset points")
+    ax.set_xlabel("|\u0394f| (Hz)"), ax.set_ylabel("density")
+    ax.set_title("shaded = unsuppressed", fontsize=10)
+    ax.legend(fontsize=7.5, frameon=False)
+
+
 def acpc_figure(label, study, pfile, out_dir, opts):
     """Where the columns meet bad field, seen in the plane as prescribed."""
     t1, phase, mag, geom = load(study, pfile)
@@ -504,7 +538,9 @@ def acpc_figure(label, study, pfile, out_dir, opts):
     magp = (sample_plane(mag, geom.press_center, r, c, FOV, FOV, PX, PX)
             if mag else None)
 
-    fig, axes = plt.subplots(1, 3, figsize=(14.4, 5.0), layout="constrained")
+    fig, axes = plt.subplots(1, 4, figsize=(18.6, 5.0),
+                             gridspec_kw={"width_ratios": [1, 1, 1, 0.9]},
+                             layout="constrained")
     im0 = draw(axes[0], t1p, php, magp, geom, [slabs["row"], slabs["col"]],
                win, cmap, norm)
     axes[0].set_title("ACPC plane as prescribed\n(field IN the plane)", fontsize=10)
@@ -527,6 +563,8 @@ def acpc_figure(label, study, pfile, out_dir, opts):
         ax.set_xticks([]), ax.set_yticks([])
         ax.set_title(title, fontsize=10)
         fig.colorbar(m, ax=ax, fraction=0.046, pad=0.02, label=unit)
+
+    column_histogram(axes[3], phase, mag, geom, slabs)
 
     tilt = np.degrees(np.arccos(np.clip(abs(np.asarray(geom.normal, float) @ _S), -1, 1)))
     fig.suptitle(
@@ -623,6 +661,9 @@ def main(argv):
     ap.add_argument("--transition-frac", type=float, default=TRANSITION_FRAC,
                     help="Fallback fraction, used only when no pulse duration "
                          "is given.")
+    ap.add_argument("--all", action="store_true",
+                    help="Also write the prescription/scanner frames, the "
+                         "legacy study and the combined slide.")
     a = ap.parse_args(argv[1:])
     opts = {"pulse_exc_ms": a.pulse_exc_ms, "pulse_ref_ms": a.pulse_ref_ms,
             "exc_axis": a.exc_axis, "profile_k": a.profile_k,
@@ -640,11 +681,20 @@ def main(argv):
              test / "32599_5_1_pfile.7/P88064.7"),
             ("testcsi_legacy MRSI s4 14x14", legacy,
              legacy / "25364_4_1_pfile.7/P60928.7")]
-    for label, study, pfile in rows:
-        figure_for(label, study, pfile, out_dir, opts)
-        figure_for(label, study, pfile, out_dir, opts, frame="scanner")
+    # The comparison that matters is MRSI against SVS on the SAME plane, so the
+    # default is testcsi_test s5 and s9 in the ACPC frame. testcsi_legacy is
+    # axial and has no SVS, and the other frames exist to answer other
+    # questions; --all brings them back.
+    pair = [r for r in rows if "testcsi_test" in r[0]]
+    for label, study, pfile in pair:
         acpc_figure(label, study, pfile, out_dir, opts)
-    combined(rows, out_dir, opts)
+    if a.all:
+        for label, study, pfile in rows:
+            figure_for(label, study, pfile, out_dir, opts)
+            figure_for(label, study, pfile, out_dir, opts, frame="scanner")
+            if r not in pair:
+                acpc_figure(label, study, pfile, out_dir, opts)
+        combined(rows, out_dir, opts)
     return 0
 
 
