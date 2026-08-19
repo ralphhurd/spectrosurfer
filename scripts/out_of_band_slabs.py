@@ -397,6 +397,64 @@ def histogram(ax, phase, mask, geom, slabs):
     ax.legend(fontsize=7, frameon=False)
 
 
+def acpc_projection(phase, mag, geom, step=1.5, extent=220.0):
+    """Project the field ALONG the column, into the prescribed (ACPC) plane.
+
+    The row and col slabs intersect in a column that runs through the head
+    along the slice normal. An in-plane slice shows the field only where the
+    column crosses that one plane; what the column actually meets is whatever
+    lies anywhere along its length. So for each (u, v) in the ACPC plane this
+    takes the worst value encountered along the through-plane direction:
+
+    * ``worst``  -- max |Δf|, i.e. how far out of the stop band it ever gets
+    * ``steep``  -- max |∇Δf| in Hz/mm, i.e. how sharply the field sweeps
+      through the band. RH's concern is the large REMOTE gradients that high-
+      order focal shims leave behind, and a steep gradient is what drags water
+      across the stop-band edge over a short distance.
+
+    Returned in the plane's own (u, v) axes, so the slab bands overlay directly.
+    """
+    from scipy.ndimage import map_coordinates
+
+    n = int(extent / step)
+    a = (np.arange(n) - n / 2 + 0.5) * step
+    U, V, W = np.meshgrid(a, a, a, indexing="ij")
+    r, c, nrm = (np.asarray(v, float) for v in
+                 (geom.row_dir, geom.col_dir, geom.normal))
+    world = (np.asarray(geom.press_center, float)
+             + U[..., None] * r + V[..., None] * c + W[..., None] * nrm)
+    flat = world.reshape(-1, 3)
+    ijk = phase.world_to_voxel(flat)
+    vals = map_coordinates(phase.data, [ijk[:, 0], ijk[:, 1], ijk[:, 2]],
+                           order=1, mode="constant", cval=np.nan).reshape(U.shape)
+    keep = np.isfinite(vals)
+    if mag is not None:
+        mijk = mag.world_to_voxel(flat)
+        m = map_coordinates(mag.data.astype(float),
+                            [mijk[:, 0], mijk[:, 1], mijk[:, 2]],
+                            order=1, mode="constant", cval=0.0).reshape(U.shape)
+        pos = mag.data[mag.data > 0]
+        if pos.size:
+            keep &= m > 0.08 * float(np.percentile(pos, 95))
+
+    field = np.where(keep, vals, np.nan)
+    gu, gv, gw = np.gradient(np.nan_to_num(field), step, edge_order=1)
+    grad = np.where(keep, np.sqrt(gu**2 + gv**2 + gw**2), np.nan)
+
+    # ⚠️ NOT the max. Taking max |Δf| along a column that runs the height of
+    # the head hits a sinus or the skull base for nearly every column, so the
+    # panel saturates and discriminates nothing. The useful quantity is HOW
+    # MUCH of the column is unsuppressed.
+    with np.errstate(invalid="ignore"):
+        inbrain = keep.sum(axis=2)
+        unsupp = (keep & (np.abs(field) > STOP_BAND_HZ)).sum(axis=2)
+        frac = np.where(inbrain > 0, 100.0 * unsupp / np.maximum(inbrain, 1),
+                        np.nan)
+        steep = np.nanmax(grad, axis=2)
+    # meshgrid(indexing="ij") gives [u, v]; imshow wants [row=v, col=u]
+    return frac.T, steep.T, [a[0], a[-1], a[0], a[-1]]
+
+
 def figure_for(label, study, pfile, out_dir, opts, frame="prescription"):
     t1, phase, mag, geom = load(study, pfile)
     slabs = slabs_for(geom, pfile, opts)
@@ -429,6 +487,61 @@ def figure_for(label, study, pfile, out_dir, opts, frame="prescription"):
     print(f"wrote {out.name}  voxel {st['voxel']:.0f}%  slabs "
           f"{'/'.join(f'{v:.0f}' for v in st['slabs'])}%  refocus-transitions "
           f"{'/'.join(f'{k}={v:.0f}' for k, v in st['transitions'].items())}%")
+    return out
+
+
+def acpc_figure(label, study, pfile, out_dir, opts):
+    """Where the columns meet bad field, seen in the plane as prescribed."""
+    t1, phase, mag, geom = load(study, pfile)
+    slabs = slabs_for(geom, pfile, opts)
+    win = resolve_window(t1.data, None, None, None)
+    cmap, norm = phase_cmap_norm(-PHASE_RANGE, PHASE_RANGE)
+    frac, steep, ext = acpc_projection(phase, mag, geom)
+
+    r, c = slabs["row"].axis, slabs["col"].axis
+    t1p = sample_plane(t1, geom.press_center, r, c, FOV, FOV, PX, PX)
+    php = sample_plane(phase, geom.press_center, r, c, FOV, FOV, PX, PX)
+    magp = (sample_plane(mag, geom.press_center, r, c, FOV, FOV, PX, PX)
+            if mag else None)
+
+    fig, axes = plt.subplots(1, 3, figsize=(14.4, 5.0), layout="constrained")
+    im0 = draw(axes[0], t1p, php, magp, geom, [slabs["row"], slabs["col"]],
+               win, cmap, norm)
+    axes[0].set_title("ACPC plane as prescribed\n(field IN the plane)", fontsize=10)
+    fig.colorbar(im0, ax=axes[0], fraction=0.046, pad=0.02, label="Hz")
+
+    for ax, data, title, cm, unit, hi in (
+            (axes[1], frac, f"% of column past the {STOP_BAND_HZ:g} Hz stop band",
+             "inferno", "% of column", 100.0),
+            (axes[2], steep, "steepest |\u2207\u0394f| along the column",
+             "magma", "Hz/mm", None)):
+        top = hi or float(np.nanpercentile(data, 99))
+        m = ax.imshow(np.ma.masked_invalid(data), extent=ext, origin="lower",
+                      cmap=cm, vmin=0, vmax=top)
+        for sl in (slabs["row"], slabs["col"]):
+            U, V, D = slab_distance(php, sl.axis, geom.press_center)
+            ax.contour(U, V, D, levels=[-sl.half, sl.half], colors=[sl.colour],
+                       linewidths=1.3)
+        box = project_hull(t1p, geom.press_corners_3d())
+        ax.plot(box[:, 0], box[:, 1], color="white", lw=1.4)
+        ax.set_xticks([]), ax.set_yticks([])
+        ax.set_title(title, fontsize=10)
+        fig.colorbar(m, ax=ax, fraction=0.046, pad=0.02, label=unit)
+
+    tilt = np.degrees(np.arccos(np.clip(abs(np.asarray(geom.normal, float) @ _S), -1, 1)))
+    fig.suptitle(
+        f"{label}   [ACPC plane, {tilt:.1f}\u00b0 off axial]\n"
+        "The column is where the two REFOCUSING slabs cross. Panels 2-3 "
+        "project ALONG it, "
+        "so they show what the column meets anywhere through the head \u2014 "
+        "not only where it crosses this one plane.", fontsize=10)
+    out = Path(out_dir) / f"out_of_band_{Path(pfile).parent.name}_acpc.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=170)
+    plt.close(fig)
+    at_vox = frac[frac.shape[0] // 2, frac.shape[1] // 2]
+    print(f"wrote {out.name}  column through the voxel is {at_vox:.0f}% "
+          f"unsuppressed; steepest {np.nanmax(steep):.0f} Hz/mm")
     return out
 
 
@@ -530,6 +643,7 @@ def main(argv):
     for label, study, pfile in rows:
         figure_for(label, study, pfile, out_dir, opts)
         figure_for(label, study, pfile, out_dir, opts, frame="scanner")
+        acpc_figure(label, study, pfile, out_dir, opts)
     combined(rows, out_dir, opts)
     return 0
 
