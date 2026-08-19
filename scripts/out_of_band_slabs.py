@@ -295,6 +295,20 @@ def slabs_for(geom, pfile, opts):
     return out
 
 
+#: A slab is drawn in a plane only if the plane cuts it at more than this
+#: angle. ⚠️ Below it the intersection is GRAZING and the two boundaries land
+#: far apart -- a 10 mm slab tilted 13.5 deg from axial puts 10/sin(13.5) =
+#: 42.8 mm of the axial plane between its faces. That is geometrically right
+#: and visually a lie: it reads as a 43 mm slab. cos of 60 deg = 0.5.
+MIN_IN_PLANE_GRADIENT = 0.5
+
+
+def steep_enough(slab, u_dir, v_dir):
+    """Does this plane cut the slab steeply enough to draw its boundaries?"""
+    return float(np.hypot(np.dot(u_dir, slab.axis),
+                          np.dot(v_dir, slab.axis))) >= MIN_IN_PLANE_GRADIENT
+
+
 #: Scanner axes, RAS+.
 _R, _A, _S = (np.array([1.0, 0, 0]), np.array([0, 1.0, 0]),
               np.array([0, 0, 1.0]))
@@ -315,11 +329,14 @@ def views_for(geom, slabs, frame="prescription"):
     """
     S = slabs
     if frame == "scanner":
-        allslabs = [S["row"], S["col"], S["normal"]]
-        return [("sagittal", -_A, _S, allslabs),
-                ("coronal", -_R, _S, allslabs),
-                ("axial", -_R, _A, allslabs)]
-    return [("xy  (the slice plane)", S["row"].axis, S["col"].axis,
+        out = []
+        for name, u, v in (("sagittal", -_A, _S), ("coronal", -_R, _S),
+                           ("axial", -_R, _A)):
+            keep = [sl for sl in (S["row"], S["col"], S["normal"])
+                    if steep_enough(sl, u, v)]
+            out.append((f"{name}  (not the ACPC plane)", u, v, keep))
+        return out
+    return [("xy  =  the prescribed ACPC plane", S["row"].axis, S["col"].axis,
              [S["row"], S["col"]]),
             ("xz", S["row"].axis, S["normal"].axis, [S["row"], S["normal"]]),
             ("yz", S["col"].axis, S["normal"].axis, [S["col"], S["normal"]])]
