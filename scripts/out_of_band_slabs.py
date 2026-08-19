@@ -40,7 +40,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 from mrsi_pipeline.imaging.dicom import load_b0map, load_dicom_series  # noqa: E402
 from mrsi_pipeline.imaging.discover import detect_exam, discover_exam_inputs  # noqa: E402
-from mrsi_pipeline.imaging.figures import phase_cmap_norm, resolve_window  # noqa: E402
+from mrsi_pipeline.imaging.figures import (_orientation_markers,  # noqa: E402
+                                          phase_cmap_norm, resolve_window)
 from mrsi_pipeline.imaging.grid import project_hull  # noqa: E402
 from mrsi_pipeline.imaging.pfile import _f, _read_header, read_mrsi_geometry  # noqa: E402
 from mrsi_pipeline.imaging.reslice import sample_plane  # noqa: E402
@@ -397,7 +398,18 @@ def histogram(ax, phase, mask, geom, slabs):
     ax.legend(fontsize=7, frameon=False)
 
 
-def acpc_projection(phase, mag, geom, step=1.5, extent=220.0):
+def acpc_axes(geom):
+    """Display axes for the prescribed plane, in the pipeline's own layout.
+
+    ``row_dir`` across, ``-col_dir`` up -- the convention in
+    ``figures._oblique_plane``: screen-left is R, and anterior/superior is at
+    the TOP. ⚠️ I had +col_dir, which puts anterior at the bottom and quietly
+    flips every panel upside down relative to the rest of the figures.
+    """
+    return np.asarray(geom.row_dir, float), -np.asarray(geom.col_dir, float)
+
+
+def acpc_projection(phase, mag, geom, u_dir, v_dir, step=1.5, extent=220.0):
     """Project the field ALONG the column, into the prescribed (ACPC) plane.
 
     The row and col slabs intersect in a column that runs through the head
@@ -419,10 +431,9 @@ def acpc_projection(phase, mag, geom, step=1.5, extent=220.0):
     n = int(extent / step)
     a = (np.arange(n) - n / 2 + 0.5) * step
     U, V, W = np.meshgrid(a, a, a, indexing="ij")
-    r, c, nrm = (np.asarray(v, float) for v in
-                 (geom.row_dir, geom.col_dir, geom.normal))
+    nrm = np.asarray(geom.normal, float)
     world = (np.asarray(geom.press_center, float)
-             + U[..., None] * r + V[..., None] * c + W[..., None] * nrm)
+             + U[..., None] * u_dir + V[..., None] * v_dir + W[..., None] * nrm)
     flat = world.reshape(-1, 3)
     ijk = phase.world_to_voxel(flat)
     vals = map_coordinates(phase.data, [ijk[:, 0], ijk[:, 1], ijk[:, 2]],
@@ -530,12 +541,12 @@ def acpc_figure(label, study, pfile, out_dir, opts):
     slabs = slabs_for(geom, pfile, opts)
     win = resolve_window(t1.data, None, None, None)
     cmap, norm = phase_cmap_norm(-PHASE_RANGE, PHASE_RANGE)
-    frac, steep, ext = acpc_projection(phase, mag, geom)
+    ud, vd = acpc_axes(geom)
+    frac, steep, ext = acpc_projection(phase, mag, geom, ud, vd)
 
-    r, c = slabs["row"].axis, slabs["col"].axis
-    t1p = sample_plane(t1, geom.press_center, r, c, FOV, FOV, PX, PX)
-    php = sample_plane(phase, geom.press_center, r, c, FOV, FOV, PX, PX)
-    magp = (sample_plane(mag, geom.press_center, r, c, FOV, FOV, PX, PX)
+    t1p = sample_plane(t1, geom.press_center, ud, vd, FOV, FOV, PX, PX)
+    php = sample_plane(phase, geom.press_center, ud, vd, FOV, FOV, PX, PX)
+    magp = (sample_plane(mag, geom.press_center, ud, vd, FOV, FOV, PX, PX)
             if mag else None)
 
     fig, axes = plt.subplots(1, 4, figsize=(18.6, 5.0),
@@ -543,6 +554,7 @@ def acpc_figure(label, study, pfile, out_dir, opts):
                              layout="constrained")
     im0 = draw(axes[0], t1p, php, magp, geom, [slabs["row"], slabs["col"]],
                win, cmap, norm)
+    _orientation_markers(axes[0], t1p)
     axes[0].set_title("ACPC plane as prescribed\n(field IN the plane)", fontsize=10)
     fig.colorbar(im0, ax=axes[0], fraction=0.046, pad=0.02, label="Hz")
 
@@ -561,6 +573,7 @@ def acpc_figure(label, study, pfile, out_dir, opts):
         box = project_hull(t1p, geom.press_corners_3d())
         ax.plot(box[:, 0], box[:, 1], color="white", lw=1.4)
         ax.set_xticks([]), ax.set_yticks([])
+        _orientation_markers(ax, t1p)
         ax.set_title(title, fontsize=10)
         fig.colorbar(m, ax=ax, fraction=0.046, pad=0.02, label=unit)
 
@@ -577,9 +590,74 @@ def acpc_figure(label, study, pfile, out_dir, opts):
     out.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out, dpi=170)
     plt.close(fig)
-    at_vox = frac[frac.shape[0] // 2, frac.shape[1] // 2]
+    # ⚠️ Over the voxel's FOOTPRINT, not the centre pixel. A single-pixel
+    # readout moved 31 % -> 24 % when the display axis was flipped, because
+    # shape//2 lands on a different sample -- the number was an artefact of
+    # the grid, not a measurement.
+    uu = np.linspace(ext[0], ext[1], frac.shape[1])
+    vv = np.linspace(ext[2], ext[3], frac.shape[0])
+    UU, VV = np.meshgrid(uu, vv)
+    foot = ((np.abs(UU) <= slabs["row"].half) & (np.abs(VV) <= slabs["col"].half)
+            & np.isfinite(frac))
+    at_vox = float(np.nanmean(frac[foot])) if foot.any() else float("nan")
     print(f"wrote {out.name}  column through the voxel is {at_vox:.0f}% "
           f"unsuppressed; steepest {np.nanmax(steep):.0f} Hz/mm")
+    return out
+
+
+def acpc_sagittal_slide(rows, out_dir, opts):
+    """Two panels per series: the prescribed plane, and sagittal. No coronal.
+
+    Sagittal is the view that shows the prescription's tilt and how far the
+    columns run above and below the plane. Coronal adds nothing here: the col
+    slab grazes it (13 mm drawn as 56 mm), so it is omitted rather than shown
+    misleadingly.
+    """
+    fig, axes = plt.subplots(len(rows), 2, figsize=(9.6, 4.9 * len(rows)),
+                             layout="constrained")
+    axes = np.atleast_2d(axes)
+    im = None
+    for row, (label, study, pfile) in enumerate(rows):
+        t1, phase, mag, geom = load(study, pfile)
+        slabs = slabs_for(geom, pfile, opts)
+        win = resolve_window(t1.data, None, None, None)
+        cmap, norm = phase_cmap_norm(-PHASE_RANGE, PHASE_RANGE)
+        st = slab_stats(phase, mag, geom, slabs)
+        ud, vd = acpc_axes(geom)
+        views = [("ACPC plane as prescribed", ud, vd,
+                  [slabs["row"], slabs["col"]]),
+                 ("sagittal", -_A, _S, None)]
+        for col, (title, u, v, pair) in enumerate(views):
+            ax = axes[row, col]
+            t1p = sample_plane(t1, geom.press_center, u, v, FOV, FOV, PX, PX)
+            php = sample_plane(phase, geom.press_center, u, v, FOV, FOV, PX, PX)
+            magp = (sample_plane(mag, geom.press_center, u, v, FOV, FOV, PX, PX)
+                    if mag else None)
+            keep = (pair if pair is not None else
+                    [sl for sl in (slabs["row"], slabs["col"], slabs["normal"])
+                     if steep_enough(sl, u, v)])
+            im = draw(ax, t1p, php, magp, geom, keep, win, cmap, norm)
+            _orientation_markers(ax, t1p)
+            if row == 0:
+                ax.set_title(title, fontsize=11)
+        axes[row, 0].set_ylabel(label, fontsize=9)
+        axes[row, 0].axis("on")
+        axes[row, 0].set_xticks([]), axes[row, 0].set_yticks([])
+        axes[row, 0].text(
+            0.02, 0.02, caption(geom, pfile, st, slabs, opts).replace("   ", "  "),
+            transform=axes[row, 0].transAxes, fontsize=6.2, color="white",
+            va="bottom", ha="left", linespacing=1.35,
+            bbox=dict(facecolor="black", alpha=0.6, edgecolor="none", pad=2))
+    fig.suptitle(
+        "Same prescribed plane, same slabs: MRSI and SVS differ only in box "
+        f"size.\nSolid edges = refocusing slabs; dashed = excitation, whose "
+        f"transition does not matter. Stop band {STOP_BAND_HZ:g} Hz.",
+        fontsize=10)
+    fig.colorbar(im, ax=axes, fraction=0.025, pad=0.01, label="Hz")
+    out = Path(out_dir) / "out_of_band_acpc_sagittal.png"
+    fig.savefig(out, dpi=170)
+    plt.close(fig)
+    print(f"wrote {out.name}")
     return out
 
 
@@ -688,6 +766,7 @@ def main(argv):
     pair = [r for r in rows if "testcsi_test" in r[0]]
     for label, study, pfile in pair:
         acpc_figure(label, study, pfile, out_dir, opts)
+    acpc_sagittal_slide(pair, out_dir, opts)
     if a.all:
         for label, study, pfile in rows:
             figure_for(label, study, pfile, out_dir, opts)
