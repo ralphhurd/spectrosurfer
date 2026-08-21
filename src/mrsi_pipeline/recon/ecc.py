@@ -163,6 +163,22 @@ class ECCSettings:
     lowpass_hz: float = DEFAULT_LOWPASS_HZ
     extrapolation: Extrapolation = "linear"
     floor: float = DEFAULT_WATER_FLOOR
+    #: Remove only the TIME-VARYING part of the water phase, leaving phi(0) in
+    #: place. 🔑 The eddy current is what varies with t; phi(0) is the water's
+    #: own zeroth-order phase, which before T1/B1-insensitive suppression was
+    #: designed in, depends on T1 and B1, and therefore differs sub-voxel to
+    #: sub-voxel — it can be in phase with the metabolites, nulled, or INVERTED.
+    #: Subtracting it transfers that error onto the metabolites: a voxel whose
+    #: water was inverted comes out with its metabolites 180 deg from its
+    #: neighbours', and they then cancel when sub-voxels are averaged.
+    #:
+    #: Measured on testcsi50 series 8 (15x11, 17 of 165 sub-voxels inverted):
+    #: ECC took the NAA phase spread from 0.261 to 0.420 and the coherent
+    #: fraction on averaging from 0.851 to 0.760. On series 4, whose water is
+    #: uniform, it changed nothing either way.
+    #:
+    #: ⚠️ Off restores the old behaviour exactly, for reproducing prior work.
+    zeroth_order: bool = False
 
 
 def apply_ecc(
@@ -182,4 +198,7 @@ def apply_ecc(
         extrapolation=settings.extrapolation,
         floor=settings.floor,
     )
+    if not settings.zeroth_order:
+        # phi(t) - phi(0): the eddy current only. See ECCSettings.zeroth_order.
+        phase = phase - phase[..., :1]
     return fid * np.exp(-1j * phase)

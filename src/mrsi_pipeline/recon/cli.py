@@ -446,7 +446,8 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
     from ..reporting.writer import decimals_for
 
     denom_sd = metabolite_frame(pipeline.long, "Cre+PCr")["sd"]
-    combos = combine_regions(fids, pipeline.segmentation, gates, denom_sd)
+    combos = combine_regions(fids, pipeline.segmentation, gates, denom_sd,
+                             sw=result.layout.spectral_width, hzppm=result.hzppm)
     # Its own directory. A study's anatomy fits are the handful of plots worth
     # looking at; sharing <scan>_fits with ~100 per-sub-voxel fits buried them.
     regions_dir = out_root / f"{scan_id}_regions"
@@ -471,6 +472,18 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
     rendered = len(list(regions_dir.glob(f"{scan_id}_*.png")))
     print(f"# regional fits: {len(results)} regions, {rendered} plots -> {regions_dir}",
           file=sys.stderr)
+    # ⚠️ Loud, because it is an ACQUISITION problem the recon can only mitigate.
+    # Sub-voxels out of phase with each other cancel in the complex sum;
+    # align_phase recovers them, but a large spread says the residual water in
+    # this study was not T1/B1-insensitive and the data are worth a look.
+    skewed = [(c.region, c.misalignment) for c in combos if c.misalignment > 0.05]
+    if skewed:
+        worst = ", ".join(f"{r} {m:.2f}" for r, m in
+                          sorted(skewed, key=lambda x: -x[1])[:4])
+        print(f"# ⚠ sub-voxel phase misalignment in {len(skewed)} region(s): "
+              f"{worst} — residual water was not in phase across the grid; "
+              f"the sum is phase-aligned, but check the acquisition",
+              file=sys.stderr)
     print(frame.to_string(index=False))
     return frame
 

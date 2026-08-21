@@ -51,6 +51,11 @@ class RegionCombination:
     fid: np.ndarray
     mask_values: list[int]
     weights: list[float]
+    #: Circular spread of the phase rotations align_phase had to apply, 0..1.
+    #: 0 means the sub-voxels already agreed. Anything appreciable means the
+    #: straight complex sum would have cancelled signal — report it, do not
+    #: just silently fix it.
+    misalignment: float = 0.0
     excluded: dict[int, str] = field(default_factory=dict)
 
     @property
@@ -74,11 +79,77 @@ class RegionCombination:
         return pd.DataFrame(rows).sort_values("mask_value").reset_index(drop=True)
 
 
+#: Spectral window the alignment is measured in, ppm. Water is excluded.
+METAB_BAND_PPM = (0.5, 4.0)
+
+
+def _band_value(stack: np.ndarray, sw: float, hzppm: float,
+                band: tuple[float, float]) -> np.ndarray:
+    """Complex sum over a ppm band, per sub-voxel."""
+    points = stack.shape[-1]
+    spec = np.fft.fftshift(np.fft.fft(stack, axis=-1), axes=-1)
+    hz = np.fft.fftshift(np.fft.fftfreq(points, d=1.0 / sw))
+    ppm = 4.7 - hz / hzppm
+    keep = (ppm >= band[0]) & (ppm <= band[1])
+    return spec[..., keep].sum(axis=-1)
+
+
+def align_phase(stack: np.ndarray, weights: np.ndarray, *,
+                sw: float | None = None, hzppm: float | None = None
+                ) -> tuple[np.ndarray, float]:
+    """Rotate each sub-voxel onto the weighted mean's phase before summing.
+
+    🔑 This is a COMPLEX sum. Sub-voxels whose metabolites sit 180 deg apart
+    subtract rather than add, and before T1/B1-insensitive water suppression was
+    designed in, that is a thing that happens: the residual water's phase varies
+    with T1 and B1, ECC transfers it onto the metabolites, and neighbouring
+    sub-voxels end up out of phase with each other. On testcsi50 series 8 the
+    straight sum keeps only **0.76** of the NAA it should.
+
+    Each sub-voxel is rotated by the phase of its inner product with the
+    weighted mean, so the alignment is matched-filter rather than peak-picking
+    and needs no metabolite to be identified.
+
+    ⚠️ **Rotation is RELATIVE to the mean, not to zero.** A study whose
+    sub-voxels already agree gets rotations of 0 and comes out bit-for-bit
+    unchanged, which is the property that makes this safe to apply by default.
+    The returned misalignment is 1 - |R|, the circular spread of the rotations:
+    0 when they agree, and worth reporting when it does not.
+    """
+    if len(stack) < 2:
+        return stack, 0.0
+    if not np.any((stack * weights[:, None]).sum(axis=0)):
+        return stack, 0.0
+
+    if sw and hzppm:
+        # ⚠️ MEASURE ON THE METABOLITES, never the whole FID. Residual water is
+        # comparable to or larger than the metabolites, so a whole-FID inner
+        # product locks onto WATER -- and after ECC the water is coherent by
+        # construction. Measured that way on testcsi50 series 8 it reported
+        # misalignment 0.000 while the metabolite band's spread was 0.368: it
+        # would have declared the study aligned and done nothing.
+        value = _band_value(stack, sw, hzppm, METAB_BAND_PPM)
+        reference = np.average(value, weights=weights)
+        theta = np.angle(value * np.conj(reference))
+    else:
+        reference = (stack * weights[:, None]).sum(axis=0)
+        theta = np.angle(np.einsum("ij,j->i", stack, np.conj(reference)))
+    if np.allclose(theta, 0.0):
+        return stack, 0.0
+    aligned = stack * np.exp(-1j * theta)[:, None]
+    misalignment = 1.0 - float(np.abs(np.average(np.exp(1j * theta),
+                                                 weights=weights)))
+    return aligned, misalignment
+
+
 def combine_regions(
     fids: np.ndarray,
     segmentation: Segmentation,
     gates: Gates,
     denom_sd: pd.Series | None = None,
+    *,
+    sw: float | None = None,
+    hzppm: float | None = None,
 ) -> list[RegionCombination]:
     """Tissue-weighted sum of each region's sub-voxels.
 
@@ -114,15 +185,17 @@ def combine_regions(
         if not used_mv:
             combinations.append(RegionCombination(
                 region=region, fid=np.zeros(fids.shape[1], dtype=complex),
-                mask_values=[], weights=[], excluded=excluded))
+                mask_values=[], weights=[], excluded=excluded,
+                misalignment=0.0))
             continue
 
         weights = np.array(used_w)
         stack = fids[[mv - 1 for mv in used_mv]]
+        stack, misalignment = align_phase(stack, weights, sw=sw, hzppm=hzppm)
         combined = (stack * weights[:, None]).sum(axis=0) / weights.sum()
         combinations.append(RegionCombination(
             region=region, fid=combined, mask_values=used_mv,
-            weights=used_w, excluded=excluded))
+            weights=used_w, excluded=excluded, misalignment=misalignment))
 
     return combinations
 
