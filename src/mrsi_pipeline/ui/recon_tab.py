@@ -361,6 +361,23 @@ class ReconTab(QWidget):
                 data_dir, self.current_series()) or "")
         self._sync_svs()
 
+    def current_pfile(self):
+        """The P-file for the CHOSEN series, for tabs that need its geometry.
+
+        Results validates the CSV's grid against the P-file, so it has to be
+        this one: checking a 15x11 CSV against series 4's 9x11 geometry reports
+        a shape mismatch that is really a wrong-P-file mismatch.
+        """
+        from ..io.config import discover_pfile
+
+        data_dir = Path(self.data_dir_edit.text().strip() or ".")
+        if not data_dir.is_dir():
+            return None
+        try:
+            return discover_pfile(data_dir, series=self.current_series())
+        except ValueError:
+            return None
+
     def _refresh_pfile(self):
         """Update the P-file line for the current series. Does NOT re-enumerate.
 

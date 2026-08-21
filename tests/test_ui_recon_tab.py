@@ -44,3 +44,56 @@ def test_a_single_series_study_keeps_its_plain_name(qtbot, tmp_path):
     (study / "9002_5_1_pfile.7" / "P1.7").write_bytes(b"")
     assert effective_scan_id(study, 5) == "oneseries"
     assert effective_scan_id(study) == "oneseries"
+
+
+def test_results_follows_the_series_too(qtbot, tmp_path):
+    """⚠️ EVERY tab that names the study, not just Anatomy.
+
+    Results looks the study CSV up by scan id and validates its grid against
+    the P-file. Left on the default series it did both wrong: it opened
+    <scan>_4_r_subcort.csv (or, via the handed-over path, series 8's CSV under
+    series 4's name) and then compared a 15x11 grid to a 9x11 geometry.
+    """
+    from mrsi_pipeline.ui.app import AppWindow
+
+    study = tmp_path / "many"
+    for s in (4, 8):
+        d = study / f"9003_{s}_1_pfile.7"
+        d.mkdir(parents=True)
+        (d / f"P{s}.7").write_bytes(b"")
+
+    w = AppWindow()
+    qtbot.addWidget(w)
+    w.anatomy.data_dir_edit.setText(str(study))
+    if w.recon.series_combo.count() < 2:
+        return
+    w.recon.series_combo.setCurrentIndex(w.recon.series_combo.findData(8))
+
+    ids = {w.anatomy.scan_id_edit.text(), w.recon.scan_id_edit.text(),
+           w.segmentation.scan_id_edit.text()}
+    assert len(ids) == 1, f"all three tabs must name one study, got {ids}"
+    assert ids.pop().endswith("_8")
+
+
+def test_a_stale_csv_cannot_survive_a_series_change(qtbot, tmp_path):
+    """⚠️ recon_csv() prefers the handed-over path over the scan id, so a CSV
+    left from the previous series still exists and still opens -- Results would
+    show the WRONG study rather than fail, which is worse than crashing."""
+    from mrsi_pipeline.ui.app import AppWindow
+
+    study = tmp_path / "many2"
+    for s in (4, 8):
+        d = study / f"9004_{s}_1_pfile.7"
+        d.mkdir(parents=True)
+        (d / f"P{s}.7").write_bytes(b"")
+
+    w = AppWindow()
+    qtbot.addWidget(w)
+    w.anatomy.data_dir_edit.setText(str(study))
+    if w.recon.series_combo.count() < 2:
+        return
+    stale = tmp_path / "stale_r_subcort.csv"
+    stale.write_text("Col ,Row \n")
+    w.segmentation.csv_path = stale
+    w.recon.series_combo.setCurrentIndex(w.recon.series_combo.findData(8))
+    assert w.segmentation.csv_path is None, "the handed-over CSV must be dropped"

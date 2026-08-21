@@ -63,6 +63,8 @@ class MainWindow(QWidget):
         #: Set by the Recon tab when a run finishes; until then the page looks
         #: for a CSV a previous run left on disk.
         self.csv_path: Path | None = None
+        #: The P-file for the series being analysed, from the Recon tab.
+        self.pfile_getter = None
         #: Supplied by AppWindow — where the Recon tab writes its output.
         self.output_root_getter = None
         self._build_ui()
@@ -306,6 +308,10 @@ class MainWindow(QWidget):
             self.data_dir_edit.text().strip(),
             self.scan_id_edit.text().strip(),
             csv_path,
+            # ⚠️ The P-file of the SELECTED series. Discovery would return the
+            # lowest-numbered one, and the grid cross-check would then compare
+            # this CSV against another series' geometry.
+            pfile_path=self.pfile_getter() if self.pfile_getter else None,
             # Locally generated regions sit beside the CSV the recon wrote.
             generated_dir=Path(csv_path).parent,
             metabolite_set=self.selected_metabolite_set(),
@@ -542,10 +548,12 @@ class AppWindow(QWidget):
         # read by Anatomy — the same shape as the gates and the output root.
         # Anatomy projects onto the series Recon fits, by construction.
         self.anatomy.series_getter = self.recon.current_series
+        self.segmentation.pfile_getter = self.recon.current_pfile
         # Anatomy runs FIRST but the series lives on Recon, so the choice has
-        # to reach back: without this, segmenting before visiting Recon wrote
-        # region files named for one grid and projected onto another.
-        self.recon.series_changed_hook = self.anatomy.refresh_for_series
+        # to reach back. ⚠️ EVERY tab that names the study needs it, not just
+        # Anatomy: Results looks the study CSV up by scan id, so leaving it on
+        # the default series made it open the wrong study -- or none.
+        self.recon.series_changed_hook = self._refresh_scan_ids
         self.recon.run_finished.connect(self._on_recon_finished)
 
         # Panel E is drawn from whatever labelled volume this study actually
@@ -592,6 +600,22 @@ class AppWindow(QWidget):
         finally:
             self._syncing = False
 
+    def _refresh_scan_ids(self) -> None:
+        """Put the effective scan id on every tab that names the study.
+
+        Called when the SERIES changes as well as when the folder does. The
+        series is part of the name, so a tab left holding the old one looks in
+        the wrong place with a plausible-sounding path.
+        """
+        path = self.recon.data_dir_edit.text().strip()
+        if path:
+            self._autofill_ids(path)
+        # ⚠️ Drop the handed-over CSV. recon_csv() prefers it over the name, so
+        # a path left from the PREVIOUS series would still exist and still open
+        # -- Results would quietly show the wrong study rather than fail. The
+        # scan id is the safe source once the series has moved.
+        self.segmentation.csv_path = None
+
     def _autofill_ids(self, path: str) -> None:
         from pathlib import Path
 
@@ -608,9 +632,16 @@ class AppWindow(QWidget):
         scan_id = effective_scan_id(path, series)
         if scan_id:
             for tab in (self.segmentation, self.recon, self.anatomy):
-                tab.scan_id_edit.setText(scan_id)
-                # Keep each tab's "did the user type this?" tracking honest,
-                # or the next series change will refuse to update the field.
+                edit = getattr(tab, "scan_id_edit", None)
+                if edit is None:
+                    continue
+                # Only replace what WE put there; a scan id the user typed is
+                # theirs. Tabs without the tracking are always ours to fill.
+                auto = getattr(tab, "_auto_scan_id", None)
+                typed = edit.text().strip()
+                if auto is not None and typed and typed != auto:
+                    continue
+                edit.setText(scan_id)
                 if hasattr(tab, "_auto_scan_id"):
                     tab._auto_scan_id = scan_id
         if getattr(self.imaging, "exam_edit", None) is not None:
