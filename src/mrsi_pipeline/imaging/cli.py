@@ -27,6 +27,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--data-dir", type=Path, help="Exam directory to auto-discover inputs in.")
     p.add_argument("--exam", help="Exam number (e.g. 32599) used to find subdirectories. "
                    "Auto-detected from --data-dir when omitted.")
+    p.add_argument("--series", type=int,
+                   help="Which MRSI series the panels describe, when the study "
+                        "holds more than one. Panels A/B/D/E are drawn from "
+                        "the P-file's PRESCRIPTION, so the wrong series draws "
+                        "the wrong box and the wrong grid on the right brain. "
+                        "Panel C is copied from the recon and is unaffected, "
+                        "which is exactly why the mismatch is easy to miss.")
     p.add_argument("--pfile", type=Path, help="GE P-file (geometry). Overrides discovery.")
     p.add_argument("--t1", type=Path, help="T1 DICOM series directory. Overrides discovery.")
     p.add_argument("--phase", type=Path, help="HOS phase-map DICOM series (for B + "
@@ -100,7 +107,24 @@ def _resolve_inputs(args):
     if args.data_dir and args.exam:
         from .discover import discover_exam_inputs
         ex = discover_exam_inputs(args.data_dir, args.exam)
-        pfile = args.pfile or ex.pfile
+        pfile = args.pfile
+        if pfile is None and getattr(args, "series", None) is not None:
+            from ..io.config import discover_pfile
+
+            pfile = discover_pfile(args.data_dir, series=args.series)
+        if pfile is None:
+            pfile = ex.pfile
+        # ⚠️ Announce it, like the phase map. A study with four MRSI series
+        # silently drew panels for the lowest-numbered one while panel C came
+        # from whichever series was actually reconstructed.
+        from ..io.config import mrsi_pfiles, series_of
+
+        others = [q for q in mrsi_pfiles(args.data_dir) if q != pfile]
+        if others and pfile is not None:
+            print(f"# panels drawn for MRSI series {series_of(pfile)} "
+                  f"({pfile.parent.name}); also present: "
+                  f"{', '.join(str(series_of(q)) for q in others)}",
+                  file=sys.stderr)
         t1 = args.t1 or ex.t1
         phase = args.phase or ex.phase
         if not (pfile and t1):

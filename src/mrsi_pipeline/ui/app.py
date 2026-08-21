@@ -549,6 +549,7 @@ class AppWindow(QWidget):
         # Anatomy projects onto the series Recon fits, by construction.
         self.anatomy.series_getter = self.recon.current_series
         self.segmentation.pfile_getter = self.recon.current_pfile
+        self.imaging.series_getter = self.recon.current_series
         # Anatomy runs FIRST but the series lives on Recon, so the choice has
         # to reach back. ⚠️ EVERY tab that names the study needs it, not just
         # Anatomy: Results looks the study CSV up by scan id, so leaving it on

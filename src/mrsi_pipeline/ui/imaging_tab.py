@@ -63,6 +63,12 @@ class ImagingTab(QWidget):
         super().__init__()
         self._result = None
         self._geom = None
+        #: The MRSI series chosen on the Recon tab. Panels A/B/D/E are drawn
+        #: from the P-file's prescription, so a study with several series draws
+        #: the wrong box unless this follows the choice. ⚠️ Panel C is COPIED
+        #: from the recon and is right regardless, which is what made the
+        #: mismatch look like "only panel C works".
+        self.series_getter = None
         self._exam = None
         self._show_subvoxels = True
         self._gray_images: list = []
@@ -241,6 +247,13 @@ class ImagingTab(QWidget):
             self.status.setText("Set a data directory and exam number.")
             return None
         ex = discover_exam_inputs(data_dir, exam)
+        series = self.series_getter() if self.series_getter else None
+        if series is not None:
+            from ..io.config import discover_pfile
+
+            chosen = discover_pfile(data_dir, series=series)
+            if chosen is not None:
+                ex = ex.__class__(**{**ex.__dict__, "pfile": chosen})
         self._exam = ex
         self.t1_label.setText(f"T1: {ex.t1.name if ex.t1 else '— not found'}")
         self.pfile_label.setText(
