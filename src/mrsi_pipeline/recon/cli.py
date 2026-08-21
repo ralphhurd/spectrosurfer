@@ -100,6 +100,17 @@ def build_parser() -> argparse.ArgumentParser:
     rc.add_argument("--ecc-extrapolation", default="linear",
                     choices=("linear", "hold", "none"),
                     help="Phase treatment past water decay. Default linear.")
+    rc.add_argument("--no-phase-align", dest="phase_align", action="store_false",
+                    help="Do not put the sub-voxels on a common metabolite "
+                         "phase before fitting (on by default). Residual water "
+                         "that was not T1/B1-insensitive can leave a sub-voxel "
+                         "INVERTED, and LCModel cannot undo that: sddegz is a "
+                         "3-degree prior, so 180 degrees is forbidden. Measured "
+                         "on testcsi50 s8 the worst voxel went from Cre+PCr "
+                         "%%SD 37 to 4, and its NAA/Cre moved 10%%. A study "
+                         "whose voxels already agree is left bit-for-bit "
+                         "unchanged, so this is off only to reproduce an "
+                         "analysis made before it existed.")
     rc.add_argument("--prewhiten", action="store_true",
                     help="Roemer coil combination using the measured noise "
                          "covariance. Loses SNR when --fermi is on; see the module "
@@ -261,6 +272,13 @@ def main(argv: list[str] | None = None,
 
     report(_STAGE_RECON, "measuring noise")
     fids = result.fids()
+    if getattr(args, "phase_align", True):
+        from .phase import align_grid_phase
+
+        fids, alignment = align_grid_phase(
+            fids, sw=result.layout.spectral_width, hzppm=result.hzppm)
+        if alignment.rotated or alignment.skipped.any():
+            print(f"# {alignment.summary(len(fids))}", file=sys.stderr)
     grid = result.label_grid(args.label_center)
     noise = spatial_noise(fids, result.layout.spectral_width)
 
