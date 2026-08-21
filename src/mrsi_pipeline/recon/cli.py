@@ -345,7 +345,9 @@ def main(argv: list[str] | None = None,
 
         report(joined, "combining regions")
         regional = _fit_regions(args, pipeline, config.gates, fids, template,
-                                out_root, scan_id, progress=on_region)
+                                out_root, scan_id,
+                                sw=result.layout.spectral_width,
+                                hzppm=result.hzppm, progress=on_region)
         if regional is not None:
             _compare_estimators(pipeline, config, noise, regional, out_root,
                                 scan_id)
@@ -437,7 +439,7 @@ def _write_gate_report(pipeline, gates, out_root: Path, scan_id: str) -> Path:
 
 
 def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id: str,
-                 progress=None):
+                 sw: float, hzppm: float, progress=None):
     """Per-anatomy average-then-fit, with plots (§3.1, §3.7)."""
     from ..lcmodel.regional import (
         combine_regions, fit_regions, summary_frame, write_manifest,
@@ -446,8 +448,11 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
     from ..reporting.writer import decimals_for
 
     denom_sd = metabolite_frame(pipeline.long, "Cre+PCr")["sd"]
+    # ⚠️ sw/hzppm are REQUIRED, not decorative: they define the metabolite
+    # band the phase alignment is measured on. Measured over the whole FID
+    # instead, the water dominates and the alignment silently does nothing.
     combos = combine_regions(fids, pipeline.segmentation, gates, denom_sd,
-                             sw=result.layout.spectral_width, hzppm=result.hzppm)
+                             sw=sw, hzppm=hzppm)
     # Its own directory. A study's anatomy fits are the handful of plots worth
     # looking at; sharing <scan>_fits with ~100 per-sub-voxel fits buried them.
     regions_dir = out_root / f"{scan_id}_regions"
