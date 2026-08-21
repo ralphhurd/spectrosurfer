@@ -542,6 +542,10 @@ class AppWindow(QWidget):
         # read by Anatomy — the same shape as the gates and the output root.
         # Anatomy projects onto the series Recon fits, by construction.
         self.anatomy.series_getter = self.recon.current_series
+        # Anatomy runs FIRST but the series lives on Recon, so the choice has
+        # to reach back: without this, segmenting before visiting Recon wrote
+        # region files named for one grid and projected onto another.
+        self.recon.series_changed_hook = self.anatomy.refresh_for_series
         self.recon.run_finished.connect(self._on_recon_finished)
 
         # Panel E is drawn from whatever labelled volume this study actually
@@ -593,13 +597,22 @@ class AppWindow(QWidget):
 
         if not Path(path).expanduser().is_dir():
             return
-        from ..io.config import detect_scan_id
+        from ..io.config import effective_scan_id
 
-        scan_id = detect_scan_id(path)
+        # ⚠️ effective_, not detect_. This is the THIRD place that fills the
+        # scan id -- the two tabs do it as well -- and being the last to run it
+        # was overwriting their series-suffixed value with the bare directory
+        # name. Both series then wrote the same <scan>_percentages_*.txt and
+        # the same <scan>_r_subcort.csv, one silently replacing the other.
+        series = self.recon.current_series() if hasattr(self.recon, "current_series") else None
+        scan_id = effective_scan_id(path, series)
         if scan_id:
-            self.segmentation.scan_id_edit.setText(scan_id)
-            self.recon.scan_id_edit.setText(scan_id)
-            self.anatomy.scan_id_edit.setText(scan_id)
+            for tab in (self.segmentation, self.recon, self.anatomy):
+                tab.scan_id_edit.setText(scan_id)
+                # Keep each tab's "did the user type this?" tracking honest,
+                # or the next series change will refuse to update the field.
+                if hasattr(tab, "_auto_scan_id"):
+                    tab._auto_scan_id = scan_id
         if getattr(self.imaging, "exam_edit", None) is not None:
             from ..imaging.discover import detect_exam
 

@@ -218,6 +218,35 @@ def describe_pfiles(paths: Sequence[Path]) -> str:
                      for n, p in zip(nums, paths))
 
 
+def effective_scan_id(data_dir, series=None, base=None):
+    """The scan id a run will ACTUALLY use, series suffix included.
+
+    🔑 One place, because the suffix has to be identical in three: the recon,
+    the segmentation, and whatever the GUI shows the user. It was not. Both
+    tabs auto-filled the bare directory name and then passed it as
+    ``--scan-id``, which defeats the CLIs' own "add the suffix when the study
+    has several MRSI" rule -- that rule only fires when no id was given. So
+    through the GUI, segmenting series 4 and then series 8 wrote the SAME
+    ``<scan>_percentages_*.txt`` names, the second overwriting the first, and a
+    99-row region file then met a 165-voxel grid.
+
+    Returns ``base`` unchanged for a single-series study, so those keep exactly
+    the filenames they have always had.
+    """
+    base = base or detect_scan_id(data_dir)
+    if not base:
+        return None
+    pfiles = mrsi_pfiles(data_dir)
+    if len(pfiles) < 2:
+        return base
+    if series is None:
+        chosen = discover_pfile(data_dir)
+        series = series_of(chosen) if chosen else None
+    if series is None:
+        return base
+    return base if base.endswith(f"_{series}") else f"{base}_{series}"
+
+
 def discover_pfile(data_dir: str | Path, series: int | None = None) -> Path | None:
     """Find the **MRSI** P-file in a study directory, if one is present.
 

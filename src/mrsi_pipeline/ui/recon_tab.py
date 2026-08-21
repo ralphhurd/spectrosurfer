@@ -148,6 +148,10 @@ class ReconTab(QWidget):
         # distinguishes them; without this the GUI could only ever reach the
         # lowest-numbered one, which is why a series was once extracted into a
         # directory of its own by hand.
+        #: The scan id WE filled in, so a user's own is never overwritten.
+        self._auto_scan_id = ""
+        #: Called when the series changes, so Anatomy can follow it.
+        self.series_changed_hook = None
         self.series_combo = QComboBox()
         self.series_combo.setToolTip(
             "Which MRSI series to reconstruct. Shown only when the study holds "
@@ -347,13 +351,14 @@ class ReconTab(QWidget):
                 f"directories beside the MRSI's.")
 
     def _discover(self) -> None:
-        from ..io.config import detect_scan_id, discover_pfile
+        from ..io.config import detect_scan_id, effective_scan_id, discover_pfile
 
         data_dir = Path(self.data_dir_edit.text().strip() or ".")
         self._populate_series(data_dir)
         pfile = self._refresh_pfile()
-        if pfile and not self.scan_id_edit.text().strip():
-            self.scan_id_edit.setText(detect_scan_id(data_dir) or "")
+        if pfile and self._scan_id_is_auto():
+            self._set_auto_scan_id(effective_scan_id(
+                data_dir, self.current_series()) or "")
         self._sync_svs()
 
     def _refresh_pfile(self):
@@ -429,11 +434,35 @@ class ReconTab(QWidget):
         data = self.series_combo.currentData()
         return int(data) if data is not None else None
 
+    def _scan_id_is_auto(self) -> bool:
+        """Has the user typed their own id, or is this still ours to manage?
+
+        Anything we filled in we may replace when the series changes; anything
+        the user typed is theirs and is left alone.
+        """
+        text = self.scan_id_edit.text().strip()
+        return not text or text == self._auto_scan_id
+
+    def _set_auto_scan_id(self, value: str) -> None:
+        self._auto_scan_id = value
+        self.scan_id_edit.setText(value)
+
     def _on_series_changed(self) -> None:
         if getattr(self, "_series_blocked", False):
             return
         self._refresh_pfile()
+        # 🔑 The scan id CARRIES the series, so it has to move with it. Leaving
+        # it behind is what let two series write the same files.
+        if self._scan_id_is_auto():
+            from ..io.config import effective_scan_id
+
+            data_dir = self.data_dir_edit.text().strip()
+            if data_dir:
+                self._set_auto_scan_id(
+                    effective_scan_id(data_dir, self.current_series()) or "")
         self._sync_svs()
+        if self.series_changed_hook:
+            self.series_changed_hook()
 
     # --- what this stage hands to the next -------------------------------
 
@@ -622,7 +651,7 @@ class ReconTab(QWidget):
         if not data_dir:
             return None
         try:
-            from ..io.config import detect_scan_id, discover_structure_tokens
+            from ..io.config import detect_scan_id, effective_scan_id, discover_structure_tokens
 
             out = (self.out_dir_edit.text().strip() or str(self.output_root()))
             scan = (self.scan_id_edit.text().strip()

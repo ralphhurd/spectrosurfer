@@ -70,6 +70,8 @@ class SegmentTab(QWidget):
         #: series' lattice, so segmenting a 9x11 grid while fitting a 15x11 one
         #: mismatches every voxel against its anatomy with no numerical symptom.
         self.series_getter = None
+        #: The scan id WE filled in, so a user's own is never overwritten.
+        self._auto_scan_id = ""
         self._worker = None
         self._thread = None
         self._build_ui()
@@ -222,10 +224,13 @@ class SegmentTab(QWidget):
         if not data_dir or not Path(data_dir).expanduser().is_dir():
             self.t1_label.setText("—")
             return
-        from ..io.config import detect_scan_id
+        from ..io.config import detect_scan_id, effective_scan_id
 
-        if not self.scan_id_edit.text().strip():
-            self.scan_id_edit.setText(detect_scan_id(data_dir) or "")
+        if self._scan_id_is_auto():
+            series = self.series_getter() if self.series_getter else None
+            value = effective_scan_id(data_dir, series) or ""
+            self._auto_scan_id = value
+            self.scan_id_edit.setText(value)
         self.t1_label.setText(str(self.t1_dir() or "not found"))
         self._sync_enabled()
 
@@ -274,6 +279,27 @@ class SegmentTab(QWidget):
             return None
         cached = root / f"{scan_id}_seg" / scan_id / SEG_RELPATH
         return cached if cached.is_file() else None
+
+    def _scan_id_is_auto(self) -> bool:
+        """Is the scan id still ours to manage, or did the user type one?"""
+        text = self.scan_id_edit.text().strip()
+        return not text or text == self._auto_scan_id
+
+    def refresh_for_series(self) -> None:
+        """Follow a series change made on the Recon tab.
+
+        Anatomy is tab 1 and the series selector is on tab 2, so the value can
+        change after this tab has already filled itself in.
+        """
+        data_dir = self.data_dir_edit.text().strip()
+        if not data_dir or not self._scan_id_is_auto():
+            return
+        from ..io.config import effective_scan_id
+
+        series = self.series_getter() if self.series_getter else None
+        value = effective_scan_id(data_dir, series) or ""
+        self._auto_scan_id = value
+        self.scan_id_edit.setText(value)
 
     def build_argv(self) -> list[str]:
         """The ``mrsi-segment`` command line these controls describe.
