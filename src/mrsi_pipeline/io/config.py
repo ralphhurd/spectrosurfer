@@ -185,7 +185,40 @@ def all_pfiles(data_dir: str | Path) -> list[Path]:
     return found
 
 
-def discover_pfile(data_dir: str | Path) -> Path | None:
+def series_of(path: Path) -> int | None:
+    """The series number of a ``<exam>_<series>_*`` P-file, or None."""
+    match = re.match(r"^(\d+)_(\d+)_", Path(path).parent.name)
+    return int(match.group(2)) if match else None
+
+
+def mrsi_pfiles(data_dir: str | Path) -> list[Path]:
+    """Every MRSI (non single-voxel) P-file in a study, in series order.
+
+    🔑 A study may hold MORE THAN ONE MRSI. testcsi51 has series 5 and 6, same
+    16x16 matrix and same 78x59x10 box, and nothing in the filenames says which
+    is which. :func:`discover_pfile` returns the first, so the second could only
+    be reconstructed by copying it into a directory of its own -- which is
+    exactly what was done, by hand, to make ``testcsi51_6``.
+    """
+    out = []
+    try:
+        from ..svs.pfile import is_single_voxel
+    except Exception:
+        return all_pfiles(data_dir)
+    for path in all_pfiles(data_dir):
+        if is_single_voxel(path) is not True:
+            out.append(path)
+    return out
+
+
+def describe_pfiles(paths: Sequence[Path]) -> str:
+    """``series 5, 6`` -- for telling the user what the choice was between."""
+    nums = [series_of(p) for p in paths]
+    return ", ".join(str(n) if n is not None else Path(p).parent.name
+                     for n, p in zip(nums, paths))
+
+
+def discover_pfile(data_dir: str | Path, series: int | None = None) -> Path | None:
     """Find the **MRSI** P-file in a study directory, if one is present.
 
     🔑 One study directory may hold the MRSI *and* its single-voxel series —
@@ -206,6 +239,13 @@ def discover_pfile(data_dir: str | Path) -> Path | None:
     candidates = all_pfiles(data_dir)
     if not candidates:
         return None
+    if series is not None:
+        wanted = [p for p in candidates if series_of(p) == series]
+        if not wanted:
+            raise ValueError(
+                f"no P-file for series {series} in {Path(data_dir).name}; "
+                f"found {describe_pfiles(candidates)}")
+        return wanted[0]
     try:
         from ..svs.pfile import is_single_voxel
     except Exception:

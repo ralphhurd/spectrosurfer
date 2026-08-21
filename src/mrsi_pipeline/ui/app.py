@@ -497,13 +497,14 @@ class AppWindow(QWidget):
         #: confuse the two — they are adjacent tabs with near-identical names.
         self.segmentation = MainWindow()
         self.imaging = ImagingTab()
-        # In the order the work happens: reconstruct and fit the sub-voxels,
-        # segment the T1 to say what tissue each one holds, join the two, then
-        # draw the figures. A P-file is required in any case, so the fits always
-        # originate here rather than being imported — which is why Results no
-        # longer asks for a CSV.
-        self.tabs.addTab(self.recon, "1 · Recon + fit")
-        self.tabs.addTab(self.anatomy, "2 · Anatomy")
+        # 🔑 ANATOMY FIRST. This used to read Recon → Anatomy on the grounds
+        # that the fits are the expensive part, but that is not the order the
+        # work happens: the gates are tissue-based and the ROI join needs the
+        # region files, so a recon run before segmenting fits everything, skips
+        # the join, and has to be run AGAIN afterwards. The tab order was
+        # teaching the round trip.
+        self.tabs.addTab(self.anatomy, "1 · Anatomy")
+        self.tabs.addTab(self.recon, "2 · Recon + fit")
         self.tabs.addTab(self.segmentation, "3 · Results")
         self.tabs.addTab(self.imaging, "4 · Figure 2 (imaging)")
         layout.addWidget(self.tabs)

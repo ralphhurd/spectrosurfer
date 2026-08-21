@@ -46,6 +46,13 @@ def build_parser() -> argparse.ArgumentParser:
     src = p.add_argument_group("inputs")
     src.add_argument("--data-dir", required=True, type=Path,
                      help="Study directory: the P-file and segmentation .txt files.")
+    src.add_argument("--series", type=int,
+                     help="Which MRSI series to reconstruct, when the study "
+                          "holds more than one. They are NOT distinguishable "
+                          "by filename, matrix or box, so the run prints what "
+                          "it chose and what else was there. With several "
+                          "series the scan id gains a _<series> suffix so the "
+                          "outputs cannot overwrite each other.")
     src.add_argument("--pfile", type=Path,
                      help="GE P-file. Auto-discovered from --data-dir when omitted.")
     src.add_argument("--scan-id", help="Scan id prefix. Auto-detected when omitted.")
@@ -195,7 +202,8 @@ def main(argv: list[str] | None = None,
     The callback exists for the GUI: fitting a grid is minutes, and a frozen
     window is indistinguishable from a hung one.
     """
-    from ..io.config import NoRegionFiles, detect_scan_id, discover_pfile
+    from ..io.config import (NoRegionFiles, describe_pfiles, detect_scan_id,
+                             discover_pfile, mrsi_pfiles, series_of)
     from ..lcmodel.assemble import write_assembled_csv
     from ..lcmodel.control import LCModelControl, basis_hzpppm
     from ..lcmodel.study import fit_grid, summarize
@@ -210,11 +218,28 @@ def main(argv: list[str] | None = None,
     report(0.0, "reading the P-file")
     data_dir = args.data_dir.expanduser()
 
-    pfile = args.pfile or discover_pfile(data_dir)
+    pfile = args.pfile or discover_pfile(data_dir, series=args.series)
+    # ⚠️ Two MRSI series in one study are indistinguishable by name, matrix and
+    # box, so a silent pick is a wrong result rather than an inconvenience.
+    # Same rule as the phase map: choose, then SAY which, and what else there
+    # was. See io/config.mrsi_pfiles.
+    others = [q for q in mrsi_pfiles(data_dir) if q != pfile]
+    if others and args.pfile is None:
+        print(f"# MRSI series {series_of(pfile)} ({Path(pfile).parent.name})"
+              f"\n#   also present: series {describe_pfiles(others)}",
+              file=sys.stderr)
     if not pfile:
         print(f"error: no P-file found in {data_dir}", file=sys.stderr)
         return 1
     scan_id = args.scan_id or detect_scan_id(data_dir) or "scan"
+    # 🔑 With several MRSI series the scan id MUST distinguish them, or series 5
+    # and 6 both write <scan>_r_subcort.csv and the second silently overwrites
+    # the first. An explicit --scan-id is left alone; so is a single-series
+    # study, so every existing study keeps its exact filenames.
+    if others and args.scan_id is None and not scan_id.endswith(f"_{series_of(pfile)}"):
+        scan_id = f"{scan_id}_{series_of(pfile)}"
+        print(f"# scan id -> {scan_id} (several MRSI series in this study)",
+              file=sys.stderr)
     out_root = (args.out_dir or default_output_root(data_dir)).expanduser()
     out_root.mkdir(parents=True, exist_ok=True)
 

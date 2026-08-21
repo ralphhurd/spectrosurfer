@@ -513,11 +513,61 @@ class ReconTab(QWidget):
 
         self._start(self.build_argv(), kind="recon")
 
+    def segmentation_missing(self) -> str | None:
+        """The output root that holds no region files yet, or None.
+
+        Checked BEFORE the fits start. Without it the sequence is: fit for a
+        minute or more, discover the ROI join cannot run, go to Anatomy, come
+        back and fit again. The fits themselves do not need the segmentation --
+        the gates and the join do -- so this asks rather than refuses.
+        """
+        data_dir = self.data_dir_edit.text().strip()
+        if not data_dir:
+            return None
+        try:
+            from ..io.config import detect_scan_id, discover_structure_tokens
+
+            out = (self.out_dir_edit.text().strip() or str(self.output_root()))
+            scan = (self.scan_id_edit.text().strip()
+                    or detect_scan_id(Path(data_dir)) or "scan")
+            if discover_structure_tokens(Path(data_dir), scan, Path(out)):
+                return None
+            return out
+        except Exception:
+            return None       # never block a run on this check failing
+
+    def confirm_without_segmentation(self, out_dir: str) -> bool:
+        """Ask before fitting a study that has not been segmented.
+
+        ⚠️ Returns True unconditionally when the widget is not on screen. A
+        modal dialog raised from a headless test blocks forever with nothing to
+        click, which is exactly what happened the first time this was written --
+        the suite stopped rather than failed. Interactive use is unaffected;
+        programmatic use proceeds, which is the old behaviour.
+        """
+        if not self.isVisible():
+            return True
+        answer = QMessageBox.question(
+            self, "No segmentation yet",
+            f"No region files were found in {out_dir}.\n\n"
+            "The sub-voxels will be fitted, but the tissue gates and the "
+            "per-ROI join need a segmentation, so this run would stop at the "
+            "study CSV and have to be repeated afterwards.\n\n"
+            "Fit anyway?",
+            QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Ok,
+            QMessageBox.StandardButton.Cancel)
+        return answer == QMessageBox.StandardButton.Ok
+
     def _start(self, argv: list[str], *, kind: str) -> None:
         if not self.data_dir_edit.text().strip():
             self.status.setText("Choose a study directory first.")
             return
         if self._thread is not None:
+            return
+
+        missing = self.segmentation_missing() if kind == "recon" else None
+        if missing is not None and not self.confirm_without_segmentation(missing):
+            self.status.setText("Segment first (Anatomy tab), then fit.")
             return
 
         self.log.setPlainText("Running…")

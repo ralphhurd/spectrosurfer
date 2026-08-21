@@ -162,23 +162,46 @@ def test_gui_load_invalid_config(qtbot, tmp_path):
 
 
 def test_tabs_run_in_the_order_the_work_happens(qtbot):
-    """Recon, anatomy, results, figures — the flow, not the history.
+    """Anatomy, recon, results, figures — the flow, not the history.
 
     Order is the contract, not the numbering: each stage consumes what the one
-    before it produced. Results needs both a fit (Recon) and tissue fractions
-    (Anatomy), so it must come after both.
+    before it produced.
+
+    ⚠️ ANATOMY COMES FIRST, and this assertion was reversed until 2026-08-19.
+    The old order put Recon first because the fits are the expensive part, but
+    the gates are tissue-based and the ROI join needs the region files, so a
+    recon run before segmenting fits everything, skips the join, and has to be
+    repeated. The tab order was teaching a round trip that the user then had to
+    make on every study.
     """
     from mrsi_pipeline.ui.app import AppWindow
 
     win = AppWindow()
     qtbot.addWidget(win)
     labels = [win.tabs.tabText(i) for i in range(win.tabs.count())]
-    assert labels[0].endswith("Recon + fit")
-    assert labels[1].endswith("Anatomy")
+    assert labels[0].endswith("Anatomy")
+    assert labels[1].endswith("Recon + fit")
     assert labels[2].endswith("Results")
-    assert win.tabs.indexOf(win.recon) < win.tabs.indexOf(win.anatomy)
-    assert win.tabs.indexOf(win.anatomy) < win.tabs.indexOf(win.segmentation)
+    assert win.tabs.indexOf(win.anatomy) < win.tabs.indexOf(win.recon)
+    assert win.tabs.indexOf(win.recon) < win.tabs.indexOf(win.segmentation)
     assert win.tabs.indexOf(win.segmentation) < win.tabs.indexOf(win.imaging)
+
+
+def test_fitting_without_a_segmentation_is_confirmed_first(qtbot, tmp_path):
+    """The check runs BEFORE the fits, not after they have cost a minute."""
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    (tmp_path / "study").mkdir()
+    tab.data_dir_edit.setText(str(tmp_path / "study"))
+    tab.out_dir_edit.setText(str(tmp_path / "out"))
+    assert tab.segmentation_missing() == str(tmp_path / "out")
+
+    # ⚠️ Not visible -> proceeds silently. A modal raised from a headless test
+    # blocks forever with nothing to click; the suite stopped rather than
+    # failed when this was first written.
+    assert tab.confirm_without_segmentation(str(tmp_path / "out")) is True
 
 
 def test_recon_hands_its_csv_to_the_results_page(qtbot, tmp_path, monkeypatch):
