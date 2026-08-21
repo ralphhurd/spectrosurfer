@@ -65,6 +65,11 @@ class SegmentTab(QWidget):
         #: the pipeline reads generated files from there, so a tab writing
         #: somewhere else would produce a study that cannot be analysed.
         self.output_root_getter = None
+        #: Which MRSI series supplies the grid, read from the Recon tab so the
+        #: two cannot disagree. 🔑 They MUST agree: the projection is onto one
+        #: series' lattice, so segmenting a 9x11 grid while fitting a 15x11 one
+        #: mismatches every voxel against its anatomy with no numerical symptom.
+        self.series_getter = None
         self._worker = None
         self._thread = None
         self._build_ui()
@@ -277,6 +282,9 @@ class SegmentTab(QWidget):
         from what is written down — there is no second code path.
         """
         argv = ["--data-dir", self.data_dir_edit.text().strip()]
+        series = self.series_getter() if self.series_getter else None
+        if series is not None:
+            argv += ["--series", str(series)]
         root = self.output_root()
         if root:
             argv += ["--out-dir", str(root)]

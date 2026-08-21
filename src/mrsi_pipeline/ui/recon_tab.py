@@ -143,6 +143,18 @@ class ReconTab(QWidget):
         self.out_dir_edit.setPlaceholderText("defaults to a GUI_out sibling")
         form.addRow("Output root", self.out_dir_edit)
 
+        # 🔑 Which MRSI, when a study holds several. testcsi51 has series 5 and
+        # 6 with the same matrix and the same box, so nothing on the P-file line
+        # distinguishes them; without this the GUI could only ever reach the
+        # lowest-numbered one, which is why a series was once extracted into a
+        # directory of its own by hand.
+        self.series_combo = QComboBox()
+        self.series_combo.setToolTip(
+            "Which MRSI series to reconstruct. Shown only when the study holds "
+            "more than one.\n\nThe Anatomy tab projects onto the series chosen "
+            "here, so the two cannot disagree about the grid.")
+        self.series_combo.currentIndexChanged.connect(self._on_series_changed)
+        form.addRow("MRSI series", self.series_combo)
         self.pfile_label = QLabel("—")
         form.addRow("P-file", self.pfile_label)
         self.data_dir_edit.textChanged.connect(self._discover)
@@ -338,10 +350,89 @@ class ReconTab(QWidget):
         from ..io.config import detect_scan_id, discover_pfile
 
         data_dir = Path(self.data_dir_edit.text().strip() or ".")
-        pfile = discover_pfile(data_dir) if data_dir.is_dir() else None
-        self.pfile_label.setText(pfile.name if pfile else "— none found —")
+        self._populate_series(data_dir)
+        pfile = self._refresh_pfile()
         if pfile and not self.scan_id_edit.text().strip():
             self.scan_id_edit.setText(detect_scan_id(data_dir) or "")
+        self._sync_svs()
+
+    def _refresh_pfile(self):
+        """Update the P-file line for the current series. Does NOT re-enumerate.
+
+        ⚠️ Changing the series must not repopulate the dropdown: clearing it
+        resets the selection to the first entry, so choosing series 6 snapped
+        straight back to series 5 and the choice could not be made at all.
+        """
+        from ..io.config import discover_pfile
+
+        data_dir = Path(self.data_dir_edit.text().strip() or ".")
+        try:
+            pfile = (discover_pfile(data_dir, series=self.current_series())
+                     if data_dir.is_dir() else None)
+        except ValueError:
+            pfile = None
+        self.pfile_label.setText(pfile.name if pfile else "— none found —")
+        return pfile
+
+    def _populate_series(self, data_dir: Path) -> None:
+        """List the study's MRSI series, and hide the row when there is one.
+
+        A single-series study is the normal case and gains nothing from a
+        one-entry dropdown, so the row disappears entirely rather than showing
+        a choice that is not a choice.
+        """
+        from ..io.config import mrsi_pfiles, series_of
+
+        try:
+            found = mrsi_pfiles(data_dir) if data_dir.is_dir() else []
+        except Exception:
+            found = []
+        numbers = [series_of(f) for f in found]
+        numbers = [x for x in numbers if x is not None]
+
+        # Keep the chosen series across a re-enumeration, or picking one and
+        # then touching any other control silently reverts it.
+        previous = self.series_combo.currentData()
+        blocked, self._series_blocked = getattr(self, "_series_blocked", False), True
+        self.series_combo.clear()
+        for num in numbers:
+            self.series_combo.addItem(f"series {num}", num)
+        if previous is not None:
+            found_at = self.series_combo.findData(previous)
+            if found_at >= 0:
+                self.series_combo.setCurrentIndex(found_at)
+        self._series_blocked = blocked
+
+        several = len(numbers) > 1
+        self.series_combo.setVisible(several)
+        self._set_series_row_visible(several)
+
+    def _set_series_row_visible(self, visible: bool) -> None:
+        """Hide the LABEL too, not only the combo.
+
+        ⚠️ QFormLayout.addRow returns None in PySide6, so the label has to be
+        found through labelForField; hiding only the field leaves an orphan
+        "MRSI series" caption beside empty space.
+        """
+        form = self.series_combo.parentWidget()
+        layout = form.layout() if form is not None else None
+        if layout is None or not hasattr(layout, "labelForField"):
+            return
+        label = layout.labelForField(self.series_combo)
+        if label is not None:
+            label.setVisible(visible)
+
+    def current_series(self) -> int | None:
+        """The chosen MRSI series, or None when the study has only one."""
+        if self.series_combo.count() < 2:
+            return None
+        data = self.series_combo.currentData()
+        return int(data) if data is not None else None
+
+    def _on_series_changed(self) -> None:
+        if getattr(self, "_series_blocked", False):
+            return
+        self._refresh_pfile()
         self._sync_svs()
 
     # --- what this stage hands to the next -------------------------------
@@ -428,6 +519,7 @@ class ReconTab(QWidget):
         from what the manifest records — there is no second code path.
         """
         argv = ["--data-dir", self.data_dir_edit.text().strip()]
+        argv += self._series_argv()
         if self.out_dir_edit.text().strip():
             argv += ["--out-dir", self.out_dir_edit.text().strip()]
         if self.scan_id_edit.text().strip():
@@ -462,6 +554,11 @@ class ReconTab(QWidget):
         if g.gm_gate_enabled:
             argv += ["--gm-gate", "--gm-min", str(g.gm_min)]
         return argv
+
+    def _series_argv(self) -> list[str]:
+        """``--series N`` when the study offers a choice, else nothing."""
+        series = self.current_series()
+        return ["--series", str(series)] if series is not None else []
 
     def build_svs_argv(self) -> list[str]:
         """The ``mrsi-svs`` command line these controls describe.

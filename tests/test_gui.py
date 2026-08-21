@@ -382,3 +382,66 @@ def test_svs_button_says_why_it_is_disabled(qtbot, tmp_path):
     tip = tab.svs_btn.toolTip()
     assert str(study) in tip, "the tooltip must name the directory it looked in"
     assert "single-voxel" in tip
+
+
+# --- studies with more than one MRSI ------------------------------------
+
+
+def test_the_series_row_is_hidden_when_there_is_no_choice(qtbot, tmp_path):
+    """A one-entry dropdown is not a choice; the row disappears."""
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    study = tmp_path / "one"
+    study.mkdir()
+    tab.data_dir_edit.setText(str(study))
+    assert tab.current_series() is None
+    assert "--series" not in tab.build_argv()
+
+
+def test_anatomy_projects_onto_the_series_recon_fits(qtbot):
+    """🔑 One choice, shared — not two that can disagree.
+
+    The projection is onto one series' lattice, so segmenting a 9x11 grid while
+    fitting a 15x11 one mismatches every voxel against its anatomy and nothing
+    about the numbers looks wrong. The Recon tab owns the choice; Anatomy reads
+    it, the same shape as the gates and the output root.
+    """
+    from mrsi_pipeline.ui.app import AppWindow
+
+    win = AppWindow()
+    qtbot.addWidget(win)
+    assert win.anatomy.series_getter == win.recon.current_series
+
+    win.recon.series_combo.clear()
+    for num in (4, 8):
+        win.recon.series_combo.addItem(f"series {num}", num)
+    win.recon.series_combo.setCurrentIndex(1)
+
+    assert win.recon.current_series() == 8
+    assert "--series" in win.recon.build_argv()
+    argv = win.recon.build_argv()
+    assert argv[argv.index("--series") + 1] == "8"
+
+    anat = win.anatomy.build_argv()
+    assert anat[anat.index("--series") + 1] == "8", \
+        "Anatomy must segment the series Recon fits"
+
+
+def test_the_svs_run_does_not_get_an_mrsi_series_number(qtbot):
+    """⚠️ mrsi-svs takes --series too, meaning SVS series -- different files.
+
+    Passing the MRSI's number there would select the wrong acquisition, or
+    none, so build_svs_argv must not inherit it.
+    """
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.series_combo.clear()
+    for num in (5, 6):
+        tab.series_combo.addItem(f"series {num}", num)
+    tab.series_combo.setCurrentIndex(1)
+    assert tab.current_series() == 6
+    assert "--series" not in tab.build_svs_argv()

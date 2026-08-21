@@ -538,6 +538,10 @@ class AppWindow(QWidget):
         # else would produce a study that cannot be analysed.
         self.segmentation.output_root_getter = self.recon.output_root
         self.anatomy.output_root_getter = self.recon.output_root
+        # One MRSI-series choice for the whole study, owned by the Recon tab and
+        # read by Anatomy — the same shape as the gates and the output root.
+        # Anatomy projects onto the series Recon fits, by construction.
+        self.anatomy.series_getter = self.recon.current_series
         self.recon.run_finished.connect(self._on_recon_finished)
 
         # Panel E is drawn from whatever labelled volume this study actually
