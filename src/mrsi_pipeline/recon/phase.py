@@ -54,7 +54,7 @@ REPORT_ABOVE_DEG = 20.0
 #:
 #: ⟹ A study whose voxels agree to better than this comes back BIT-FOR-BIT
 #: unchanged, which is what makes the correction safe to leave on.
-NEGLIGIBLE_DEG = REPORT_ABOVE_DEG
+NEGLIGIBLE_DEG = REPORT_ABOVE_DEG  # unused by the flip; kept for the tests
 
 
 class PhaseAlignment:
@@ -93,11 +93,20 @@ class PhaseAlignment:
 
 def align_grid_phase(fids: np.ndarray, *, sw: float, hzppm: float
                      ) -> tuple[np.ndarray, PhaseAlignment]:
-    """Rotate each sub-voxel onto the grid's consensus metabolite phase.
+    """Invert the sub-voxels whose metabolites came back the wrong way up.
 
-    Returns the corrected FIDs and what was done. The consensus is the phase of
-    the **sum** over sub-voxels with usable signal, so it is the orientation the
-    majority already agree on rather than an external convention.
+    🔑 **A DISCRETE SIGN, never a continuous rotation.** Water driven through
+    its null by an unfavourable T1/B1 comes back INVERTED -- multiplied by -1 --
+    and inversion does not change the water's phase relative to the metabolites
+    except within a hair of the null itself (RH). So the population is bimodal,
+    at 0 and 180 degrees, and the correction is a flip.
+
+    ⚠️ Rotating by the measured angle instead is worse than doing nothing. It
+    lands the residual water at an arbitrary phase, so its wing becomes
+    dispersive under the metabolites, the baseline spline has to absorb it, and
+    the region fit comes back BROADENED AND MIS-PHASED -- which is exactly what
+    a continuous version of this function did to the ACC region of testcsi51_6.
+    Full ECC keeps the water absorptive; the flip keeps it that way.
     """
     fids = np.asarray(fids)
     value = _band_value(fids, sw, hzppm, METAB_BAND_PPM)
@@ -106,16 +115,19 @@ def align_grid_phase(fids: np.ndarray, *, sw: float, hzppm: float
     skipped = amp < MIN_BAND_SNR * median if median > 0 else np.zeros(len(amp), bool)
 
     usable = ~skipped
+    theta = np.zeros(len(amp))
     if not usable.any():
-        return fids, PhaseAlignment(np.zeros(len(amp)), skipped)
+        return fids, PhaseAlignment(theta, skipped)
 
     reference = np.sum(value[usable])
     if reference == 0:
-        return fids, PhaseAlignment(np.zeros(len(amp)), skipped)
-
-    theta = np.angle(value * np.conj(reference))
-    theta[skipped] = 0.0
-    theta[np.abs(np.degrees(theta)) < NEGLIGIBLE_DEG] = 0.0
-    if not theta.any():
         return fids, PhaseAlignment(theta, skipped)
-    return fids * np.exp(-1j * theta)[:, None], PhaseAlignment(theta, skipped)
+
+    # The only question asked of each voxel: same way up as the rest, or not.
+    projection = np.real(value * np.conj(reference))
+    flip = usable & (projection < 0)
+    theta[flip] = np.pi
+    if not flip.any():
+        return fids, PhaseAlignment(theta, skipped)
+    sign = np.where(flip, -1.0, 1.0)
+    return fids * sign[:, None], PhaseAlignment(theta, skipped)

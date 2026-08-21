@@ -178,7 +178,7 @@ class ECCSettings:
     #: uniform, it changed nothing either way.
     #:
     #: ⚠️ Off restores the old behaviour exactly, for reproducing prior work.
-    zeroth_order: bool = False
+    zeroth_order: bool = True
 
 
 def apply_ecc(
@@ -199,6 +199,12 @@ def apply_ecc(
         floor=settings.floor,
     )
     if not settings.zeroth_order:
-        # phi(t) - phi(0): the eddy current only. See ECCSettings.zeroth_order.
+        # phi(t) - phi(0): the eddy current only, leaving the water's own
+        # zero-order phase in place. ⚠️ Off by default: removing phi(0) leaves
+        # the residual water MIS-PHASED, and its dispersive wing then has to be
+        # absorbed by the baseline spline, which broadens and mis-phases the
+        # region fit. Water inversion is a SIGN, not an arbitrary phase (RH), so
+        # the right correction is full ECC plus a discrete flip -- see
+        # recon/phase.py -- not a partial ECC.
         phase = phase - phase[..., :1]
     return fid * np.exp(-1j * phase)

@@ -28,24 +28,31 @@ def test_a_grid_that_agrees_is_returned_untouched():
     assert np.array_equal(out, g)
 
 
-def test_an_inverted_sub_voxel_is_rotated_back():
+def test_an_inverted_sub_voxel_is_flipped_back():
     g = _grid()
-    g[3] = g[3] * np.exp(1j * np.pi)
+    g[3] = -g[3]                      # a sign, which is what inversion is
     out, info = align_grid_phase(g, sw=SW, hzppm=HZPPM)
     assert info.inverted == 1
+    assert np.allclose(out[3], _grid()[3])   # exactly restored, not approximated
     # it now agrees with its neighbours
     assert abs(np.degrees(np.angle(np.sum(out[3] * np.conj(out[0]))))) < 5.0
     # and nothing else moved
     assert np.array_equal(out[[0, 1, 2, 4]], g[[0, 1, 2, 4]])
 
 
-def test_small_errors_are_left_to_lcmodel():
-    """⚠️ sddegz is a PRIOR, not a limit. LCModel handles a few degrees itself,
-    and rotating them would change every study's numbers to fix nothing."""
+def test_anything_short_of_inversion_is_left_alone():
+    """⚠️ The correction is a SIGN, not an angle.
+
+    Water inversion multiplies by -1; it does not rotate. Rotating a voxel by
+    its measured angle leaves the residual water at an arbitrary phase, its
+    wing dispersive under the metabolites, and the spline absorbing it -- which
+    broadened and mis-phased a real ACC region. A voxel merely tilted is
+    LCModel's problem, and LCModel can do it.
+    """
     g = _grid()
-    g[5] = g[5] * np.exp(1j * np.deg2rad(NEGLIGIBLE_DEG - 5))
+    g[5] = g[5] * np.exp(1j * np.deg2rad(40.0))
     out, info = align_grid_phase(g, sw=SW, hzppm=HZPPM)
-    assert info.rotated == 0
+    assert info.inverted == 0
     assert np.array_equal(out, g)
 
 
