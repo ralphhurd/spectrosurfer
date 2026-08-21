@@ -39,6 +39,12 @@ def build_parser() -> argparse.ArgumentParser:
                         "here with FastSurfer.")
     p.add_argument("--data-dir", type=Path,
                    help="Study directory; the P-file and scan id are found in it.")
+    p.add_argument("--series", type=int,
+                   help="Which MRSI series supplies the geometry, when the "
+                        "study holds more than one. The projection is onto "
+                        "THAT series' grid, so this must match the series you "
+                        "reconstruct: a 15x11 cortical grid and a 9x11 "
+                        "subcortical one share a study but not a lattice.")
     p.add_argument("--pfile", type=Path, help="P-file (geometry). Overrides discovery.")
     p.add_argument("--scan-id", help="Auto-detected from --data-dir when omitted.")
     p.add_argument("--out-dir", type=Path,
@@ -95,20 +101,33 @@ def main(argv: list[str] | None = None, progress=None) -> int:
             progress(max(0.0, min(1.0, fraction)), stage)
 
     from ..imaging.pfile import read_mrsi_geometry
-    from ..io.config import detect_scan_id, discover_pfile
+    from ..io.config import (describe_pfiles, detect_scan_id, discover_pfile,
+                             mrsi_pfiles, series_of)
     from ..segmentation.project import load_label_volume, project_study
 
     pfile = args.pfile
     if pfile is None:
         if not args.data_dir:
             raise SystemExit("error: give --pfile, or --data-dir to discover one")
-        pfile = discover_pfile(args.data_dir)
+        pfile = discover_pfile(args.data_dir, series=args.series)
         if pfile is None:
             raise SystemExit(f"error: no P-file found under {args.data_dir}")
 
     scan_id = args.scan_id or (detect_scan_id(args.data_dir) if args.data_dir else None)
     if not scan_id:
         raise SystemExit("error: could not detect a scan id; pass --scan-id")
+
+    # 🔑 Same suffix rule as mrsi-recon, and it MUST match: the region files are
+    # projected onto one series' grid, so <scan>_8_percentages_*.txt belongs to
+    # series 8 and nothing else. Without this a cortical 15x11 segmentation
+    # would overwrite the subcortical 9x11 one under the same name.
+    others = [q for q in mrsi_pfiles(args.data_dir) if q != pfile] if args.data_dir else []
+    if others and args.scan_id is None and not scan_id.endswith(f"_{series_of(pfile)}"):
+        scan_id = f"{scan_id}_{series_of(pfile)}"
+    if others:
+        print(f"# MRSI series {series_of(pfile)} -> scan id {scan_id}"
+              f"  (also present: series {describe_pfiles(others)})",
+              file=sys.stderr)
 
     out_dir = args.out_dir or args.data_dir
     if out_dir is None:
