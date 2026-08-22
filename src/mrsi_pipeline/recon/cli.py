@@ -272,13 +272,23 @@ def main(argv: list[str] | None = None,
 
     report(_STAGE_RECON, "measuring noise")
     fids = result.fids()
+    repair = None
     if getattr(args, "phase_align", True):
-        from .phase import align_grid_phase
+        from .phase import repair_water_phase
 
-        fids, alignment = align_grid_phase(
-            fids, sw=result.layout.spectral_width, hzppm=result.hzppm)
-        if alignment.rotated or alignment.skipped.any():
-            print(f"# {alignment.summary(len(fids))}", file=sys.stderr)
+        fids, repair = repair_water_phase(
+            fids, result.fids_pre_ecc(),
+            sw=result.layout.spectral_width, hzppm=result.hzppm)
+        if repair.flipped.any() or repair.unrepairable.any():
+            print(f"# {repair.summary(len(fids))}", file=sys.stderr)
+        if repair.unrepairable.any():
+            # These are NOT a fit problem to be gated away later: ECC had no
+            # trustworthy water to phase them against, so the damage is already
+            # in the FID and no phase operation recovers it. Name them.
+            bad = np.flatnonzero(repair.unrepairable)
+            shown = ", ".join(map(str, bad[:20]))
+            print(f"#   unrepairable sub-voxels (raster index): {shown}"
+                  + (" ..." if bad.size > 20 else ""), file=sys.stderr)
     grid = result.label_grid(args.label_center)
     noise = spatial_noise(fids, result.layout.spectral_width)
 

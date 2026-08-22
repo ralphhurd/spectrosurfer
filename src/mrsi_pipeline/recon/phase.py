@@ -1,133 +1,150 @@
-"""Put every sub-voxel's metabolites on the same phase before they are fitted.
+"""Repair the sub-voxels whose residual water came back the wrong way up.
 
-Residual water left by a suppression that was not T1/B1-insensitive can sit in
-phase with the metabolites, be nulled, or be **inverted** — and which one varies
-sub-voxel to sub-voxel, because it depends on T1 and B1. ECC then transfers that
-onto the metabolites, since it references the voxel's own water.
+Water suppression is not uniform across the slab. Depending on the local T1 and
+B1, a voxel's residual water can come back **positive**, **inverted**, or
+sitting on its **null** -- and ECC phases each voxel to that water, so the
+recon faithfully hands on whatever the water did:
 
-🔑 **LCModel cannot undo it.** ``sddegz`` is a 3-degree prior on the zero-order
-phase, so 180 degrees is not merely unlikely, it is forbidden. Measured on
-testcsi50 series 8, the worst sub-voxel (+179 deg off the grid):
+===========  ========================================  =========================
+water        what ECC then does to the metabolites     repair
+===========  ========================================  =========================
+positive     correct                                   none needed
+inverted     rotates them 180 deg -- LCModel cannot     multiply by -1
+             fit that, ``sddegz`` is a 3 deg prior
+null         no trustworthy reference, so an            NONE POSSIBLE
+             arbitrary rotation                        (flag and exclude)
+===========  ========================================  =========================
 
-======================  ============  ========  =========
-                        Cre+PCr %SD   NAA %SD   NAA/Cre
-======================  ============  ========  =========
-as acquired                      37        37      0.989
-rotated onto the grid             4         5      0.899
-======================  ============  ========  =========
+**The recon is not wrong.** It produces the right answer for the water it was
+given. This repairs what is repairable afterwards; the real fix is a recon that
+removes and ignores water throughout, which is a different tool (RH).
 
-It goes from failing the gate to a clean fit — and the ratio moves 10 %, so an
-inverted voxel that slips past the gate carries a WRONG number, not just a noisy
-one. That is why this is on by default.
+🔑 **Inversion is a SIGN, not an angle.** Multiplying the water by -1 does not
+change its phase relative to the metabolites except within a hair of the null
+itself, so the population is a two-state axis. Measured across ten real series
+the bimodality is **0.83 to 1.00** -- it is a genuine axis in every study.
 
-**Relative to the grid's own consensus**, never to zero. A study whose voxels
-already agree is left bit-for-bit alone, which is what makes it safe to apply
-everywhere rather than to studies someone has decided are bad.
+⚠️ **The axis is NOT at zero and its position varies by series** (+48 to +82 deg
+across those ten, and it is *not* a fixed FID-start offset -- that was measured
+and refuted). So the axis is estimated from each grid's own data. Testing
+against zero instead mis-sorts perfectly healthy voxels, which is exactly how an
+earlier version of this function damaged the ACC region of testcsi51_6.
 
-⚠️ A voxel with no metabolite signal has no phase to measure, only noise.
-Rotating it would spin noise into a confident-looking orientation, so voxels
-below :data:`MIN_BAND_SNR` are left exactly as they are and counted separately.
+⚠️ **Classify BEFORE ECC.** ECC rotates the water to zero phase by
+construction, erasing the evidence. Confirmed on testcsi50 s8: of the voxels
+this classifies as flipped pre-ECC, **13 of 13** come out 164-177 deg away from
+their neighbours afterwards.
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-from ..lcmodel.regional import METAB_BAND_PPM, _band_value
+#: Residual water.
+WATER_BAND_PPM = (4.3, 5.4)
 
-#: A sub-voxel needs this much metabolite-band amplitude, relative to the grid
-#: median, before its phase is believed. Below it the estimate is noise.
+#: The metabolite reference for classification: **NAA alone**, deliberately
+#: narrow and far from water.
+#:
+#: ⚠️ NOT the 0.5-4.0 ppm window LCModel fits. That reaches to within 89 Hz of
+#: water, which is inside the residual water's DISPERSIVE WING -- and a
+#: one-sided FID always has one, whatever the lineshape, because the spectrum
+#: is a Hilbert pair and the dispersive part falls off only as 1/df. Measured
+#: on the synthetic grid, inverting the water moved the 0.5-4.0 band's phase by
+#: 145 deg, so the "metabolite" reference was partly water and the two flipped
+#: together. NAA at 2.0 ppm is 345 Hz away and clean.
+CLASSIFY_BAND_PPM = (1.8, 2.2)
+
+#: Within this of the axis: the same way up as the rest, leave alone.
+ON_AXIS_DEG = 30.0
+#: Beyond this: inverted, and repairable by a sign.
+FLIPPED_DEG = 150.0
+
+#: Metabolite signal below this fraction of the grid median has no phase worth
+#: classifying, only noise. Such voxels are never touched and never flagged.
 MIN_BAND_SNR = 0.1
 
-#: Corrections are reported at the same threshold they are applied at.
-REPORT_ABOVE_DEG = 20.0
 
-#: Only rotations at least this large are applied.
-#:
-#: 🔑 ``sddegz`` is a prior SD, not a hard limit: LCModel moves the zero-order
-#: phase freely within a few degrees and further at a penalty. So a voxel a few
-#: degrees out is ALREADY handled, and rotating it would change every existing
-#: study's numbers to fix something that was not broken — measured across four
-#: real series, the well-behaved ones sit at a median 2.6 deg and a max of 6.8.
-#: What LCModel genuinely cannot reach is the large error, and 20 deg is well
-#: clear of both the prior and of any study that is behaving.
-#:
-#: ⟹ A study whose voxels agree to better than this comes back BIT-FOR-BIT
-#: unchanged, which is what makes the correction safe to leave on.
-NEGLIGIBLE_DEG = REPORT_ABOVE_DEG  # unused by the flip; kept for the tests
+def _band_value(fids: np.ndarray, sw: float, hzppm: float,
+                band: tuple[float, float]) -> np.ndarray:
+    """Complex sum over a ppm band, per sub-voxel."""
+    points = fids.shape[-1]
+    spec = np.fft.fftshift(np.fft.fft(fids, axis=-1), axes=-1)
+    hz = np.fft.fftshift(np.fft.fftfreq(points, d=1.0 / sw))
+    ppm = 4.7 - hz / hzppm
+    mask = (ppm >= band[0]) & (ppm <= band[1])
+    return spec[..., mask].sum(axis=-1)
 
 
-class PhaseAlignment:
-    """What :func:`align_grid_phase` did, for the run to report."""
+class WaterPhaseRepair:
+    """Which sub-voxels were repaired, which cannot be, and on what axis."""
 
-    def __init__(self, theta: np.ndarray, skipped: np.ndarray) -> None:
-        self.theta = theta          # radians applied, per sub-voxel
-        self.skipped = skipped      # too little signal to phase
-
-    @property
-    def rotated(self) -> int:
-        deg = np.abs(np.degrees(self.theta))
-        return int(((deg > REPORT_ABOVE_DEG) & ~self.skipped).sum())
+    def __init__(self, axis: float, deviation: np.ndarray,
+                 flipped: np.ndarray, unrepairable: np.ndarray,
+                 weak: np.ndarray) -> None:
+        self.axis = axis                    # radians, this grid's own axis
+        self.deviation = deviation          # radians from that axis, per voxel
+        self.flipped = flipped              # repaired by -1
+        self.unrepairable = unrepairable    # near the null: no phase to trust
+        self.weak = weak                    # no metabolite signal to judge
 
     @property
-    def inverted(self) -> int:
-        """Sub-voxels more than 90 degrees out — the ones LCModel cannot fit."""
-        deg = np.abs(np.degrees(self.theta))
-        return int(((deg > 90.0) & ~self.skipped).sum())
-
-    @property
-    def coherence(self) -> float:
-        """|R| of the metabolite phase BEFORE correction. 1.0 is perfect."""
-        kept = ~self.skipped
-        if not kept.any():
+    def bimodality(self) -> float:
+        """|mean e^(2i.theta)|. 1.0 is a perfect two-state axis."""
+        judged = ~self.weak
+        if not judged.any():
             return float("nan")
-        return float(np.abs(np.mean(np.exp(1j * self.theta[kept]))))
+        return float(np.abs(np.mean(np.exp(2j * self.deviation[judged]))))
 
     def summary(self, total: int) -> str:
-        return (f"phase alignment: {self.rotated} of {total} sub-voxels rotated "
-                f">{REPORT_ABOVE_DEG:.0f} deg ({self.inverted} inverted), "
-                f"coherence before {self.coherence:.2f}"
-                + (f", {int(self.skipped.sum())} too weak to phase"
-                   if self.skipped.any() else ""))
+        parts = [f"water phase: {int(self.flipped.sum())} of {total} sub-voxels "
+                 f"inverted and flipped"]
+        if self.unrepairable.any():
+            parts.append(f"{int(self.unrepairable.sum())} near the suppression "
+                         f"null and NOT repairable")
+        if self.weak.any():
+            parts.append(f"{int(self.weak.sum())} too weak to judge")
+        parts.append(f"axis {np.degrees(self.axis):+.0f} deg, "
+                     f"bimodality {self.bimodality:.2f}")
+        return ", ".join(parts)
 
 
-def align_grid_phase(fids: np.ndarray, *, sw: float, hzppm: float
-                     ) -> tuple[np.ndarray, PhaseAlignment]:
-    """Invert the sub-voxels whose metabolites came back the wrong way up.
+def repair_water_phase(fids: np.ndarray, fids_pre_ecc: np.ndarray, *,
+                       sw: float, hzppm: float
+                       ) -> tuple[np.ndarray, WaterPhaseRepair]:
+    """Flip the inverted sub-voxels; flag the ones sitting on the null.
 
-    🔑 **A DISCRETE SIGN, never a continuous rotation.** Water driven through
-    its null by an unfavourable T1/B1 comes back INVERTED -- multiplied by -1 --
-    and inversion does not change the water's phase relative to the metabolites
-    except within a hair of the null itself (RH). So the population is bimodal,
-    at 0 and 180 degrees, and the correction is a flip.
-
-    ⚠️ Rotating by the measured angle instead is worse than doing nothing. It
-    lands the residual water at an arbitrary phase, so its wing becomes
-    dispersive under the metabolites, the baseline spline has to absorb it, and
-    the region fit comes back BROADENED AND MIS-PHASED -- which is exactly what
-    a continuous version of this function did to the ACC region of testcsi51_6.
-    Full ECC keeps the water absorptive; the flip keeps it that way.
+    ``fids`` is what the pipeline will fit; ``fids_pre_ecc`` is the same grid
+    before ECC, used only to classify. A grid whose water is uniformly one way
+    up is returned **unchanged, bit for bit**.
     """
     fids = np.asarray(fids)
-    value = _band_value(fids, sw, hzppm, METAB_BAND_PPM)
-    amp = np.abs(value)
+    pre = np.asarray(fids_pre_ecc)
+
+    water = _band_value(pre, sw, hzppm, WATER_BAND_PPM)
+    metab = _band_value(pre, sw, hzppm, CLASSIFY_BAND_PPM)
+    amp = np.abs(metab)
     median = float(np.median(amp)) if amp.size else 0.0
-    skipped = amp < MIN_BAND_SNR * median if median > 0 else np.zeros(len(amp), bool)
+    weak = amp < MIN_BAND_SNR * median if median > 0 else np.zeros(len(amp), bool)
 
-    usable = ~skipped
-    theta = np.zeros(len(amp))
-    if not usable.any():
-        return fids, PhaseAlignment(theta, skipped)
+    # Water relative to the metabolites: the voxel's own common phase cancels,
+    # leaving only what the suppression did.
+    rel = np.angle(water * np.conj(metab))
+    judged = ~weak
+    if not judged.any():
+        zeros = np.zeros(len(amp), bool)
+        return fids, WaterPhaseRepair(0.0, np.zeros(len(amp)), zeros, zeros, weak)
 
-    reference = np.sum(value[usable])
-    if reference == 0:
-        return fids, PhaseAlignment(theta, skipped)
+    # The doubled angle is the standard estimator for AXIAL data: a population
+    # split between 0 and 180 piles up at 0 once doubled, and its mean direction
+    # is the axis. Halving it recovers the axis itself.
+    axis = float(np.angle(np.mean(np.exp(2j * rel[judged]))) / 2.0)
+    dev = np.angle(np.exp(1j * (rel - axis)))
+    mag = np.abs(np.degrees(dev))
 
-    # The only question asked of each voxel: same way up as the rest, or not.
-    projection = np.real(value * np.conj(reference))
-    flip = usable & (projection < 0)
-    theta[flip] = np.pi
-    if not flip.any():
-        return fids, PhaseAlignment(theta, skipped)
-    sign = np.where(flip, -1.0, 1.0)
-    return fids * sign[:, None], PhaseAlignment(theta, skipped)
+    flipped = judged & (mag > FLIPPED_DEG)
+    unrepairable = judged & (mag >= ON_AXIS_DEG) & (mag <= FLIPPED_DEG)
+    repair = WaterPhaseRepair(axis, dev, flipped, unrepairable, weak)
+    if not flipped.any():
+        return fids, repair
+    return fids * np.where(flipped, -1.0, 1.0)[:, None], repair

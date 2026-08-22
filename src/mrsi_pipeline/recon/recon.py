@@ -37,6 +37,11 @@ class ReconResult:
 
     #: Full zero-filled volume, ``(size, size, points)``.
     volume: np.ndarray
+    #: The same volume BEFORE post-zero-fill ECC, kept because ECC erases the
+    #: residual water's phase and that phase is the only evidence of whether a
+    #: sub-voxel's water was positive, inverted, or on its null. Identical
+    #: object to ``volume`` when no post-ZF ECC ran.
+    volume_pre_ecc: np.ndarray
     geometry: MRSIGeometry
     layout: PfileLayout
     fermi: bool
@@ -112,9 +117,20 @@ class ReconResult:
         same convention as ``mask_value``. Labelling is a separate concern —
         pass :meth:`label_grid` to ``fit_grid`` when the two differ.
         """
+        return self._grid_fids(self.volume)
+
+    def fids_pre_ecc(self) -> np.ndarray:
+        """The same sub-voxels before post-ZF ECC, in the same order.
+
+        Only the residual water's phase differs, and only that is wanted: it
+        says whether each voxel's water was positive, inverted, or on its null.
+        """
+        return self._grid_fids(self.volume_pre_ecc)
+
+    def _grid_fids(self, volume: np.ndarray) -> np.ndarray:
         grid = self.physical_grid()
         return np.array([
-            self.voxel(col, row)
+            volume[row - 1, col - 1]
             for row in range(grid.row_min, grid.row_max + 1)
             for col in range(grid.col_min, grid.col_max + 1)
         ])
@@ -206,6 +222,23 @@ def apply_spatial_path(
     return volume
 
 
+def apply_spatial_path_with_pre_ecc(combined, spectral_width, size, *,
+                                    ecc=None, ecc_zf=None):
+    """As :func:`apply_spatial_path`, but also return the pre-ECC volume.
+
+    🔑 ECC rotates each voxel's residual water to zero phase BY CONSTRUCTION,
+    which destroys the one measurement that says whether that water was
+    positive, inverted, or sitting on its null. The classification therefore
+    has to be made before ECC runs, even though the repair is applied after.
+    """
+    if ecc is not None:
+        combined = apply_ecc(combined, spectral_width, ecc)
+    pre = zerofill_image(combined, size)
+    if ecc_zf is None:
+        return pre, pre
+    return apply_ecc(pre, spectral_width, ecc_zf), pre
+
+
 def reconstruct(
     pfile: str | Path,
     *,
@@ -279,11 +312,12 @@ def reconstruct(
         combined = combine_coils(coil_images(record_water=True),
                                  what=f"{pfile.name}")
 
-    volume = apply_spatial_path(combined, layout.spectral_width, size,
-                                ecc=ecc, ecc_zf=ecc_zf)
+    volume, volume_pre_ecc = apply_spatial_path_with_pre_ecc(
+        combined, layout.spectral_width, size, ecc=ecc, ecc_zf=ecc_zf)
 
     return ReconResult(
-        volume=volume, geometry=geometry, layout=layout,
+        volume=volume, volume_pre_ecc=volume_pre_ecc,
+        geometry=geometry, layout=layout,
         fermi=fermi, fermi_legacy=fermi_legacy, ecc=ecc, ecc_zf=ecc_zf,
         hzppm=hzppm,
         noise_stats=noise_stats,
