@@ -48,6 +48,8 @@ class ReconResult:
     fermi_legacy: bool
     ecc: ECCSettings | None = None
     ecc_zf: ECCSettings | None = None
+    #: ECC applied per channel INSIDE the combine, the way SAGE does it.
+    ecc_per_coil: ECCSettings | None = None
     #: The ppm<->Hz scale this recon used, from the P-file header.
     hzppm: float = 0.0
     noise_stats: NoiseStats | None = None
@@ -249,6 +251,7 @@ def reconstruct(
     zerofill: int | None = None,
     ecc: ECCSettings | None = None,
     ecc_zf: ECCSettings | None = None,
+    ecc_per_coil: ECCSettings | None = None,
     prewhiten: bool = False,
     hzppm: float | None = None,
 ) -> ReconResult:
@@ -298,6 +301,20 @@ def reconstruct(
                 kspace = apply_fermi(kspace, cutoff=fermi_cutoff, legacy=fermi_legacy,
                                      **({} if fermi_kt is None else {'kt': fermi_kt}))
             image = kspace_to_image(kspace)
+            if ecc_per_coil is not None:
+                # 🔑 SAGE applies ECC HERE, as part of coil combination, not
+                # afterwards on the combined signal -- RH: "i cant do pre ECC
+                # in sage as it is part of the coil combination step".
+                #
+                # The difference is real. Our combine only aligns each coil's
+                # ZEROTH order (``phase_align`` makes the first point real and
+                # positive); any per-coil time-dependent phase survives into
+                # the sum and the channels then interfere at later t. Measured
+                # on testcsi50 s8 the summed NAA narrows 43.9 -> 29.3 Hz while
+                # per-voxel linewidth and phase coherence do not move, which is
+                # the signature of the channels being made to AGREE rather than
+                # of any voxel being sharpened.
+                image = apply_ecc(image, layout.spectral_width, ecc_per_coil)
             if record_water:
                 inside, outside = water_band_energy(
                     image, layout.spectral_width, hzppm, mask)
@@ -319,6 +336,7 @@ def reconstruct(
         volume=volume, volume_pre_ecc=volume_pre_ecc,
         geometry=geometry, layout=layout,
         fermi=fermi, fermi_legacy=fermi_legacy, ecc=ecc, ecc_zf=ecc_zf,
+        ecc_per_coil=ecc_per_coil,
         hzppm=hzppm,
         noise_stats=noise_stats,
         water=water_containment(water_in, water_out) if water_in else None,
