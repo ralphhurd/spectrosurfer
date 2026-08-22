@@ -156,6 +156,7 @@ def fit_grid(
     keep_ps: bool = False,
     progress: Callable[[Progress], None] | None = None,
     failures: list[FailedFit] | None = None,
+    skip: np.ndarray | None = None,
 ) -> list[VoxelFit]:
     """Fit every sub-voxel in ``fids`` and return the results.
 
@@ -170,6 +171,12 @@ def fit_grid(
     ``workers`` > 1 fits sub-voxels concurrently. Each run already gets its own
     scratch directory (LCModel drops ``fort.*`` files in the working directory),
     and sub-voxels are independent, so results do not depend on the worker count.
+
+    ``skip`` is a boolean mask of sub-voxels known to be unusable BEFORE any
+    fitting -- residual water sitting on its suppression null, so ECC phased
+    them against nothing. They are not fitted at all (there is nothing to
+    learn) and come back as blank placeholders, exactly like a fit LCModel
+    abandons. Same reasoning: the grid must stay a complete rectangle.
 
     Sub-voxels LCModel refuses to fit come back as **blank placeholders** and
     are appended to ``failures`` when a list is given. The grid stays a complete
@@ -199,6 +206,10 @@ def fit_grid(
     def work(item):
         index, (col, row) = item
         started = time.monotonic()
+        if skip is not None and skip[index]:
+            return (FailedFit(col, row, "residual water on its suppression "
+                                        "null; ECC had no phase reference"),
+                    Progress(0, total, col, row, 0.0, False))
         fit, reused = _fit_one(
             fids[index], col, row,
             scan_id=scan_id, template=template, fits_dir=fits_dir,

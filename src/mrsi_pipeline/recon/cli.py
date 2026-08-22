@@ -311,7 +311,8 @@ def main(argv: list[str] | None = None,
     fits = fit_grid(fids, grid, template, out_root, scan_id=scan_id,
                     binary=args.lcmodel, workers=args.workers,
                     reuse_existing=args.reuse, progress=on_voxel,
-                    failures=failures)
+                    failures=failures,
+                    skip=repair.unrepairable if repair is not None else None)
     # ⚠️ ``fits`` includes a blank placeholder for each failure, so it is the
     # GRID size, not the number fitted. Subtract, or the line claims to have
     # fitted voxels LCModel gave up on and the totals do not add up.
@@ -322,9 +323,11 @@ def main(argv: list[str] | None = None,
         # Named, with LCModel's own diagnostic, and never merely counted. These
         # sub-voxels are blank in the CSV, so everything downstream works from a
         # smaller N; say so here rather than leave it to be inferred.
-        print(f"# {len(failures)} of {len(fits)} sub-voxels DROPPED — LCModel "
-              f"could not fit them (blank rows keep the grid rectangular):",
-              file=sys.stderr)
+        # ⚠️ Not all of these are LCModel's doing any more: voxels whose water
+        # sat on its suppression null are never handed to it at all. Let each
+        # reason speak rather than asserting a cause.
+        print(f"# {len(failures)} of {len(fits)} sub-voxels DROPPED "
+              f"(blank rows keep the grid rectangular):", file=sys.stderr)
         for bad in failures:
             print(f"#   ({bad.col},{bad.row}) {bad.reason}", file=sys.stderr)
 
