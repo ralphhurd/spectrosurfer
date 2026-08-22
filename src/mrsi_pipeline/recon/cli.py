@@ -100,17 +100,17 @@ def build_parser() -> argparse.ArgumentParser:
     rc.add_argument("--ecc-extrapolation", default="linear",
                     choices=("linear", "hold", "none"),
                     help="Phase treatment past water decay. Default linear.")
-    rc.add_argument("--no-phase-align", dest="phase_align", action="store_false",
-                    help="Do not put the sub-voxels on a common metabolite "
-                         "phase before fitting (on by default). Residual water "
-                         "that was not T1/B1-insensitive can leave a sub-voxel "
-                         "INVERTED, and LCModel cannot undo that: sddegz is a "
-                         "3-degree prior, so 180 degrees is forbidden. Measured "
-                         "on testcsi50 s8 the worst voxel went from Cre+PCr "
-                         "%%SD 37 to 4, and its NAA/Cre moved 10%%. A study "
-                         "whose voxels already agree is left bit-for-bit "
-                         "unchanged, so this is off only to reproduce an "
-                         "analysis made before it existed.")
+    rc.add_argument("--repair-water-phase", dest="phase_align",
+                    action="store_true",
+                    help="Flip the sub-voxels whose residual water came back "
+                         "inverted, and drop those sitting on its null. OFF by "
+                         "default: the uncorrected recon reproduces the SAGE "
+                         "reference, whose own panel C shows the same "
+                         "inversions in the same voxels, and matching that "
+                         "reference is worth more than a tidier picture. Use "
+                         "this to investigate a study whose water suppression "
+                         "was not T1/B1-insensitive; expect its numbers to "
+                         "differ from any SAGE comparison.")
     rc.add_argument("--prewhiten", action="store_true",
                     help="Roemer coil combination using the measured noise "
                          "covariance. Loses SNR when --fermi is on; see the module "
@@ -273,7 +273,10 @@ def main(argv: list[str] | None = None,
     report(_STAGE_RECON, "measuring noise")
     fids = result.fids()
     repair = None
-    if getattr(args, "phase_align", True):
+    # ⚠️ OPT-IN. The uncorrected recon matches SAGE, whose panel C shows the
+    # same inverted sub-voxels in the same places; agreeing with the reference
+    # recon matters more than a tidier picture.
+    if getattr(args, "phase_align", False):
         from .phase import repair_water_phase
 
         fids, repair = repair_water_phase(
