@@ -320,3 +320,52 @@ def test_a_voxel_too_far_from_good_data_is_left_alone():
                                          order=1, max_distance=2)
     assert unreachable.any(), "the middle of a large patch is not reachable"
     assert np.allclose(out[0, 0], 1.234), "and is returned untouched"
+
+
+def test_gate_summary_agrees_with_what_the_correction_does():
+    """The reported counts must come from the same rules that acted."""
+    import numpy as np
+
+    from mrsi_pipeline.recon.ecc import _polynomial_phase, gate_summary
+
+    sw, hzppm, n = 5000.0, 127.8, 256
+    t = np.arange(n) / sw
+
+    def voxel(water_amp, lipid_amp):
+        return (water_amp * np.exp(2j*np.pi*0*t)
+                + lipid_amp * np.exp(2j*np.pi*(4.7-1.3)*hzppm*t)) * np.exp(-t*30)
+
+    vol = np.empty((6, 6, n), complex)
+    for i in range(6):
+        for j in range(6):
+            bad = (i, j) in {(2, 2), (2, 3)}
+            # ⚠️ 6.0 not 1.0. A voxel with an order of magnitude less water
+            # than its neighbours is dropped by the `usable` water filter
+            # BEFORE the lipid test, so an extreme contrast tests the filter
+            # rather than the gate. See the note on that limitation in ecc.py.
+            vol[i, j] = voxel(6.0, 12.0) if bad else voxel(10.0, 1.0)
+
+    s = gate_summary(vol, sw, hzppm, limit=1.0)
+    assert s["flagged"].sum() == 2, s["flagged"].sum()
+    assert s["pool"] == 34
+    assert not s["unreachable"].any(), "two voxels beside clean data are reachable"
+
+    phase = np.zeros((6, 6, n))
+    _, unreachable = _polynomial_phase(phase, s["flagged"],
+                                       s["flagged"] | ~s["flagged"], order=1)
+    assert unreachable.sum() == s["unreachable"].sum()
+
+
+def test_an_empty_fit_pool_reports_everything_unreachable():
+    """⚠️ Limit 0 reads like 'correct everything' and corrects nothing."""
+    import numpy as np
+
+    from mrsi_pipeline.recon.ecc import gate_summary
+
+    sw, hzppm, n = 5000.0, 127.8, 128
+    t = np.arange(n) / sw
+    vol = np.broadcast_to(np.exp(-t * 30), (4, 4, n)).astype(complex).copy()
+    s = gate_summary(vol, sw, hzppm, limit=0.0)
+    assert s["pool"] == 0
+    assert s["unreachable"].sum() == s["flagged"].sum(), (
+        "with nothing to fit from, no flagged voxel can be reached")

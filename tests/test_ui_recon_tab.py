@@ -117,7 +117,8 @@ def test_the_ecc_comparison_flags_are_on_by_default(qtbot, tmp_path):
     assert tab.ecc_lipid_check.isChecked()
     argv = tab.build_argv()
     assert "--ecc-per-coil" in argv
-    assert argv[argv.index("--ecc-lipid-limit") + 1] == "1.0"
+    # 0.5, not 1.0: at 1.0 the voxels that benefit most are never flagged.
+    assert argv[argv.index("--ecc-lipid-limit") + 1] == "0.5"
 
 
 def test_the_ecc_comparison_flags_can_be_turned_off(qtbot, tmp_path):

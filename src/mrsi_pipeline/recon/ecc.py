@@ -336,6 +336,37 @@ def _polynomial_phase(phase: np.ndarray, bad: np.ndarray, usable: np.ndarray,
     return out.reshape(phase.shape), bad & ~reachable
 
 
+def gate_summary(volume: np.ndarray, sw: float, hzppm: float, limit: float,
+                 max_distance: int = 3) -> dict:
+    """Counts for reporting the lipid gate, using the SAME rules it applies.
+
+    Shared with the correction rather than reimplemented, so the numbers a run
+    prints cannot drift from the numbers it acted on.
+
+    ⚠️ KNOWN LIMITATION. ``usable`` exists to keep background air out of the
+    fit pool, but it is applied to the correction TARGETS as well, so a voxel
+    whose water is very weak is dropped before the lipid ratio is even
+    consulted -- and weak water with strong lipid is precisely the worst case.
+    Measured: **4 of 165 sub-voxels on testcsi30 s8** are over the ratio and
+    excluded this way; 0 of 165 on testcsi50 s8. Small, but wrong in principle:
+    the fit pool needs real water, the correction targets do not, and the right
+    filter for a target is whether it has METABOLITE signal worth saving.
+    """
+    quality, water = reference_quality(volume, sw, hzppm, with_water=True)
+    usable = water > 0.2 * np.percentile(water, 90)
+    bad = (quality > limit) & usable
+    fit_on = usable & ~bad
+    unreachable = np.zeros_like(bad)
+    if bad.any() and fit_on.any():
+        gi, gj = np.nonzero(fit_on)
+        for i, j in zip(*np.nonzero(bad)):
+            if np.min(np.abs(gi - i) + np.abs(gj - j)) > max_distance:
+                unreachable[i, j] = True
+    elif bad.any():
+        unreachable = bad.copy()      # nothing to fit from: none can be reached
+    return {"flagged": bad, "unreachable": unreachable, "pool": int(fit_on.sum())}
+
+
 def _smooth_phase(phase: np.ndarray, radius: int = 1) -> np.ndarray:
     """Circular-average each voxel's phase trajectory with its neighbours.
 

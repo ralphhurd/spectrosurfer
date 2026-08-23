@@ -306,6 +306,7 @@ def main(argv: list[str] | None = None,
           f"{time.time() - started:.0f}s", file=sys.stderr)
     if result.water is not None:
         print(f"# water QC: {result.water.summary()}", file=sys.stderr)
+    _report_lipid_gate(result, ecc, args)
 
     report(_STAGE_RECON, "measuring noise")
     fids = result.fids()
@@ -721,6 +722,43 @@ def _default_basis() -> Path:
 
     env = os.environ.get(BASIS_ENV_VAR)
     return Path(env).expanduser() if env else DEFAULT_BASIS
+
+
+def _report_lipid_gate(result, settings, args) -> None:
+    """Say how the lipid gate landed, because it fails QUIETLY at both ends.
+
+    Too high a limit flags nothing that matters; too low a limit floods the
+    grid, and then either the surface has no voxels to fit from or the flagged
+    region is wider than it can reach. Both look like "no correction" in the
+    output, so the counts have to be visible.
+    """
+    limit = getattr(args, "ecc_lipid_limit", None)
+    if not limit:
+        return
+    from .ecc import gate_summary
+
+    s = gate_summary(result.volume_pre_ecc, result.layout.spectral_width,
+                     result.hzppm, limit)
+    g = result.physical_grid()
+    sl = (slice(g.row_min - 1, g.row_max), slice(g.col_min - 1, g.col_max))
+    flagged = int(s["flagged"][sl].sum())
+    unreachable = int(s["unreachable"][sl].sum())
+    total = s["flagged"][sl].size
+    print(f"# ECC lipid gate at {limit:g}: {flagged} of {total} sub-voxels "
+          f"flagged, {unreachable} unreachable, surface fitted on "
+          f"{s['pool']} voxels", file=sys.stderr)
+    if s["pool"] == 0:
+        print("#   ⚠️ NOTHING was corrected: every voxel is flagged, so there "
+              "is no clean data left to fit the surface from. Raise the limit.",
+              file=sys.stderr)
+    elif unreachable:
+        # ⚠️ The count that actually matters, and the one a flagged-total does
+        # not reveal: at limit 0.3 on testcsi30 s8 only 65 of 165 were flagged,
+        # which looks moderate, while HALF of them were too deep in the flagged
+        # region for the surface to reach and were silently left alone.
+        print(f"#   ⚠️ {unreachable} of the {flagged} flagged sub-voxels are "
+              f"further than the fit can reach and were LEFT UNCORRECTED; a "
+              f"higher limit flags fewer and reaches more.", file=sys.stderr)
 
 
 def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path,

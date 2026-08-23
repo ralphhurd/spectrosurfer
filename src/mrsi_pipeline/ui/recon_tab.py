@@ -263,9 +263,22 @@ class ReconTab(QWidget):
             "⚠️ Judged at whichever stage ECC runs. Coil combination itself "
             "suppresses lipid, so a single channel's ratio is ~7x the combined "
             "image's and the per-coil pass is where it mostly fires.")
-        self.ecc_lipid_ratio = self._spin(1.0, 0.1, 10.0, 0.1)
-        self.ecc_lipid_ratio.setToolTip("Lipid/water ratio above which a voxel's "
-                                        "own water is refused. 1.0 = lipid equals water.")
+        # 0.5 rather than 1.0: RH judged it better by eye, and it is what
+        # the measurement says too. Voxel (11,15) of testcsi30 s8 sits at
+        # 0.91, so a limit of 1.0 never touches it, while at 0.5 its
+        # Cre+PCr %SD goes 8 -> 3 and its NAA/Cre moves 17%.
+        self.ecc_lipid_ratio = self._spin(0.5, 0.1, 10.0, 0.1)
+        self.ecc_lipid_ratio.setToolTip(
+            "Lipid/water ratio above which a sub-voxel's own water is refused. "
+            "1.0 means lipid equals water.\n\n"
+            "⚠️ There is a WORKING WINDOW and it fails quietly on both sides. "
+            "Too high and the voxels that would benefit are never flagged; too "
+            "low and so much is flagged that the surface has nothing to fit "
+            "from, or the flagged region grows wider than the fit can reach, "
+            "and those voxels are refused. On testcsi30 s8: at 0.3, 38 of 77 "
+            "flagged sub-voxels were unreachable; at 0.0 the fit pool is empty "
+            "and NOTHING is corrected. The run reports both counts — watch "
+            "them rather than trusting the number.")
         lipid_layout.addWidget(self.ecc_lipid_check)
         lipid_layout.addWidget(self.ecc_lipid_ratio)
         lipid_layout.addStretch(1)
