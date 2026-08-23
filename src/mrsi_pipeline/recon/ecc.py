@@ -223,6 +223,26 @@ def reference_quality(volume: np.ndarray, sw: float, hzppm: float, *,
     with the metabolites ... kind of destroys the spectral quality."
 
     So this measures the *competition*, not what lands in the passband.
+
+    🔑 **Evaluate it at whatever stage ECC is being applied, never once on the
+    combined image.** Coil combination is itself a lipid suppressor: water adds
+    coherently across channels while lipid, arising from scattered origins with
+    different coil sensitivities, does not. Measured on testcsi_test (a study
+    with no lipid problem at all by the combined measure):
+
+    ========================  ==================  ===============
+    stage                     median lipid/water  voxels over 1.0
+    ========================  ==================  ===============
+    combined image                          0.14         0 of 81
+    a single channel                   1.05-1.20        17-24
+    ========================  ==================  ===============
+
+    31 of its 32 channels hold at least one voxel over the limit. So the
+    combined ratio UNDERSTATES per-channel contamination about sevenfold, and
+    gating ``--ecc-per-coil`` on it would leave every channel's correction
+    keyed to lipid-dominated water. RH: "per coil lip/water ratio is probably a
+    good idea if ecc is to be applied on a per coil basis. the post zf ecc can
+    take care of any differences caused by coil combination."
     """
     points = volume.shape[-1]
     spec = np.fft.fftshift(np.fft.fft(volume, axis=-1), axes=-1)
