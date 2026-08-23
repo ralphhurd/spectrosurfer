@@ -202,6 +202,17 @@ class ECCSettings:
 #: Lipid band, and the residual water it has to compete with, in ppm.
 LIPID_BAND_PPM = (0.5, 2.0)
 WATER_BAND_PPM = (4.3, 5.4)
+#: What LCModel fits. A voxel is worth CORRECTING if it has signal here.
+METAB_BAND_PPM = (0.5, 4.0)
+
+
+def _band_masks(band_signal: np.ndarray) -> np.ndarray:
+    """Is there real signal here, as opposed to background air?
+
+    The same 20%-of-the-90th-percentile rule for water and for metabolites, so
+    the two selections differ only in WHICH band they look at.
+    """
+    return band_signal > 0.2 * np.percentile(band_signal, 90)
 
 #: A voxel whose lipid exceeds its residual water by more than this cannot
 #: reference its own water. Measured on testcsi30 s8: the grid median ratio is
@@ -250,9 +261,10 @@ def reference_quality(volume: np.ndarray, sw: float, hzppm: float, *,
     ppm = 4.7 - hz / hzppm
     lip = np.abs(spec[..., (ppm >= LIPID_BAND_PPM[0]) & (ppm <= LIPID_BAND_PPM[1])]).sum(-1)
     wat = np.abs(spec[..., (ppm >= WATER_BAND_PPM[0]) & (ppm <= WATER_BAND_PPM[1])]).sum(-1)
+    met = np.abs(spec[..., (ppm >= METAB_BAND_PPM[0]) & (ppm <= METAB_BAND_PPM[1])]).sum(-1)
     with np.errstate(divide="ignore", invalid="ignore"):
         ratio = np.where(wat > 0, lip / wat, np.inf)
-    return (ratio, wat) if with_water else ratio
+    return (ratio, wat, met) if with_water else ratio
 
 
 def _neighbour_phase(phase: np.ndarray, bad: np.ndarray) -> np.ndarray:
@@ -343,19 +355,25 @@ def gate_summary(volume: np.ndarray, sw: float, hzppm: float, limit: float,
     Shared with the correction rather than reimplemented, so the numbers a run
     prints cannot drift from the numbers it acted on.
 
-    ⚠️ KNOWN LIMITATION. ``usable`` exists to keep background air out of the
-    fit pool, but it is applied to the correction TARGETS as well, so a voxel
-    whose water is very weak is dropped before the lipid ratio is even
-    consulted -- and weak water with strong lipid is precisely the worst case.
-    Measured: **4 of 165 sub-voxels on testcsi30 s8** are over the ratio and
-    excluded this way; 0 of 165 on testcsi50 s8. Small, but wrong in principle:
-    the fit pool needs real water, the correction targets do not, and the right
-    filter for a target is whether it has METABOLITE signal worth saving.
+    ⚠️ The two selections look alike and are not. Choosing TARGETS by water --
+    which this did at first -- drops a voxel with very weak water before the
+    lipid ratio is consulted, and weak water beside strong lipid is precisely
+    the case the gate exists for. It cost 4 of 165 sub-voxels on testcsi30 s8.
+    Targets are now chosen on metabolite signal and all 40 over the ratio are
+    flagged; the fit pool is still water, because water is what the phase came
+    from.
     """
-    quality, water = reference_quality(volume, sw, hzppm, with_water=True)
-    usable = water > 0.2 * np.percentile(water, 90)
-    bad = (quality > limit) & usable
-    fit_on = usable & ~bad
+    quality, water, metab = reference_quality(volume, sw, hzppm, with_water=True)
+    # 🔑 TWO DIFFERENT QUESTIONS, and they were conflated.
+    #   "may this voxel DEFINE the surface?"  -> it needs real WATER, since the
+    #                                            phase being fitted came from it
+    #   "is this voxel worth CORRECTING?"     -> it needs real METABOLITES
+    # Selecting targets on water dropped the worst cases before the lipid ratio
+    # was consulted: weak water with strong lipid is exactly what this exists
+    # for. Measured before the fix: 4 of 165 sub-voxels on testcsi30 s8 were
+    # over the ratio and silently excluded.
+    bad = (quality > limit) & _band_masks(metab)
+    fit_on = _band_masks(water) & ~bad
     unreachable = np.zeros_like(bad)
     if bad.any() and fit_on.any():
         gi, gj = np.nonzero(fit_on)
@@ -417,18 +435,17 @@ def apply_ecc(
         floor=settings.floor,
     )
     if settings.lipid_limit is not None and settings.hzppm:
-        quality, water = reference_quality(fid, sw, settings.hzppm,
-                                           with_water=True)
-        bad = np.asarray(quality) > settings.lipid_limit
-        # Only voxels with real water may define the surface. Background has
-        # no water and only noise phase; letting it into the fit would be
-        # fitting the air around the head.
-        usable = water > 0.2 * np.percentile(water, 90)
+        quality, water, metab = reference_quality(fid, sw, settings.hzppm,
+                                                  with_water=True)
+        # Targets are chosen on METABOLITE signal, the fit pool on WATER --
+        # see the note in gate_summary for why conflating them was wrong.
+        bad = (np.asarray(quality) > settings.lipid_limit) & _band_masks(metab)
+        usable = _band_masks(water)
         if settings.lipid_fit_order:
             phase, unreachable = _polynomial_phase(
-                phase, bad & usable, usable, order=settings.lipid_fit_order)
+                phase, bad, usable, order=settings.lipid_fit_order)
         else:
-            phase = _neighbour_phase(phase, bad & usable)
+            phase = _neighbour_phase(phase, bad)
     if settings.spatial_smooth:
         phase = _smooth_phase(phase, radius=settings.spatial_smooth)
     if not settings.zeroth_order:

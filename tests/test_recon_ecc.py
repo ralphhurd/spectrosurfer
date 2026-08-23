@@ -369,3 +369,34 @@ def test_an_empty_fit_pool_reports_everything_unreachable():
     assert s["pool"] == 0
     assert s["unreachable"].sum() == s["flagged"].sum(), (
         "with nothing to fit from, no flagged voxel can be reached")
+
+
+def test_a_weak_water_voxel_is_still_a_correction_target():
+    """🔑 Weak water beside strong lipid is the case the gate exists for.
+
+    Selecting targets by WATER dropped exactly those voxels before the ratio
+    was consulted. Targets are chosen on metabolite signal; only the fit pool
+    needs water.
+    """
+    import numpy as np
+
+    from mrsi_pipeline.recon.ecc import gate_summary
+
+    sw, hzppm, n = 5000.0, 127.8, 256
+    t = np.arange(n) / sw
+
+    def voxel(water, lipid, naa):
+        return (water * np.exp(2j*np.pi*0*t)
+                + lipid * np.exp(2j*np.pi*(4.7-1.3)*hzppm*t)
+                + naa * np.exp(2j*np.pi*(4.7-2.0)*hzppm*t)) * np.exp(-t*30)
+
+    vol = np.empty((6, 6, n), complex)
+    for i in range(6):
+        for j in range(6):
+            vol[i, j] = voxel(10.0, 1.0, 5.0)
+    # the awkward one: almost no water, plenty of lipid, real metabolites
+    vol[2, 2] = voxel(0.3, 9.0, 5.0)
+
+    s = gate_summary(vol, sw, hzppm, limit=1.0)
+    assert s["flagged"][2, 2], "a weak-water voxel must still be a target"
+    assert s["pool"] == 35, "but it must NOT define the surface"
