@@ -230,6 +230,47 @@ class ReconTab(QWidget):
         )
         form.addRow(self.ecc_check)
 
+        # ⚠️ These two default ON in the GUI while the CLI leaves them OFF, and
+        # the divergence is deliberate: the GUI is the arm being compared
+        # against SAGE, the CLI is what reproduces existing analyses. Anything
+        # published from a GUI run therefore needs re-baselining against a CLI
+        # run, so the labels say so rather than leaving it to be discovered.
+        self.ecc_per_coil_check = QCheckBox(
+            "ECC per coil, inside the combination (as SAGE does)")
+        self.ecc_per_coil_check.setChecked(True)
+        self.ecc_per_coil_check.setToolTip(
+            "SAGE applies ECC to each channel before combining. Ours combines "
+            "first and aligns only each channel's zeroth order, so per-channel "
+            "time-dependent phase survives into the sum.\n\n"
+            "⚠️ This CHANGES EVERY STUDY, including well-behaved ones — it is "
+            "where testcsi53's caudate goes 4/8 to 6/8. On by default here for "
+            "the SAGE comparison; the command line leaves it off.")
+        form.addRow(self.ecc_per_coil_check)
+
+        lipid_row = QWidget()
+        lipid_layout = QHBoxLayout(lipid_row)
+        lipid_layout.setContentsMargins(0, 0, 0, 0)
+        self.ecc_lipid_check = QCheckBox("Reject lipid-dominated water as the ECC reference")
+        self.ecc_lipid_check.setChecked(True)
+        self.ecc_lipid_check.setToolTip(
+            "Where a sub-voxel's out-of-band lipid exceeds its residual water, "
+            "that water cannot serve as the phase reference: what survives the "
+            "40 Hz filter at later t is a beat at the water-lipid difference, "
+            "and ECC stamps that ripple onto the metabolites. Such voxels take "
+            "their phase from a surface fitted to the good ones instead.\n\n"
+            "A study with no lipid problem is left BIT-FOR-BIT unchanged — "
+            "testcsi_test flags none of its 81 sub-voxels.\n\n"
+            "⚠️ Judged at whichever stage ECC runs. Coil combination itself "
+            "suppresses lipid, so a single channel's ratio is ~7x the combined "
+            "image's and the per-coil pass is where it mostly fires.")
+        self.ecc_lipid_ratio = self._spin(1.0, 0.1, 10.0, 0.1)
+        self.ecc_lipid_ratio.setToolTip("Lipid/water ratio above which a voxel's "
+                                        "own water is refused. 1.0 = lipid equals water.")
+        lipid_layout.addWidget(self.ecc_lipid_check)
+        lipid_layout.addWidget(self.ecc_lipid_ratio)
+        lipid_layout.addStretch(1)
+        form.addRow(lipid_row)
+
         self.prewhiten_check = QCheckBox("Prewhitened coil combination")
         self.prewhiten_check.setToolTip(
             "Roemer combination using the measured noise covariance. Loses SNR "
@@ -532,6 +573,9 @@ class ReconTab(QWidget):
             "ecc": self.ecc_check.isChecked(),
             "ecc_extrapolation": self.ecc_extrapolation.currentText(),
             "prewhiten": self.prewhiten_check.isChecked(),
+            "ecc_per_coil": self.ecc_per_coil_check.isChecked(),
+            "ecc_lipid": self.ecc_lipid_check.isChecked(),
+            "ecc_lipid_ratio": self.ecc_lipid_ratio.value(),
             "workers": self.workers_spin.value(),
             "reuse": self.reuse_check.isChecked(),
         }
@@ -542,6 +586,8 @@ class ReconTab(QWidget):
             "fermi": self.fermi_check, "fermi_legacy": self.fermi_legacy,
             "ecc_zf": self.ecc_zf_check, "ecc": self.ecc_check,
             "prewhiten": self.prewhiten_check, "reuse": self.reuse_check,
+            "ecc_per_coil": self.ecc_per_coil_check,
+            "ecc_lipid": self.ecc_lipid_check,
         }
         for key, widget in mapping.items():
             if key in values:
@@ -587,6 +633,10 @@ class ReconTab(QWidget):
             argv.append("--ecc")
         if settings["prewhiten"]:
             argv.append("--prewhiten")
+        if settings.get("ecc_per_coil"):
+            argv.append("--ecc-per-coil")
+        if settings.get("ecc_lipid"):
+            argv += ["--ecc-lipid-limit", str(settings["ecc_lipid_ratio"])]
         argv += ["--ecc-extrapolation", settings["ecc_extrapolation"],
                  "--workers", str(settings["workers"])]
         if settings["reuse"]:

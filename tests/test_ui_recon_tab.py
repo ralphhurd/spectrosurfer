@@ -97,3 +97,47 @@ def test_a_stale_csv_cannot_survive_a_series_change(qtbot, tmp_path):
     w.segmentation.csv_path = stale
     w.recon.series_combo.setCurrentIndex(w.recon.series_combo.findData(8))
     assert w.segmentation.csv_path is None, "the handed-over CSV must be dropped"
+
+
+def test_the_ecc_comparison_flags_are_on_by_default(qtbot, tmp_path):
+    """⚠️ The GUI deliberately differs from the CLI here.
+
+    Both default ON in the GUI and OFF on the command line: the GUI is the arm
+    being compared against SAGE, the CLI is what reproduces existing analyses.
+    A GUI run therefore does NOT reproduce a previously published number, and
+    that has to be a decision rather than a surprise.
+    """
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.data_dir_edit.setText(str(tmp_path))
+
+    assert tab.ecc_per_coil_check.isChecked()
+    assert tab.ecc_lipid_check.isChecked()
+    argv = tab.build_argv()
+    assert "--ecc-per-coil" in argv
+    assert argv[argv.index("--ecc-lipid-limit") + 1] == "1.0"
+
+
+def test_the_ecc_comparison_flags_can_be_turned_off(qtbot, tmp_path):
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.data_dir_edit.setText(str(tmp_path))
+    tab.ecc_per_coil_check.setChecked(False)
+    tab.ecc_lipid_check.setChecked(False)
+    argv = tab.build_argv()
+    assert "--ecc-per-coil" not in argv and "--ecc-lipid-limit" not in argv
+
+
+def test_single_voxels_does_not_inherit_the_ecc_flags(qtbot, tmp_path):
+    """mrsi-svs has no such flags; passing them would abort the run."""
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.data_dir_edit.setText(str(tmp_path))
+    svs = tab.build_svs_argv()
+    assert "--ecc-per-coil" not in svs and "--ecc-lipid-limit" not in svs
