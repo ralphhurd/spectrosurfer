@@ -193,6 +193,10 @@ class ECCSettings:
     #: radius before applying it: 1 gives 3x3. 0 disables. Threshold-free
     #: alternative to ``lipid_limit`` -- see :func:`_smooth_phase`.
     spatial_smooth: int = 0
+    #: Order of the surface fitted to the good voxels' phase and used for the
+    #: flagged ones. 0 falls back to the neighbour rule, which CANNOT reach a
+    #: contiguous patch -- see :func:`_polynomial_phase`.
+    lipid_fit_order: int = 2
 
 
 #: Lipid band, and the residual water it has to compete with, in ppm.
@@ -205,7 +209,8 @@ WATER_BAND_PPM = (4.3, 5.4)
 DEFAULT_LIPID_LIMIT = 1.0
 
 
-def reference_quality(volume: np.ndarray, sw: float, hzppm: float) -> np.ndarray:
+def reference_quality(volume: np.ndarray, sw: float, hzppm: float, *,
+                      with_water: bool = False):
     """Lipid-to-residual-water amplitude per voxel. Large means untrustworthy.
 
     ⚠️ The lipid does NOT reach the ECC lowpass: at 1.3 ppm it sits ~435 Hz
@@ -226,7 +231,8 @@ def reference_quality(volume: np.ndarray, sw: float, hzppm: float) -> np.ndarray
     lip = np.abs(spec[..., (ppm >= LIPID_BAND_PPM[0]) & (ppm <= LIPID_BAND_PPM[1])]).sum(-1)
     wat = np.abs(spec[..., (ppm >= WATER_BAND_PPM[0]) & (ppm <= WATER_BAND_PPM[1])]).sum(-1)
     with np.errstate(divide="ignore", invalid="ignore"):
-        return np.where(wat > 0, lip / wat, np.inf)
+        ratio = np.where(wat > 0, lip / wat, np.inf)
+    return (ratio, wat) if with_water else ratio
 
 
 def _neighbour_phase(phase: np.ndarray, bad: np.ndarray) -> np.ndarray:
@@ -252,6 +258,62 @@ def _neighbour_phase(phase: np.ndarray, bad: np.ndarray) -> np.ndarray:
             stack = np.stack([np.exp(1j * phase[a, b]) for a, b in good])
             out[i, j] = np.angle(stack.mean(axis=0))
     return out
+
+
+def _polynomial_phase(phase: np.ndarray, bad: np.ndarray, usable: np.ndarray,
+                     order: int = 2, max_distance: int = 3
+                     ) -> tuple[np.ndarray, np.ndarray]:
+    """Fit a smooth 2-D surface to the GOOD voxels' phase, use it for the bad.
+
+    🔑 Written because the neighbour fallback does not work on the shape the
+    problem actually has. Lipid contamination is never scattered -- it is a
+    CORNER -- so a flagged voxel is usually surrounded by other flagged ones.
+    Measured on testcsi30 s8: **9 of 15 flagged sub-voxels had no good
+    neighbour at all** and were therefore left completely uncorrected, which is
+    exactly what RH saw in panel C: "nothing in 10,14 or 10,13. maybe a small
+    effect in 10,15" -- and (10,15) was the one with two good neighbours.
+
+    A surface fitted to all ~150 good voxels at once can reach into a patch
+    that no local rule can. The field is smooth to 0.3 degrees between
+    neighbours, so a low order is enough and a high one would only chase noise.
+
+    ⚠️ Fitted to the COMPLEX unit vector, never to the angle: phase wraps, and
+    a polynomial through wrapped values is meaningless.
+
+    ⚠️ A corner is where extrapolation is weakest, so voxels further than
+    ``max_distance`` from any good voxel are LEFT ALONE and returned in the
+    second value. Inventing a phase for them would be worse than admitting the
+    data cannot say.
+    """
+    rows, cols = bad.shape
+    fit_on = usable & ~bad
+    if fit_on.sum() < (order + 1) * (order + 2) // 2 or not bad.any():
+        return phase, np.zeros_like(bad)
+
+    ii, jj = np.mgrid[0:rows, 0:cols]
+    # Centred and scaled, or ii**2 reaches ~1000 and the fit is ill-conditioned.
+    u = (ii - (rows - 1) / 2) / max((rows - 1) / 2, 1)
+    v = (jj - (cols - 1) / 2) / max((cols - 1) / 2, 1)
+    terms = [u**a * v**b for a in range(order + 1)
+             for b in range(order + 1 - a)]
+    A = np.stack([t.ravel() for t in terms], axis=1)
+
+    flat = np.exp(1j * phase).reshape(rows * cols, -1)
+    coef, *_ = np.linalg.lstsq(A[fit_on.ravel()], flat[fit_on.ravel()],
+                               rcond=None)
+    predicted = A @ coef
+
+    # Distance to the nearest voxel the fit was built on, so the corner cannot
+    # be filled from arbitrarily far away.
+    dist = np.full(bad.shape, np.inf)
+    gi, gj = np.nonzero(fit_on)
+    for i, j in zip(*np.nonzero(bad)):
+        dist[i, j] = np.min(np.abs(gi - i) + np.abs(gj - j))
+    reachable = bad & (dist <= max_distance)
+
+    out = phase.reshape(rows * cols, -1).copy()
+    out[reachable.ravel()] = np.angle(predicted[reachable.ravel()])
+    return out.reshape(phase.shape), bad & ~reachable
 
 
 def _smooth_phase(phase: np.ndarray, radius: int = 1) -> np.ndarray:
@@ -304,9 +366,18 @@ def apply_ecc(
         floor=settings.floor,
     )
     if settings.lipid_limit is not None and settings.hzppm:
-        quality = reference_quality(fid, sw, settings.hzppm)
+        quality, water = reference_quality(fid, sw, settings.hzppm,
+                                           with_water=True)
         bad = np.asarray(quality) > settings.lipid_limit
-        phase = _neighbour_phase(phase, bad)
+        # Only voxels with real water may define the surface. Background has
+        # no water and only noise phase; letting it into the fit would be
+        # fitting the air around the head.
+        usable = water > 0.2 * np.percentile(water, 90)
+        if settings.lipid_fit_order:
+            phase, unreachable = _polynomial_phase(
+                phase, bad & usable, usable, order=settings.lipid_fit_order)
+        else:
+            phase = _neighbour_phase(phase, bad & usable)
     if settings.spatial_smooth:
         phase = _smooth_phase(phase, radius=settings.spatial_smooth)
     if not settings.zeroth_order:

@@ -266,3 +266,57 @@ def test_every_ecc_variant_is_phase_only():
                      ECCSettings(spatial_smooth=1)):
         out = apply_ecc(fid, 5000.0, settings)
         assert np.allclose(np.abs(out), np.abs(fid)), settings
+
+
+def test_the_surface_reaches_a_patch_the_neighbour_rule_cannot():
+    """🔑 The whole reason the polynomial exists.
+
+    Lipid contamination is a CORNER, not scatter, so the middle of a flagged
+    patch has no good neighbour and the local rule leaves it untouched. On
+    testcsi30 s8 that was 9 of 15 voxels, and it is why panel C showed no
+    improvement at (10,13) or (10,14).
+    """
+    import numpy as np
+
+    from mrsi_pipeline.recon.ecc import _neighbour_phase, _polynomial_phase
+
+    rows = cols = 9
+    ii, jj = np.mgrid[0:rows, 0:cols]
+    truth = 0.02 * ii + 0.03 * jj          # the smooth field we should recover
+    phase = np.repeat(truth[:, :, None], 4, axis=2)
+
+    bad = np.zeros((rows, cols), bool)
+    bad[1:4, 1:4] = True                   # a 3x3 patch: its centre is enclosed
+    phase[bad] = 2.5                       # nonsense where the water was bad
+    usable = np.ones((rows, cols), bool)
+
+    centre = (2, 2)
+    assert bad[centre] and all(bad[a, b] for a, b in
+                               ((1, 2), (3, 2), (2, 1), (2, 3))), "enclosed"
+
+    nbr = _neighbour_phase(phase.copy(), bad)
+    assert np.isclose(nbr[centre][0], 2.5), "local rule cannot reach the centre"
+
+    poly, unreachable = _polynomial_phase(phase.copy(), bad, usable, order=1)
+    assert not unreachable.any()
+    assert abs(poly[centre][0] - truth[centre]) < 0.05, (
+        f"surface should recover the field: got {poly[centre][0]:.3f}, "
+        f"want {truth[centre]:.3f}")
+
+
+def test_a_voxel_too_far_from_good_data_is_left_alone():
+    """Better to admit the data cannot say than to invent a phase."""
+    import numpy as np
+
+    from mrsi_pipeline.recon.ecc import _polynomial_phase
+
+    rows = cols = 12
+    phase = np.zeros((rows, cols, 3))
+    bad = np.zeros((rows, cols), bool)
+    bad[:8, :8] = True                     # far bigger than max_distance
+    usable = np.ones((rows, cols), bool)
+    phase[bad] = 1.234
+    out, unreachable = _polynomial_phase(phase.copy(), bad, usable,
+                                         order=1, max_distance=2)
+    assert unreachable.any(), "the middle of a large patch is not reachable"
+    assert np.allclose(out[0, 0], 1.234), "and is returned untouched"
