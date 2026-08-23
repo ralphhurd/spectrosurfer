@@ -205,3 +205,64 @@ def test_second_ecc_pass_is_not_idempotent():
                         ecc_zf=settings).voxel(16, 16)
     residual = np.abs(twice - once).max() / np.abs(once).max()
     assert 1e-3 < residual < 0.1, f"unexpected second-pass residual {residual:.2e}"
+
+
+# --- lipid as a false phase reference ------------------------------------
+
+
+def test_reference_quality_finds_the_lipid_dominated_voxels():
+    """Two voxels, one with lipid over water, one the other way up."""
+    import numpy as np
+
+    from mrsi_pipeline.recon.ecc import reference_quality
+
+    sw, hzppm, n = 5000.0, 127.8, 512
+    t = np.arange(n) / sw
+
+    def peak(ppm, amp):
+        return amp * np.exp(2j * np.pi * (4.7 - ppm) * hzppm * t) * np.exp(-t * 30)
+
+    water_rich = peak(4.7, 10.0) + peak(1.3, 1.0)
+    lipid_rich = peak(4.7, 1.0) + peak(1.3, 10.0)
+    q = reference_quality(np.stack([water_rich, lipid_rich]), sw, hzppm)
+    assert q[0] < 1.0 < q[1], f"got {q}"
+
+
+def test_a_flagged_voxel_borrows_its_neighbours_phase():
+    """The bad voxel ends up corrected by the field around it, not its own."""
+    import numpy as np
+
+    from mrsi_pipeline.recon.ecc import _neighbour_phase
+
+    phase = np.zeros((3, 3, 4))
+    phase[1, 1] = np.pi          # the odd one out
+    bad = np.zeros((3, 3), bool)
+    bad[1, 1] = True
+    out = _neighbour_phase(phase, bad)
+    assert np.allclose(out[1, 1], 0.0), "should have taken the neighbours' phase"
+    assert np.allclose(out[0, 0], phase[0, 0]), "others untouched"
+
+
+def test_smoothing_leaves_a_uniform_field_alone():
+    """⚠️ The property that makes it safe: a smooth field is a fixed point."""
+    import numpy as np
+
+    from mrsi_pipeline.recon.ecc import _smooth_phase
+
+    phase = np.full((5, 5, 8), 0.3)
+    assert np.allclose(_smooth_phase(phase), phase)
+
+
+def test_every_ecc_variant_is_phase_only():
+    """|corrected| == |fid| for all of them, so no variant can touch lineshape."""
+    import numpy as np
+
+    from mrsi_pipeline.recon.ecc import ECCSettings, apply_ecc
+
+    rng = np.random.default_rng(0)
+    fid = (rng.normal(size=(4, 4, 256)) + 1j * rng.normal(size=(4, 4, 256)))
+    for settings in (ECCSettings(),
+                     ECCSettings(lipid_limit=1.0, hzppm=127.8),
+                     ECCSettings(spatial_smooth=1)):
+        out = apply_ecc(fid, 5000.0, settings)
+        assert np.allclose(np.abs(out), np.abs(fid)), settings

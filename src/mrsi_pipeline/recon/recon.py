@@ -288,6 +288,19 @@ def reconstruct(
     # from the recon. An explicit value still wins, for reproducing an export
     # that was made under the old assumption.
     hzppm = layout.hzppm if hzppm is None else hzppm
+
+    # The lipid check needs a ppm scale, and the caller builds ECCSettings
+    # before the header has been read. Fill it in rather than making every
+    # caller thread it through.
+    import dataclasses as _dc
+
+    def _with_scale(settings):
+        if settings is None or not settings.lipid_limit or settings.hzppm:
+            return settings
+        return _dc.replace(settings, hzppm=hzppm)
+
+    ecc, ecc_zf, ecc_per_coil = (_with_scale(ecc), _with_scale(ecc_zf),
+                                 _with_scale(ecc_per_coil))
     geometry = read_mrsi_geometry(pfile)
     size = zerofill or geometry.zerofill
 

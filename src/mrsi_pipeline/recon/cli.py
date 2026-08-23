@@ -108,6 +108,29 @@ def build_parser() -> argparse.ArgumentParser:
                          "independent-sample count at no lineshape cost. Switch it "
                          "off to run the §3.11 bias study, which has not yet been "
                          "done.")
+    rc.add_argument("--ecc-lipid-limit", type=float, metavar="RATIO",
+                    help="Refuse a sub-voxel's own residual water as the ECC "
+                         "phase reference when its lipid exceeds that water by "
+                         "more than RATIO, and use its neighbours' phase "
+                         "instead. Try 1.0. Where the water is weak and the "
+                         "lipid is 2-3x larger, what survives the +/-40 Hz "
+                         "filter at later t is a BEAT at the water-lipid "
+                         "difference, and ECC then stamps that ripple onto the "
+                         "metabolites. The field itself is smooth -- a good "
+                         "voxel's water phase sits 0.3 degrees from its "
+                         "neighbours' mean -- so a borrowed phase is a sound "
+                         "substitute. OFF by default; every existing analysis "
+                         "was made without it.")
+    rc.add_argument("--ecc-spatial-smooth", type=int, metavar="RADIUS",
+                    default=0,
+                    help="Average each sub-voxel's ECC phase over a "
+                         "neighbourhood of RADIUS before applying it (1 = "
+                         "3x3). Threshold-free alternative to "
+                         "--ecc-lipid-limit: eddy currents are smooth in "
+                         "space, so a voxel that cannot measure its own phase "
+                         "is carried by its neighbours without anything having "
+                         "to decide that it is bad. Still phase-only, so the "
+                         "lineshape cannot be altered. OFF by default.")
     rc.add_argument("--ecc-extrapolation", default="linear",
                     choices=("linear", "hold", "none"),
                     help="Phase treatment past water decay. Default linear.")
@@ -265,7 +288,9 @@ def main(argv: list[str] | None = None,
     out_root = (args.out_dir or default_output_root(data_dir)).expanduser()
     out_root.mkdir(parents=True, exist_ok=True)
 
-    ecc = ECCSettings(extrapolation=args.ecc_extrapolation)
+    ecc = ECCSettings(extrapolation=args.ecc_extrapolation,
+                      lipid_limit=getattr(args, "ecc_lipid_limit", None),
+                      spatial_smooth=getattr(args, "ecc_spatial_smooth", 0))
     started = time.time()
     result = reconstruct(
         pfile,

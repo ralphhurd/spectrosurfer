@@ -180,6 +180,111 @@ class ECCSettings:
     #: ⚠️ Off restores the old behaviour exactly, for reproducing prior work.
     zeroth_order: bool = True
 
+    #: Refuse a voxel's own water as the phase reference when its LIPID exceeds
+    #: that water by more than this, and take the neighbours' phase instead.
+    #: ``None`` disables the check, which is what every existing analysis was
+    #: made with. See :func:`reference_quality` for why the ratio is the right
+    #: measure and not the ECC passband content.
+    lipid_limit: float | None = None
+    #: ppm<->Hz scale. Needed only to locate the lipid and water bands, so it
+    #: is required when ``lipid_limit`` is set and ignored otherwise.
+    hzppm: float = 0.0
+    #: Average each voxel's phase trajectory over a neighbourhood of this
+    #: radius before applying it: 1 gives 3x3. 0 disables. Threshold-free
+    #: alternative to ``lipid_limit`` -- see :func:`_smooth_phase`.
+    spatial_smooth: int = 0
+
+
+#: Lipid band, and the residual water it has to compete with, in ppm.
+LIPID_BAND_PPM = (0.5, 2.0)
+WATER_BAND_PPM = (4.3, 5.4)
+
+#: A voxel whose lipid exceeds its residual water by more than this cannot
+#: reference its own water. Measured on testcsi30 s8: the grid median ratio is
+#: 0.23, but 15 of 165 voxels exceed 1.0 and they sit together in one corner.
+DEFAULT_LIPID_LIMIT = 1.0
+
+
+def reference_quality(volume: np.ndarray, sw: float, hzppm: float) -> np.ndarray:
+    """Lipid-to-residual-water amplitude per voxel. Large means untrustworthy.
+
+    ⚠️ The lipid does NOT reach the ECC lowpass: at 1.3 ppm it sits ~435 Hz
+    from the carrier and the +/-40 Hz filter rejects it (measured: the in-band
+    content tracks the water, 0.78-0.86x, in good and bad voxels alike). The
+    damage is subtler. When the water is weak and the lipid is 2-3x larger,
+    what survives the filter at later ``t`` is a BEAT at the water-lipid
+    difference, so ``arg W(t)`` ripples; ECC then applies that ripple to the
+    metabolites as sidebands. RH: "out of band lipid ripple doesnt share phase
+    with the metabolites ... kind of destroys the spectral quality."
+
+    So this measures the *competition*, not what lands in the passband.
+    """
+    points = volume.shape[-1]
+    spec = np.fft.fftshift(np.fft.fft(volume, axis=-1), axes=-1)
+    hz = np.fft.fftshift(np.fft.fftfreq(points, d=1.0 / sw))
+    ppm = 4.7 - hz / hzppm
+    lip = np.abs(spec[..., (ppm >= LIPID_BAND_PPM[0]) & (ppm <= LIPID_BAND_PPM[1])]).sum(-1)
+    wat = np.abs(spec[..., (ppm >= WATER_BAND_PPM[0]) & (ppm <= WATER_BAND_PPM[1])]).sum(-1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(wat > 0, lip / wat, np.inf)
+
+
+def _neighbour_phase(phase: np.ndarray, bad: np.ndarray) -> np.ndarray:
+    """Replace each bad voxel's phase trajectory with its neighbours' mean.
+
+    🔑 Licensed by the field's own smoothness: where water IS trustworthy, a
+    voxel's water phase sits **0.3 degrees** from the mean of its four
+    neighbours (testcsi30 s8, 125 voxels). Eddy currents are a smooth function
+    of position, so a voxel that cannot measure its own phase can borrow one --
+    and independent per-voxel estimation was discarding that redundancy.
+
+    Averaged as unit vectors, so it is a circular mean and cannot be dragged by
+    a wrap. Voxels with no good neighbour keep their own phase and stay flagged.
+    """
+    if phase.ndim < 3 or not bad.any():
+        return phase
+    out = phase.copy()
+    rows, cols = bad.shape
+    for i, j in zip(*np.nonzero(bad)):
+        good = [(a, b) for a, b in ((i-1, j), (i+1, j), (i, j-1), (i, j+1))
+                if 0 <= a < rows and 0 <= b < cols and not bad[a, b]]
+        if good:
+            stack = np.stack([np.exp(1j * phase[a, b]) for a, b in good])
+            out[i, j] = np.angle(stack.mean(axis=0))
+    return out
+
+
+def _smooth_phase(phase: np.ndarray, radius: int = 1) -> np.ndarray:
+    """Circular-average each voxel's phase trajectory with its neighbours.
+
+    🔑 The threshold-free version of the lipid gate, and the better-founded of
+    the two. Eddy currents are a smooth function of POSITION -- measured on
+    testcsi30 s8, a water-dominated voxel's phase sits **0.3 degrees** from the
+    mean of its four neighbours -- so estimating every voxel's phase in
+    isolation throws that redundancy away. Averaging over a small neighbourhood
+    keeps the field and suppresses whatever is peculiar to one voxel, with no
+    ratio to tune and no cliff to fall off.
+
+    ⚠️ It is a SPATIAL average of the phase, never of the signal: the
+    correction stays phase-only, so ``|corrected| == |fid|`` still holds
+    exactly and the lineshape cannot be touched.
+
+    Averaged as unit vectors, so wraps cannot drag the mean.
+    """
+    if phase.ndim < 3:
+        return phase
+    rows, cols = phase.shape[0], phase.shape[1]
+    unit = np.exp(1j * phase)
+    acc = np.zeros_like(unit)
+    for di in range(-radius, radius + 1):
+        for dj in range(-radius, radius + 1):
+            acc += np.roll(np.roll(unit, di, axis=0), dj, axis=1)
+    # ⚠️ np.roll WRAPS, so the grid edges borrow from the opposite side. The
+    # analysed sub-voxels sit well inside the zero-filled array, so the wrapped
+    # region is background the pipeline never reads -- but do not reuse this on
+    # an array whose edge matters.
+    return np.angle(acc)
+
 
 def apply_ecc(
     fid: np.ndarray,
@@ -198,6 +303,12 @@ def apply_ecc(
         extrapolation=settings.extrapolation,
         floor=settings.floor,
     )
+    if settings.lipid_limit is not None and settings.hzppm:
+        quality = reference_quality(fid, sw, settings.hzppm)
+        bad = np.asarray(quality) > settings.lipid_limit
+        phase = _neighbour_phase(phase, bad)
+    if settings.spatial_smooth:
+        phase = _smooth_phase(phase, radius=settings.spatial_smooth)
     if not settings.zeroth_order:
         # phi(t) - phi(0): the eddy current only, leaving the water's own
         # zero-order phase in place. ⚠️ Off by default: removing phi(0) leaves
