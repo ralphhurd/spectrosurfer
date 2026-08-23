@@ -217,7 +217,13 @@ def _band_masks(band_signal: np.ndarray) -> np.ndarray:
 #: A voxel whose lipid exceeds its residual water by more than this cannot
 #: reference its own water. Measured on testcsi30 s8: the grid median ratio is
 #: 0.23, but 15 of 165 voxels exceed 1.0 and they sit together in one corner.
-DEFAULT_LIPID_LIMIT = 1.0
+#:
+#: 0.5 rather than 1.0 because RH compared voxel (11,15) of testcsi30 s8 at
+#: 0/0.3/0.5/0.7/1.0 and judged 0.5 best by eye; it sits at ratio 0.91, so a
+#: limit of 1.0 never touches it. ⚠️ Nothing reads this on the default path --
+#: the gate is off unless a limit is passed -- so it documents the judged value
+#: rather than setting it. Keep it equal to the GUI spin's default.
+DEFAULT_LIPID_LIMIT = 0.5
 
 
 def reference_quality(volume: np.ndarray, sw: float, hzppm: float, *,

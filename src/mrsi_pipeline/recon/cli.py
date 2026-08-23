@@ -111,16 +111,20 @@ def build_parser() -> argparse.ArgumentParser:
     rc.add_argument("--ecc-lipid-limit", type=float, metavar="RATIO",
                     help="Refuse a sub-voxel's own residual water as the ECC "
                          "phase reference when its lipid exceeds that water by "
-                         "more than RATIO, and use its neighbours' phase "
-                         "instead. Try 1.0. Where the water is weak and the "
-                         "lipid is 2-3x larger, what survives the +/-40 Hz "
-                         "filter at later t is a BEAT at the water-lipid "
-                         "difference, and ECC then stamps that ripple onto the "
-                         "metabolites. The field itself is smooth -- a good "
-                         "voxel's water phase sits 0.3 degrees from its "
-                         "neighbours' mean -- so a borrowed phase is a sound "
-                         "substitute. OFF by default; every existing analysis "
-                         "was made without it.")
+                         "more than RATIO, and take the phase from a surface "
+                         "fitted to the good voxels instead. Try 0.5: at 1.0 "
+                         "the voxels that benefit most are never flagged. "
+                         "Where the water is weak and the lipid is 2-3x "
+                         "larger, what survives the +/-40 Hz filter at later t "
+                         "is a BEAT at the water-lipid difference, and ECC "
+                         "then stamps that ripple onto the metabolites. OFF by "
+                         "default, and worth leaving off: measured on three "
+                         "studies it helps ONE (testcsi30 s8, 123 -> 137 "
+                         "passing sub-voxels), while testcsi50 s8 and "
+                         "testcsi51 s6 gain nothing at the region level and "
+                         "make more voxels worse than better. Watch the "
+                         "flagged/unreachable counts the run prints, and check "
+                         "the per-voxel fits.")
     rc.add_argument("--ecc-spatial-smooth", type=int, metavar="RADIUS",
                     default=0,
                     help="Average each sub-voxel's ECC phase over a "
