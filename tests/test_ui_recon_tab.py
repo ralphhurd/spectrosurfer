@@ -99,13 +99,20 @@ def test_a_stale_csv_cannot_survive_a_series_change(qtbot, tmp_path):
     assert w.segmentation.csv_path is None, "the handed-over CSV must be dropped"
 
 
-def test_the_ecc_comparison_flags_are_on_by_default(qtbot, tmp_path):
-    """⚠️ The GUI deliberately differs from the CLI here.
+def test_the_two_ecc_flags_have_DIFFERENT_defaults(qtbot, tmp_path):
+    """⚠️ They sit side by side and they are not the same decision.
 
-    Both default ON in the GUI and OFF on the command line: the GUI is the arm
-    being compared against SAGE, the CLI is what reproduces existing analyses.
-    A GUI run therefore does NOT reproduce a previously published number, and
-    that has to be a decision rather than a surprise.
+    ``--ecc-per-coil`` is ON in the GUI and off on the command line: the GUI is
+    the arm being compared against SAGE, the CLI is what reproduces existing
+    analyses. So a GUI run does NOT reproduce a previously published number,
+    and that has to be a decision rather than a surprise.
+
+    🔑 The lipid gate is OFF in BOTH. It was measured on three real studies and
+    helps exactly one — testcsi30 s8 gains 14 passing sub-voxels, while
+    testcsi50 s8 and testcsi51 s6 gain nothing at the region level and degrade
+    more voxels than they improve. Because the region counts do not move, a
+    default-on gate would hand a tester worse per-voxel data with no headline
+    number changing to show it. Turning it on stays a deliberate act.
     """
     from mrsi_pipeline.ui.recon_tab import ReconTab
 
@@ -114,10 +121,25 @@ def test_the_ecc_comparison_flags_are_on_by_default(qtbot, tmp_path):
     tab.data_dir_edit.setText(str(tmp_path))
 
     assert tab.ecc_per_coil_check.isChecked()
-    assert tab.ecc_lipid_check.isChecked()
+    assert not tab.ecc_lipid_check.isChecked()
     argv = tab.build_argv()
     assert "--ecc-per-coil" in argv
-    # 0.5, not 1.0: at 1.0 the voxels that benefit most are never flagged.
+    assert "--ecc-lipid-limit" not in argv
+
+
+def test_the_lipid_gate_still_offers_0_5_when_switched_on(qtbot, tmp_path):
+    """Off by default, but the limit it would use is still the judged one.
+
+    0.5, not 1.0: at 1.0 the voxels that benefit most are never flagged —
+    voxel (11,15) of testcsi30 s8 sits at 0.91.
+    """
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.data_dir_edit.setText(str(tmp_path))
+    tab.ecc_lipid_check.setChecked(True)
+    argv = tab.build_argv()
     assert argv[argv.index("--ecc-lipid-limit") + 1] == "0.5"
 
 
@@ -128,7 +150,7 @@ def test_the_ecc_comparison_flags_can_be_turned_off(qtbot, tmp_path):
     qtbot.addWidget(tab)
     tab.data_dir_edit.setText(str(tmp_path))
     tab.ecc_per_coil_check.setChecked(False)
-    tab.ecc_lipid_check.setChecked(False)
+    tab.ecc_lipid_check.setChecked(False)   # already off; pinned explicitly
     argv = tab.build_argv()
     assert "--ecc-per-coil" not in argv and "--ecc-lipid-limit" not in argv
 

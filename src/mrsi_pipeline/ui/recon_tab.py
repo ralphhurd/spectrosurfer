@@ -251,7 +251,13 @@ class ReconTab(QWidget):
         lipid_layout = QHBoxLayout(lipid_row)
         lipid_layout.setContentsMargins(0, 0, 0, 0)
         self.ecc_lipid_check = QCheckBox("Reject lipid-dominated water as the ECC reference")
-        self.ecc_lipid_check.setChecked(True)
+        # ⚠️ OFF by default, unlike --ecc-per-coil beside it. Measured on three
+        # real studies and it pays off on ONE: testcsi30 s8 gains 14 passing
+        # sub-voxels, while testcsi50 s8 and testcsi51 s6 gain NOTHING at the
+        # region level and degrade more voxels than they improve (5 worse / 3
+        # better and 2 worse / 1 better). Defaulting it on would have handed a
+        # tester quietly worse data with no headline number moving to show it.
+        self.ecc_lipid_check.setChecked(False)
         self.ecc_lipid_check.setToolTip(
             "Where a sub-voxel's out-of-band lipid exceeds its residual water, "
             "that water cannot serve as the phase reference: what survives the "
@@ -260,6 +266,12 @@ class ReconTab(QWidget):
             "their phase from a surface fitted to the good ones instead.\n\n"
             "A study with no lipid problem is left BIT-FOR-BIT unchanged — "
             "testcsi_test flags none of its 81 sub-voxels.\n\n"
+            "⚠️ OFF by default, because it helps ONE of the three real studies "
+            "measured. testcsi30 s8 gains 14 passing sub-voxels; testcsi50 s8 "
+            "and testcsi51 s6 gain none and make more voxels worse than better "
+            "— on testcsi51 a 0.029 ppm voxel goes to 0.053. Turn it on to "
+            "compare against SAGE, or where a run reports many flagged "
+            "sub-voxels; check the per-voxel fits either way.\n\n"
             "⚠️ Judged at whichever stage ECC runs. Coil combination itself "
             "suppresses lipid, so a single channel's ratio is ~7x the combined "
             "image's and the per-coil pass is where it mostly fires.")
