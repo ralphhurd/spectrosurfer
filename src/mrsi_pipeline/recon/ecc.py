@@ -218,6 +218,23 @@ def _band_masks(band_signal: np.ndarray) -> np.ndarray:
 #: reference its own water. Measured on testcsi30 s8: the grid median ratio is
 #: 0.23, but 15 of 165 voxels exceed 1.0 and they sit together in one corner.
 #:
+#: ⚠️⚠️ **THE GATE IS NOT GENERAL, and RH established why.** It gains only where
+#: the lipid is OUT OF BAND -- ripple whose phase is unrelated to the
+#: metabolites, so using it as the ECC reference stamps a wrong phase onto them.
+#: Lipid that is genuinely INSIDE the voxel shares the metabolites' phase, and
+#: replacing that voxel's phase degrades the fit. 🔑 **A lipid/water AMPLITUDE
+#: ratio cannot distinguish the two cases**, so the gate fires on both and only
+#: half of what it catches is worth catching. RH: *"it only gains if out of band
+#: lipid (wrong phase) is present. For lipid that is in the voxel (same phase as
+#: metabolites) it degrades the result."*
+#:
+#: That is the measured pattern: testcsi30 s8 gains 14 passing sub-voxels, while
+#: testcsi50 s8 and testcsi51 s6 gain NOTHING at the region level and make more
+#: voxels worse than better -- testcsi51's c09_r12 goes 0.029 to 0.053 ppm. ⚠️
+#: Their region counts and FWHM range are BIT-IDENTICAL between arms, so the
+#: damage is invisible on the summary line. Off by default in both the CLI and
+#: the GUI; the real fix is at the scanner, ensuring residual water dominates.
+#:
 #: 0.5 rather than 1.0 because RH compared voxel (11,15) of testcsi30 s8 at
 #: 0/0.3/0.5/0.7/1.0 and judged 0.5 best by eye; it sits at ratio 0.91, so a
 #: limit of 1.0 never touches it. ⚠️ Nothing reads this on the default path --

@@ -243,8 +243,11 @@ class ReconTab(QWidget):
             "first and aligns only each channel's zeroth order, so per-channel "
             "time-dependent phase survives into the sum.\n\n"
             "⚠️ This CHANGES EVERY STUDY, including well-behaved ones — it is "
-            "where testcsi53's caudate goes 4/8 to 6/8. On by default here for "
-            "the SAGE comparison; the command line leaves it off.")
+            "where testcsi53's caudate goes 4/8 to 6/8. ON by default, here "
+            "AND on the command line, because it wins on spectral quality "
+            "against SAGE. Uncheck it to reproduce a number published before "
+            "that became the default; the run then passes "
+            "--no-ecc-per-coil.")
         form.addRow(self.ecc_per_coil_check)
 
         lipid_row = QWidget()
@@ -658,8 +661,10 @@ class ReconTab(QWidget):
             argv.append("--ecc")
         if settings["prewhiten"]:
             argv.append("--prewhiten")
-        if settings.get("ecc_per_coil"):
-            argv.append("--ecc-per-coil")
+        # Emit the NEGATIVE flag when unchecked. Simply omitting it would now
+        # mean "use the default", which is on -- the box would not do anything.
+        if not settings.get("ecc_per_coil"):
+            argv.append("--no-ecc-per-coil")
         if settings.get("ecc_lipid"):
             argv += ["--ecc-lipid-limit", str(settings["ecc_lipid_ratio"])]
         argv += ["--ecc-extrapolation", settings["ecc_extrapolation"],

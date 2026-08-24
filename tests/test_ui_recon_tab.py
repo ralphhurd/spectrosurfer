@@ -102,17 +102,21 @@ def test_a_stale_csv_cannot_survive_a_series_change(qtbot, tmp_path):
 def test_the_two_ecc_flags_have_DIFFERENT_defaults(qtbot, tmp_path):
     """⚠️ They sit side by side and they are not the same decision.
 
-    ``--ecc-per-coil`` is ON in the GUI and off on the command line: the GUI is
-    the arm being compared against SAGE, the CLI is what reproduces existing
-    analyses. So a GUI run does NOT reproduce a previously published number,
-    and that has to be a decision rather than a surprise.
+    **Per-coil ECC is ON in both the GUI and the CLI.** RH tested it against
+    SAGE and it wins on spectral quality, so it is simply the default now; the
+    GUI no longer differs from the command line here.
 
-    🔑 The lipid gate is OFF in BOTH. It was measured on three real studies and
-    helps exactly one — testcsi30 s8 gains 14 passing sub-voxels, while
+    🔑 The lipid gate is OFF in both, and for a reason RH established: it only
+    gains where OUT-OF-BAND lipid is present, whose phase is unrelated to the
+    metabolites. Lipid inside the voxel shares their phase, and gating on it
+    degrades the fit. A lipid/water AMPLITUDE ratio cannot tell those apart, so
+    it fires on both. Measured: testcsi30 s8 gains 14 passing sub-voxels, while
     testcsi50 s8 and testcsi51 s6 gain nothing at the region level and degrade
-    more voxels than they improve. Because the region counts do not move, a
-    default-on gate would hand a tester worse per-voxel data with no headline
-    number changing to show it. Turning it on stays a deliberate act.
+    more voxels than they improve -- with the region counts BIT-IDENTICAL, so
+    nothing on the summary line would show it. Turning it on stays deliberate.
+
+    ⚠️ Neither flag appears in argv when it is at its default. The GUI passes
+    the NEGATIVE flag to turn per-coil ECC off; see the test below.
     """
     from mrsi_pipeline.ui.recon_tab import ReconTab
 
@@ -123,8 +127,24 @@ def test_the_two_ecc_flags_have_DIFFERENT_defaults(qtbot, tmp_path):
     assert tab.ecc_per_coil_check.isChecked()
     assert not tab.ecc_lipid_check.isChecked()
     argv = tab.build_argv()
-    assert "--ecc-per-coil" in argv
+    assert "--no-ecc-per-coil" not in argv
     assert "--ecc-lipid-limit" not in argv
+
+
+def test_unchecking_per_coil_ecc_passes_the_NEGATIVE_flag(qtbot, tmp_path):
+    """🔑 Omitting the flag would now mean "use the default", which is ON.
+
+    Before per-coil ECC became the default the box worked by ADDING
+    --ecc-per-coil. Left that way the unchecked box would emit nothing and so
+    do nothing -- a control that silently stopped controlling anything.
+    """
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.data_dir_edit.setText(str(tmp_path))
+    tab.ecc_per_coil_check.setChecked(False)
+    assert "--no-ecc-per-coil" in tab.build_argv()
 
 
 def test_the_lipid_gate_still_offers_0_5_when_switched_on(qtbot, tmp_path):

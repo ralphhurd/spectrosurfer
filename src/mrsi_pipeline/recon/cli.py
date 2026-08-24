@@ -91,17 +91,30 @@ def build_parser() -> argparse.ArgumentParser:
                          "and --fermi-transition.")
     rc.add_argument("--ecc", action="store_true",
                     help="Water-referenced ECC on the acquired grid (physical).")
-    rc.add_argument("--ecc-per-coil", action="store_true",
+    # ⚠️ Both spellings share one dest so that scripts and the GUI, which pass
+    # the positive flag, keep working now that it names the default.
+    rc.add_argument("--ecc-per-coil", dest="ecc_per_coil", action="store_true",
+                    default=True,
                     help="Apply ECC to each CHANNEL before combining them, "
-                         "which is where SAGE does it. Our combine aligns only "
-                         "each channel's zeroth order, so any per-channel "
-                         "time-dependent phase survives into the sum and the "
-                         "channels interfere at later t. On testcsi50 s8 the "
-                         "summed NAA narrows from 43.9 to 29.3 Hz while "
-                         "per-voxel linewidth and phase coherence do not "
-                         "move. OFF by default: it changes every study, and "
-                         "what it does to a well-behaved one has not been "
-                         "measured yet.")
+                         "which is where SAGE does it. ON by default: it wins "
+                         "on spectral quality against the SAGE reference. Our "
+                         "combine aligns only each channel's zeroth order, so "
+                         "without this any per-channel time-dependent phase "
+                         "survives into the sum and the channels interfere at "
+                         "later t. On testcsi50 s8 the summed NAA narrows from "
+                         "43.9 to 29.3 Hz while per-voxel linewidth and phase "
+                         "coherence do not move, which is the signature of the "
+                         "channels being made to AGREE. Already the default, "
+                         "so passing it changes nothing; it is accepted to "
+                         "keep older scripts working and to state intent.")
+    rc.add_argument("--no-ecc-per-coil", dest="ecc_per_coil",
+                    action="store_false",
+                    help="Combine the channels first and correct afterwards, "
+                         "as this tool did before per-coil ECC became the "
+                         "default. ⚠️ USE THIS TO REPRODUCE AN OLDER RUN: "
+                         "per-coil ECC moves every study by about 3 percent, "
+                         "so a number published from an earlier version does "
+                         "NOT come back without it.")
     rc.add_argument("--no-ecc-zf", dest="ecc_zf", action="store_false",
                     help="Disable post-zerofill ECC (on by default). It removes an "
                          "interpolation beat and roughly doubles the "
@@ -301,7 +314,12 @@ def main(argv: list[str] | None = None,
         fermi=args.fermi, fermi_legacy=args.fermi_legacy,
         ecc=ecc if args.ecc else None,
         ecc_zf=ecc if args.ecc_zf else None,
-        ecc_per_coil=ecc if getattr(args, "ecc_per_coil", False) else None,
+        # No getattr fallback: the parser always sets this, and a default
+        # spelled twice is a default that drifts. A namespace missing it should
+        # fail loudly rather than quietly pick the opposite of the real default
+        # -- the panel E colour-table bug was exactly that, a fake namespace
+        # missing a field turning a crash into a silently skipped step.
+        ecc_per_coil=ecc if args.ecc_per_coil else None,
         prewhiten=args.prewhiten,
         **_fermi_kwargs(args, pfile),
     )
@@ -823,7 +841,7 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
             # Where SAGE puts it. Recorded because it changes every number in
             # the file and nothing else in the output would reveal it.
             "ecc_per_coil": (args.ecc_extrapolation
-                             if getattr(args, "ecc_per_coil", False) else None),
+                             if args.ecc_per_coil else None),
             "prewhiten": bool(args.prewhiten),
         },
         "n_independent": {

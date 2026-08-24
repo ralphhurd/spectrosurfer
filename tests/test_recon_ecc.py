@@ -400,3 +400,20 @@ def test_a_weak_water_voxel_is_still_a_correction_target():
     s = gate_summary(vol, sw, hzppm, limit=1.0)
     assert s["flagged"][2, 2], "a weak-water voxel must still be a target"
     assert s["pool"] == 35, "but it must NOT define the surface"
+
+
+def test_per_coil_ecc_is_the_default_and_no_flag_turns_it_off():
+    """🔑 The escape hatch is what makes an older number reproducible.
+
+    Per-coil ECC moves every study by ~3 %, so a result published before it
+    became the default does not come back without --no-ecc-per-coil. Both
+    spellings share one dest: the positive one still parses so that scripts and
+    the GUI which pass it keep working.
+    """
+    from mrsi_pipeline.recon.cli import build_parser
+
+    p = build_parser()
+    base = ["--data-dir", "/nonexistent"]      # required, never opened here
+    assert p.parse_args(base).ecc_per_coil is True
+    assert p.parse_args(base + ["--ecc-per-coil"]).ecc_per_coil is True
+    assert p.parse_args(base + ["--no-ecc-per-coil"]).ecc_per_coil is False
