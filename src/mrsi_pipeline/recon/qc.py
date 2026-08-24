@@ -73,14 +73,31 @@ def press_mask(geometry: MRSIGeometry, matrix: tuple[int, int]) -> np.ndarray:
 
     Note the acquired voxel is ``fov / matrix``, not ``fov / zerofill`` — the
     latter is the interpolated recon voxel and would give a mask far too small.
+
+    🔑 **Isocenter is at ``n / 2``, not ``(n - 1) / 2``.** This centred the box
+    on the array midpoint, which assumes the samples are symmetric about k=0.
+    They are not: **k=0 IS sampled and an even number of phase encodes is
+    asymmetric about it** (RH), so the samples run ``-n/2 .. n/2-1`` and the DFT
+    puts zero frequency at index ``n/2``. Measured: a sub-voxel PRESS box at
+    isocenter (``piglet_3t3_5_7_24/P58880.7``, 8x8, box 7.9x9.9 mm against 30 mm
+    voxels) puts its point source at acquired index **(4,4) = n/2**, and
+    ``testcsi_test``'s phantom sits at **7.95 on a 16 grid**. The old form put
+    the mask half a voxel low on both axes.
+
+    ⚠️ ``press_center`` is deliberately not consulted: it equals ``geometry
+    .center`` in every study checked (all of testcsi30/50/51, testcsi_test and
+    the piglet), because the recon grid is centred on the box by construction.
+    If an acquisition ever prescribes them apart this must take the offset from
+    ``press_center`` through :meth:`MRSIGeometry.cell_center`, so that where a
+    cell sits has one definition.
     """
     nx, ny = matrix
     vx, vy = geometry.fov[0] / nx, geometry.fov[1] / ny
     half_x = max(geometry.press_size[0] / vx, 1.0) / 2.0
     half_y = max(geometry.press_size[1] / vy, 1.0) / 2.0
 
-    x = np.abs(np.arange(nx) - (nx - 1) / 2.0)
-    y = np.abs(np.arange(ny) - (ny - 1) / 2.0)
+    x = np.abs(np.arange(nx) - nx / 2.0)
+    y = np.abs(np.arange(ny) - ny / 2.0)
     return (x[:, None] <= half_x) & (y[None, :] <= half_y)
 
 

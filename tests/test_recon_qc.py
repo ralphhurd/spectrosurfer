@@ -75,7 +75,16 @@ def test_zero_signal_channel_does_not_divide_by_zero():
 
 
 def test_press_mask_covers_the_excited_volume():
-    """45x50 mm of a 160 mm FOV on a 16x16 grid is ~5x5 central voxels."""
+    """45x50 mm of a 160 mm FOV on a 16x16 grid is ~5x5 central voxels.
+
+    ⚠️ This used to assert the mask was **flip-symmetric** (``mask ==
+    mask[::-1]``), and that assumption is wrong. 🔑 k=0 IS sampled and an even
+    number of phase encodes is **asymmetric about it** (RH), so the samples run
+    ``-n/2 .. n/2-1``: index 0 exists and its mirror index 16 does not.
+    Symmetry is about **index n/2**, not about the array. Demanding array-flip
+    symmetry is what forced the old ``(n-1)/2`` centre and put the mask half a
+    voxel low.
+    """
     from mrsi_pipeline.imaging.pfile import MRSIGeometry
 
     geometry = object.__new__(MRSIGeometry)
@@ -85,10 +94,14 @@ def test_press_mask_covers_the_excited_volume():
     mask = press_mask(geometry, (16, 16))
     assert mask.shape == (16, 16)
     assert 16 <= mask.sum() <= 42, mask.sum()
-    # Centred, and the corners are outside.
+    # Centred on isocenter, and the corners are outside.
     assert mask[8, 8] and not mask[0, 0] and not mask[15, 15]
-    assert np.array_equal(mask, mask[::-1, :])
-    assert np.array_equal(mask, mask[:, ::-1])
+    # Symmetric about n/2 = 8: every included offset has its opposite, for the
+    # offsets the grid can actually represent (+8 has no partner at -8).
+    rows = np.where(mask.any(axis=1))[0]
+    cols = np.where(mask.any(axis=0))[0]
+    assert (rows[0] + rows[-1]) / 2.0 == 8.0, rows
+    assert (cols[0] + cols[-1]) / 2.0 == 8.0, cols
 
 
 def test_press_mask_uses_the_acquired_voxel_not_the_recon_voxel():

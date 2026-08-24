@@ -391,3 +391,28 @@ def test_label_grid_relabels_without_moving_voxels():
         result.physical_grid().n_cols, result.physical_grid().n_rows)
     # Default is no relabelling at all.
     assert result.label_grid() == result.physical_grid()
+
+
+def test_press_mask_is_centred_on_n_over_2_not_the_array_midpoint():
+    """🔑 k=0 is sampled and an even phase-encode count is asymmetric about it.
+
+    So the samples run -n/2 .. n/2-1 and the DFT puts isocenter at index n/2,
+    NOT at the array midpoint (n-1)/2. Centring on the midpoint put the mask
+    half a voxel low on both axes.
+
+    Measured against a sub-voxel PRESS box at isocenter (piglet P58880.7, 8x8):
+    the point source lands at acquired index (4,4) = n/2.
+    """
+    import types
+    from mrsi_pipeline.recon.qc import press_mask
+
+    # A box 4 voxels across on a 16 grid: rows/cols 6..9 if centred at 7.5,
+    # 6..10 if centred at 8.0 (the half-voxel is the whole point).
+    geom = types.SimpleNamespace(fov=(160.0, 160.0), press_size=(40.0, 40.0, 10.0))
+    mask = press_mask(geom, (16, 16))
+    rows = np.where(mask.any(axis=1))[0]
+    cols = np.where(mask.any(axis=0))[0]
+    centre_r = (rows[0] + rows[-1]) / 2.0
+    centre_c = (cols[0] + cols[-1]) / 2.0
+    assert centre_r == 8.0, f"mask rows {rows} centre {centre_r}, expected 8.0"
+    assert centre_c == 8.0, f"mask cols {cols} centre {centre_c}, expected 8.0"
