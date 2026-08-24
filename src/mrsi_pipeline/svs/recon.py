@@ -69,7 +69,8 @@ from typing import Iterable, Iterator
 
 import numpy as np
 
-from ..recon.ecc import DEFAULT_LOWPASS_HZ, Extrapolation, ecc_phase, water_reference
+from ..recon.ecc import (DEFAULT_LOWPASS_HZ, Extrapolation, ecc_phase,
+                        phase_from_water, water_reference)
 from .pfile import SVSLayout, read_coil_frames, read_svs_layout, split_frames
 
 #: Residual water to leave behind, as a fraction of the unsuppressed reference.
@@ -128,6 +129,10 @@ class SVSResult:
     spectral_width: float
     hzppm: float
     ecc_applied: bool
+    #: Whether each channel's phase trajectory was removed before combining.
+    #: Recorded because it changes every number here and nothing else in the
+    #: output would reveal which setting produced a given file.
+    ecc_per_coil: bool = False
     #: The corrected spectrum **before** PWS, i.e. still carrying its residual
     #: water. This is what the temperature (water-NAA shift) and deoxy-Hb
     #: (line shape) measurements need, and it is why the fit can have the water
@@ -193,7 +198,8 @@ def coherence(frames: np.ndarray) -> float:
     return float(np.abs(frames.mean(axis=0)[0]) / scale) if scale else 0.0
 
 
-def combine_with_water(pairs: Iterable[tuple[np.ndarray, np.ndarray]]
+def combine_with_water(pairs: Iterable[tuple[np.ndarray, np.ndarray]],
+                       *, ecc_per_coil: bool = False,
                        ) -> tuple[np.ndarray, np.ndarray, int]:
     """Combine channels using water for phase and weight, **keeping the frames**.
 
@@ -206,6 +212,26 @@ def combine_with_water(pairs: Iterable[tuple[np.ndarray, np.ndarray]]
     channels are combined (a single frame in one channel is too noisy to phase
     on) but before averaging (that is the drift it corrects), so this is the one
     point in the pipeline where both axes must still be open.
+
+    ``ecc_per_coil`` removes each channel's whole phase TRAJECTORY before the
+    sum, rather than only its value at t=0. 🔑 **The zeroth order is all this
+    otherwise aligns**, so per-channel time-dependent phase survives into the
+    sum and the channels interfere at later t -- the same fault the MRSI combine
+    had, where correcting it narrows the summed NAA from 43.9 to 29.3 Hz with
+    per-voxel linewidth unmoved, i.e. the channels are made to AGREE. SAGE
+    applies ECC inside the combination for this reason.
+
+    The phase comes from the channel's **acquired unsuppressed water**, which a
+    single-voxel acquisition collects explicitly. That is a far better reference
+    than the residual water the MRSI path must use: ~40x larger, and not
+    contaminated by the metabolites it is correcting. ⚠️ Hence
+    :func:`phase_from_water` and **not** :func:`ecc_phase` -- the latter
+    low-passes to isolate residual water out of a suppressed FID, and an
+    acquired reference must not be low-passed a second time.
+
+    ⚠️ It **replaces** the t=0 alignment rather than composing with it. The
+    trajectory contains ``phi(0)``, so rotating by ``angle(w[0])`` as well would
+    correct the zeroth order twice. The weight is untouched either way.
     """
     total = water_total = None
     weight_sum = 0.0
@@ -221,9 +247,17 @@ def combine_with_water(pairs: Iterable[tuple[np.ndarray, np.ndarray]]
             )
         # De-cycle the reference before using it: see align_frames.
         w = average_frames(water_frames)
-        phase = np.angle(w[0])
         weight = float(np.abs(w[0])) ** 2
-        rotation = np.exp(-1j * phase) * weight
+        if ecc_per_coil:
+            # Phase-only, so every channel's magnitude is untouched.
+            correction = np.exp(-1j * phase_from_water(w))
+            metab_frames = metab_frames * correction
+            water_frames = water_frames * correction
+            # phi(0) is already gone with the rest of the trajectory; rotating
+            # by angle(w[0]) here as well would remove it twice.
+            rotation = weight
+        else:
+            rotation = np.exp(-1j * np.angle(w[0])) * weight
 
         if total is None:
             total = np.zeros_like(metab_frames, dtype=np.complex128)
@@ -416,6 +450,7 @@ def reconstruct(
     n_water: int = 0,
     n_average: int = 0,
     ecc: bool = True,
+    ecc_per_coil: bool = False,
     align_freq: bool = False,
     pws: bool = True,
     target_residual: float = DEFAULT_TARGET_RESIDUAL,
@@ -429,7 +464,8 @@ def reconstruct(
     signals' water on a common phase, without which ``W - S`` does not cancel
     the metabolites).
     """
-    metab_frames, water_frames, n_coils = combine_with_water(pairs)
+    metab_frames, water_frames, n_coils = combine_with_water(
+        pairs, ecc_per_coil=ecc_per_coil)
 
     # Frequency first, then phase: ECC's per-frame phase estimate is made on the
     # water, so removing the frequency spread beforehand is what lets the two
@@ -472,6 +508,7 @@ def reconstruct(
         lineshape_ratio=shape, n_coils=n_coils,
         n_water=n_water, n_average=n_average,
         spectral_width=spectral_width, hzppm=hzppm, ecc_applied=ecc_applied,
+        ecc_per_coil=ecc_per_coil,
         residual_before=before, residual_after=after,
     )
 

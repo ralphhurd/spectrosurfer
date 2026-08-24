@@ -409,3 +409,79 @@ def test_is_single_voxel_distinguishes_unreadable_from_not_single(tmp_path):
     junk = tmp_path / "P00000.7"
     junk.write_bytes(b"not a pfile")
     assert is_single_voxel(junk) is None
+
+
+# --- per-coil ECC, from the acquired water reference ----------------------
+
+def _coil(points=256, ramp=0.0, phase0=0.0, sw=5000.0):
+    """One coil's (water, metabolite) frames sharing a phase trajectory.
+
+    ``ramp`` is a linear phase in radians across the FID -- an eddy current as
+    far as the correction is concerned. Both signals carry it, because it is a
+    property of the channel and not of the suppression.
+    """
+    t = np.arange(points)
+    traj = np.exp(1j * (phase0 + ramp * t / points))
+    water = np.exp(-t / 120.0) * traj
+    metab = 0.05 * np.exp(-t / 200.0) * np.exp(2j * np.pi * 0.02 * t) * traj
+    # 8 water frames in two groups 180 apart, as the real cycle is
+    cycle = np.array([1, 1, -1, -1, 1, 1, -1, -1])[:, None]
+    return water[None, :] * cycle, np.repeat(metab[None, :], 4, axis=0)
+
+
+def test_per_coil_ecc_is_phase_only():
+    """It may rotate a channel; it may not reshape it."""
+    from mrsi_pipeline.svs.recon import combine_with_water
+
+    pairs = [_coil(ramp=2.0), _coil(ramp=-1.0, phase0=0.7)]
+    plain, _, _ = combine_with_water(list(pairs))
+    corrected, _, _ = combine_with_water(list(pairs), ecc_per_coil=True)
+    # The COMBINATION may change amplitude -- that is the point, the channels
+    # add differently. What must not change is any single channel's magnitude,
+    # so check one coil on its own.
+    one = [_coil(ramp=2.0)]
+    a, _, _ = combine_with_water(list(one))
+    b, _, _ = combine_with_water(list(one), ecc_per_coil=True)
+    assert np.allclose(np.abs(a), np.abs(b))
+    assert not np.allclose(a, b), "a channel with a phase ramp must be changed"
+    assert plain.shape == corrected.shape
+
+
+def test_per_coil_ecc_removes_the_trajectory_ONCE():
+    """🔑 phi(0) is part of the trajectory, so the t=0 rotation must not also run.
+
+    Correcting the zeroth order twice would leave the channel rotated by
+    -phi(0) rather than landing at zero. One coil, so the combination cannot
+    hide it: after correction the water reference must be real and positive
+    across the whole FID, not merely at t=0.
+    """
+    from mrsi_pipeline.svs.recon import combine_with_water
+
+    water, metab = _coil(ramp=3.0, phase0=1.1)
+    _, w_out, _ = combine_with_water([(water, metab)], ecc_per_coil=True)
+    ref = w_out.mean(axis=0)
+    keep = np.abs(ref) > 0.01 * np.abs(ref).max()
+    assert np.allclose(np.angle(ref[keep]), 0.0, atol=1e-6), (
+        "residual phase means the trajectory was removed twice, or not at all")
+
+
+def test_a_channel_with_a_flat_reference_is_left_alone():
+    """No trajectory to remove ⟹ per-coil ECC must be a no-op."""
+    from mrsi_pipeline.svs.recon import combine_with_water
+
+    pair = _coil(ramp=0.0, phase0=0.0)
+    plain, _, _ = combine_with_water([pair])
+    corrected, _, _ = combine_with_water([pair], ecc_per_coil=True)
+    assert np.allclose(plain, corrected)
+
+
+def test_reconstruct_records_whether_per_coil_ecc_ran():
+    """The setting changes every number and nothing else would reveal it."""
+    from mrsi_pipeline.svs.recon import reconstruct
+
+    pairs = [_coil(ramp=1.5), _coil(ramp=-0.5)]
+    r = reconstruct(list(pairs), spectral_width=5000.0, hzppm=127.8, pws=False)
+    assert r.ecc_per_coil is False
+    r = reconstruct(list(pairs), spectral_width=5000.0, hzppm=127.8, pws=False,
+                    ecc_per_coil=True)
+    assert r.ecc_per_coil is True

@@ -176,7 +176,16 @@ def test_the_ecc_comparison_flags_can_be_turned_off(qtbot, tmp_path):
 
 
 def test_single_voxels_does_not_inherit_the_ecc_flags(qtbot, tmp_path):
-    """mrsi-svs has no such flags; passing them would abort the run."""
+    """The SVS button must not inherit the MRSI recon's ECC settings.
+
+    ⚠️ The reason changed and the assertion did not. It used to be that
+    ``mrsi-svs`` had no such flags at all, so passing one aborted the run.
+    ``--ecc-per-coil`` now EXISTS there and means something -- but it is a
+    different acquisition's setting, taken from a different reference, and is
+    still under test. It is deliberately not wired to this button.
+    ``--ecc-lipid-limit`` remains a k-space concept a single voxel does not
+    have.
+    """
     from mrsi_pipeline.ui.recon_tab import ReconTab
 
     tab = ReconTab()
