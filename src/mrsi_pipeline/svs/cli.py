@@ -31,7 +31,7 @@ from .compose import (CSF_WARN_FRACTION, compose, coverage_note, volume_ml,
 from .pfile import NotSingleVoxel, read_svs_layout
 from ..cli.help_format import NoHyphenBreakRawDescription
 from .recon import (DEFAULT_TARGET_RESIDUAL, PWS_LINESHAPE_WARN, SVSResult,
-                    reconstruct_pfile)
+                    reconstruct_pfile, reconstruct_spf)
 
 #: ``<exam>_<series>_<n>...pfile.7`` — the Flywheel layout.
 _SERIES_RE = re.compile(r"^(\d+)_(\d+)_")
@@ -55,6 +55,38 @@ def discover_svs(data_dir: str | Path) -> list[tuple[str, Path]]:
             found.append((int(series) if match else 0, str(series), pfile))
             break
     return [(series, path) for _, series, path in sorted(found)]
+
+
+def discover_spf(data_dir: str | Path) -> list[tuple[str, Path]]:
+    """``(series, pfile)`` for every SIAM/SPF acquisition in ``data_dir``.
+
+    These are phase-encoded files whose PRESS box is smaller than one acquired
+    voxel — see :func:`~mrsi_pipeline.svs.pfile.is_spf`. They are handled here
+    rather than by ``mrsi-recon`` because there is no spatial information in
+    them: the deliverable is one spectrum, saved beside the single-voxel results.
+    """
+    from .pfile import is_spf
+
+    data_dir = Path(data_dir).expanduser()
+    found: list[tuple[int, str, Path]] = []
+    for folder in sorted(data_dir.glob("*pfile.7")):
+        match = _SERIES_RE.match(folder.name)
+        for pfile in sorted(folder.glob("P*.7")):
+            if not is_spf(pfile):
+                continue
+            series = match.group(2) if match else pfile.stem
+            found.append((int(series) if match else 0, str(series), pfile))
+            break
+    # ⚠️ Also accept BARE P-files sitting directly in the study directory. The
+    # Flywheel layout nests each series in its own <exam>_<series>_<n>_pfile.7
+    # folder, but SPF data arrives as a flat directory of P-files (RH's example,
+    # ~/Desktop/piglet_3t3_5_7_24). Without this the discovery finds nothing and
+    # reports "no SPF files" for a directory full of them.
+    for pfile in sorted(data_dir.glob("P*.7")):
+        if pfile.is_dir() or not is_spf(pfile):
+            continue
+        found.append((0, pfile.stem, pfile))
+    return [(series, path) for _, series, path in sorted(found, key=lambda f: f[1])]
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -128,7 +160,8 @@ def cached_labels(out_dir: Path, scan_id: str) -> Path | None:
     return path if path.exists() else None
 
 
-def _combination(series: str, result: SVSResult) -> RegionCombination:
+def _combination(series: str, result: SVSResult,
+                 kind: str = "svs") -> RegionCombination:
     """Wrap one voxel as the thing ``fit_regions`` fits.
 
     ⚠️ ``mask_values``/``weights`` are MRSI provenance — which sub-voxels went
@@ -137,7 +170,7 @@ def _combination(series: str, result: SVSResult) -> RegionCombination:
     reported ``n_voxels``/``effective_voxels`` read 1, which is true, rather
     than 0, which would look like a failed combination.
     """
-    return RegionCombination(region=f"svs{series}", fid=result.fid,
+    return RegionCombination(region=f"{kind}{series}", fid=result.fid,
                              mask_values=[1], weights=[1.0])
 
 
@@ -149,12 +182,18 @@ def run(args: argparse.Namespace) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     scan_id = args.scan_id or detect_scan_id(data_dir) or data_dir.name
 
-    voxels = discover_svs(data_dir)
+    # 🔑 SPF acquisitions ride the same button and the same outputs, tagged so
+    # the rows say which is which. They are phase-encoded files with a sub-voxel
+    # PRESS box: MRSI-shaped, but with nothing to resolve spatially.
+    voxels = [(s, p, "svs") for s, p in discover_svs(data_dir)]
+    voxels += [(s, p, "spf") for s, p in discover_spf(data_dir)]
+    voxels.sort(key=lambda v: (int(v[0]) if str(v[0]).isdigit() else 0, v[2]))
     if args.series:
         wanted = {str(s) for s in args.series}
-        voxels = [(s, p) for s, p in voxels if s in wanted]
+        voxels = [v for v in voxels if v[0] in wanted]
     if not voxels:
-        print(f"error: no single-voxel P-files under {data_dir}", file=sys.stderr)
+        print(f"error: no single-voxel or SPF P-files under {data_dir}",
+              file=sys.stderr)
         return 1
 
     labels = None
@@ -171,8 +210,30 @@ def run(args: argparse.Namespace) -> int:
     results: dict[str, SVSResult] = {}
     geometries: dict[str, MRSIGeometry] = {}
 
-    for series, pfile in voxels:
+    for series, pfile, kind in voxels:
         geom = read_mrsi_geometry(pfile)
+        if kind == "spf":
+            # No water reference in these files, so no PWS and no lineshape
+            # ratio; ECC comes from residual water, as it does for MRSI.
+            result = reconstruct_spf(pfile, ecc=not args.no_ecc)
+            print(f"# spf{series}: {result.n_coils} coils, "
+                  f"{result.n_average} encodes averaged (no spatial FFT), "
+                  f"{volume_ml(geom):.2f} mL, "
+                  f"ECC {'per encode' if result.ecc_applied else 'off'}, "
+                  f"no water reference so no PWS", file=sys.stderr)
+            results[series] = result
+            geometries[series] = geom
+            combos.append(_combination(series, result, kind))
+            if labels is not None:
+                composition = compose(labels, geom, sample_mm=args.sample_mm)
+                path = write_composition(
+                    out_dir / f"{scan_id}_spf{series}_composition.csv",
+                    composition, geom, sample_mm=args.sample_mm)
+                top = sorted(composition.items(), key=lambda kv: -kv[1])[:3]
+                print(f"wrote {path}  "
+                      f"({', '.join(f'{k} {v:.0%}' for k, v in top)})",
+                      file=sys.stderr)
+            continue
         result = reconstruct_pfile(
             pfile, ecc=not args.no_ecc,
             ecc_per_coil=args.ecc_per_coil,
@@ -197,7 +258,7 @@ def run(args: argparse.Namespace) -> int:
 
         results[series] = result
         geometries[series] = geom
-        combos.append(_combination(series, result))
+        combos.append(_combination(series, result, kind))
 
         if labels is not None:
             composition = compose(labels, geom, sample_mm=args.sample_mm)

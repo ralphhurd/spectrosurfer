@@ -70,6 +70,40 @@ class NotSingleVoxel(ValueError):
     """The P-file is not a single-voxel acquisition."""
 
 
+def is_spf(path: str | Path) -> bool:
+    """Whether this is a SIAM / SPF acquisition: phase encoded, sub-voxel box.
+
+    🔑 **It looks like MRSI and is not.** The matrix is 8x8 or similar, so
+    :func:`read_svs_layout` rejects it and ``mrsi-recon`` would happily
+    reconstruct it — but the PRESS box is **smaller than one acquired voxel**,
+    so there is no spatial information to resolve. Every encode sees the same
+    small excited volume, and the useful operation is to average them, not to
+    transform them.
+
+    Measured on ``piglet_3t3_5_7_24/P81408.7``: 8x8 over a 240 mm FOV gives
+    30 mm voxels, against a **7.9 x 9.9 mm** box — 0.26 x 0.33 of a voxel. A
+    normal MRSI study is the other side of 1.0 by a wide margin (testcsi30 s8 is
+    78x59 mm on 10 mm voxels), so the test is not close to ambiguous.
+
+    Returns False rather than raising for anything unreadable: this runs over
+    every P-file in a study directory, and a file that cannot be parsed is not
+    an SPF acquisition — it is a different problem, reported elsewhere.
+    """
+    from ..imaging.pfile import read_mrsi_geometry
+    from ..recon.pfile_data import read_layout
+
+    try:
+        layout = read_layout(path)
+        geom = read_mrsi_geometry(path)
+    except Exception:
+        return False
+    nx, ny = layout.matrix
+    if (nx, ny) == (1, 1):
+        return False                       # a true single voxel; not SPF
+    return (float(geom.press_size[0]) < geom.fov[0] / nx
+            and float(geom.press_size[1]) < geom.fov[1] / ny)
+
+
 @dataclass(frozen=True)
 class SVSLayout:
     """Where the data sits, and which frames are which."""

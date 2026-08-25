@@ -520,6 +520,69 @@ def iter_coil_pairs(path: str | Path, layout: SVSLayout
         yield split_frames(read_coil_frames(path, coil, layout), layout)
 
 
+def reconstruct_spf(path: str | Path, *, ecc: bool = True) -> SVSResult:
+    """Reconstruct a SIAM / SPF acquisition: ECC per encode, then average.
+
+    The PRESS box is smaller than one acquired voxel (see
+    :func:`~mrsi_pipeline.svs.pfile.is_spf`), so there is nothing to resolve
+    spatially and **no spatial FFT is taken**. Each encode is a repeat of the
+    same small volume; averaging them is the whole reconstruction.
+
+    ⚠️⚠️ **THE ORDER IS NOT INTERCHANGEABLE, and the obvious argument for it is
+    wrong.** A sub-voxel source ought to give flat k-space, which would make a
+    plain average coherent. Measured on ``P81408.7`` it does not: magnitude
+    varies **0.41 to 1.00** across the 64 encodes and the phase spreads
+    **247 degrees**. Averaging first and correcting after gives NAA S/N **3** --
+    the encodes cancel. Correcting each encode FIRST rotates its own residual
+    water to zero phase, which incidentally aligns them, and gives S/N **76**.
+
+    🔑 **No Fermi and no zerofill.** Apodisation weights the encodes unevenly,
+    which for a source this small is discarding signal rather than shaping a
+    point-spread function. Measured against the MRSI path at the isocenter
+    voxel: this route gives S/N 76, the same path with Fermi off gives 77 -- the
+    same answer by a simpler road -- and with Fermi on, 72.
+
+    There is **no unsuppressed water reference** in these files: the 64 frames
+    are all encodes. So ECC comes from residual water, exactly as MRSI does, and
+    PWS cannot be applied. ``water`` is empty and the PWS-derived diagnostics
+    (``lineshape_ratio``, ``residual_after``) stay NaN/None -- absent, not zero.
+    """
+    from ..recon.ecc import ecc_phase
+    from ..recon.pfile_data import iter_coil_kspace, read_layout
+
+    path = Path(path)
+    layout = read_layout(path)
+    total = None
+    weight_sum = 0.0
+    n_coils = 0
+    n_encodes = 0
+    for _, kspace in iter_coil_kspace(path, layout):
+        if ecc:
+            kspace = kspace * np.exp(-1j * ecc_phase(kspace, layout.spectral_width))
+        fid = kspace.mean(axis=(0, 1))
+        n_encodes = kspace.shape[0] * kspace.shape[1]
+        # Same combination as the single-voxel path: align each channel's t=0
+        # and weight by its own |s|^2.
+        w = float(np.abs(fid[0]))
+        contribution = fid * np.exp(-1j * np.angle(fid[0])) * w ** 2
+        total = contribution if total is None else total + contribution
+        weight_sum += w ** 2
+        n_coils += 1
+    if total is None or weight_sum == 0:
+        raise ValueError(f"{path.name}: no usable coil data")
+    return SVSResult(
+        fid=(total / weight_sum).astype(np.complex128),
+        water=np.zeros(0, dtype=np.complex128),
+        n_coils=n_coils,
+        n_water=0,
+        n_average=n_encodes,
+        spectral_width=layout.spectral_width,
+        hzppm=SVSLayout.hzppm,
+        ecc_applied=ecc,
+        ecc_per_coil=ecc,
+    )
+
+
 def reconstruct_pfile(path: str | Path, **kwargs) -> SVSResult:
     """Reconstruct a single-voxel P-file straight from disk."""
     path = Path(path)

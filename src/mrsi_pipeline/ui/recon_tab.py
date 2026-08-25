@@ -740,9 +740,11 @@ class ReconTab(QWidget):
         if not data_dir:
             return False
         try:
-            from ..svs.cli import discover_svs
+            from ..svs.cli import discover_spf, discover_svs
 
-            return bool(discover_svs(data_dir))
+            # SPF acquisitions run from this same button (RH), so a study that
+            # holds only those must still enable it.
+            return bool(discover_svs(data_dir) or discover_spf(data_dir))
         except Exception as exc:
             # ⚠️ Do not let a real failure look like "this study has none".
             # Reading P-file headers can fail for its own reasons, and silently

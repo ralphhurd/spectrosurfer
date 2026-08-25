@@ -485,3 +485,85 @@ def test_reconstruct_records_whether_per_coil_ecc_ran():
     r = reconstruct(list(pairs), spectral_width=5000.0, hzppm=127.8, pws=False,
                     ecc_per_coil=True)
     assert r.ecc_per_coil is True
+
+
+
+SPF_PFILE = Path.home() / "Desktop/piglet_3t3_5_7_24/P81408.7"
+needs_spf = pytest.mark.skipif(not SPF_PFILE.exists(),
+                               reason="SPF example not on this machine")
+
+
+def test_spf_is_recognised_and_ordinary_acquisitions_are_not():
+    """🔑 SPF looks like MRSI: the tell is a box smaller than one voxel.
+
+    P81408.7 is 8x8 over a 240 mm FOV -- 30 mm voxels -- with a 7.9 x 9.9 mm
+    box, i.e. 0.26 x 0.33 of a voxel. A real MRSI study is the other side of
+    1.0 by a wide margin, so the test is nowhere near ambiguous.
+    """
+    from mrsi_pipeline.svs.pfile import is_spf
+
+    if SPF_PFILE.exists():
+        assert is_spf(SPF_PFILE)
+    # ⚠️ Both negatives matter, and they fail for DIFFERENT reasons: a true
+    # single voxel is 1x1 so there is no "smaller than a voxel" to test, while
+    # the MRSI acquisition is phase-encoded with a box many voxels across.
+    single = _pfile(9)                       # a real single-voxel series
+    if single is not None:
+        assert not is_spf(single)
+    mrsi = _pfile(5)                         # the 16x16 MRSI acquisition
+    if mrsi is not None:
+        assert not is_spf(mrsi)
+
+
+@needs_spf
+def test_spf_ecc_must_come_before_the_average():
+    """⚠️⚠️ The obvious argument for the opposite order is WRONG.
+
+    A sub-voxel source ought to give flat k-space, making a plain average
+    coherent. Measured, it does not: magnitude varies 0.41-1.00 across the 64
+    encodes and the phase spreads 247 degrees. Averaging first and correcting
+    after CANCELS the signal -- NAA S/N 3 against 76 the right way round.
+    """
+    import numpy as np
+    from mrsi_pipeline.recon.ecc import ecc_phase
+    from mrsi_pipeline.recon.pfile_data import iter_coil_kspace, read_layout
+    from mrsi_pipeline.svs.recon import reconstruct_spf
+
+    layout = read_layout(SPF_PFILE)
+    sw = layout.spectral_width
+
+    def snr(fid):
+        spec = np.fft.fftshift(np.fft.fft(fid))
+        hz = np.fft.fftshift(np.fft.fftfreq(len(fid), d=1.0 / sw))
+        ppm = 4.7 - hz / 127.765093
+        peak = np.abs(spec[(ppm >= 1.8) & (ppm <= 2.2)]).max()
+        return peak / np.std(np.real(spec[ppm <= 0.0]))
+
+    # the wrong order, built here so the failure mode is pinned, not described
+    wrong = None
+    for _, kspace in iter_coil_kspace(SPF_PFILE, layout):
+        fid = kspace.mean(axis=(0, 1))
+        fid = fid * np.exp(-1j * ecc_phase(fid, sw))
+        wrong = fid if wrong is None else wrong + fid
+    right = reconstruct_spf(SPF_PFILE).fid
+    assert snr(right) > 40, snr(right)
+    assert snr(right) > 5 * snr(wrong), (snr(right), snr(wrong))
+
+
+@needs_spf
+def test_spf_result_has_no_water_reference():
+    """These files carry 64 encodes and no unsuppressed frames.
+
+    So PWS cannot be applied and its diagnostics are ABSENT rather than zero --
+    a lineshape ratio of 0.0 would read as a perfect reference.
+    """
+    import math
+
+    from mrsi_pipeline.svs.recon import reconstruct_spf
+
+    result = reconstruct_spf(SPF_PFILE)
+    assert result.n_water == 0 and result.water.size == 0
+    assert result.n_average == 64
+    assert result.ecc_applied and result.ecc_per_coil
+    assert math.isnan(result.lineshape_ratio)
+    assert result.residual_after is None
