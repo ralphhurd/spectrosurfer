@@ -445,3 +445,23 @@ def test_the_svs_run_does_not_get_an_mrsi_series_number(qtbot):
     tab.series_combo.setCurrentIndex(1)
     assert tab.current_series() == 6
     assert "--series" not in tab.build_svs_argv()
+
+
+def test_the_version_is_visible_IN_the_window_not_only_in_its_title(qtbot):
+    """🔑 A title bar is not part of the widget.
+
+    So it appears in neither a QWidget.grab() nor a screen-shared window --
+    and the manual's figures are grabs. "Which version is this a picture of?"
+    is exactly what a stale screenshot leaves unanswerable, and 0.9.0
+    re-baselined every fitted number, so it is also the question to ask of a
+    result someone is holding up. The label lives in the tab bar's corner for
+    that reason; asserting only the title would miss the point.
+    """
+    from mrsi_pipeline import __version__
+    from mrsi_pipeline.ui.app import AppWindow
+
+    win = AppWindow()
+    qtbot.addWidget(win)
+    assert __version__ in win.windowTitle()
+    assert win.version_label.text() == __version__
+    assert win.tabs.cornerWidget() is win.version_label

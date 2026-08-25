@@ -485,7 +485,10 @@ class AppWindow(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("MRSI Segmentation–LCModel Pipeline")
+        from .. import __version__
+
+        self.setWindowTitle(
+            f"MRSI Segmentation–LCModel Pipeline {__version__}")
         from PySide6.QtWidgets import QTabWidget
 
         from .imaging_tab import ImagingTab
@@ -513,6 +516,20 @@ class AppWindow(QWidget):
         self.tabs.addTab(self.recon, "2 · Recon + fit")
         self.tabs.addTab(self.segmentation, "3 · Results")
         self.tabs.addTab(self.imaging, "4 · Figure 2 (imaging)")
+        # 🔑 In the tab bar's corner, not only in the window title: a title bar
+        # is not part of the widget, so it appears in neither a screenshot nor a
+        # screen-shared window. The manual's figures are QWidget.grab()s, and
+        # "which version is this picture of?" is exactly the question a stale
+        # screenshot leaves unanswerable. Release 0.9.0 re-baselined every
+        # fitted number, so it is also the question to ask of a result someone
+        # is holding up.
+        self.version_label = QLabel(__version__)
+        self.version_label.setStyleSheet("color: #777; padding: 0 8px;")
+        self.version_label.setToolTip(
+            f"mrsi-lcmodel-pipeline {__version__}. Output trees record this in "
+            f"the recon manifest as pipeline_version — check it before pooling "
+            f"studies, because 0.9.0 re-baselined every fitted number.")
+        self.tabs.setCornerWidget(self.version_label)
         layout.addWidget(self.tabs)
 
         # Segmentation exports default into the folder the imaging tab last wrote
