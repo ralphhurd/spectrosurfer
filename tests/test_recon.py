@@ -312,18 +312,26 @@ def test_non_square_study_layout():
     reason="P-file or MATLAB reference output not available",
 )
 def test_reconstructs_the_matlab_reference_voxel():
-    """The hard gate: reproduce the MATLAB's own output for voxel (16,16).
+    """The hard gate: reproduce the MATLAB's own output for its voxel (16,16).
 
     Validates the int32 read, the skipped frame, the ky flip, the legacy Fermi,
     the asymmetric fftshift, the coil combination and the quadrant zerofill in
     one shot — with neither basis nor LCModel version involved.
+
+    🔑 **The MATLAB numbers 1-32 and we number 0-31** (RH), so its label M is
+    our label M-1: its ``_16_16.out`` is our ``voxel(15, 15)``, and its
+    isocenter — 17,17 — is our 16,16. The two agree on which cell is the
+    centre; only the names differ. Asking for ``voxel(16, 16)`` here would
+    compare the isocenter against the MATLAB's neighbour and fail by one voxel,
+    which is exactly the off-by-one this file's indexing carried until
+    2026-08-25.
     """
     from mrsi_pipeline.recon.recon import reconstruct
 
     raw = np.fromfile(REF_OUT, dtype="<f4")
     reference = raw[0::2] + 1j * raw[1::2]
 
-    got = reconstruct(PFILE, fermi=True, fermi_legacy=True).voxel(16, 16)
+    got = reconstruct(PFILE, fermi=True, fermi_legacy=True).voxel(15, 15)
 
     assert got.shape == reference.shape
     # The reference is stored as float32, so agreement is to that precision.
@@ -377,9 +385,10 @@ def test_voxel_axis_order_matches_the_matlab():
     a = result.voxel(14, 18)
     b = result.voxel(18, 14)
     assert not np.allclose(a, b), "grid is symmetric — axis order is untestable here"
-    # voxel(col, row) indexes volume[row - 1, col - 1].
-    assert np.allclose(a, result.volume[17, 13])
-    assert np.allclose(b, result.volume[13, 17])
+    # voxel(col, row) indexes volume[row, col] — the labels ARE the array
+    # indices, with no -1; see ReconResult.voxel.
+    assert np.allclose(a, result.volume[18, 14])
+    assert np.allclose(b, result.volume[14, 18])
 
 
 @needs_pfile

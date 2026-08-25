@@ -104,12 +104,27 @@ class ReconResult:
         (``fid_4d(kx, …)`` puts kx first), so the transpose is real and lives in
         its output loop, not in ours.
 
-        ``voxel(16, 16)`` is the isocenter and reproduces ``*_16_16.out``
-        exactly — but being on the diagonal it is invariant under this
-        transpose, so that gate alone cannot detect the axis order. See
-        ``tests/test_recon.py::test_voxel_axis_order_matches_the_matlab``.
+        🔑 **The labels ARE the array indices.** ``center_index`` is
+        ``zerofill // 2`` = 16, and a sub-voxel PRESS box at isocenter
+        (``piglet_3t3_5_7_24/P58880.7``, 8x8, box 7.9x9.9 mm against 30 mm
+        voxels) puts its point source at ``volume[16, 16]`` — the same cell
+        ``cell_center(16, 16)`` places at ``geom.center``. So ``voxel(16, 16)``
+        is the isocenter in both the geometry and the data.
+
+        ⚠️ This read ``volume[row - 1, col - 1]`` until 2026-08-25, treating the
+        labels as 1-based while ``cell_center`` treated them as 0-based. The two
+        are COMPOSED — segmentation takes anatomy from ``cell_center`` and the
+        spectra come from here — so every CSV row paired a voxel's anatomy with
+        its NEIGHBOUR's spectrum, by one zero-filled voxel (5 mm on the ACPC
+        studies). Each side was self-consistent, which is why nothing caught it.
+
+        ⚠️ The MATLAB's ``*_16_16.out`` matches ``volume[15, 15]``, not this —
+        **because MATLAB numbers 1-32** (RH), so its isocenter is 17,17. Its
+        files are offset by one from these labels by construction; that is a
+        naming difference, not a disagreement about which voxel is the centre.
+        SAGE calls the same cell 16,16, which is the convention kept here.
         """
-        return self.volume[row - 1, col - 1]
+        return self.volume[row, col]
 
     def fids(self) -> np.ndarray:
         """Analysed sub-voxel FIDs as ``(n_voxels, points)``, raster order.
@@ -131,8 +146,9 @@ class ReconResult:
 
     def _grid_fids(self, volume: np.ndarray) -> np.ndarray:
         grid = self.physical_grid()
+        # Labels are array indices; see :meth:`voxel` for why this is not -1.
         return np.array([
-            volume[row - 1, col - 1]
+            volume[row, col]
             for row in range(grid.row_min, grid.row_max + 1)
             for col in range(grid.col_min, grid.col_max + 1)
         ])
