@@ -23,6 +23,11 @@ def build_parser() -> argparse.ArgumentParser:
         description="Join tissue segmentation to LCModel fits into per-ROI "
         "metabolite summaries.",
     )
+    from .. import __version__
+    p.add_argument("--version", action="version",
+                       version=f"mrsi-pipeline {__version__}",
+                       help="Print the pipeline version and exit.")
+
     p.add_argument(
         "--config",
         type=Path,

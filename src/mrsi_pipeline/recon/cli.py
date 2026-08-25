@@ -43,6 +43,12 @@ def build_parser() -> argparse.ArgumentParser:
         prog="mrsi-recon",
         description="Reconstruct and fit a study from its GE P-file.",
     )
+    from .. import __version__
+    p.add_argument("--version", action="version",
+                   version=f"mrsi-recon {__version__}",
+                   help="Print the pipeline version and exit. Output trees "
+                        "record it too, in the recon manifest, because 0.9.0 "
+                        "re-baselined every fitted number.")
     src = p.add_argument_group("inputs")
     src.add_argument("--data-dir", required=True, type=Path,
                      help="Study directory: the P-file and segmentation .txt files.")
@@ -795,7 +801,14 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
     the extrapolation rule), "which settings produced this?" is a question that
     will be asked. Written next to the CSV so the two travel together.
     """
+    from .. import __version__
+
     payload = {
+        # 🔑 Which version produced this tree. 0.9.0 re-baselined every fitted
+        # number (the anatomy pairing off-by-one, and per-coil ECC becoming the
+        # default), so "can these two studies be pooled?" is answerable only if
+        # each output says what made it. See docs/changelog.md.
+        "pipeline_version": __version__,
         "pfile": str(pfile),
         "csv": str(csv_path),
         # Sub-voxels LCModel would not fit. They are missing from the CSV, so

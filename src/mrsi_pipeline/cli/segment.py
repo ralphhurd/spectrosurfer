@@ -32,6 +32,11 @@ def build_parser() -> argparse.ArgumentParser:
         prog="mrsi-segment",
         description="Project a FreeSurfer segmentation onto the MRSI grid.",
     )
+    from .. import __version__
+    p.add_argument("--version", action="version",
+                       version=f"mrsi-segment {__version__}",
+                       help="Print the pipeline version and exit.")
+
     p.add_argument("--labels", type=Path,
                    help="Labelled volume (aparc+aseg.mgz, aseg.mgz, or NIfTI). "
                         "Insula needs a parcellation; aseg alone has only the "

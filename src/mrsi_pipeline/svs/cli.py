@@ -92,6 +92,10 @@ def discover_spf(data_dir: str | Path) -> list[tuple[str, Path]]:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=NoHyphenBreakRawDescription)
+    from .. import __version__
+    p.add_argument("--version", action="version",
+                   version=f"mrsi-svs {__version__}",
+                   help="Print the pipeline version and exit. Output trees record\nit too, in the recon manifest.")
     p.add_argument("--data-dir", type=Path, required=True,
                    help="Study directory holding the T1, phase map and P-files.")
     p.add_argument("--out-dir", type=Path, required=True,

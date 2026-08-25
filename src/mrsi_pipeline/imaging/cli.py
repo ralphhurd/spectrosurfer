@@ -24,6 +24,11 @@ def build_parser() -> argparse.ArgumentParser:
         prog="mrsi-figures",
         description="Render Figure-2 panels A/B/D and per-voxel phase stats.",
     )
+    from .. import __version__
+    p.add_argument("--version", action="version",
+                       version=f"mrsi-figures {__version__}",
+                       help="Print the pipeline version and exit.")
+
     p.add_argument("--data-dir", type=Path, help="Exam directory to auto-discover inputs in.")
     p.add_argument("--exam", help="Exam number (e.g. 32599) used to find subdirectories. "
                    "Auto-detected from --data-dir when omitted.")

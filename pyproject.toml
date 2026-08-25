@@ -1,6 +1,10 @@
 [project]
 name = "mrsi-lcmodel-pipeline"
-version = "0.1.0"
+# ⚠️ Single-sourced from src/mrsi_pipeline/__init__.py. It was declared in BOTH
+# and the two are free to drift silently -- a wheel built from one and a
+# manifest written from the other would disagree about which version produced a
+# result, which is the one thing a version is for.
+dynamic = ["version"]
 description = "Join tissue segmentation to LCModel metabolite fits into per-ROI metabolite summaries for MRSI."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -39,6 +43,9 @@ mrsi-svs = "mrsi_pipeline.svs.cli:main"
 mrsi-truth = "mrsi_pipeline.sim.build_truth:main"
 mrsi-bias = "mrsi_pipeline.sim.cli:main"
 mrsi-sim-pfile = "mrsi_pipeline.sim.sim_pfile:main"
+
+[tool.hatch.version]
+path = "src/mrsi_pipeline/__init__.py"
 
 [build-system]
 requires = ["hatchling"]
