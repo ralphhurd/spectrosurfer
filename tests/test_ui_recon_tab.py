@@ -175,21 +175,41 @@ def test_the_ecc_comparison_flags_can_be_turned_off(qtbot, tmp_path):
     assert "--ecc-per-coil" not in argv and "--ecc-lipid-limit" not in argv
 
 
-def test_single_voxels_does_not_inherit_the_ecc_flags(qtbot, tmp_path):
-    """The SVS button must not inherit the MRSI recon's ECC settings.
+def test_single_voxels_does_not_inherit_the_GRID_ecc_settings(qtbot, tmp_path):
+    """🔑 The SVS button has its OWN per-coil ECC box, not the grid's.
 
-    ⚠️ The reason changed and the assertion did not. It used to be that
-    ``mrsi-svs`` had no such flags at all, so passing one aborted the run.
-    ``--ecc-per-coil`` now EXISTS there and means something -- but it is a
-    different acquisition's setting, taken from a different reference, and is
-    still under test. It is deliberately not wired to this button.
-    ``--ecc-lipid-limit`` remains a k-space concept a single voxel does not
-    have.
+    Same flag name, different meaning: for SVS the phase comes from the
+    ACQUIRED unsuppressed water, for MRSI from residual water, and the two
+    acquisitions are prescribed independently. The grid's box defaults ON, so
+    inheriting it would silently turn per-coil ECC on for every single-voxel
+    run — a setting the user never touched, from a different reference.
+
+    ``--ecc-lipid-limit``, Fermi, prewhitening and workers stay out entirely:
+    those are k-space and grid concepts a single voxel does not have.
     """
     from mrsi_pipeline.ui.recon_tab import ReconTab
 
     tab = ReconTab()
     qtbot.addWidget(tab)
     tab.data_dir_edit.setText(str(tmp_path))
+
+    assert tab.ecc_per_coil_check.isChecked()      # the GRID default is on
+    assert not tab.svs_ecc_check.isChecked()       # the SVS default is off
     svs = tab.build_svs_argv()
-    assert "--ecc-per-coil" not in svs and "--ecc-lipid-limit" not in svs
+    assert "--ecc-per-coil" not in svs, "the grid's setting leaked into SVS"
+    for flag in ("--ecc-lipid-limit", "--fermi-diameter", "--prewhiten", "--workers"):
+        assert flag not in svs, flag
+
+
+def test_the_svs_button_can_turn_per_coil_ecc_on(qtbot, tmp_path):
+    """And its own box is what does it — the control has to actually work."""
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.data_dir_edit.setText(str(tmp_path))
+    tab.svs_ecc_check.setChecked(True)
+    assert "--ecc-per-coil" in tab.build_svs_argv()
+    # and turning the GRID box off must not disturb it
+    tab.ecc_per_coil_check.setChecked(False)
+    assert "--ecc-per-coil" in tab.build_svs_argv()

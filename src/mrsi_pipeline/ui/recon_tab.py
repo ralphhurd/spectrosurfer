@@ -100,6 +100,25 @@ class ReconTab(QWidget):
         # discovered and then flips off — the one state worse than "off" is
         # "off after briefly looking on".
         self.svs_btn.setEnabled(False)
+        # ⚠️ ITS OWN control, deliberately not the MRSI checkbox above. Per-coil
+        # ECC means something different here: it comes from the ACQUIRED
+        # unsuppressed water rather than residual water, and the two
+        # acquisitions are set up independently. Wiring the MRSI box to this
+        # button would silently change SVS whenever the grid setting moved.
+        self.svs_ecc_check = QCheckBox("per-coil ECC")
+        self.svs_ecc_check.setChecked(False)
+        self.svs_ecc_check.setToolTip(
+            "Apply ECC to each channel before combining them, taking the phase "
+            "from the ACQUIRED unsuppressed water — ~40x larger than residual "
+            "water and not contaminated by the metabolites it corrects.\n\n"
+            "OFF by default, matching mrsi-svs, because it is still under "
+            "test. Measured on testcsi30's 9 voxels it RESCUES FAILING FITS "
+            "rather than improving precision: rows at 999 %SD 98 -> 88 and S/N "
+            "up in 7 voxels and down in none, but core-metabolite %SD is 12 "
+            "better against 10 worse, and svs12's MYO goes 20 -> 999.\n\n"
+            "⚠️ Independent of the grid's per-coil ECC setting above: a "
+            "different reference, from a different acquisition.")
+        self.svs_ecc_check.setEnabled(False)
         self._sync_svs()
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
@@ -110,6 +129,7 @@ class ReconTab(QWidget):
         self.status = QLabel("")
         actions.addWidget(self.run_btn)
         actions.addWidget(self.svs_btn)
+        actions.addWidget(self.svs_ecc_check)
         actions.addWidget(self.progress)
         actions.addWidget(self.status, stretch=1)
         root.addLayout(actions)
@@ -408,6 +428,7 @@ class ReconTab(QWidget):
         data_dir = self.data_dir_edit.text().strip()
         found = self.has_single_voxels()
         self.svs_btn.setEnabled(found)
+        self.svs_ecc_check.setEnabled(found)
         if found:
             self.svs_btn.setToolTip(self._SVS_TIP)
         elif not data_dir:
@@ -690,9 +711,15 @@ class ReconTab(QWidget):
         """The ``mrsi-svs`` command line these controls describe.
 
         Deliberately a *subset* of the fields: data dir, output root, scan id,
-        basis. The recon settings above it (Fermi, ECC, prewhitening, workers)
-        are k-space and grid concepts that a single voxel does not have, so
-        passing them would imply a control that does not exist.
+        basis, and this button's OWN per-coil ECC box. Fermi, prewhitening,
+        workers and the lipid gate are k-space and grid concepts that a single
+        voxel does not have, so passing them would imply a control that does
+        not exist.
+
+        ⚠️ The per-coil ECC flag comes from :attr:`svs_ecc_check`, never from
+        the grid's ``ecc_per_coil_check``. Same flag name, different meaning:
+        here the phase is taken from the acquired unsuppressed water, and the
+        two acquisitions are prescribed independently.
         """
         argv = ["--data-dir", self.data_dir_edit.text().strip()]
         if self.out_dir_edit.text().strip():
@@ -703,6 +730,8 @@ class ReconTab(QWidget):
             argv += ["--scan-id", self.scan_id_edit.text().strip()]
         if self.basis_edit.text().strip():
             argv += ["--basis", self.basis_edit.text().strip()]
+        if self.svs_ecc_check.isChecked():
+            argv.append("--ecc-per-coil")
         return argv
 
     def has_single_voxels(self) -> bool:
@@ -798,6 +827,7 @@ class ReconTab(QWidget):
         self.status.setText("starting…")
         self.run_btn.setEnabled(False)
         self.svs_btn.setEnabled(False)
+        self.svs_ecc_check.setEnabled(False)
 
         # The fit is minutes long, so it runs off the GUI thread: a frozen window
         # is indistinguishable from a hung one, and this tab's whole point is
@@ -823,6 +853,7 @@ class ReconTab(QWidget):
 
         self.run_btn.setEnabled(True)
         self.svs_btn.setEnabled(self.has_single_voxels())
+        self.svs_ecc_check.setEnabled(self.has_single_voxels())
         if log:
             self.log.setPlainText(log)
             self.log.verticalScrollBar().setValue(0)
