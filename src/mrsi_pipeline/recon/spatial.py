@@ -9,6 +9,13 @@ ky axis was reversed when k-space was assembled (see
 :mod:`mrsi_pipeline.recon.pfile_data`), and ``docs/recon-plan.md`` §3.5 notes the
 consequence is "only visible three steps later". Symmetrising it moves the image.
 
+⚠️ **What it did NOT do was put k=0 at index 0 before the transform**, and that
+is a separate fault from the output ordering. It is phase-only — magnitudes and
+voxel positions are untouched — but it left a linear phase ramp across the grid.
+SAGE applies exactly this as its ``pc_time`` pre-FT correction ("to correctly
+position the result, via the Fourier Shift Theorem"), with ``pc_time = 8`` on
+both 16-point spatial axes. Fixed by the ``ifftshift`` below.
+
 **Zerofill is corner placement, not centre padding.** The acquired k-space is
 split into four quadrants and dropped into the corners of a zero array, i.e.
 DC-at-corner ordering, then inverse-transformed. This is equivalent to centre
@@ -29,7 +36,14 @@ def kspace_to_image(kspace: np.ndarray) -> np.ndarray:
     """
     if kspace.ndim != 3:
         raise ValueError(f"expected (nx, ny, t); got {kspace.shape}")
-    out = np.fft.fft(kspace, axis=0)
+    # 🔑 k=0 sits at n/2, not at index 0, so it must be moved to index 0 before
+    # an unshifted FFT. Omitting this does NOT move the image -- a k-space roll
+    # is phase-only -- but it multiplies the image by a LINEAR PHASE RAMP, which
+    # measured against SAGE's export was 180 deg per row and 157.5 deg per
+    # column. 180 deg between adjacent rows is why summing sub-voxels cancelled
+    # and why the grid looked like a two-state 0/180 phase population.
+    out = np.fft.ifftshift(kspace, axes=(0, 1))
+    out = np.fft.fft(out, axis=0)
     out = np.fft.fft(out, axis=1)
     return np.fft.fftshift(out, axes=1)
 
@@ -52,9 +66,14 @@ def image_to_acquired_kspace(image: np.ndarray) -> np.ndarray:
     """
     if image.ndim != 3:
         raise ValueError(f"expected (nx, ny, t); got {image.shape}")
+    # Mirrors kspace_to_image exactly, including its pre-FFT origin shift --
+    # otherwise the round trip silently reintroduces the phase ramp the forward
+    # transform now removes, and a simulation would be fed k-space the recon
+    # cannot turn back into the image it was given.
     out = np.fft.ifftshift(image, axes=1)
     out = np.fft.ifft(out, axis=1)
-    return np.fft.ifft(out, axis=0)
+    out = np.fft.ifft(out, axis=0)
+    return np.fft.fftshift(out, axes=(0, 1))
 
 
 def image_to_kspace(image: np.ndarray) -> np.ndarray:

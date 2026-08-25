@@ -449,7 +449,9 @@ def test_oversampled_object_preserves_dc_and_shape(truth):
     for factor in (1, 2, 4):
         p = _phantom(truth, oversample=factor)
         assert p.kspace.shape[:2] == MATRIX
-        dc = float(np.abs(p.kspace[0, 0]).max())
+        # DC is at n/2, not the corner: image_to_acquired_kspace emits k-space
+        # in the scanner's centred convention.
+        dc = float(np.abs(p.kspace[MATRIX[0] // 2, MATRIX[1] // 2]).max())
         if factor == 1:
             reference = dc
         assert dc == pytest.approx(reference, rel=1e-9)

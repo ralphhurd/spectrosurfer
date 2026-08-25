@@ -538,25 +538,23 @@ class Phantom:
                 )
         kspace = self.kspace
         if fermi:
-            # 🐛 FIXED 2026-08-09. `fermi_axis` returns a window CENTRED on the
-            # k-space origin (its max is at index n/2), which is where the
-            # scanner's own k-space puts DC -- the real P-file peaks at (7, 8)
-            # of 16x16. `image_to_acquired_kspace` instead emits DC at (0, 0),
-            # so applying the window directly multiplied the phantom's DC by
-            # **0.004** and passed its corners at 1.0: a HIGH-PASS. Measured on
-            # the centre 5x5 NAA with no noise, B0, eddy or CSDE, the signal
-            # came out at **0.018** of its unfiltered value; centring first
-            # gives **0.997**.
+            # 🐛 FIXED 2026-08-09, and the workaround REMOVED 2026-08-25.
+            # `fermi_axis` returns a window centred on the k-space origin (max
+            # at index n/2), which is where the scanner puts DC. This used to
+            # shift into that convention, filter, and shift back, because
+            # `image_to_acquired_kspace` emitted DC at (0, 0); applying the
+            # window directly multiplied the phantom's DC by **0.004** and
+            # passed its corners at 1.0, a HIGH-PASS costing 98 % of the signal.
             #
-            # Shift into the scanner's convention, filter, shift back. Fixing it
-            # here rather than in `image_to_acquired_kspace` keeps that function
-            # the exact inverse of `kspace_to_image` (pinned by a round-trip
-            # test) and leaves the real recon path untouched.
-            centred = np.fft.fftshift(kspace, axes=(0, 1))
-            centred = apply_fermi(centred, cutoff=fermi_cutoff,
-                                  legacy=fermi_legacy,
-                                  **({} if fermi_kt is None else {"kt": fermi_kt}))
-            kspace = np.fft.ifftshift(centred, axes=(0, 1))
+            # 🔑 `image_to_acquired_kspace` now emits DC at n/2 natively -- the
+            # scanner's convention -- because `kspace_to_image` gained the
+            # pre-FFT origin shift it was missing, and the two stayed exact
+            # inverses (round-trip pinned to 1e-16). So the shift/unshift pair
+            # became a double negative that reintroduced the high-pass: it took
+            # the centre signal to **0.111**. Filter directly.
+            kspace = apply_fermi(kspace, cutoff=fermi_cutoff,
+                                 legacy=fermi_legacy,
+                                 **({} if fermi_kt is None else {"kt": fermi_kt}))
         image = kspace_to_image(kspace)
         combined = combine_coils(iter([image]), what="phantom")
         return apply_spatial_path(combined, 1.0 / self.dwell, size,
@@ -1034,12 +1032,14 @@ def build_phantom(
         # object's real out-of-band content, and discarding it is exactly the
         # truncation the acquisition performs -- which is where Gibbs ringing
         # comes from, and what a soft selection edge reduces.
-        centred = np.fft.fftshift(kspace, axes=(0, 1))
+        # 🔑 `image_to_acquired_kspace` emits DC at n/2 (the scanner's
+        # convention), so k-space is ALREADY centred and the crop is a plain
+        # centre slice. It used to fftshift in and ifftshift out, which since
+        # 2026-08-25 would move DC to the corner and crop the wrong encodes.
         cx, cy = grid[0] // 2, grid[1] // 2
         hx, hy = matrix[0] // 2, matrix[1] // 2
-        centred = centred[cx - hx:cx - hx + matrix[0],
-                          cy - hy:cy - hy + matrix[1]]
-        kspace = np.fft.ifftshift(centred, axes=(0, 1))
+        kspace = kspace[cx - hx:cx - hx + matrix[0],
+                        cy - hy:cy - hy + matrix[1]]
     if noise_sigma:
         kspace = kspace + _phase_encode_noise(kspace.shape, noise_sigma, seed)
 

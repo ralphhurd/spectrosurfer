@@ -246,13 +246,27 @@ def test_image_to_kspace_pairs_with_the_inverse_transform():
                        atol=1e-9)
 
 
-def test_kspace_to_image_shifts_only_the_second_axis():
-    """The asymmetry is deliberate; symmetrising it moves the image (§3.5)."""
+def test_kspace_to_image_moves_k0_to_index_0_before_transforming():
+    """🔑 k=0 sits at n/2, so it must reach index 0 before an unshifted FFT.
+
+    Omitting the shift does not move the image — a k-space roll is phase-only —
+    it multiplies the image by a LINEAR PHASE RAMP. Measured against SAGE's own
+    export: 180 deg per row, 157.5 deg per column. 180 deg between adjacent rows
+    is why summing sub-voxels cancelled.
+
+    The OUTPUT ordering stays asymmetric (fftshift on axis 1 only); that is a
+    separate, deliberate thing and symmetrising it moves the image (§3.5).
+    """
     rng = np.random.default_rng(5)
     k = rng.normal(size=(4, 4, 2)) + 1j * rng.normal(size=(4, 4, 2))
-    both = np.fft.fft(np.fft.fft(k, axis=0), axis=1)
+    shifted = np.fft.ifftshift(k, axes=(0, 1))
+    both = np.fft.fft(np.fft.fft(shifted, axis=0), axis=1)
     assert np.allclose(kspace_to_image(k), np.fft.fftshift(both, axes=1))
-    assert not np.allclose(kspace_to_image(k), np.fft.fftshift(both, axes=(0, 1)))
+    # magnitudes are untouched by the shift — only phases move
+    unshifted = np.fft.fft(np.fft.fft(k, axis=0), axis=1)
+    assert np.allclose(np.abs(kspace_to_image(k)),
+                       np.abs(np.fft.fftshift(unshifted, axes=1)))
+    assert not np.allclose(kspace_to_image(k), np.fft.fftshift(unshifted, axes=1))
 
 
 # --- against the real P-file --------------------------------------------
@@ -314,8 +328,18 @@ def test_reconstructs_the_matlab_reference_voxel():
     assert got.shape == reference.shape
     # The reference is stored as float32, so agreement is to that precision.
     tolerance = 10 * np.abs(reference).max() * np.finfo(np.float32).eps
-    assert np.abs(got - reference).max() < tolerance
-    assert abs(np.angle(np.vdot(reference, got))) < 1e-6  # no global phase slip
+    # ⚠️ MAGNITUDES still match EXACTLY. The pre-FFT origin shift added in
+    # kspace_to_image (k=0 sits at n/2, not 0 -- SAGE's pc_time correction) is
+    # phase-only, so nothing about the amplitude moves: measured drift here is
+    # 1.6e-07 of the peak, inside float32.
+    assert np.abs(np.abs(got) - np.abs(reference)).max() < tolerance
+    # ...and the FID is identical once ONE global phase is removed: 1.4e-07.
+    # The MATLAB omits that shift, so it carries a linear phase ramp across the
+    # grid (180 deg per row, 157.5 deg per column, measured against SAGE's own
+    # export). This gate is a single voxel, so the ramp shows up here as one
+    # constant -- which is why the phase is divided out rather than asserted.
+    z = np.vdot(reference, got)
+    assert np.abs(got * np.conj(z / abs(z)) - reference).max() < tolerance
 
 
 @needs_pfile

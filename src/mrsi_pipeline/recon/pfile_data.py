@@ -172,6 +172,26 @@ def read_coil_kspace(
     # ky axis runs backwards. Reproduce that here rather than in the FFT step:
     # it is part of mapping frames onto k-space, not part of the transform. An
     # unflipped axis mirrors the image and, on a square grid, does so invisibly.
+    #
+    # ⚠️ KNOWN, DELIBERATE, AND NOT FIXED HERE. Reversing an EVEN-length axis
+    # maps index i to n-1-i, which moves k=0 from n/2 to n/2 - 1, so ky's origin
+    # sits one sample off kx's. Measured against SAGE's own export
+    # (Desktop/coil10/*.sdf): rolling by +1 here, together with the ifftshift in
+    # kspace_to_image, reproduces SAGE's spectra to a single global phase --
+    # spread 0.01 deg over all 256 voxels, against 157.5 deg per column without
+    # it -- and improves Fermi agreement (min |corr| 0.9273 -> 0.9506).
+    #
+    # 🔑 It is NOT applied, on RH's decision, because it also re-centres the
+    # Fermi window on ky and that COSTS REAL VOXELS. On testcsi30 s8 it breaks
+    # five sub-voxels, all in columns 9-12 / rows 11-16 -- the out-of-band lipid
+    # corner -- and not marginally: Cre+PCr %SD 5->21, 9->28, 7->18, with one
+    # of them (9,14) at tissue fraction 0.65, higher than most voxels that
+    # survive. One voxel (12,15) improves, 13->7.
+    #
+    # If a correctly centred filter made the lipid corner WORSE, then either the
+    # old mis-centring was accidentally suppressing fringe lipid or the roll is
+    # right about phase and wrong about where it leaves the window. Those are
+    # not yet distinguishable, so the phase half ships and this half waits.
     return kspace[:, ::-1, :]
 
 
