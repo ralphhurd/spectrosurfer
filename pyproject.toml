@@ -43,6 +43,7 @@ mrsi-svs = "mrsi_pipeline.svs.cli:main"
 mrsi-truth = "mrsi_pipeline.sim.build_truth:main"
 mrsi-bias = "mrsi_pipeline.sim.cli:main"
 mrsi-sim-pfile = "mrsi_pipeline.sim.sim_pfile:main"
+mrsi-wsupp = "mrsi_pipeline.wsupp.cli:main"
 
 [tool.hatch.version]
 path = "src/mrsi_pipeline/__init__.py"
@@ -57,3 +58,6 @@ packages = ["src/mrsi_pipeline"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = [
+    "slow: marks tests that run a full optimizer search (deselect with '-m \"not slow\"')",
+]

@@ -1,0 +1,209 @@
+"""``mrsi-wsupp``: design water suppression that nulls CSF and keeps GM/WM residual.
+
+The residual water is kept on purpose -- it is the ECC phase reference. CSF water
+carries pulsatile phase, so we want it out of that reference. This tool finds the
+per-pulse tip angles that leave 2-5% residual in GM/WM while nulling CSF, robust
+over B1 +/-20% and the 3T literature T1 spread. See
+:mod:`mrsi_pipeline.wsupp` for the physics and why a global B1 scale on VAPOR
+cannot do this.
+
+Typical use::
+
+    # recommended CHESS design at the working TR
+    mrsi-wsupp optimize --scheme CHESS --tr 2000 --mode soft
+
+    # check a candidate set of tip angles you can dial on the scanner
+    mrsi-wsupp evaluate --scheme CHESS --tr 2000 --tips 100.3,71.7,122.6
+
+    # figure for the write-up
+    mrsi-wsupp plot --scheme CHESS --tr 2000 --out chess_design.png
+
+Tip angles are per pulse, in degrees, relative to the nominal water-null flip;
+B1 then scales all of them together. The optimizer reports the *worst corner*
+over B1 and the T1 spread, not the nominal-point value.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from .design import format_result, optimize_tip_angles
+from .model import (
+    DEG,
+    SCHEMES,
+    T1_3T,
+    Tissue,
+    residual_curve,
+    steady_state_read,
+    worst_case_stats,
+)
+
+DESCRIPTION = "Design water suppression: null CSF, keep 2-5% residual in GM/WM."
+
+
+def _parse_tips(text: str) -> np.ndarray:
+    try:
+        vals = [float(x) for x in text.replace(" ", "").split(",") if x]
+    except ValueError as exc:  # pragma: no cover - argparse reports it
+        raise argparse.ArgumentTypeError(f"bad tip-angle list: {text!r} ({exc})")
+    if not vals:
+        raise argparse.ArgumentTypeError("empty tip-angle list")
+    return np.array(vals)
+
+
+def _apply_t1_overrides(overrides: list[str] | None) -> dict[str, Tissue]:
+    tissues = {k: v for k, v in T1_3T.items()}
+    for spec in overrides or []:
+        parts = spec.split(":")
+        if len(parts) != 4:
+            raise SystemExit(f"error: --t1 wants NAME:CENTRAL:LO:HI, got {spec!r}")
+        name, c, lo, hi = parts[0].upper(), *map(float, parts[1:])
+        tissues[name] = Tissue(name, c, lo, hi)
+    return tissues
+
+
+def _add_common(sub: argparse.ArgumentParser) -> None:
+    sub.add_argument("--scheme", choices=sorted(SCHEMES), default="CHESS",
+                     help="Suppression train whose interpulse delays are fixed. "
+                          "CHESS (3 tip angles, independently programmable) is the "
+                          "vehicle for T1-selective residual; VAPOR's stock pattern "
+                          "is T1-flat and cannot be made selective by a global B1.")
+    sub.add_argument("--tr", type=float, default=2000.0,
+                     help="Repetition time (ms). CSF nulls more easily at short TR "
+                          "(it barely recovers); GM/WM residual tracks with it, so "
+                          "the tip angles are TR-specific. Default 2000.")
+    sub.add_argument("--b1-spread", type=float, default=0.20,
+                     help="Half-width of the B1 robustness range (default 0.20 = "
+                          "+/-20%%). Every reported number is the worst corner over "
+                          "this range.")
+    sub.add_argument("--t1", action="append", metavar="NAME:C:LO:HI",
+                     help="Override a tissue's T1 (ms), e.g. --t1 CSF:4300:4000:4600. "
+                          "Repeatable. Defaults are 3T GM 1350/1200/1500, "
+                          "WM 950/800/1100, CSF 4000/3700/4500.")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="mrsi-wsupp", description=DESCRIPTION)
+    subs = parser.add_subparsers(dest="cmd", required=True)
+
+    ev = subs.add_parser("evaluate", help="Report residuals for given tip angles.")
+    _add_common(ev)
+    ev.add_argument("--tips", required=True, type=_parse_tips,
+                    help="Per-pulse tip angles in degrees, comma-separated, e.g. "
+                         "100.3,71.7,122.6. Count must match the scheme's pulses.")
+
+    op = subs.add_parser("optimize", help="Search for tip angles (differential evolution).")
+    _add_common(op)
+    op.add_argument("--mode", choices=("soft", "hard"), default="soft",
+                    help="soft: keep GM/WM in 2-5%%, then minimize CSF (recommended). "
+                         "hard: drive CSF toward zero, GM/WM floor relaxed to 1%%.")
+    op.add_argument("--seed", type=int, default=3, help="DE seed (reproducible runs).")
+    op.add_argument("--maxiter", type=int, default=300)
+    op.add_argument("--popsize", type=int, default=25)
+    op.add_argument("--workers", type=int, default=1,
+                    help="DE worker processes. Keep at 1 unless a run is slow; "
+                         ">1 spawns processes and re-imports this module.")
+
+    pl = subs.add_parser("plot", help="Render residual-vs-T1 to a PNG.")
+    _add_common(pl)
+    pl.add_argument("--tips", type=_parse_tips,
+                    help="Plot this one design. Omit to optimize soft+hard and plot both.")
+    pl.add_argument("--out", type=Path, required=True, help="Output PNG path.")
+
+    return parser
+
+
+def _print_eval(tips_deg, scheme, tr, tissues, b1s) -> None:
+    stats = worst_case_stats(tips_deg, scheme, tr, tissues, b1s)
+    tips = ", ".join(f"{a:.1f}" for a in tips_deg)
+    print(f"{scheme.name}  (TR {tr:.0f} ms)   tip angles (deg): {tips}")
+    for name in ("GM", "WM", "CSF"):
+        s = stats[name]
+        print(f"  {name:3s} residual  {s.lo:+.2f} .. {s.hi:+.2f} %"
+              f"   (|max| {s.abs_max:.2f}%)")
+
+
+def _plot(designs, scheme, tr, out: Path) -> None:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    bands = {"WM": ("#2c7fb5", (800, 1100)), "GM": ("#31a354", (1200, 1500)),
+             "CSF": ("#d95f0e", (3700, 4500))}
+    colors = {"soft": "#1f77b4", "hard": "#d62728", "design": "#1f77b4"}
+    t1s = np.linspace(400, 5200, 420)
+    fig, ax = plt.subplots(figsize=(9.2, 5.6))
+    ax.axhspan(2, 5, color="0.88", zorder=0, label="target residual 2-5%")
+    ax.axhline(0, color="0.4", lw=0.8)
+    for name, (c, (lo, hi)) in bands.items():
+        ax.axvspan(lo, hi, color=c, alpha=0.13, zorder=0)
+        ax.text((lo + hi) / 2, 7.4, name, ha="center", color=c, fontweight="bold")
+    for label, tips_deg in designs:
+        tips = np.asarray(tips_deg) * DEG
+        col = colors.get(label, "#1f77b4")
+        for b1, lw, a in ((1.0 - 0.2, 0.9, 0.55), (1.0, 2.0, 1.0), (1.0 + 0.2, 0.9, 0.55)):
+            y = residual_curve(tips, scheme, t1s, b1, tr) * 100.0
+            ax.plot(t1s, y, color=col, lw=lw, alpha=a,
+                    label=(f"{label}" if b1 == 1.0 else None))
+    ax.set_title(f"{scheme.name}: T1-selective residual water (3T, TR={tr:.0f} ms)\n"
+                 "thick = B1x1.0, thin = B1 +/-20%", fontweight="bold")
+    ax.set_xlabel("water T1 (ms)")
+    ax.set_ylabel("residual water  M_z/M0  (%)")
+    ax.set_ylim(-1.5, 8)
+    ax.grid(alpha=0.25)
+    ax.legend(loc="upper right", fontsize=9)
+    fig.tight_layout()
+    out = out.expanduser()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=135)
+    print(f"wrote {out}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    scheme = SCHEMES[args.scheme]
+    tissues = _apply_t1_overrides(getattr(args, "t1", None))
+    b1s = np.linspace(1.0 - args.b1_spread, 1.0 + args.b1_spread, 5)
+
+    if args.cmd == "evaluate":
+        if len(args.tips) != scheme.n_pulses:
+            print(f"error: {scheme.name} has {scheme.n_pulses} pulses, "
+                  f"got {len(args.tips)} tip angles", file=sys.stderr)
+            return 2
+        _print_eval(args.tips, scheme, args.tr, tissues, b1s)
+        return 0
+
+    if args.cmd == "optimize":
+        result = optimize_tip_angles(
+            scheme, args.tr, args.mode, tissues=tissues, b1_spread=args.b1_spread,
+            seed=args.seed, maxiter=args.maxiter, popsize=args.popsize,
+            workers=args.workers,
+        )
+        print(format_result(result, tissues))
+        return 0
+
+    if args.cmd == "plot":
+        if args.tips is not None:
+            if len(args.tips) != scheme.n_pulses:
+                print(f"error: {scheme.name} has {scheme.n_pulses} pulses, "
+                      f"got {len(args.tips)} tip angles", file=sys.stderr)
+                return 2
+            designs = [("design", args.tips)]
+        else:
+            designs = [
+                (mode, optimize_tip_angles(scheme, args.tr, mode, tissues=tissues,
+                                           b1_spread=args.b1_spread).tips_deg)
+                for mode in ("soft", "hard")
+            ]
+        _plot(designs, scheme, args.tr, args.out)
+        return 0
+
+    return 1  # pragma: no cover
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

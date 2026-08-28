@@ -1,0 +1,105 @@
+"""Tests for the water-suppression design tool (``mrsi-wsupp``).
+
+These pin the physics (steady-state recovery, the CSF-vs-parenchyma separation
+that is the whole point) and smoke-test the CLI. The optimizer is exercised on
+CHESS only -- it is 3-dimensional and fast; VAPOR is 8-D and slow, and its stock
+pattern is T1-flat by design anyway.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from mrsi_pipeline.wsupp import (
+    SCHEMES,
+    T1_3T,
+    residual_curve,
+    steady_state_read,
+    worst_case_stats,
+)
+from mrsi_pipeline.wsupp.cli import main as cli_main
+from mrsi_pipeline.wsupp.design import optimize_tip_angles
+from mrsi_pipeline.wsupp.model import DEG
+
+CHESS = SCHEMES["CHESS"]
+# the recommended soft-null CHESS design at TR 2000
+SOFT_TIPS = np.array([100.3, 71.7, 122.6])
+
+
+def test_steady_state_converges():
+    """m_R is stable well before the default iteration count (geometric)."""
+    tips = np.full(3, 90.0) * DEG
+    ref = steady_state_read(tips, CHESS, 4000.0, 1.0, 2000.0, n_iter=400)
+    short = steady_state_read(tips, CHESS, 4000.0, 1.0, 2000.0, n_iter=40)
+    assert abs(ref - short) < 1e-4
+
+
+def test_residual_is_a_fraction():
+    """0 <= m_R <= 1 for a plausible design across the tissue T1 range."""
+    tips = SOFT_TIPS * DEG
+    y = residual_curve(tips, CHESS, np.linspace(400, 5000, 30), 1.0, 2000.0)
+    assert np.all(y >= -0.05) and np.all(y <= 1.0)
+
+
+def test_longer_t1_gives_less_recovery_at_fixed_flips():
+    """With fixed uniform flips, residual is monotone decreasing in T1: CSF < GM/WM.
+
+    This is the mechanism the design exploits -- CSF's long T1 leaves it low.
+    """
+    tips = np.full(3, 90.0) * DEG
+    gm = steady_state_read(tips, CHESS, T1_3T["GM"].t1_c, 1.0, 2000.0)
+    csf = steady_state_read(tips, CHESS, T1_3T["CSF"].t1_c, 1.0, 2000.0)
+    assert csf < gm
+
+
+def test_soft_design_keeps_parenchyma_and_nulls_csf():
+    """The recommended CHESS soft-null design meets its worst-case targets."""
+    stats = worst_case_stats(SOFT_TIPS, CHESS, 2000.0)
+    # GM/WM residual sits in the usable 2-5% band, all positive (consistent phase)
+    assert 1.9 <= stats["GM"].lo and stats["GM"].hi <= 5.05
+    assert 1.9 <= stats["WM"].lo and stats["WM"].hi <= 5.05
+    # CSF is suppressed well below parenchyma
+    assert stats["CSF"].abs_max < stats["GM"].lo
+    assert stats["CSF"].abs_max < 2.0
+
+
+@pytest.mark.slow
+def test_optimizer_finds_in_band_solution():
+    """A fresh soft optimization lands GM/WM in band with CSF below them."""
+    res = optimize_tip_angles(CHESS, 2000.0, "soft", maxiter=120, popsize=20, seed=3)
+    stats = worst_case_stats(res.tips_deg, CHESS, 2000.0)
+    assert 1.8 <= stats["GM"].lo and stats["GM"].hi <= 5.1
+    assert stats["CSF"].abs_max < stats["GM"].lo
+
+
+def test_cli_evaluate(capsys):
+    rc = cli_main(["evaluate", "--scheme", "CHESS", "--tr", "2000",
+                   "--tips", "100.3,71.7,122.6"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "CHESS" in out and "CSF" in out
+
+
+def test_cli_evaluate_wrong_pulse_count(capsys):
+    rc = cli_main(["evaluate", "--scheme", "CHESS", "--tr", "2000",
+                   "--tips", "90,90"])
+    assert rc == 2
+    assert "3 pulses" in capsys.readouterr().err
+
+
+def test_cli_t1_override_changes_result(capsys):
+    cli_main(["evaluate", "--scheme", "CHESS", "--tr", "2000",
+              "--tips", "100.3,71.7,122.6"])
+    base = capsys.readouterr().out
+    cli_main(["evaluate", "--scheme", "CHESS", "--tr", "2000",
+              "--tips", "100.3,71.7,122.6", "--t1", "CSF:4300:4000:4600"])
+    changed = capsys.readouterr().out
+    assert base != changed
+
+
+def test_cli_plot_writes_png(tmp_path):
+    out = tmp_path / "chess.png"
+    rc = cli_main(["plot", "--scheme", "CHESS", "--tr", "2000",
+                   "--tips", "100.3,71.7,122.6", "--out", str(out)])
+    assert rc == 0 and out.exists() and out.stat().st_size > 0
