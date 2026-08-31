@@ -112,6 +112,9 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common(pl)
     pl.add_argument("--tips", type=_parse_tips,
                     help="Plot this one design. Omit to optimize soft+hard and plot both.")
+    pl.add_argument("--compare-tips", type=_parse_tips, metavar="TIPS",
+                    help="Overlay an existing default (grey dashed) for reference, e.g. the "
+                         "current sequence's tip angles. Count must match the scheme's pulses.")
     pl.add_argument("--out", type=Path, required=True, help="Output PNG path.")
 
     return parser
@@ -127,7 +130,9 @@ def _print_eval(tips_deg, scheme, tr, tissues, b1s) -> None:
               f"   (|max| {s.abs_max:.2f}%)")
 
 
-def _plot(designs, scheme, tr, out: Path) -> None:
+def _plot(designs, scheme, tr, out: Path, current=None) -> None:
+    """Residual-vs-T1 for each design (B1 x0.8/1.0/1.2). ``current``, if given as
+    ``(label, tips_deg)``, is overlaid in grey dashed as the existing default."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -136,24 +141,35 @@ def _plot(designs, scheme, tr, out: Path) -> None:
              "CSF": ("#d95f0e", (3700, 4500))}
     colors = {"soft": "#1f77b4", "hard": "#d62728", "design": "#1f77b4"}
     t1s = np.linspace(400, 5200, 420)
+    top = 8.0
     fig, ax = plt.subplots(figsize=(9.2, 5.6))
     ax.axhspan(2, 5, color="0.88", zorder=0, label="target residual 2-5%")
     ax.axhline(0, color="0.4", lw=0.8)
     for name, (c, (lo, hi)) in bands.items():
         ax.axvspan(lo, hi, color=c, alpha=0.13, zorder=0)
-        ax.text((lo + hi) / 2, 7.4, name, ha="center", color=c, fontweight="bold")
-    for label, tips_deg in designs:
+        ax.text((lo + hi) / 2, top - 0.6, name, ha="center", color=c, fontweight="bold")
+
+    ymin = -1.5
+
+    def draw(label, tips_deg, col, ls="-", base_lw=2.0):
+        nonlocal ymin
         tips = np.asarray(tips_deg) * DEG
-        col = colors.get(label, "#1f77b4")
-        for b1, lw, a in ((1.0 - 0.2, 0.9, 0.55), (1.0, 2.0, 1.0), (1.0 + 0.2, 0.9, 0.55)):
+        for b1, lw, a in ((0.8, 0.9, 0.55), (1.0, base_lw, 1.0), (1.2, 0.9, 0.55)):
             y = residual_curve(tips, scheme, t1s, b1, tr) * 100.0
-            ax.plot(t1s, y, color=col, lw=lw, alpha=a,
-                    label=(f"{label}" if b1 == 1.0 else None))
+            ymin = min(ymin, float(y.min()))
+            ax.plot(t1s, y, color=col, lw=lw, ls=ls, alpha=a,
+                    label=(label if b1 == 1.0 else None))
+
+    if current is not None:  # draw first so the redesign sits on top
+        draw(current[0], current[1], "#6b6b6b", ls="--", base_lw=1.6)
+    for label, tips_deg in designs:
+        draw(label, tips_deg, colors.get(label, "#1f77b4"))
+
     ax.set_title(f"{scheme.name}: T1-selective residual water (3T, TR={tr:.0f} ms)\n"
                  "thick = B1x1.0, thin = B1 +/-20%", fontweight="bold")
     ax.set_xlabel("water T1 (ms)")
     ax.set_ylabel("residual water  M_z/M0  (%)")
-    ax.set_ylim(-1.5, 8)
+    ax.set_ylim(min(-1.5, np.floor(ymin) - 0.3), top)
     ax.grid(alpha=0.25)
     ax.legend(loc="upper right", fontsize=9)
     fig.tight_layout()
@@ -199,7 +215,14 @@ def main(argv: list[str] | None = None) -> int:
                                            b1_spread=args.b1_spread).tips_deg)
                 for mode in ("soft", "hard")
             ]
-        _plot(designs, scheme, args.tr, args.out)
+        current = None
+        if args.compare_tips is not None:
+            if len(args.compare_tips) != scheme.n_pulses:
+                print(f"error: --compare-tips: {scheme.name} has {scheme.n_pulses} "
+                      f"pulses, got {len(args.compare_tips)}", file=sys.stderr)
+                return 2
+            current = ("current default", args.compare_tips)
+        _plot(designs, scheme, args.tr, args.out, current=current)
         return 0
 
     return 1  # pragma: no cover

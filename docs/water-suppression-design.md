@@ -87,6 +87,73 @@ Soft keeps GM/WM in the usable band with CSF ~3–5× below parenchyma; hard dri
 CSF toward zero for CSF-heavy studies. Both hold across B1 ±20% (thin lines in
 the figure hug the nominal curve through the GM/WM bands).
 
+## A minimal-change option — pulse 5 → 60°
+
+If retuning all eight flips isn't practical, one change goes a long way: set
+**pulse 5 to 60°** (the scanner already sets it — to 95.1°). That alone lifts
+GM/WM back into a healthy residual band. It's a genuinely good, free improvement,
+with one honest limit: it does **not** selectively null CSF — being still a
+near-uniform VAPOR, it lifts CSF along with the parenchyma. Three options, in
+increasing cost (worst-case over B1 ±20% and the T1 spread):
+
+| Option | GM | WM | CSF | CSF/GM |
+|---|---|---|---|---|
+| scanner default (p5 = 95.1°) | +1.3…+4.0% | +1.7…+5.9% | 1.31% | 1.01 |
+| **minimal: pulse 5 → 60°** | +1.7…+4.0% | +2.2…+5.9% | 1.32% | 0.78 |
+| **per-pulse redesign (soft)** | +2.0…+2.8% | +2.7…+4.3% | **0.83%** | **0.41** |
+
+![VAPOR options](assets/wsupp_vapor_options.png)
+
+The **CSF/GM ratio** is the tell — how large CSF's residual is relative to the
+parenchyma you keep. Pulse 5 → 60° brings it from 1.0 to 0.78 (CSF still ~80% of
+GM); the per-pulse redesign halves it to 0.41 while holding GM to a ~3× tighter
+B1 band. If usable residual water is all you need, the one-flip change delivers
+it. If CSF phase contamination and B1-robustness are the point, the full redesign
+is what earns the sequence work.
+
+```bash
+# evaluate the minimal-change option
+mrsi-wsupp evaluate --scheme VAPOR --tr 2000 \
+    --tips 60,60,106.7,60,60,60,106.7,106.7
+```
+
+## The scanner's flip control is a global B1 scale
+
+The scanner exposes a single flip-angle input — the **pulse-1 flip** — and it
+scales every pulse in the train together. As designed it is **60°** (B1 ×1.0
+here); the stock scanner **default overdrives it to 75°** (B1 ×1.25), and it was
+backed off to **65°** (B1 ×1.08). The catch: all three sit on a **flat
+suppression minimum**.
+
+| Input flip | B1× | GM | WM | CSF |
+|---|---|---|---|---|
+| 60° (as designed) | 1.00 | 1.72% | 2.43% | 0.59% |
+| 65° (backed-off) | 1.08 | 1.51% | 2.09% | 0.53% |
+| 75° (default, overdriven) | 1.25 | 1.44% | 1.95% | 0.53% |
+
+![VAPOR input flip](assets/wsupp_vapor_inputflip.png)
+
+Three consequences:
+
+1. **Overdriving to 75° gives the *least* residual water, not the most** — the
+   deepest null is near 72°; backing off toward 60° is what leaves more water.
+2. **No inversion anywhere** across this flip range, so the inverted water seen
+   in vivo is not produced by this knob (it points back at flow / off-resonance).
+3. The knob **cannot null CSF selectively** — CSF just tracks GM/WM down the
+   curve — and cannot give a residual that is both healthy and B1-robust:
+   reaching 2–5% needs ~50–55°, the steep part, where B1 inhomogeneity would
+   scatter voxels. Healthy *and* robust is the per-pulse case. (The retuned
+   pulse 5 shows per-pulse values are settable in the sequence, even though the
+   UI exposes only the global flip.)
+
+## Where CHESS's default sits
+
+CHESS today (105, 80, 145°, grey dashed on the CHESS figure) is **not
+B1-robust**. At nominal B1 it is reasonable (GM +2.3%, WM +2.6%, CSF +1.2%), but
+across B1 ±20% the GM/WM residual swings from +2.4% through zero to −3.7% — a sign
+flip is a 180° error in the ECC phase reference. The redesign stays positive and
+in-band across the whole B1 range.
+
 ## Usage
 
 ```bash
@@ -101,6 +168,10 @@ mrsi-wsupp evaluate --scheme VAPOR --tr 2000 \
 # figures for a write-up
 mrsi-wsupp plot --scheme CHESS --tr 2000 --out chess_design.png
 mrsi-wsupp plot --scheme VAPOR --tr 2000 --out vapor_design.png
+
+# overlay the current default (grey dashed) for comparison
+mrsi-wsupp plot --scheme CHESS --tr 2000 --compare-tips 105,80,145 \
+    --out chess_vs_current.png
 ```
 
 Override T1 references with `--t1 NAME:CENTRAL:LO:HI` (repeatable), the B1 range

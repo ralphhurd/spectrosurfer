@@ -103,3 +103,18 @@ def test_cli_plot_writes_png(tmp_path):
     rc = cli_main(["plot", "--scheme", "CHESS", "--tr", "2000",
                    "--tips", "100.3,71.7,122.6", "--out", str(out)])
     assert rc == 0 and out.exists() and out.stat().st_size > 0
+
+
+def test_cli_plot_compare_tips(tmp_path):
+    out = tmp_path / "chess_cmp.png"
+    rc = cli_main(["plot", "--scheme", "CHESS", "--tr", "2000",
+                   "--tips", "100.3,71.7,122.6", "--compare-tips", "105,80,145",
+                   "--out", str(out)])
+    assert rc == 0 and out.exists() and out.stat().st_size > 0
+
+
+def test_cli_plot_compare_tips_wrong_count(tmp_path, capsys):
+    rc = cli_main(["plot", "--scheme", "CHESS", "--tr", "2000",
+                   "--tips", "100.3,71.7,122.6", "--compare-tips", "105,80",
+                   "--out", str(tmp_path / "x.png")])
+    assert rc == 2 and "3 pulses" in capsys.readouterr().err

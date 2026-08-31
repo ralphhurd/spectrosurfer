@@ -29,6 +29,8 @@ from mrsi_pipeline.wsupp.cli import _plot  # regenerate the figures from the lib
 REPO = str(Path(__file__).resolve().parent.parent)
 FIG = REPO + "/docs/assets/wsupp_chess_design.png"
 FIG_VAPOR = REPO + "/docs/assets/wsupp_vapor_design.png"
+FIG_OPTS = REPO + "/docs/assets/wsupp_vapor_options.png"
+FIG_INPUT = REPO + "/docs/assets/wsupp_vapor_inputflip.png"
 OUT = REPO + "/docs/Water-Suppression-Design.docx"
 
 # Recommended designs (worst-case over B1 +/-20% and the T1 spread), TR 2000 ms.
@@ -37,11 +39,105 @@ CHESS_HARD = [76.2, 85.1, 120.3]
 VAPOR_SOFT = [124.5, 52.1, 152.4, 70.2, 114.9, 35.8, 135.1, 128.6]
 VAPOR_HARD = [125.4, 69.8, 172.4, 42.4, 112.7, 30.4, 123.4, 139.7]
 
-# Regenerate both figures (soft + hard, TR 2000) so the docx is never stale.
+# The current sequence defaults, overlaid (grey dashed) for reference.
+CHESS_CUR = [105.0, 80.0, 145.0]
+VAPOR_CUR = [60.0, 60.0, 106.7, 60.0, 95.1, 60.0, 106.7, 106.7]
+# The minimal-change option: the scanner default with only pulse 5 set to 60.
+VAPOR_MIN = [60.0, 60.0, 106.7, 60.0, 60.0, 60.0, 106.7, 106.7]
+
+
+def plot_options(out):
+    """The three-option comparison: nominal line + B1 +/-20% envelope for each."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from mrsi_pipeline.wsupp.model import DEG, steady_state_read
+
+    t1s = np.linspace(400, 5200, 300)
+    b1s = np.linspace(0.8, 1.2, 9)
+    opts = [("scanner default (p5=95.1)", VAPOR_CUR, "#6b6b6b"),
+            ("minimal change (p5=60)", VAPOR_MIN, "#e08214"),
+            ("per-pulse redesign (soft)", VAPOR_SOFT, "#1f77b4")]
+    bands = {"WM": (800, 1100, "#2c7fb5"), "GM": (1200, 1500, "#31a354"),
+             "CSF": (3700, 4500, "#d95f0e")}
+    fig, ax = plt.subplots(figsize=(9.2, 5.6))
+    ax.axhspan(2, 5, color="0.9", zorder=0, label="target 2-5%")
+    for n, (lo, hi, c) in bands.items():
+        ax.axvspan(lo, hi, color=c, alpha=0.12, zorder=0)
+        ax.text((lo + hi) / 2, 7.4, n, ha="center", color=c, fontweight="bold")
+    for label, tips, col in opts:
+        t = np.array(tips) * DEG
+        lo = np.array([min(100 * steady_state_read(t, SCHEMES["VAPOR"], x, b1, 2000.0)
+                           for b1 in b1s) for x in t1s])
+        hi = np.array([max(100 * steady_state_read(t, SCHEMES["VAPOR"], x, b1, 2000.0)
+                           for b1 in b1s) for x in t1s])
+        nom = np.array([100 * steady_state_read(t, SCHEMES["VAPOR"], x, 1.0, 2000.0)
+                        for x in t1s])
+        ax.fill_between(t1s, lo, hi, color=col, alpha=0.15, zorder=1)
+        ax.plot(t1s, nom, color=col, lw=2.3, label=label, zorder=2)
+    ax.set_title("VAPOR: three options (3T, TR2000)\n"
+                 "line = B1x1.0, shaded = B1 +/-20% spread", fontweight="bold")
+    ax.set_xlabel("water T1 (ms)")
+    ax.set_ylabel("residual water  Mz/M0  (%)")
+    ax.set_ylim(-0.5, 8)
+    ax.grid(alpha=0.25)
+    ax.legend(loc="upper right", fontsize=9)
+    fig.tight_layout()
+    fig.savefig(out, dpi=135)
+
+
+def plot_input_flip(out):
+    """Residual vs the scanner's single input flip (pulse-1 flip scales all pulses).
+
+    Design pulse-1 flip is 60 deg (= B1 x1.0); the whole VAPOR pattern scales with
+    it. Markers: 60 (as designed), 65 (RH backed-off), 75 (scanner default,
+    overdriven).
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from mrsi_pipeline.wsupp.model import DEG, steady_state_read
+
+    base = np.array(VAPOR_CUR)  # design pattern, pulse 1 = 60 deg
+
+    def r(flip1, t1):
+        return 100 * steady_state_read(base * (flip1 / 60.0) * DEG,
+                                       SCHEMES["VAPOR"], t1, 1.0, 2000.0)
+
+    flips = np.linspace(45, 95, 220)
+    tissues = {"GM": ("#31a354", 1350), "WM": ("#2c7fb5", 950), "CSF": ("#d95f0e", 4000)}
+    fig, ax = plt.subplots(figsize=(9.2, 5.6))
+    ax.axhspan(2, 5, color="0.9", zorder=0, label="target 2-5%")
+    for n, (c, t1) in tissues.items():
+        ax.plot(flips, [r(f, t1) for f in flips], color=c, lw=2.3, label=n)
+    for xf, lab, cl in [(60, "as designed", "#444444"),
+                        (65, "backed-off", "#1a9850"),
+                        (75, "default (overdriven)", "#d73027")]:
+        ax.axvline(xf, color=cl, ls="--", lw=1.4)
+        ax.text(xf + 0.5, 6.4, f"{xf}°  {lab}", rotation=90, va="top",
+                ha="left", fontsize=8, color=cl, fontweight="bold")
+    ax.set_title("VAPOR residual vs the scanner input flip\n"
+                 "(pulse-1 flip scales all pulses; design 60° = B1 x1.0)",
+                 fontweight="bold")
+    ax.set_xlabel("input flip angle (deg)")
+    ax.set_ylabel("residual water  Mz/M0  (%)")
+    ax.set_ylim(0, 8)
+    ax.grid(alpha=0.25)
+    ax2 = ax.twiny()
+    ax2.set_xlim(45 / 60, 95 / 60)
+    ax2.set_xlabel("B1 scale")
+    ax.legend(loc="center right", fontsize=9)
+    fig.tight_layout()
+    fig.savefig(out, dpi=135)
+
+
+# Regenerate all figures (TR 2000) so the docx is never stale.
 _plot([("soft", np.array(CHESS_SOFT)), ("hard", np.array(CHESS_HARD))],
-      SCHEMES["CHESS"], 2000.0, Path(FIG))
+      SCHEMES["CHESS"], 2000.0, Path(FIG), current=("current default", np.array(CHESS_CUR)))
 _plot([("soft", np.array(VAPOR_SOFT)), ("hard", np.array(VAPOR_HARD))],
-      SCHEMES["VAPOR"], 2000.0, Path(FIG_VAPOR))
+      SCHEMES["VAPOR"], 2000.0, Path(FIG_VAPOR), current=("current default", np.array(VAPOR_CUR)))
+plot_options(FIG_OPTS)
+plot_input_flip(FIG_INPUT)
 
 INK = RGBColor(0x1A, 0x1A, 0x1A)
 ACCENT = RGBColor(0x1F, 0x4E, 0x79)
@@ -241,8 +337,9 @@ run(p, "Soft null keeps GM/WM safely in the usable band with CSF ~2–3× below 
        "B₁/T₁ corner — likely too little water for a reliable reference. ")
 run(p, "Prefer soft unless a study is CSF-heavy.", bold=True)
 figure_block(doc, FIG,
-    "CHESS: residual water vs. water T₁. Thick = B₁×1.0, thin = B₁ ±20%. GM/WM land in the "
-    "2–5% target band; CSF is suppressed to a small tail.")
+    "CHESS: residual water vs. water T₁. Thick = B₁×1.0, thin = B₁ ±20%. Grey dashed = the current "
+    "default (105, 80, 145°). GM/WM land in the 2–5% target band for the redesign; note the current "
+    "default’s B₁ ±20% lines swing through zero and invert.")
 
 # ---- VAPOR design ----
 heading(doc, "Recommended design — VAPOR (per-pulse; needs sequence modification)")
@@ -262,8 +359,86 @@ design_table(doc, [
     ("hard null", "+1.0…+1.6%", "+1.4…+2.6%", "≤ 0.40%"),
 ], [Inches(1.95), Inches(1.3), Inches(1.3), Inches(1.1)])
 figure_block(doc, FIG_VAPOR,
-    "VAPOR (per-pulse): residual water vs. water T₁. The B₁ ±20% lines (thin) hug the nominal "
-    "curve through the GM/WM bands far more tightly than CHESS — the payoff of eight degrees of freedom.")
+    "VAPOR (per-pulse): residual water vs. water T₁. Grey dashed = the current default pattern "
+    "(60/60/106.7/60/95.1/60/106.7/106.7°) at B₁ 0.8/1.0/1.2. The redesign’s B₁ ±20% lines (thin, "
+    "coloured) hug the nominal curve through the GM/WM bands far more tightly — the payoff of eight "
+    "degrees of freedom.")
+
+# ---- minimal-change option ----
+heading(doc, "A minimal-change option — pulse 5 → 60°")
+p = para(doc)
+run(p, "If retuning all eight flips isn’t practical, one change goes a long way: set ")
+run(p, "pulse 5 to 60°", bold=True)
+run(p, " (the scanner already sets it — to 95.1°). That alone lifts GM/WM back into a healthy "
+       "residual band. It is a genuinely good, free improvement — with one honest limit: it does "
+       "not selectively null CSF. Because it is still a near-uniform VAPOR, it lifts CSF along with "
+       "the parenchyma. Three options, in increasing cost:")
+design_table(doc, [
+    ("Option", "GM", "WM", "CSF", "CSF/GM"),
+    ("scanner default (p5=95.1)", "+1.3…+4.0%", "+1.7…+5.9%", "1.31%", "1.01"),
+    ("minimal: pulse 5 → 60°", "+1.7…+4.0%", "+2.2…+5.9%", "1.32%", "0.78"),
+    ("per-pulse redesign (soft)", "+2.0…+2.8%", "+2.7…+4.3%", "0.83%", "0.41"),
+], [Inches(2.35), Inches(1.25), Inches(1.25), Inches(0.95), Inches(0.9)])
+para(doc, after=3)
+p = para(doc)
+run(p, "The ")
+run(p, "CSF/GM ratio", bold=True)
+run(p, " is the tell — how large CSF’s residual is relative to the parenchyma you are keeping. "
+       "Pulse 5 → 60° brings it from 1.0 to 0.78 (CSF still ~80% of GM); the per-pulse redesign "
+       "halves it to 0.41 while holding GM to a 3× tighter B₁ band. If usable residual water is all "
+       "you need, the one-flip change delivers it. If CSF phase contamination and B₁-robustness are "
+       "the point, the full redesign is what earns the sequence work.")
+figure_block(doc, FIG_OPTS,
+    "The three options. Line = nominal B₁; shaded = B₁ ±20% spread (its width is the B₁-robustness). "
+    "In the CSF band, the redesign (blue) sits lowest and tightest; the minimal change (orange) lifts "
+    "GM/WM but carries CSF up with it.")
+
+# ---- the scanner input flip ----
+heading(doc, "The scanner’s flip control is a global B₁ scale")
+p = para(doc)
+run(p, "The scanner exposes a single flip-angle input — the ")
+run(p, "pulse-1 flip", bold=True)
+run(p, " — and it scales every pulse in the train together. As designed it is ")
+run(p, "60°", bold=True)
+run(p, " (that is B₁ ×1.0 here); the stock scanner ")
+run(p, "default overdrives it to 75°", bold=True)
+run(p, " (B₁ ×1.25), and it was backed off to ")
+run(p, "65°", bold=True)
+run(p, " (B₁ ×1.08). The catch: all three sit on a ")
+run(p, "flat suppression minimum", bold=True)
+run(p, ".")
+design_table(doc, [
+    ("Input flip", "B₁×", "GM", "WM", "CSF"),
+    ("60°  (as designed)", "1.00", "1.72%", "2.43%", "0.59%"),
+    ("65°  (backed-off)", "1.08", "1.51%", "2.09%", "0.53%"),
+    ("75°  (default, overdriven)", "1.25", "1.44%", "1.95%", "0.53%"),
+], [Inches(2.35), Inches(0.85), Inches(1.15), Inches(1.15), Inches(1.0)])
+figure_block(doc, FIG_INPUT,
+    "Residual vs the scanner input flip. The three settings sit on the flat minimum: the residual "
+    "barely moves (~1.5% GM, ~0.5% CSF) and there is no inversion. Deepest suppression is near 72°.")
+p = para(doc)
+run(p, "Three consequences. ", bold=True)
+run(p, "(1) ")
+run(p, "Overdriving to 75° gives the least residual water, not the most", bold=True)
+run(p, " — the deepest null is near 72°; backing off toward 60° is what leaves more water. "
+       "(2) ")
+run(p, "No inversion anywhere", bold=True)
+run(p, " across this flip range, so the inverted water seen in vivo is not produced by this knob "
+       "(it points back at flow / off-resonance). (3) The knob ")
+run(p, "cannot null CSF selectively", bold=True)
+run(p, " — CSF just tracks GM/WM down the curve — and cannot give a residual that is both healthy "
+       "and B₁-robust: reaching 2–5% needs ~50–55°, the steep part, where B₁ inhomogeneity would "
+       "scatter voxels. Healthy and robust is the per-pulse case. (The retuned pulse 5 shows per-pulse "
+       "values are settable in the sequence, even though the UI exposes only the global flip.)")
+
+# ---- where CHESS today sits ----
+heading(doc, "Where CHESS’s default sits")
+p = para(doc)
+run(p, "CHESS today (105, 80, 145°, grey dashed on the CHESS figure) is ")
+run(p, "not B₁-robust", bold=True)
+run(p, ". At nominal B₁ it is reasonable (GM +2.3%, WM +2.6%, CSF +1.2%), but across B₁ ±20% the "
+       "GM/WM residual swings from +2.4% down through zero to −3.7% — a sign flip is a 180° error in "
+       "the ECC phase reference. The redesign stays positive and in-band across the whole B₁ range.")
 
 # ---- caveats ----
 heading(doc, "Two honest caveats")
@@ -289,6 +464,8 @@ code(doc, "mrsi-wsupp optimize --scheme VAPOR --tr 2000 --mode soft")
 code(doc, "mrsi-wsupp evaluate --scheme VAPOR --tr 2000 \\")
 code(doc, "    --tips 124.5,52.1,152.4,70.2,114.9,35.8,135.1,128.6")
 code(doc, "mrsi-wsupp plot     --scheme VAPOR --tr 2000 --out vapor_design.png")
+code(doc, "mrsi-wsupp plot     --scheme CHESS --tr 2000 --compare-tips 105,80,145 \\")
+code(doc, "    --out chess_vs_current.png   # overlay today's default (grey dashed)")
 p = para(doc)
 run(p, "Override T₁ references with ")
 run(p, "--t1 NAME:CENTRAL:LO:HI", font="Consolas", size=9.5)
