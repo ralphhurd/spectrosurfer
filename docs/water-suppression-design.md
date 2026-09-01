@@ -42,15 +42,18 @@ recover(τ,T1): m → 1 − (1 − m) · exp(−τ/T1)
 ```
 
 The train sits at the end of TR, right before excitation, and the cycle is
-iterated to steady state (this matters — at TR 2 s, T1_CSF ≈ 4 s barely recovers
-between shots, which is part of why CSF nulls easily). The interpulse delays are
-fixed by the sequence; the tip angles are the design variable. Every reported
-number is the **worst corner** over B1 and the T1 spread, not the nominal point.
+iterated to steady state. The interpulse delays are fixed by the sequence; the
+tip angles are the design variable. Every reported number is the **worst corner**
+over B1 and the T1 spread, not the nominal point. (CSF's low residual is a T1
+effect — its long T1 means little regrowth during the fixed delays — not a
+short-TR saturation gift; for VAPOR the residual is nearly TR-independent, see
+"Is the CSF suppression a short-TR effect?" below.)
 
 Two honest caveats: (1) the residual-vs-T1 curve is monotone in this regime, so
 "null" means a small tail at CSF T1, not a placed zero-crossing — that tail *is*
-the T1 selectivity VAPOR lacks; (2) the tip angles are **TR-specific** (CSF nulls
-deeper at shorter TR, and GM/WM residual tracks with it), so retune if TR changes.
+the T1 selectivity VAPOR lacks; (2) TR-dependence is **scheme-specific** — VAPOR
+is essentially TR-independent, CHESS is not (its CSF suppression is partly a
+short-TR effect), so retune CHESS angles if TR changes.
 
 ## Sequence timing (max-point to max-point)
 
@@ -153,6 +156,40 @@ B1-robust**. At nominal B1 it is reasonable (GM +2.3%, WM +2.6%, CSF +1.2%), but
 across B1 ±20% the GM/WM residual swings from +2.4% through zero to −3.7% — a sign
 flip is a 180° error in the ECC phase reference. The redesign stays positive and
 in-band across the whole B1 range.
+
+## Is the CSF suppression a short-TR effect?
+
+A reasonable worry: is CSF's low residual just a gift of short TR — at TR 2000,
+CSF (T1 ≈ 4 s) barely recovers between shots? For VAPOR, **no**. Its eight-pulse
+train attenuates the incoming water by ~10⁴×, so it forgets whatever recovered —
+the residual is set by regrowth during the fixed inter-pulse delays (a T1 effect)
+and is essentially TR-independent: CSF residual is 0.59% at TR 2000 and 0.59% at
+TR 5000, even though the available CSF water before the train swings from 25% to
+65%.
+
+**CHESS is the opposite.** Three pulses don't fully saturate, so CHESS keeps TR
+memory: its CSF residual rises from 1.4% to 2.4% between TR 2000 and 5000. For
+CHESS, part of the CSF suppression genuinely is a short-TR gift, and its tip
+angles are TR-specific.
+
+![CSF residual vs TR](assets/wsupp_tr_saturation.png)
+
+(In vivo, CSF also gains a TR-dependent **inflow** term — fresh unsuppressed CSF
+flowing into the slice — that this static model does not capture; it would push
+CSF *up* at longer TR.)
+
+## Bottom line — a B1-insensitive, CSF-clean reference
+
+The figure below is the case in one picture. Across **B1 ±20%** (thin bands), the
+proposed per-pulse design holds a tight, in-band GM/WM residual — a
+**B1-insensitive** reference — while CSF stays suppressed well below it
+(worst-case CSF/GM 0.41 vs 0.78 for the default). The ECC reference is therefore
+built almost entirely from **static GM/WM water**; CSF, which carries the
+pulsatile shot-to-shot phase, contributes little. That is exactly what a clean,
+**pulsation-free ECC phase reference** needs — and the current default, with its
+wider B1 spread and larger relative CSF term, does not deliver.
+
+![Proposed vs default](assets/wsupp_proposed_vs_default.png)
 
 ## Usage
 

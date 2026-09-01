@@ -115,6 +115,10 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--compare-tips", type=_parse_tips, metavar="TIPS",
                     help="Overlay an existing default (grey dashed) for reference, e.g. the "
                          "current sequence's tip angles. Count must match the scheme's pulses.")
+    pl.add_argument("--compare-tr", type=float, metavar="TR",
+                    help="Overlay the same design(s) at a second TR (ms) to show the TR/saturation "
+                         "dependence. Switches the plot to nominal-B1 curves, solid at --tr and "
+                         "dashed at this TR (VAPOR is nearly TR-independent; CHESS is not).")
     pl.add_argument("--out", type=Path, required=True, help="Output PNG path.")
 
     return parser
@@ -179,6 +183,58 @@ def _plot(designs, scheme, tr, out: Path, current=None) -> None:
     print(f"wrote {out}")
 
 
+def _plot_tr(designs, scheme, trs, out: Path, current=None) -> None:
+    """Residual-vs-T1 for each design at each TR (nominal B1), to show the TR/
+    saturation dependence. TRs are distinguished by line style, designs by colour.
+    A multi-pulse VAPOR train fully saturates the incoming water, so its residual
+    is nearly TR-independent; CHESS retains TR memory (CSF residual rises with TR).
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    bands = {"WM": ("#2c7fb5", (800, 1100)), "GM": ("#31a354", (1200, 1500)),
+             "CSF": ("#d95f0e", (3700, 4500))}
+    colors = {"soft": "#1f77b4", "hard": "#d62728", "design": "#1f77b4"}
+    styles = [("-", 2.4), ("--", 1.8), (":", 1.6)]
+    t1s = np.linspace(400, 5200, 420)
+    fig, ax = plt.subplots(figsize=(9.2, 5.6))
+    ax.axhspan(2, 5, color="0.9", zorder=0, label="target 2-5%")
+    ax.axhline(0, color="0.4", lw=0.8)
+    for name, (c, (lo, hi)) in bands.items():
+        ax.axvspan(lo, hi, color=c, alpha=0.12, zorder=0)
+        ax.text((lo + hi) / 2, 7.4, name, ha="center", color=c, fontweight="bold")
+    ymin = -1.5
+
+    def draw(label, tips_deg, col):
+        nonlocal ymin
+        tips = np.asarray(tips_deg) * DEG
+        for (ls, lw), tr in zip(styles, trs):
+            y = residual_curve(tips, scheme, t1s, 1.0, tr) * 100.0
+            ymin = min(ymin, float(y.min()))
+            ax.plot(t1s, y, color=col, lw=lw, ls=ls, label=f"{label} (TR{int(tr)})")
+
+    if current is not None:
+        draw(current[0], current[1], "#6b6b6b")
+    for label, tips_deg in designs:
+        draw(label, tips_deg, colors.get(label, "#1f77b4"))
+
+    style_note = ", ".join(f"{'solid' if i == 0 else 'dashed' if i == 1 else 'dotted'} = TR{int(tr)}"
+                           for i, tr in enumerate(trs))
+    ax.set_title(f"{scheme.name}: residual vs water T1 at different TR (B1 x1.0)\n{style_note}",
+                 fontweight="bold")
+    ax.set_xlabel("water T1 (ms)")
+    ax.set_ylabel("residual water  Mz/M0  (%)")
+    ax.set_ylim(min(-1.5, np.floor(ymin) - 0.3), 8)
+    ax.grid(alpha=0.25)
+    ax.legend(loc="upper right", fontsize=8)
+    fig.tight_layout()
+    out = out.expanduser()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=135)
+    print(f"wrote {out}")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     scheme = SCHEMES[args.scheme]
@@ -222,7 +278,10 @@ def main(argv: list[str] | None = None) -> int:
                       f"pulses, got {len(args.compare_tips)}", file=sys.stderr)
                 return 2
             current = ("current default", args.compare_tips)
-        _plot(designs, scheme, args.tr, args.out, current=current)
+        if args.compare_tr is not None:
+            _plot_tr(designs, scheme, [args.tr, args.compare_tr], args.out, current=current)
+        else:
+            _plot(designs, scheme, args.tr, args.out, current=current)
         return 0
 
     return 1  # pragma: no cover

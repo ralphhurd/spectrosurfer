@@ -118,3 +118,25 @@ def test_cli_plot_compare_tips_wrong_count(tmp_path, capsys):
                    "--tips", "100.3,71.7,122.6", "--compare-tips", "105,80",
                    "--out", str(tmp_path / "x.png")])
     assert rc == 2 and "3 pulses" in capsys.readouterr().err
+
+
+def test_cli_plot_compare_tr(tmp_path):
+    out = tmp_path / "vapor_tr.png"
+    rc = cli_main(["plot", "--scheme", "VAPOR", "--tr", "2000", "--compare-tr", "5000",
+                   "--tips", "60,60,106.7,60,95.1,60,106.7,106.7", "--out", str(out)])
+    assert rc == 0 and out.exists() and out.stat().st_size > 0
+
+
+def test_vapor_tr_independent_chess_not():
+    """VAPOR's multi-pulse train makes its residual ~TR-independent; CHESS retains
+    TR memory (CSF residual rises appreciably with TR)."""
+    v = np.array([60, 60, 106.7, 60, 95.1, 60, 106.7, 106.7]) * DEG
+    c = np.array([100.3, 71.7, 122.6]) * DEG
+    from mrsi_pipeline.wsupp import SCHEMES
+    csf = T1_3T["CSF"].t1_c
+    v2 = steady_state_read(v, SCHEMES["VAPOR"], csf, 1.0, 2000.0)
+    v5 = steady_state_read(v, SCHEMES["VAPOR"], csf, 1.0, 5000.0)
+    c2 = steady_state_read(c, SCHEMES["CHESS"], csf, 1.0, 2000.0)
+    c5 = steady_state_read(c, SCHEMES["CHESS"], csf, 1.0, 5000.0)
+    assert abs(v5 - v2) < 0.01          # VAPOR CSF residual barely moves with TR
+    assert (c5 - c2) > 0.005            # CHESS CSF residual rises with TR

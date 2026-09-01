@@ -31,6 +31,8 @@ FIG = REPO + "/docs/assets/wsupp_chess_design.png"
 FIG_VAPOR = REPO + "/docs/assets/wsupp_vapor_design.png"
 FIG_OPTS = REPO + "/docs/assets/wsupp_vapor_options.png"
 FIG_INPUT = REPO + "/docs/assets/wsupp_vapor_inputflip.png"
+FIG_TR = REPO + "/docs/assets/wsupp_tr_saturation.png"
+FIG_PROP = REPO + "/docs/assets/wsupp_proposed_vs_default.png"
 OUT = REPO + "/docs/Water-Suppression-Design.docx"
 
 # Recommended designs (worst-case over B1 +/-20% and the T1 spread), TR 2000 ms.
@@ -131,6 +133,74 @@ def plot_input_flip(out):
     fig.savefig(out, dpi=135)
 
 
+def plot_tr_saturation(out):
+    """CSF residual vs TR: VAPOR default (flat = no saturation gift) vs CHESS soft
+    (rises with TR = its CSF suppression is partly a short-TR effect)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from mrsi_pipeline.wsupp.model import DEG, steady_state_read
+
+    csf = 4000.0
+    trs = np.linspace(1500, 6000, 120)
+    v = np.array(VAPOR_CUR) * DEG
+    c = np.array(CHESS_SOFT) * DEG
+    fig, ax = plt.subplots(figsize=(9.2, 5.0))
+    ax.plot(trs, [100 * steady_state_read(v, SCHEMES["VAPOR"], csf, 1.0, t) for t in trs],
+            color="#6b6b6b", lw=2.6, label="VAPOR default")
+    ax.plot(trs, [100 * steady_state_read(c, SCHEMES["CHESS"], csf, 1.0, t) for t in trs],
+            color="#1f77b4", lw=2.6, label="CHESS soft")
+    for x in (2000, 5000):
+        ax.axvline(x, color="0.7", ls=":", lw=1.0)
+    ax.set_title("CSF residual vs TR (T1_CSF = 4000 ms, B1 x1.0)\n"
+                 "VAPOR is flat — CSF suppression is NOT a short-TR gift; CHESS rises with TR",
+                 fontweight="bold")
+    ax.set_xlabel("TR (ms)")
+    ax.set_ylabel("CSF residual water  Mz/M0  (%)")
+    ax.set_ylim(0, 3)
+    ax.grid(alpha=0.25)
+    ax.legend(loc="upper left", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(out, dpi=135)
+
+
+def plot_proposed_vs_default(out):
+    """Capstone: proposed per-pulse VAPOR (soft) vs the current default, TR 2000,
+    with B1 +/-20% bands -- the B1-insensitive, parenchyma-dominated reference."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from mrsi_pipeline.wsupp.model import DEG, residual_curve
+
+    proposed = np.array(VAPOR_SOFT) * DEG
+    default = np.array(VAPOR_CUR) * DEG
+    t1s = np.linspace(400, 5200, 420)
+    fig, ax = plt.subplots(figsize=(9.2, 5.4))
+    ax.axhspan(2, 5, color="0.9", zorder=0, label="target residual 2-5%")
+    ax.axhline(0, color="0.4", lw=0.8)
+    for lo, hi, c, n in [(800, 1100, "#2c7fb5", "WM"), (1200, 1500, "#31a354", "GM"),
+                         (3700, 4500, "#d95f0e", "CSF")]:
+        ax.axvspan(lo, hi, color=c, alpha=0.12)
+        ax.text((lo + hi) / 2, 7.4, n, ha="center", color=c, fontweight="bold")
+
+    def draw(tips, col, lab, ls="-"):
+        for b1, lw, a in ((0.8, 0.9, 0.55), (1.0, 2.4, 1.0), (1.2, 0.9, 0.55)):
+            y = residual_curve(tips, SCHEMES["VAPOR"], t1s, b1, 2000.0) * 100.0
+            ax.plot(t1s, y, color=col, lw=lw, ls=ls, alpha=a, label=(lab if b1 == 1.0 else None))
+
+    draw(default, "#6b6b6b", "current default", ls="--")
+    draw(proposed, "#1f77b4", "proposed (per-pulse, soft)")
+    ax.set_title("Proposed per-pulse VAPOR vs. current default (3T, TR 2000)\n"
+                 "thick = B1x1.0, thin = B1 +/-20%", fontweight="bold")
+    ax.set_xlabel("water T1 (ms)")
+    ax.set_ylabel("residual water  Mz/M0  (%)")
+    ax.set_ylim(-1.5, 8)
+    ax.grid(alpha=0.25)
+    ax.legend(loc="upper right", fontsize=9)
+    fig.tight_layout()
+    fig.savefig(out, dpi=135)
+
+
 # Regenerate all figures (TR 2000) so the docx is never stale.
 _plot([("soft", np.array(CHESS_SOFT)), ("hard", np.array(CHESS_HARD))],
       SCHEMES["CHESS"], 2000.0, Path(FIG), current=("current default", np.array(CHESS_CUR)))
@@ -138,6 +208,8 @@ _plot([("soft", np.array(VAPOR_SOFT)), ("hard", np.array(VAPOR_HARD))],
       SCHEMES["VAPOR"], 2000.0, Path(FIG_VAPOR), current=("current default", np.array(VAPOR_CUR)))
 plot_options(FIG_OPTS)
 plot_input_flip(FIG_INPUT)
+plot_tr_saturation(FIG_TR)
+plot_proposed_vs_default(FIG_PROP)
 
 INK = RGBColor(0x1A, 0x1A, 0x1A)
 ACCENT = RGBColor(0x1F, 0x4E, 0x79)
@@ -440,6 +512,46 @@ run(p, ". At nominal B₁ it is reasonable (GM +2.3%, WM +2.6%, CSF +1.2%), but 
        "GM/WM residual swings from +2.4% down through zero to −3.7% — a sign flip is a 180° error in "
        "the ECC phase reference. The redesign stays positive and in-band across the whole B₁ range.")
 
+# ---- CSF suppression and TR ----
+heading(doc, "Is the CSF suppression a short-TR effect?")
+p = para(doc)
+run(p, "A reasonable worry: is CSF’s low residual just a gift of short TR — at TR 2000, CSF "
+       "(T₁ ≈ 4 s) barely recovers between shots? For VAPOR, ")
+run(p, "no", bold=True)
+run(p, ". Its eight-pulse train attenuates the incoming water by ~10⁴×, so it forgets whatever "
+       "recovered — the residual is set by regrowth during the fixed inter-pulse delays (a T₁ effect) "
+       "and is essentially TR-independent: CSF residual is 0.59% at TR 2000 and 0.59% at TR 5000, even "
+       "though the available CSF water before the train swings from 25% to 65%.")
+p = para(doc)
+run(p, "CHESS is the opposite. ", bold=True)
+run(p, "Three pulses do not fully saturate, so CHESS keeps TR memory: its CSF residual rises from "
+       "1.4% to 2.4% between TR 2000 and 5000. For CHESS, part of the CSF suppression genuinely is a "
+       "short-TR gift, and the tip angles are TR-specific.")
+figure_block(doc, FIG_TR,
+    "CSF residual vs TR. VAPOR (grey) is flat — its CSF suppression is not a short-TR effect. CHESS "
+    "(blue) rises with TR, so part of its CSF suppression is saturation. (In vivo, CSF also gains a "
+    "TR-dependent inflow term — fresh unsuppressed CSF — that this static model does not capture.)")
+
+# ---- bottom line ----
+heading(doc, "Bottom line — a B₁-insensitive, CSF-clean reference")
+p = para(doc)
+run(p, "The figure below is the case in one picture. Across ")
+run(p, "B₁ ±20%", bold=True)
+run(p, " (thin bands), the proposed per-pulse design holds a tight, in-band GM/WM residual — a ")
+run(p, "B₁-insensitive", bold=True)
+run(p, " reference — while CSF stays suppressed well below it (worst-case CSF/GM 0.41 vs 0.78 for "
+       "the default). The ECC reference is therefore built almost entirely from ")
+run(p, "static GM/WM water", bold=True)
+run(p, "; CSF, which carries the pulsatile shot-to-shot phase, contributes little. That is exactly "
+       "what a clean, ")
+run(p, "pulsation-free ECC phase reference", bold=True)
+run(p, " needs — and the current default, with its wider B₁ spread and larger relative CSF term, "
+       "does not deliver.")
+figure_block(doc, FIG_PROP,
+    "Proposed per-pulse VAPOR (blue) vs. current default (grey dashed), TR 2000. The proposed design "
+    "keeps GM/WM in the 2–5% band with a tight B₁ ±20% spread; the default sits lower and drifts more. "
+    "In the CSF band both are low, but the proposed holds a higher parenchyma-to-CSF ratio across B₁.")
+
 # ---- caveats ----
 heading(doc, "Two honest caveats")
 p = bullet(doc)
@@ -448,9 +560,11 @@ run(p, "The residual-vs-T₁ curve is monotone in this regime, so “null” mea
        "not a designed zero-crossing. That tail is the T₁ selectivity VAPOR lacks. A true zero-crossing null "
        "is possible with an over-flip design but costs GM/WM headroom.")
 p = bullet(doc)
-run(p, "TR-specific. ", bold=True)
-run(p, "Part of the CSF suppression is a gift of TR/T₁(CSF): CSF nulls deeper at shorter TR, and GM/WM "
-       "residual tracks with it. Retune the tip angles if the working TR is not 2000 ms.")
+run(p, "TR — scheme-specific. ", bold=True)
+run(p, "VAPOR’s residual is essentially TR-independent (its train saturates the incoming water); "
+       "CHESS’s is not — its CSF suppression is partly a short-TR effect, so retune the CHESS angles "
+       "if TR changes (see the section above). In vivo, CSF additionally has a TR-dependent inflow "
+       "term this static model omits.")
 
 # ---- reproducing ----
 heading(doc, "Reproducing this")
