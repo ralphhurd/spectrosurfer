@@ -613,7 +613,7 @@ def _compare_estimators(pipeline, config, noise, regional, out_root: Path,
     """
     import dataclasses
 
-    from ..lcmodel.compare import compare_estimators, summary
+    from ..lcmodel.compare import KEY_TEXT, compare_estimators, summary
     from ..pipeline import run_pipeline
     from ..reporting.writer import format_frame
 
@@ -633,8 +633,14 @@ def _compare_estimators(pipeline, config, noise, regional, out_root: Path,
     # 3 dp: these are differences between two estimates of the same ratio, and
     # the raw floats carry 16 places of arithmetic noise (0.010500000000000065).
     format_frame(comparison, decimals=3).to_csv(out, index=False)
+    # The key travels with the table. Column names say which estimator they
+    # came from, but "which is bigger and why" does not fit in a header, and
+    # neither does the clash with regional_results.csv's ``_af``.
+    key = out_root / f"{scan_id}_estimator_comparison_key.txt"
+    key.write_text(KEY_TEXT)
     print(f"# estimators: {summary(comparison)}", file=sys.stderr)
     print(f"wrote {out}", file=sys.stderr)
+    print(f"wrote {key}", file=sys.stderr)
 
 
 def _plot_voxels(args, fids, grid, template, out_root: Path, scan_id: str) -> None:
