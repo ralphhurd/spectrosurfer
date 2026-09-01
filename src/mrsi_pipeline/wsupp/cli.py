@@ -121,6 +121,24 @@ def build_parser() -> argparse.ArgumentParser:
                          "dashed at this TR (VAPOR is nearly TR-independent; CHESS is not).")
     pl.add_argument("--out", type=Path, required=True, help="Output PNG path.")
 
+    mp = subs.add_parser("map", help="Off-resonance x B1 inversion map for one design at one T1.")
+    mp.add_argument("--scheme", choices=sorted(SCHEMES), default="CHESS")
+    mp.add_argument("--tr", type=float, default=2000.0, help="Repetition time (ms).")
+    mp.add_argument("--tips", required=True, type=_parse_tips,
+                    help="The design to map (deg). Count must match the scheme's pulses.")
+    mp.add_argument("--t1-ms", type=float, default=4000.0,
+                    help="Single water T1 (ms) to map at. Default 4000 (CSF), where inversion "
+                         "matters most for the ECC reference.")
+    mp.add_argument("--df-max", type=float, default=60.0,
+                    help="Off-resonance half-range (Hz); the map spans -df-max..+df-max.")
+    mp.add_argument("--pulse-ms", type=float, default=25.0,
+                    help="RF pulse duration (ms); sets the off-resonance bandwidth (~1/pulse). "
+                         "Hard-pulse approximation — captures the trend, not the exact shaped "
+                         "profile. df=0 is exact for any value.")
+    mp.add_argument("--b1-lo", type=float, default=0.7, help="Lowest B1 scale on the map.")
+    mp.add_argument("--b1-hi", type=float, default=1.4, help="Highest B1 scale on the map.")
+    mp.add_argument("--out", type=Path, required=True, help="Output PNG path.")
+
     return parser
 
 
@@ -235,11 +253,67 @@ def _plot_tr(designs, scheme, trs, out: Path, current=None) -> None:
     print(f"wrote {out}")
 
 
+def _plot_map(tips_deg, scheme, t1_ms, tr, df_max, pulse_ms, b1_lo, b1_hi, out: Path) -> float:
+    """Heat-map of residual water over off-resonance (Δf) x B1 for one design and
+    one water T1. Blue is inverted (Mz < 0). Returns the inverted-area fraction (%).
+
+    This is the diagnostic for "inverted, over-rotated water": CHESS crosses its
+    null into inversion at raised B1 (an on-resonance effect, widened by Δf);
+    VAPOR's multi-pulse train resists inversion far better.
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.colors import TwoSlopeNorm
+
+    tips = np.asarray(tips_deg) * DEG
+    dfs = np.linspace(-df_max, df_max, 121)
+    b1s = np.linspace(b1_lo, b1_hi, 121)
+    z = np.array([[100.0 * steady_state_read(tips, scheme, t1_ms, b1, tr,
+                                             df_hz=df, pulse_ms=pulse_ms)
+                   for df in dfs] for b1 in b1s])
+    inverted = float((z < 0).mean() * 100.0)
+
+    vmax = 8.0
+    norm = TwoSlopeNorm(vmin=min(-1.0, float(z.min())), vcenter=0.0, vmax=vmax)
+    fig, ax = plt.subplots(figsize=(9.0, 5.6))
+    pc = ax.pcolormesh(dfs, b1s, np.clip(z, None, vmax), cmap="RdBu_r", norm=norm, shading="auto")
+    cb = fig.colorbar(pc, ax=ax, extend="max")
+    cb.set_label("residual water  Mz/M0  (%)")
+    if z.min() < 0 < z.max():
+        cs = ax.contour(dfs, b1s, z, levels=[0.0], colors="k", linewidths=1.6)
+        ax.clabel(cs, fmt="null (Mz=0)", fontsize=8)
+    ax.axhline(1.0, color="0.25", ls=":", lw=1.0)
+    ax.axvline(0.0, color="0.25", ls=":", lw=1.0)
+    ax.set_title(f"{scheme.name}: residual over off-resonance × B1  "
+                 f"(T1={t1_ms:.0f} ms, TR={tr:.0f}, pulse {pulse_ms:.0f} ms)\n"
+                 f"blue = inverted (Mz<0) — {inverted:.0f}% of this Δf×B1 box inverts",
+                 fontweight="bold")
+    ax.set_xlabel("water off-resonance  Δf  (Hz)")
+    ax.set_ylabel("B1 scale")
+    fig.tight_layout()
+    out = out.expanduser()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=135)
+    print(f"wrote {out}  (inverted fraction {inverted:.1f}%)")
+    return inverted
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     scheme = SCHEMES[args.scheme]
     tissues = _apply_t1_overrides(getattr(args, "t1", None))
-    b1s = np.linspace(1.0 - args.b1_spread, 1.0 + args.b1_spread, 5)
+    spread = getattr(args, "b1_spread", 0.2)
+    b1s = np.linspace(1.0 - spread, 1.0 + spread, 5)
+
+    if args.cmd == "map":
+        if len(args.tips) != scheme.n_pulses:
+            print(f"error: {scheme.name} has {scheme.n_pulses} pulses, "
+                  f"got {len(args.tips)} tip angles", file=sys.stderr)
+            return 2
+        _plot_map(args.tips, scheme, args.t1_ms, args.tr, args.df_max, args.pulse_ms,
+                  args.b1_lo, args.b1_hi, args.out)
+        return 0
 
     if args.cmd == "evaluate":
         if len(args.tips) != scheme.n_pulses:

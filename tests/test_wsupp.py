@@ -120,6 +120,36 @@ def test_cli_plot_compare_tips_wrong_count(tmp_path, capsys):
     assert rc == 2 and "3 pulses" in capsys.readouterr().err
 
 
+def test_offresonance_df0_matches_onres():
+    """df=0 must reproduce the on-resonance model exactly, for any pulse_ms."""
+    tips = SOFT_TIPS * DEG
+    on = steady_state_read(tips, CHESS, 1350.0, 1.0, 2000.0)
+    off0a = steady_state_read(tips, CHESS, 1350.0, 1.0, 2000.0, df_hz=0.0, pulse_ms=25.0)
+    off0b = steady_state_read(tips, CHESS, 1350.0, 1.0, 2000.0, df_hz=0.0, pulse_ms=40.0)
+    assert abs(on - off0a) < 1e-12 and abs(on - off0b) < 1e-12
+
+
+def test_offresonance_changes_residual():
+    """A nonzero Δf changes the residual (water drifts toward the pulse stop-band)."""
+    tips = np.array([60, 60, 106.7, 60, 95.1, 60, 106.7, 106.7]) * DEG
+    on = steady_state_read(tips, SCHEMES["VAPOR"], 4000.0, 1.0, 2000.0, df_hz=0.0)
+    off = steady_state_read(tips, SCHEMES["VAPOR"], 4000.0, 1.0, 2000.0, df_hz=25.0, pulse_ms=25.0)
+    assert abs(off - on) > 0.005
+
+
+def test_cli_map_writes_png(tmp_path):
+    out = tmp_path / "chess_map.png"
+    rc = cli_main(["map", "--scheme", "CHESS", "--tr", "2000",
+                   "--tips", "105,80,145", "--t1-ms", "1350", "--out", str(out)])
+    assert rc == 0 and out.exists() and out.stat().st_size > 0
+
+
+def test_cli_map_wrong_pulse_count(tmp_path, capsys):
+    rc = cli_main(["map", "--scheme", "VAPOR", "--tr", "2000",
+                   "--tips", "60,60,106.7", "--out", str(tmp_path / "x.png")])
+    assert rc == 2 and "8 pulses" in capsys.readouterr().err
+
+
 def test_cli_plot_compare_tr(tmp_path):
     out = tmp_path / "vapor_tr.png"
     rc = cli_main(["plot", "--scheme", "VAPOR", "--tr", "2000", "--compare-tr", "5000",

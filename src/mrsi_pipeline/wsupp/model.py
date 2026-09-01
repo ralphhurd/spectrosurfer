@@ -105,6 +105,8 @@ def steady_state_read(
     *,
     beta_exc: float = 90.0 * DEG,
     n_iter: int = 120,
+    df_hz: float = 0.0,
+    pulse_ms: float = 25.0,
 ) -> float:
     """Residual water fraction ``m_R`` at the read point, in steady state.
 
@@ -112,19 +114,45 @@ def steady_state_read(
     ``b1`` scales every tip angle (and the excitation) -- it is the transmit
     field relative to nominal, tissue-independent within a voxel. Convergence is
     geometric and complete well before ``n_iter`` even for CSF (checked to 1e-4).
+
+    ``df_hz`` is the water off-resonance (B0 offset / flow shift). On-resonance
+    each spoiled pulse takes ``Mz -> Mz cos(beta b1)``; off-resonance the pulse
+    rotates about a tilted effective field, so ``Mz -> Mz (sin^2 t + cos^2 t
+    cos Phi)`` with ``Phi = hypot(beta b1, w)`` and ``w = 2 pi df pulse_ms`` the
+    z-rotation accumulated during the pulse (``pulse_ms`` = RF pulse duration).
+    This is a hard-pulse (rectangular) approximation -- it captures the
+    off-resonance trend, not the exact profile of the real shaped pulses. At
+    ``df_hz = 0`` it is identical to the on-resonance model for any ``pulse_ms``.
+    Spoiling is still assumed perfect, so free precession between pulses does not
+    enter; the off-resonance effect is the tilted rotation during each pulse.
     """
     tips = np.asarray(tips, dtype=float)
     delays = scheme.delays_ms
     t_free = max(tr_ms - scheme.train_ms, 0.0)
+    w = 2.0 * np.pi * df_hz * (pulse_ms / 1000.0)  # rad accrued during a pulse
     m = 0.0  # start just after excitation; iterate to steady state
     for _ in range(n_iter):
         m = 1.0 - (1.0 - m) * np.exp(-t_free / t1_ms)
         for beta, tau in zip(tips, delays):
-            m = m * np.cos(beta * b1)
+            m = m * _mz_pulse_factor(beta * b1, w)
             m = 1.0 - (1.0 - m) * np.exp(-tau / t1_ms)
         m_r = m
         m = m_r * np.cos(beta_exc * b1)
     return float(m_r)
+
+
+def _mz_pulse_factor(beta_b1: float, w: float) -> float:
+    """Longitudinal attenuation of a spoiled rectangular pulse (effective field).
+
+    ``beta_b1`` is the on-resonance flip (rad); ``w`` the off-resonance rotation
+    accrued during the pulse (rad). Returns ``Mz_after / Mz_before``. Reduces to
+    ``cos(beta_b1)`` when ``w = 0``.
+    """
+    phi = float(np.hypot(beta_b1, w))
+    if phi == 0.0:
+        return 1.0
+    cos_t2 = (beta_b1 / phi) ** 2  # cos^2(theta), theta = atan2(w, beta_b1)
+    return (1.0 - cos_t2) + cos_t2 * np.cos(phi)
 
 
 def residual_curve(
@@ -133,10 +161,13 @@ def residual_curve(
     t1_grid_ms: np.ndarray,
     b1: float,
     tr_ms: float,
+    df_hz: float = 0.0,
+    pulse_ms: float = 25.0,
 ) -> np.ndarray:
     """``m_R`` as a function of water T1 over ``t1_grid_ms`` (fraction, not %)."""
     return np.array(
-        [steady_state_read(tips, scheme, t, b1, tr_ms) for t in np.asarray(t1_grid_ms)]
+        [steady_state_read(tips, scheme, t, b1, tr_ms, df_hz=df_hz, pulse_ms=pulse_ms)
+         for t in np.asarray(t1_grid_ms)]
     )
 
 
