@@ -209,8 +209,9 @@ If you downloaded a ZIP, download the newer ZIP and re-run `uv sync`.
     mkdir -p ~/Desktop/local_lcmodel/basis-sets
     mv ~/Downloads/slaser_30ms_37c_no_mm_pol_Oct_22.basis ~/Desktop/local_lcmodel/basis-sets/
     ```
-  - **Preferred** — store the file anywhere and point `$MRSI_BASIS` at it (add to
-    `~/.zshrc` so it persists), or pass `--basis /path/to/file.basis` per run:
+  - **Preferred** — store the file anywhere and point `$MRSI_BASIS` at it (add it to
+    your login shell's profile so it persists — see *Environment variables don't
+    take effect* below), or pass `--basis /path/to/file.basis` per run:
     ```bash
     echo 'export MRSI_BASIS="$HOME/basis-sets/slaser_30ms_37c_no_mm_pol_Oct_22.basis"' >> ~/.zshrc
     source ~/.zshrc
@@ -218,6 +219,38 @@ If you downloaded a ZIP, download the newer ZIP and re-run `uv sync`.
   The basis must match the acquisition (sLASER 30 ms, 37 °C, no-MM); a basis for a
   different sequence/TE/field will still fit and be wrong. See
   [docs/server_install.md](docs/server_install.md) §4 for details.
+- **FastSurfer: `could not import torch`** — FastSurfer needs its own Python
+  environment with `torch` (a FastSurfer dependency, not a pipeline one). Create a
+  venv *inside* the FastSurfer checkout so `mrsi-segment` finds it there before
+  falling back to the pipeline's env, which has no torch:
+  ```bash
+  cd "$FASTSURFER_HOME"           # your FastSurfer checkout
+  uv venv --python 3.12
+  uv pip sync requirements.txt --python .venv/bin/python
+  ```
+  See [docs/server_install.md](docs/server_install.md) §5.
+- **macOS: leave the Anatomy tab's Device on `cpu`.** On Apple Silicon, torch
+  reports the MPS GPU as available, but FastSurfer here is only wired up for `cpu`
+  or `cuda` — selecting `mps` is not supported, even though it may appear to work.
+- **`LCModel binary not found` on macOS** — LCModel ships no official Mac build, but
+  it is free (BSD) and builds from source. On Apple Silicon without Homebrew or admin
+  rights, get a Fortran compiler from conda-forge:
+  ```bash
+  conda create -n lcmodel-build -c conda-forge fortran-compiler compilers -y
+  git clone https://github.com/eborisch/LCModel.git ~/LCModel
+  conda run -n lcmodel-build gfortran -ffpe-summary=none -std=legacy -O3 \
+      -static-libgfortran -static-libgcc ~/LCModel/LCModel.f -o ~/LCModel/LCModel
+  ```
+  `~/LCModel/LCModel` is where the pipeline looks by default (no env var needed). The
+  conda compiler produces an x86-64 binary (runs under Rosetta 2), and `libquadmath`
+  stays dynamically linked from the `lcmodel-build` env — so don't delete that conda
+  env. See [docs/server_install.md](docs/server_install.md) §4.
+- **Environment variables "don't take effect" / the GUI ignores them** — add exports
+  to the profile your *login shell* actually reads: `~/.zshrc` for zsh, `~/.bash_profile`
+  for bash (check with `dscl . -read ~/ UserShell` on macOS, or `echo $SHELL`). A
+  `~/.zshrc` is silently ignored if your login shell is bash. After editing it,
+  **relaunch the GUI from a brand-new terminal** — a window that was already open keeps
+  its old environment.
 
 
 
