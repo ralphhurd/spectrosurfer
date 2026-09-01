@@ -24,7 +24,7 @@ from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
 
 from mrsi_pipeline.wsupp import SCHEMES
-from mrsi_pipeline.wsupp.cli import _plot  # regenerate the figures from the library
+from mrsi_pipeline.wsupp.cli import _plot, _plot_map  # regenerate figures from the library
 
 REPO = str(Path(__file__).resolve().parent.parent)
 FIG = REPO + "/docs/assets/wsupp_chess_design.png"
@@ -33,6 +33,8 @@ FIG_OPTS = REPO + "/docs/assets/wsupp_vapor_options.png"
 FIG_INPUT = REPO + "/docs/assets/wsupp_vapor_inputflip.png"
 FIG_TR = REPO + "/docs/assets/wsupp_tr_saturation.png"
 FIG_PROP = REPO + "/docs/assets/wsupp_proposed_vs_default.png"
+FIG_MAP_CHESS = REPO + "/docs/assets/wsupp_map_chess.png"
+FIG_MAP_VAPOR = REPO + "/docs/assets/wsupp_map_vapor.png"
 OUT = REPO + "/docs/Water-Suppression-Design.docx"
 
 # Recommended designs (worst-case over B1 +/-20% and the T1 spread), TR 2000 ms.
@@ -210,6 +212,9 @@ plot_options(FIG_OPTS)
 plot_input_flip(FIG_INPUT)
 plot_tr_saturation(FIG_TR)
 plot_proposed_vs_default(FIG_PROP)
+# Off-resonance x B1 inversion maps at GM T1 (where the ECC-reference parenchyma lives).
+_plot_map(CHESS_CUR, SCHEMES["CHESS"], 1350.0, 2000.0, 60.0, 25.0, 0.7, 1.4, Path(FIG_MAP_CHESS))
+_plot_map(VAPOR_SOFT, SCHEMES["VAPOR"], 1350.0, 2000.0, 60.0, 25.0, 0.7, 1.4, Path(FIG_MAP_VAPOR))
 
 INK = RGBColor(0x1A, 0x1A, 0x1A)
 ACCENT = RGBColor(0x1F, 0x4E, 0x79)
@@ -511,6 +516,32 @@ run(p, "not B₁-robust", bold=True)
 run(p, ". At nominal B₁ it is reasonable (GM +2.3%, WM +2.6%, CSF +1.2%), but across B₁ ±20% the "
        "GM/WM residual swings from +2.4% down through zero to −3.7% — a sign flip is a 180° error in "
        "the ECC phase reference. The redesign stays positive and in-band across the whole B₁ range.")
+
+# ---- inversion maps ----
+heading(doc, "Off-resonance and B₁: where the water inverts")
+p = para(doc)
+run(p, "The concern that started this — ")
+run(p, "inverted, over-rotated water", bold=True)
+run(p, " — is a CHESS effect, and the map locates it. At one water T₁ (GM, 1350 ms) it sweeps the "
+       "residual over off-resonance (Δf) and B₁. For the current CHESS default, an ")
+run(p, "inverted lobe", bold=True)
+run(p, " (blue, Mz<0) opens at raised B₁ near resonance: the water is over-rotated past its null. "
+       "That is a B₁-hotspot effect, not off-resonance itself — beyond ~±18 Hz the water simply "
+       "escapes suppression (dark red). About 4.5% of this Δf×B₁ box inverts.")
+figure_block(doc, FIG_MAP_CHESS,
+    "CHESS default (105, 80, 145°): residual over off-resonance × B₁ at GM T₁. The blue lobe (Mz<0, "
+    "inside the null contour) is the over-rotated, inverted water — it appears where B₁ is high, near "
+    "resonance.")
+p = para(doc)
+run(p, "The proposed per-pulse VAPOR, on the same axes, inverts ")
+run(p, "nowhere", bold=True)
+run(p, " in the box — 0% — and its low-residual band is vertical, i.e. B₁-insensitive. That is the "
+       "robustness that keeps the ECC reference upright across B₁ inhomogeneity, off-resonance, and "
+       "pulsatile shifts — the multi-pulse train has no over-rotation lobe to fall into.")
+figure_block(doc, FIG_MAP_VAPOR,
+    "Proposed per-pulse VAPOR: same axes. No inversion anywhere (0% of the box); the low-residual band "
+    "is B₁-insensitive. The off-resonance width is set by the RF pulse duration (25 ms here, ~40 Hz) "
+    "and is a hard-pulse approximation; Δf=0 is exact.")
 
 # ---- CSF suppression and TR ----
 heading(doc, "Is the CSF suppression a short-TR effect?")

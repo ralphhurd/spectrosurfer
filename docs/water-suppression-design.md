@@ -157,6 +157,29 @@ across B1 ±20% the GM/WM residual swings from +2.4% through zero to −3.7% —
 flip is a 180° error in the ECC phase reference. The redesign stays positive and
 in-band across the whole B1 range.
 
+## Off-resonance and B1: where the water inverts
+
+The concern that started this — **inverted, over-rotated water** — is a CHESS
+effect, and the map locates it. At one water T1 (GM, 1350 ms) it sweeps the
+residual over off-resonance (Δf) and B1. For the current CHESS default, an
+**inverted lobe** (blue, Mz<0) opens at raised B1 near resonance: the water is
+over-rotated past its null. That is a B1-hotspot effect, not off-resonance itself
+— beyond ~±18 Hz the water simply escapes suppression (dark red). About 4.5% of
+this Δf×B1 box inverts.
+
+![CHESS inversion map](assets/wsupp_map_chess.png)
+
+The proposed per-pulse VAPOR, on the same axes, inverts **nowhere** in the box —
+0% — and its low-residual band is vertical, i.e. B1-insensitive. That is the
+robustness that keeps the ECC reference upright across B1 inhomogeneity,
+off-resonance, and pulsatile shifts.
+
+![VAPOR inversion map](assets/wsupp_map_vapor.png)
+
+(The off-resonance width is set by the RF pulse duration — 25 ms here, ~40 Hz
+bandwidth — and is a hard-pulse approximation; Δf=0 is exact. Tune `--pulse-ms`
+to the real pulse to match a specific sequence.)
+
 ## Is the CSF suppression a short-TR effect?
 
 A reasonable worry: is CSF's low residual just a gift of short TR — at TR 2000,
@@ -209,6 +232,13 @@ mrsi-wsupp plot --scheme VAPOR --tr 2000 --out vapor_design.png
 # overlay the current default (grey dashed) for comparison
 mrsi-wsupp plot --scheme CHESS --tr 2000 --compare-tips 105,80,145 \
     --out chess_vs_current.png
+
+# residual at two TRs (TR/saturation dependence)
+mrsi-wsupp plot --scheme VAPOR --tr 2000 --compare-tr 5000 \
+    --tips 60,60,106.7,60,95.1,60,106.7,106.7 --out vapor_tr.png
+
+# off-resonance x B1 inversion map for one design at one T1
+mrsi-wsupp map --scheme CHESS --tips 105,80,145 --t1-ms 1350 --out chess_map.png
 ```
 
 Override T1 references with `--t1 NAME:CENTRAL:LO:HI` (repeatable), the B1 range
