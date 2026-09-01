@@ -444,12 +444,13 @@ def main(argv: list[str] | None = None,
                    f"fitting region {done}/{total} ({region})")
 
         report(joined, "combining regions")
-        regional = _fit_regions(args, pipeline, config.gates, fids, template,
-                                out_root, scan_id,
-                                sw=result.layout.spectral_width,
-                                hzppm=result.hzppm, progress=on_region)
-        if regional is not None:
-            _compare_estimators(pipeline, config, noise, regional, out_root,
+        fitted = _fit_regions(args, pipeline, config.gates, fids, template,
+                              out_root, scan_id,
+                              sw=result.layout.spectral_width,
+                              hzppm=result.hzppm, progress=on_region)
+        if fitted is not None:
+            # ⚠️ The comparison gets the UNNARROWED frame; see _fit_regions.
+            _compare_estimators(pipeline, config, noise, fitted[1], out_root,
                                 scan_id)
 
     if args.plot_voxels:
@@ -540,7 +541,13 @@ def _write_gate_report(pipeline, gates, out_root: Path, scan_id: str) -> Path:
 
 def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id: str,
                  sw: float, hzppm: float, progress=None):
-    """Per-anatomy average-then-fit, with plots (§3.1, §3.7)."""
+    """Per-anatomy average-then-fit, with plots (§3.1, §3.7).
+
+    Returns ``(reported, all_metabolites)`` — the first narrowed to the
+    configured metabolite set and written to ``<scan>_regional_results.csv``,
+    the second the same fits unnarrowed, for the estimator comparison. ``None``
+    when no region had sub-voxels passing the gates.
+    """
     from ..lcmodel.regional import (
         combine_regions, fit_regions, summary_frame, write_manifest,
     )
@@ -565,7 +572,7 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
                           progress=progress)
     if not results:
         print("# no region had sub-voxels passing the gates", file=sys.stderr)
-        return
+        return None
 
     write_manifest(regions_dir / f"{scan_id}_regions.csv", combos, results)
     frame = summary_frame(combos, results, pipeline.metabolites)
@@ -574,6 +581,16 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
             decimals_for("effective_voxels"))
     )
     frame.to_csv(out_root / f"{scan_id}_regional_results.csv", index=False)
+    # 🔑 The SAME fits, unfiltered, for the estimator comparison. RH: default
+    # that table to every metabolite -- it is consulted at study DESIGN time,
+    # when the question is which metabolites this acquisition can support, and
+    # answering it from the reporting set would beg the question. No refit: the
+    # regional results already hold every metabolite LCModel returned, and
+    # summary_frame(..., None) simply stops narrowing them.
+    frame_all = summary_frame(combos, results, None).assign(
+        effective_voxels=lambda f: f["effective_voxels"].round(
+            decimals_for("effective_voxels"))
+    )
     rendered = len(list(regions_dir.glob(f"{scan_id}_*.png")))
     print(f"# regional fits: {len(results)} regions, {rendered} plots -> {regions_dir}",
           file=sys.stderr)
@@ -590,7 +607,7 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
               f"the sum is phase-aligned, but check the acquisition",
               file=sys.stderr)
     print(frame.to_string(index=False))
-    return frame
+    return frame, frame_all
 
 
 
@@ -617,12 +634,21 @@ def _compare_estimators(pipeline, config, noise, regional, out_root: Path,
     from ..pipeline import run_pipeline
     from ..reporting.writer import format_frame
 
-    per_voxel = pipeline.results
+    # 🔑 EVERY metabolite, not the reporting set. RH: this table is consulted at
+    # study DESIGN time -- "which metabolites can this acquisition support?" --
+    # and narrowing it to the metabolites already chosen for reporting would
+    # answer a different question. Long, and that is accepted: it is not a file
+    # read on every run. The regional side is widened the same way, in
+    # _fit_regions, so both estimators still cover the same rows.
+    matched = dataclasses.replace(config.gates, metab_crlb_limit=None)
+    per_voxel = run_pipeline(
+        dataclasses.replace(config, gates=matched, metabolite_set="all"),
+        spatial_noise=noise,
+    ).results
     if config.gates.metab_crlb_limit is not None:
-        matched = dataclasses.replace(config.gates, metab_crlb_limit=None)
-        per_voxel = run_pipeline(
-            dataclasses.replace(config, gates=matched), spatial_noise=noise
-        ).results
+        # ⚠️ Both sides must be selected the same way; see this function's
+        # docstring. The regional path never gates on the metabolite under
+        # study, so leaving the gate on here would measure the selection rule.
         print("# estimator comparison re-aggregated without the metabolite gate, "
               "to match the regional path's selection", file=sys.stderr)
 
