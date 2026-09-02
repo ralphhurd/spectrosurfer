@@ -46,9 +46,26 @@ from .truth import GroundTruth
 #: composition rather than a 0 -> 1 ramp; see the module docstring.
 DEFAULT_SCALES = (0.6, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5)
 
+#: Per-metabolite titration ladders. Glu uses DEFAULT_SCALES (physiological
+#: spread, never 0). GABA deliberately runs from ZERO upward: at the testcsi53
+#: reference GABA is ~0.14/tCr, so 0.0 -> 3.0x spans ~0 - 0.42/tCr, and the
+#: near-zero rungs are the *point* -- detectability and the soft-non-negativity
+#: floor at low GABA are exactly what the titration is asked to measure, not a
+#: hazard to avoid as they are for a well-determined metabolite like Glu.
+DEFAULT_SCALES_BY_METABOLITE: dict[str, tuple[float, ...]] = {
+    "GABA": (0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0),
+}
+
 #: Metabolites watched for crosstalk. Gln first: it is Glu's near-degenerate
 #: partner, so Glu taken from Gln leaves Glx flat while Glu itself is wrong.
 CROSSTALK = ("Gln", "Glu+Gln", "NAA", "MYO", "GPC", "Tau")
+
+#: GABA's 3T overlap partners: Glu/Gln (it sits under Glx), NAA, MYO, Tau, and
+#: GSH near 3.0. Unedited sLASER cannot separate GABA from these per voxel, so a
+#: negative slope here is GABA being traded against a neighbour.
+CROSSTALK_BY_METABOLITE: dict[str, tuple[str, ...]] = {
+    "GABA": ("Glu", "Gln", "Glu+Gln", "NAA", "MYO", "Tau", "GSH"),
+}
 
 
 @dataclass
@@ -76,7 +93,7 @@ def run_arm2(
     dwell: float,
     hzppm: float,
     metabolite: str = "Glu",
-    scales: tuple[float, ...] = DEFAULT_SCALES,
+    scales: tuple[float, ...] | None = None,
     linewidths: tuple[float, ...] = (0.03, 0.05),
     # ⚠️ Rescaled 2026-08-09, and widened from 2 levels to 5. The old pair
     # (4e-4, 1.6e-3) lands at single-voxel S/N **105 and 69** once the inverted
@@ -112,6 +129,8 @@ def run_arm2(
     """Titrate one metabolite and fit the response."""
     from concurrent.futures import ThreadPoolExecutor
 
+    if scales is None:
+        scales = DEFAULT_SCALES_BY_METABOLITE.get(metabolite, DEFAULT_SCALES)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     cutoff, kt = sage_parameters(DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT,
@@ -234,13 +253,16 @@ def response(points: list[TitrationPoint], metabolite: str = "Glu"
 
 
 def crosstalk(points: list[TitrationPoint], metabolite: str = "Glu",
-              names: tuple[str, ...] = CROSSTALK) -> dict[str, float]:
+              names: tuple[str, ...] | None = None) -> dict[str, float]:
     """Slope of each other metabolite against the titrated one, in tCr units.
 
     Zero is correct: scaling Glu must not move Gln. A negative slope on Gln is
     the signature of the two trading against each other, which leaves Glx flat
-    while Glu itself is wrong.
+    while Glu itself is wrong. ``names`` defaults to the titrated metabolite's
+    own overlap partners (:data:`CROSSTALK_BY_METABOLITE`, else :data:`CROSSTALK`).
     """
+    if names is None:
+        names = CROSSTALK_BY_METABOLITE.get(metabolite, CROSSTALK)
     x = np.array([p.truth_ratios[metabolite] for p in points])
     out = {}
     for name in names:

@@ -5,8 +5,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from mrsi_pipeline.sim.arm2 import (CROSSTALK, DEFAULT_SCALES, TitrationPoint,
-                                    crosstalk, response, write_points)
+from mrsi_pipeline.sim.arm2 import (CROSSTALK, CROSSTALK_BY_METABOLITE,
+                                    DEFAULT_SCALES, DEFAULT_SCALES_BY_METABOLITE,
+                                    TitrationPoint, crosstalk, response,
+                                    write_points)
 
 
 def _points(slope=1.0, intercept=0.0, quad=0.0, gln_slope=0.0, n=8):
@@ -74,6 +76,31 @@ def test_the_swept_range_is_physiological_not_down_to_zero():
     assert min(DEFAULT_SCALES) >= 0.5
     assert 1.0 in DEFAULT_SCALES
     assert max(DEFAULT_SCALES) <= 2.0
+
+
+def test_gaba_titration_runs_from_zero_up():
+    """Unlike Glu, GABA is titrated from 0 upward — detectability and the
+    non-negativity floor at low GABA are the point, so the near-zero rungs stay."""
+    scales = DEFAULT_SCALES_BY_METABOLITE["GABA"]
+    assert min(scales) == 0.0                      # zero GABA is a real endpoint
+    assert max(scales) >= 2.8                       # up to ~0.4/tCr at ref 0.14
+    assert scales != DEFAULT_SCALES                 # not the Glu ladder
+
+
+def test_gaba_crosstalk_watches_its_own_neighbours():
+    """GABA's overlap partners, not Glu's: Glx, NAA, MYO, Tau, GSH."""
+    names = CROSSTALK_BY_METABOLITE["GABA"]
+    assert {"Glu", "Gln", "Glu+Gln", "NAA"} <= set(names)
+    # crosstalk() defaults names to the titrated metabolite's own partners: a
+    # GABA sweep with Glu trading against it shows up on Glu, not on Gln.
+    pts = []
+    for scale in DEFAULT_SCALES_BY_METABOLITE["GABA"]:
+        gaba = 0.141 * scale
+        pts.append(TitrationPoint(scale, 0.03, 8e-4, "voxel", 0, 20.0, 37,
+                                  {"GABA": gaba, "Glu": 0.763 - 0.2 * gaba, "Gln": 0.150},
+                                  {"GABA": gaba, "Glu": 0.763 - 0.2 * gaba, "Gln": 0.150}))
+    slopes = crosstalk(pts, metabolite="GABA")
+    assert slopes["Glu"] == pytest.approx(-0.2, abs=1e-6)
 
 
 def test_the_csv_records_the_truth_that_goes_with_each_scale(tmp_path):

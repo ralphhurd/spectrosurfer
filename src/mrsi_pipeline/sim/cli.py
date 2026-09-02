@@ -78,10 +78,22 @@ def build_parser() -> argparse.ArgumentParser:
                       help="Eddy-current transient, 1.0 = as measured. Without "
                            "it ECC has nothing to gain and only its cost to pay.")
 
-    arm2 = subs.add_parser("arm2", help="Glu titration: slope, curvature, "
-                                        "crosstalk.")
+    arm2 = subs.add_parser("arm2", help="Metabolite titration: slope, curvature, "
+                                        "crosstalk (Glu by default; --metabolite GABA).")
     common(arm2, replicates=8)
     arm2.add_argument("--metabolite", default="Glu")
+    arm2.add_argument("--scales", type=float, nargs="+", default=None,
+                      help="Titration multipliers on the metabolite's reference "
+                           "amplitude. Default: the physiological Glu spread "
+                           "(0.6-1.5); for GABA a 0.0-3.0 ladder (~0-0.4/tCr at "
+                           "this truth), whose near-zero rungs probe detectability.")
+    arm2.add_argument("--linewidths", type=float, nargs="+", default=None,
+                      help="Voigt input linewidths (ppm). Default (0.03, 0.05). "
+                           "With --basis these are reachable down to ~0.02 ppm "
+                           "independent of the truth's own linewidth floor.")
+    arm2.add_argument("--sigmas", type=float, nargs="+", default=None,
+                      help="Per-encode noise SDs (relative). Default spans "
+                           "single-voxel S/N ~41/22/11/4/2.")
 
     gates = subs.add_parser("gates", help="Gate selection bias on a uniform "
                                           "phantom: gated minus ungated is the "
@@ -224,10 +236,17 @@ def main(argv: list[str] | None = None) -> int:
     elif args.arm == "arm2":
         from .arm2 import run_arm2, write_points
 
+        overrides = {}
+        if args.scales is not None:
+            overrides["scales"] = tuple(args.scales)
+        if args.linewidths is not None:
+            overrides["linewidths"] = tuple(args.linewidths)
+        if args.sigmas is not None:
+            overrides["sigmas"] = tuple(args.sigmas)
         points = run_arm2(truth, out / "fits", basis_path=basis_path,
                           basis=basis, metabolite=args.metabolite,
                           replicates=args.replicates, workers=args.workers,
-                          lcmodel=args.lcmodel, **shared)
+                          lcmodel=args.lcmodel, **overrides, **shared)
         path = write_points(points, out / "arm2_results.csv", args.metabolite)
 
     elif args.arm == "csf":
