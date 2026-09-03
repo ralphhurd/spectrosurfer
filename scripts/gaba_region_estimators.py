@@ -192,8 +192,10 @@ def render_overview(rows, out: Path, metabolite: str):
         ax.errorbar([r["true"]], [i], xerr=r["dtrue"], fmt="D", color="#238b45", ms=9,
                     capsize=4, zorder=3,
                     label=f"implied true {metabolite} (de-biased)" if i == 0 else None)
-        ax.text(xmax * 0.015, i + 0.30,
-                f"{r['label']}  (S/N {r['region_snr']:.0f}, n_eff {r['n_eff']:.1f})",
+        bracket = f"S/N {r['region_snr']:.0f}, n_eff {r['n_eff']:.1f}"
+        if r.get("fwhm"):
+            bracket += f", FWHM {r['fwhm']:.3f}"
+        ax.text(xmax * 0.015, i + 0.30, f"{r['label']}  ({bracket})",
                 fontsize=9, color="0.2")
     ax.set_yticks([])
     ax.set_ylim(-0.6, len(rows) + 0.05)
@@ -223,7 +225,8 @@ def run_overview(manifest: Path, out: Path, metabolite: str) -> int:
                     float(r["measured"]), crlb, metabolite)
         rows.append({"label": r["label"], "measured": float(r["measured"]),
                      "crlb": crlb, "region_snr": float(r["region_snr"]),
-                     "n_eff": float(r["n_eff"]), **d})
+                     "n_eff": float(r["n_eff"]),
+                     "fwhm": float(r["fwhm"]) if r.get("fwhm") else None, **d})
     if not rows:
         raise SystemExit(f"error: no rows in {manifest}")
     render_overview(rows, out.expanduser(), metabolite)
