@@ -4,9 +4,11 @@ Compares the two region estimators on the GABA response:
 
 * ``fit_of_avg``  (the ``sum5x5`` column) -- average-then-fit: sum the region's
   sub-voxel spectra, fit once. High per-fit SNR. What you do for an ACC ROI.
-* ``avg_of_fits`` (the ``voxel`` column)  -- fit-then-average: fit each sub-voxel
-  (low per-fit SNR) and average. Here the per-sub-voxel bias is estimated from
-  the replicate ensemble of the centre voxel.
+* ``avg_of_fits`` -- fit-then-average: fit each sub-voxel (low per-fit SNR) and
+  average. Prefers the true within-acquisition ``avg25`` column (25 sub-voxels
+  fitted then averaged, from ``mrsi-bias arm2 --avg-subvoxels``) when the run has
+  it; otherwise falls back to the ``voxel`` column, whose replicate ensemble
+  estimates the same per-sub-voxel bias.
 
 🔑 The finding this script is built to show: **GABA bias is a universal function
 of per-fit SNR.** Slope (measured-vs-true) and the non-negativity floor at true
@@ -40,10 +42,21 @@ import numpy as np
 #: here as well as via the slope. Overridable on the command line.
 DEFAULT_REF = 0.14096
 
-EST = {  # display label -> (csv estimator name, colour)
-    "fit_of_avg (region sum)": ("sum5x5", "#1f77b4"),
-    "avg_of_fits (per sub-voxel)": ("voxel", "#e6550d"),
-}
+def resolve_estimators(g):
+    """Display label -> (csv estimator name, colour).
+
+    fit_of_avg is always ``sum5x5`` (average-then-fit). For avg_of_fits, prefer
+    the true within-acquisition ``avg25`` (25 sub-voxels fitted then averaged,
+    from ``--avg-subvoxels``) if the run has it; otherwise fall back to the
+    ``voxel`` proxy (the replicate ensemble of the centre sub-voxel).
+    """
+    names = {est for est, _, _ in g}
+    if "avg25" in names:
+        avg = ("avg_of_fits (25 sub-voxels)", "avg25")
+    else:
+        avg = ("avg_of_fits (per sub-voxel)", "voxel")
+    return {"fit_of_avg (region sum)": ("sum5x5", "#1f77b4"),
+            avg[0]: (avg[1], "#e6550d")}
 
 
 def load(path: Path):
@@ -77,7 +90,13 @@ def _axes_dims(g):
     return lws, sigs
 
 
-def render(g, snr, out: Path, ref: float) -> Path:
+def med_at(g, est, lw, sig, truth):
+    """Median measured value at one truth rung, or NaN if that rung is absent."""
+    vals = g[(est, lw, sig)].get(truth)
+    return st.median(vals) if vals else float("nan")
+
+
+def render(g, snr, out: Path, ref: float, est_map) -> Path:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -90,9 +109,8 @@ def render(g, snr, out: Path, ref: float) -> Path:
     lw0 = lws[len(lws) // 2]
     sig0 = sigs[-2] if len(sigs) > 1 else sigs[-1]
     ax = axes[0, 0]
-    hi = max(max(d) for d in g[("voxel", lw0, sig0)].values())
     ax.plot([0, ref * 3], [0, ref * 3], "k--", lw=1, alpha=0.6, label="identity")
-    for lab, (est, c) in EST.items():
+    for lab, (est, c) in est_map.items():
         d = g[(est, lw0, sig0)]
         for t in sorted(d):
             ax.plot([t] * len(d[t]), d[t], ".", color=c, alpha=0.22, ms=4)
@@ -105,7 +123,7 @@ def render(g, snr, out: Path, ref: float) -> Path:
     ax.grid(alpha=0.25)
 
     def _sweep(ax, value_fn, title, ylabel, hline=None):
-        for lab, (est, c) in EST.items():
+        for lab, (est, c) in est_map.items():
             for lw, mk in zip(lws, markers):
                 xs = [curve(g, snr, est, lw, s)[4] for s in sigs]
                 ys = [value_fn(est, lw, s) for s in sigs]
@@ -122,9 +140,9 @@ def render(g, snr, out: Path, ref: float) -> Path:
     _sweep(axes[0, 1], lambda e, lw, s: curve(g, snr, e, lw, s)[2],
            "Response slope vs per-fit SNR", "measured-vs-true slope", hline=1.0)
     axes[0, 1].legend(fontsize=6, ncol=2)
-    _sweep(axes[1, 0], lambda e, lw, s: st.median(g[(e, lw, s)][0.0]),
+    _sweep(axes[1, 0], lambda e, lw, s: med_at(g, e, lw, s, 0.0),
            "Non-negativity floor at true GABA = 0", "measured GABA / tCr at truth 0")
-    _sweep(axes[1, 1], lambda e, lw, s: st.median(g[(e, lw, s)][ref]) - ref,
+    _sweep(axes[1, 1], lambda e, lw, s: med_at(g, e, lw, s, ref) - ref,
            f"Bias at reference GABA ({ref:.2f}/tCr)", "measured − true (/tCr)", hline=0.0)
 
     fig.suptitle("GABA titration — fit-of-average (region sum) vs average-of-fits (per sub-voxel)\n"
@@ -136,15 +154,15 @@ def render(g, snr, out: Path, ref: float) -> Path:
     return out
 
 
-def print_table(g, snr, ref: float) -> None:
+def print_table(g, snr, ref: float, est_map) -> None:
     lws, sigs = _axes_dims(g)
     print(f"{'lw':>5}{'sigma':>8}{'estimator':>13}{'SNR':>5}  slope  floor@0  bias@ref")
     for lw in lws:
         for sig in sigs:
-            for lab, (est, c) in EST.items():
+            for lab, (est, c) in est_map.items():
                 x, y, sl, ic, s = curve(g, snr, est, lw, sig)
-                floor = st.median(g[(est, lw, sig)][0.0])
-                bias = st.median(g[(est, lw, sig)][ref]) - ref
+                floor = med_at(g, est, lw, sig, 0.0)
+                bias = med_at(g, est, lw, sig, ref) - ref
                 print(f"{lw:>5}{sig:>8}{est:>13}{s:>5.0f}  {sl:5.2f}  {floor:+.3f}   {bias:+.3f}")
             print()
 
@@ -159,9 +177,10 @@ def main(argv=None) -> int:
     args = p.parse_args(argv)
 
     g, snr = load(args.results.expanduser())
-    print_table(g, snr, args.ref)
+    est_map = resolve_estimators(g)
+    print_table(g, snr, args.ref, est_map)
     out = args.out or args.results.expanduser().with_name("gaba_titration_analysis.png")
-    wrote = render(g, snr, out.expanduser(), args.ref)
+    wrote = render(g, snr, out.expanduser(), args.ref, est_map)
     print(f"wrote {wrote}")
     return 0
 

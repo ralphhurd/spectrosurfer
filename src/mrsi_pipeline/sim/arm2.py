@@ -125,6 +125,7 @@ def run_arm2(
     workers: int = 10,
     lcmodel: Path | None = None,
     taper_ppm: float = DEFAULT_TAPER_PPM,
+    avg_subvoxels: bool = False,
 ) -> list[TitrationPoint]:
     """Titrate one metabolite and fit the response."""
     from concurrent.futures import ThreadPoolExecutor
@@ -202,6 +203,30 @@ def run_arm2(
             results.append(TitrationPoint(scale, width, sigma, estimator,
                                           replicate, tab.snr, tab.n_knots,
                                           want, ratios))
+        if avg_subvoxels:
+            # A TRUE within-acquisition fit-then-average: fit each of the 25
+            # sub-voxels sum5x5 sums, then average the per-voxel ratios. This is
+            # lcmodel.compare's avg_of_fits at the region's own per-voxel S/N --
+            # the "average of means" that fit-of-average (sum5x5) is the foil
+            # for. It differs from the single 'voxel' estimator by averaging N
+            # distinct sub-voxels of ONE acquisition, so it also carries the
+            # sqrt(N) variance reduction, not only the low-S/N bias.
+            per_voxel, snrs, knots = [], [], []
+            for i, sub in enumerate(block.reshape(-1, points)):
+                r, t = _fit(sub, f"{stem}_avg25_v{i:02d}", out_dir,
+                            basis=basis_path, hzppm=hzppm, dwell=dwell,
+                            points=points, lcmodel=lcmodel)
+                per_voxel.append(r)
+                snrs.append(t.snr)
+                knots.append(t.n_knots)
+            averaged = {}
+            for name in {n for r in per_voxel for n in r}:
+                vals = [r[name] for r in per_voxel if r.get(name) is not None]
+                if vals:
+                    averaged[name] = float(np.mean(vals))
+            results.append(TitrationPoint(
+                scale, width, sigma, "avg25", replicate,
+                float(np.mean(snrs)), float(np.mean(knots)), want, averaged))
         return results
 
     points_out: list[TitrationPoint] = []

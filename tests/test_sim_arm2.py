@@ -103,6 +103,19 @@ def test_gaba_crosstalk_watches_its_own_neighbours():
     assert slopes["Glu"] == pytest.approx(-0.2, abs=1e-6)
 
 
+def test_avg25_is_a_distinct_estimator_in_the_response():
+    """The within-acquisition avg_of_fits ('avg25') is grouped apart from the
+    region sum ('sum5x5'), so its response slope is read separately."""
+    pts = _points(slope=1.0)                       # 'voxel' points
+    for p in _points(slope=0.6):                   # a compressed 'avg25' arm
+        pts.append(TitrationPoint(p.scale, p.linewidth_ppm, p.sigma, "avg25",
+                                  p.replicate, p.snr, p.n_knots,
+                                  p.truth_ratios, p.ratios))
+    out = response(pts)
+    assert (0.05, 8e-4, "voxel") in out and (0.05, 8e-4, "avg25") in out
+    assert out[(0.05, 8e-4, "avg25")]["slope"] == pytest.approx(0.6)
+
+
 def test_the_csv_records_the_truth_that_goes_with_each_scale(tmp_path):
     path = write_points(_points(n=1), tmp_path / "t.csv")
     rows = path.read_text().splitlines()

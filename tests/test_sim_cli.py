@@ -40,6 +40,15 @@ def test_the_acquisition_field_defaults_to_the_study_not_the_basis():
     assert args.hzppm != pytest.approx(127.765091)      # the basis' value
 
 
+def test_avg_subvoxels_is_off_by_default_and_opt_in():
+    """The 25-sub-voxel avg_of_fits estimator is 25x the fits, so it is opt-in."""
+    off = build_parser().parse_args(["arm2", "--truth", "t", "--out-dir", "o"])
+    assert off.avg_subvoxels is False
+    on = build_parser().parse_args(
+        ["arm2", "--truth", "t", "--out-dir", "o", "--avg-subvoxels"])
+    assert on.avg_subvoxels is True
+
+
 def test_a_noiseless_run_is_refused(tmp_path):
     """Not a null test — the spline overfits and invents a residual that
     vanishes at realistic SNR (Glu +5.4%, Gln +42.6% when it was believed)."""

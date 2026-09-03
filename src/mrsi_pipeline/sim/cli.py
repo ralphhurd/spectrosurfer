@@ -91,6 +91,12 @@ def build_parser() -> argparse.ArgumentParser:
                       help="Voigt input linewidths (ppm). Default (0.03, 0.05). "
                            "With --basis these are reachable down to ~0.02 ppm "
                            "independent of the truth's own linewidth floor.")
+    arm2.add_argument("--avg-subvoxels", action="store_true",
+                      help="Also fit each of the 25 sub-voxels individually and "
+                           "average their ratios (a true within-acquisition "
+                           "avg_of_fits, the 'avg25' estimator). 25x the fits, so "
+                           "it is off by default -- use it on a targeted low-S/N "
+                           "condition to compare against sum5x5 (fit-of-average).")
     arm2.add_argument("--sigmas", type=float, nargs="+", default=None,
                       help="Per-encode noise SDs (relative). Default spans "
                            "single-voxel S/N ~41/22/11/4/2.")
@@ -246,7 +252,8 @@ def main(argv: list[str] | None = None) -> int:
         points = run_arm2(truth, out / "fits", basis_path=basis_path,
                           basis=basis, metabolite=args.metabolite,
                           replicates=args.replicates, workers=args.workers,
-                          lcmodel=args.lcmodel, **overrides, **shared)
+                          lcmodel=args.lcmodel, avg_subvoxels=args.avg_subvoxels,
+                          **overrides, **shared)
         path = write_points(points, out / "arm2_results.csv", args.metabolite)
 
     elif args.arm == "csf":
