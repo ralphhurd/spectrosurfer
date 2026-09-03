@@ -26,6 +26,14 @@ Example (the testcsi39_8 ACC: 11.36 eff voxels, S/N 38, GABA 0.082/tCr, 27% CRLB
         ~/Desktop/gaba_acc_targeted/arm2_results.csv \\
         --region-snr 38 --n-eff 11.36 --measured 0.082 --crlb 0.27 \\
         --label "testcsi39_8 ACC" --out-prefix ~/Desktop/gaba_acc_targeted/acc
+
+``--overview`` batches a whole study into one forest figure (measured → de-biased
+true per region) from a manifest CSV whose columns are ``label, results,
+region_snr, n_eff, measured, crlb`` — ``results`` the arm2 CSV whose linewidth
+matches that region's FWHM::
+
+    uv run --extra imaging python scripts/gaba_region_estimators.py \\
+        --overview study_manifest.csv --out overview.png
 """
 
 from __future__ import annotations
@@ -155,14 +163,91 @@ def render(truths, foa, foa_sd, aof, aof_sd, region_snr, voxel_snr, measured,
     return slf, icf, sla, ica, true, aof_at
 
 
+def _debias(results: Path, region_snr, n_eff, measured, crlb, metabolite):
+    """Fit-of-average slope/intercept at ``region_snr`` and the implied true value."""
+    meas, snr = load(results.expanduser(), metabolite)
+    truths = np.array(sorted({t for cell in meas.values() for t in cell}))
+    foa, _ = curve_at_snr(meas, snr, truths, region_snr)
+    slope, intercept = _line(truths, foa)
+    true = (measured - intercept) / slope
+    dM = measured * crlb
+    return {"slope": slope, "intercept": intercept, "true": true,
+            "dM": dM, "dtrue": dM / slope}
+
+
+def render_overview(rows, out: Path, metabolite: str):
+    """One forest plot: per region, measured (fit-of-average) → de-biased true."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    rows = sorted(rows, key=lambda r: r["true"])
+    xmax = max(r["true"] + r["dtrue"] for r in rows) * 1.06
+    fig, ax = plt.subplots(figsize=(9.6, 1.4 + 0.9 * len(rows)))
+    for i, r in enumerate(rows):
+        ax.plot([r["measured"], r["true"]], [i, i], "-", color="0.65", lw=2, zorder=1)
+        ax.errorbar([r["measured"]], [i], xerr=r["dM"], fmt="o", color=BLUE, ms=9,
+                    capsize=4, zorder=3,
+                    label="measured (fit-of-average) ± CRLB" if i == 0 else None)
+        ax.errorbar([r["true"]], [i], xerr=r["dtrue"], fmt="D", color="#238b45", ms=9,
+                    capsize=4, zorder=3,
+                    label=f"implied true {metabolite} (de-biased)" if i == 0 else None)
+        ax.text(xmax * 0.015, i + 0.30,
+                f"{r['label']}  (S/N {r['region_snr']:.0f}, n_eff {r['n_eff']:.1f})",
+                fontsize=9, color="0.2")
+    ax.set_yticks([])
+    ax.set_ylim(-0.6, len(rows) + 0.05)
+    ax.set_xlim(0, xmax)
+    ax.set_xlabel(f"{metabolite} / tCr")
+    ax.set_title(f"{metabolite}/tCr across regions: measured (fit-of-average) → de-biased true\n"
+                 "the region-summed fit under-reads modestly; the bar is the de-bias correction",
+                 fontweight="bold", fontsize=11)
+    ax.grid(axis="x", alpha=0.3)
+    ax.legend(loc="lower right", fontsize=9, framealpha=0.95)
+    fig.tight_layout()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, dpi=140)
+
+
+def run_overview(manifest: Path, out: Path, metabolite: str) -> int:
+    """Batch a per-region manifest CSV into one overview figure.
+
+    Manifest columns: ``label, results, region_snr, n_eff, measured, crlb`` — one
+    row per region, ``results`` being the arm2 CSV whose linewidth matches that
+    region's FWHM (so mixed-linewidth studies list different CSVs per row).
+    """
+    rows = []
+    for r in csv.DictReader(manifest.expanduser().open()):
+        crlb = float(r.get("crlb") or 0.27)
+        d = _debias(Path(r["results"]), float(r["region_snr"]), float(r["n_eff"]),
+                    float(r["measured"]), crlb, metabolite)
+        rows.append({"label": r["label"], "measured": float(r["measured"]),
+                     "crlb": crlb, "region_snr": float(r["region_snr"]),
+                     "n_eff": float(r["n_eff"]), **d})
+    if not rows:
+        raise SystemExit(f"error: no rows in {manifest}")
+    render_overview(rows, out.expanduser(), metabolite)
+    for r in sorted(rows, key=lambda x: x["true"]):
+        print(f"  {r['label']:14} S/N {r['region_snr']:.0f}  measured {r['measured']:.3f} "
+              f"-> true {r['true']:.3f} ± {r['dtrue']:.3f}/tCr")
+    print(f"  wrote {out}")
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("results", type=Path, help="arm2_results.csv (GABA arm-2 run).")
-    p.add_argument("--region-snr", type=float, required=True,
+    p.add_argument("results", type=Path, nargs="?",
+                   help="arm2_results.csv (GABA arm-2 run). Omit in --overview mode.")
+    p.add_argument("--overview", type=Path, default=None,
+                   help="Batch a per-region manifest CSV (columns: label, results, "
+                        "region_snr, n_eff, measured, crlb) into one forest figure "
+                        "of measured → de-biased true; requires --out.")
+    p.add_argument("--out", type=Path, default=None, help="Output PNG for --overview.")
+    p.add_argument("--region-snr", type=float,
                    help="The region fit's own S/N (fit-of-average).")
-    p.add_argument("--n-eff", type=float, required=True,
+    p.add_argument("--n-eff", type=float,
                    help="Effective voxels in the region; per-voxel S/N = region/sqrt(n_eff).")
-    p.add_argument("--measured", type=float, required=True,
+    p.add_argument("--measured", type=float,
                    help="The region's measured GABA/tCr (fit-of-average).")
     p.add_argument("--crlb", type=float, default=0.27,
                    help="Region GABA CRLB as a fraction (e.g. 0.27 for 27%%).")
@@ -176,6 +261,16 @@ def main(argv=None) -> int:
                         "region measurement de-biased against its own response, with the "
                         "CRLB band. Omits the average-of-fits comparison curve.")
     args = p.parse_args(argv)
+
+    if args.overview is not None:
+        if args.out is None:
+            p.error("--overview requires --out")
+        return run_overview(args.overview, args.out, args.metabolite)
+
+    missing = [n for n, v in (("results", args.results), ("--region-snr", args.region_snr),
+                              ("--n-eff", args.n_eff), ("--measured", args.measured)) if v is None]
+    if missing:
+        p.error(f"single-region mode needs {', '.join(missing)} (or use --overview)")
 
     meas, snr = load(args.results.expanduser(), args.metabolite)
     truths = np.array(sorted({t for cell in meas.values() for t in cell}))
