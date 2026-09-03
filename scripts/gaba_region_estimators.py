@@ -115,8 +115,8 @@ def render(truths, foa, foa_sd, aof, aof_sd, region_snr, voxel_snr, measured,
                     capsize=5, zorder=6)
         outside = "above" if aof_at > measured + dM else "within"
         ax.annotate(f"average-of-fits: {aof_at:.3f}/tCr\n({outside} the CRLB band)",
-                    xy=(true, aof_at), xytext=(true + 0.11, aof_at + 0.045),
-                    fontsize=9, color=ORANGE,
+                    xy=(true, aof_at), xytext=(true + 0.12, xx[1] * 0.80),
+                    ha="left", va="top", fontsize=9, color=ORANGE,
                     arrowprops=dict(arrowstyle="->", color=ORANGE))
         ax.annotate(f"implied true GABA\n{true:.3f} ± {dtrue:.3f}/tCr",
                     xy=(true, -0.005), xytext=(true + 0.012, -0.017), fontsize=9, color="0.3")
@@ -127,8 +127,9 @@ def render(truths, foa, foa_sd, aof, aof_sd, region_snr, voxel_snr, measured,
         ax.plot([true], [measured], "*", color=BLUE, ms=16, zorder=6)
         ax.plot([true], [aof_at], "*", color=ORANGE, ms=16, zorder=6)
         ax.annotate(f"average-of-fits would read\n{aof_at:.3f}/tCr",
-                    xy=(true, aof_at), xytext=(true + 0.11, aof_at + 0.045),
-                    fontsize=9, color=ORANGE, arrowprops=dict(arrowstyle="->", color=ORANGE))
+                    xy=(true, aof_at), xytext=(true + 0.12, xx[1] * 0.80),
+                    ha="left", va="top", fontsize=9, color=ORANGE,
+                    arrowprops=dict(arrowstyle="->", color=ORANGE))
         ax.annotate(f"implied true GABA {true:.3f}/tCr", xy=(true, -0.005),
                     xytext=(true + 0.012, -0.017), fontsize=9, color="0.3")
         sub = "region measurement back-mapped through the fit-of-average response"
