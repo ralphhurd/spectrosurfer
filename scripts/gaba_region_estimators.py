@@ -83,7 +83,7 @@ def _line(truths, y):
 
 
 def render(truths, foa, foa_sd, aof, aof_sd, region_snr, voxel_snr, measured,
-           crlb, label, out: Path, with_crlb: bool):
+           crlb, label, out: Path, with_crlb: bool, foa_only: bool = False):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -99,25 +99,27 @@ def render(truths, foa, foa_sd, aof, aof_sd, region_snr, voxel_snr, measured,
     ax.plot(xx, slf * xx + icf, "-", color=BLUE, lw=2.4,
             label=f"fit-of-average (S/N {region_snr:.0f})  slope {slf:.2f}")
     ax.plot(truths, foa, "o", color=BLUE, ms=5)
-    ax.plot(xx, sla * xx + ica, "-", color=ORANGE, lw=2.4,
-            label=f"average-of-fits (S/N {voxel_snr:.1f})  slope {sla:.2f}")
-    ax.plot(truths, aof, "s", color=ORANGE, ms=5)
+    if not foa_only:
+        ax.plot(xx, sla * xx + ica, "-", color=ORANGE, lw=2.4,
+                label=f"average-of-fits (S/N {voxel_snr:.1f})  slope {sla:.2f}")
+        ax.plot(truths, aof, "s", color=ORANGE, ms=5)
 
     if with_crlb:
         dM = measured * crlb
         dtrue = dM / slf
         ax.fill_between(truths, foa - foa_sd, foa + foa_sd, color=BLUE, alpha=0.15)
-        ax.fill_between(truths, aof - aof_sd, aof + aof_sd, color=ORANGE, alpha=0.15)
         ax.axhspan(measured - dM, measured + dM, color=BLUE, alpha=0.12,
                    label=f"region {crlb:.0%} CRLB band")
         ax.axvspan(true - dtrue, true + dtrue, color="0.5", alpha=0.10)
         ax.errorbar([true], [measured], yerr=dM, fmt="*", color=BLUE, ms=16,
                     capsize=5, zorder=6)
-        outside = "above" if aof_at > measured + dM else "within"
-        ax.annotate(f"average-of-fits: {aof_at:.3f}/tCr\n({outside} the CRLB band)",
-                    xy=(true, aof_at), xytext=(true + 0.12, xx[1] * 0.80),
-                    ha="left", va="top", fontsize=9, color=ORANGE,
-                    arrowprops=dict(arrowstyle="->", color=ORANGE))
+        if not foa_only:
+            ax.fill_between(truths, aof - aof_sd, aof + aof_sd, color=ORANGE, alpha=0.15)
+            outside = "above" if aof_at > measured + dM else "within"
+            ax.annotate(f"average-of-fits: {aof_at:.3f}/tCr\n({outside} the CRLB band)",
+                        xy=(true, aof_at), xytext=(true + 0.12, xx[1] * 0.80),
+                        ha="left", va="top", fontsize=9, color=ORANGE,
+                        arrowprops=dict(arrowstyle="->", color=ORANGE))
         ax.annotate(f"implied true GABA\n{true:.3f} ± {dtrue:.3f}/tCr",
                     xy=(true, -0.005), xytext=(true + 0.012, -0.017), fontsize=9, color="0.3")
         sub = "shaded = sim replicate spread; horizontal = region CRLB; grey = propagated true"
@@ -125,11 +127,12 @@ def render(truths, foa, foa_sd, aof, aof_sd, region_snr, voxel_snr, measured,
         ax.axhline(measured, color=BLUE, ls=":", lw=1.1)
         ax.axvline(true, color="0.4", ls=":", lw=1.1)
         ax.plot([true], [measured], "*", color=BLUE, ms=16, zorder=6)
-        ax.plot([true], [aof_at], "*", color=ORANGE, ms=16, zorder=6)
-        ax.annotate(f"average-of-fits would read\n{aof_at:.3f}/tCr",
-                    xy=(true, aof_at), xytext=(true + 0.12, xx[1] * 0.80),
-                    ha="left", va="top", fontsize=9, color=ORANGE,
-                    arrowprops=dict(arrowstyle="->", color=ORANGE))
+        if not foa_only:
+            ax.plot([true], [aof_at], "*", color=ORANGE, ms=16, zorder=6)
+            ax.annotate(f"average-of-fits would read\n{aof_at:.3f}/tCr",
+                        xy=(true, aof_at), xytext=(true + 0.12, xx[1] * 0.80),
+                        ha="left", va="top", fontsize=9, color=ORANGE,
+                        arrowprops=dict(arrowstyle="->", color=ORANGE))
         ax.annotate(f"implied true GABA {true:.3f}/tCr", xy=(true, -0.005),
                     xytext=(true + 0.012, -0.017), fontsize=9, color="0.3")
         sub = "region measurement back-mapped through the fit-of-average response"
@@ -137,8 +140,9 @@ def render(truths, foa, foa_sd, aof, aof_sd, region_snr, voxel_snr, measured,
     ax.annotate(f"{label} fit-of-average\nmeasured {measured:.3f}/tCr",
                 xy=(true, measured), xytext=(true + 0.11, measured - 0.05),
                 fontsize=9, color=BLUE, arrowprops=dict(arrowstyle="->", color=BLUE))
-    ax.set_title(f"{label} — GABA/tCr: fit-of-average vs average-of-fits\n{sub}",
-                 fontsize=11, fontweight="bold")
+    headline = ("GABA/tCr: fit-of-average (average-then-fit)" if foa_only
+                else "GABA/tCr: fit-of-average vs average-of-fits")
+    ax.set_title(f"{label} — {headline}\n{sub}", fontsize=11, fontweight="bold")
     ax.set_xlabel("true GABA / tCr")
     ax.set_ylabel("measured GABA / tCr")
     ax.set_xlim(-0.005, xx[1])
@@ -167,6 +171,10 @@ def main(argv=None) -> int:
     p.add_argument("--out-prefix", type=Path, default=None,
                    help="Writes <prefix>_estimators.png and <prefix>_estimators_crlb.png "
                         "(default: beside the CSV).")
+    p.add_argument("--fit-of-avg-only", action="store_true",
+                   help="Plot only the fit-of-average (average-then-fit) curve — the "
+                        "region measurement de-biased against its own response, with the "
+                        "CRLB band. Omits the average-of-fits comparison curve.")
     args = p.parse_args(argv)
 
     meas, snr = load(args.results.expanduser(), args.metabolite)
@@ -179,10 +187,12 @@ def main(argv=None) -> int:
     prefix = prefix.expanduser()
     r1 = render(truths, foa, foa_sd, aof, aof_sd, args.region_snr, voxel_snr,
                 args.measured, args.crlb, args.label,
-                prefix.with_name(prefix.name + "_estimators.png"), with_crlb=False)
+                prefix.with_name(prefix.name + "_estimators.png"), with_crlb=False,
+                foa_only=args.fit_of_avg_only)
     render(truths, foa, foa_sd, aof, aof_sd, args.region_snr, voxel_snr,
            args.measured, args.crlb, args.label,
-           prefix.with_name(prefix.name + "_estimators_crlb.png"), with_crlb=True)
+           prefix.with_name(prefix.name + "_estimators_crlb.png"), with_crlb=True,
+           foa_only=args.fit_of_avg_only)
 
     slf, icf, sla, ica, true, aof_at = r1
     print(f"{args.label}: region S/N {args.region_snr:.0f}, per-voxel S/N "
