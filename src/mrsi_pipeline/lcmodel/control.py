@@ -196,6 +196,19 @@ class LCModelControl:
     chrato: tuple[int, str] | None = None
     shift_damping: tuple[ShiftDamping, ...] = DEFAULT_SHIFT_DAMPING
 
+    # --- water scaling (absolute quantification) --------------------------
+    #: Unsuppressed water reference ``.RAW``. When set, LCModel divides the
+    #: metabolite fit by this water signal (``DOWS``) and reports water-scaled
+    #: concentrations. ``WCONC`` is the assumed water concentration in the output
+    #: units; ``ATTH2O``/``ATTMET`` are the water/metabolite attenuations (set
+    #: both to 1.0 for fully-relaxed, uncorrected concentrations). The reference
+    #: control sets ``DOWS`` without a ``FILH2O`` so its water scaling was inert;
+    #: providing ``filh2o`` here makes it real.
+    filh2o: Path | None = None
+    wconc: float | None = None
+    atth2o: float = 1.0
+    attmet: float = 1.0
+
     # --- flags ------------------------------------------------------------
     key: int | None = DEFAULT_KEY
     #: See the module docstring — this is not a free choice.
@@ -204,6 +217,8 @@ class LCModelControl:
     def __post_init__(self) -> None:
         self.basis = Path(self.basis).expanduser()
         self.raw = Path(self.raw).expanduser()
+        if self.filh2o is not None:
+            self.filh2o = Path(self.filh2o).expanduser()
         for name in ("tab", "csv", "ps", "coord"):
             value = getattr(self, name)
             if value is not None:
@@ -254,8 +269,19 @@ class LCModelControl:
         for name in ("NDCOLS", "NDROWS", "ICOLST", "ICOLEN", "IROWST", "IROWEN"):
             out.append(f" {name}={1:2d}\n")
 
+        if self.filh2o is not None:
+            # Absolute water scaling: divide the metabolite fit by the
+            # unsuppressed water reference (DOWS) and report scaled concentrations.
+            out.append(" DOWS=.TRUE.\n")
+            if self.wconc is not None:
+                out.append(f" WCONC={self.wconc:12.1f}\n")
+            out.append(f" ATTH2O={self.atth2o:10.4f}\n")
+            out.append(f" ATTMET={self.attmet:10.4f}\n")
+
         out.append(f" FILBAS='{self.basis}'\n")
         out.append(f" FILRAW='{self.raw}'\n")
+        if self.filh2o is not None:
+            out.append(f" FILH2O='{self.filh2o}'\n")
         if self.ps is not None:
             out.append(f" FILPS='{self.ps}'\n")
         else:
