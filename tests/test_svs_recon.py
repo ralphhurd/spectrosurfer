@@ -567,3 +567,27 @@ def test_spf_result_has_no_water_reference():
     assert result.ecc_applied and result.ecc_per_coil
     assert math.isnan(result.lineshape_ratio)
     assert result.residual_after is None
+
+
+def test_no_csde_water_frames_selects_the_on_water_half():
+    """The alternating transmit gives 2-small-2-large water frames; the selector
+    keeps the larger (on-water, no chemical-shift-displacement) half, and is
+    inert when there is no such split or too few frames."""
+    import numpy as np
+
+    from mrsi_pipeline.svs.recon import no_csde_water_frames
+
+    # 4/4 CSDE split (interleaved 2 small, 2 large): keep the 4 large, in order.
+    frames = np.ones((8, 16), dtype=np.complex128)
+    large = [2, 3, 6, 7]
+    frames[large, 0] = 1.15
+    kept = no_csde_water_frames(frames)
+    assert kept.shape[0] == 4
+    assert np.allclose(np.abs(kept[:, 0]), 1.15)
+
+    # Uniform reference: no split -> every frame kept (byte-identical average).
+    uniform = np.ones((8, 16), dtype=np.complex128)
+    assert no_csde_water_frames(uniform).shape[0] == 8
+
+    # Too few frames to split: kept as-is.
+    assert no_csde_water_frames(np.ones((2, 16), dtype=np.complex128)).shape[0] == 2

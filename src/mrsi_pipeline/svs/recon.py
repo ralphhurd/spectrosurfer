@@ -442,6 +442,36 @@ def pure_water_subtraction(
     return corrected, before, residual_fraction(corrected, water, sw, lowpass_hz)
 
 
+def no_csde_water_frames(water_frames: np.ndarray, *, min_ratio: float = 1.04) -> np.ndarray:
+    """Keep only the on-water (no chemical-shift-displacement) water frames.
+
+    A single-voxel water reference is acquired with the transmit alternating
+    between the water line (4.7 ppm) and the metabolite centre (~2.5 ppm). In the
+    metabolite-centred frames the water is ~2 ppm off resonance, so chemical-shift
+    displacement moves its excited volume partly out of the prescribed voxel and
+    the water signal is smaller (measured ~7-16% on GE sLASER, an interleaved
+    2-small-2-large pattern). Those frames under-measure the in-voxel water, so
+    the on-resonance (larger-amplitude) frames are the accurate water reference
+    for scaling.
+
+    Frames split at the median t=0 amplitude; the larger half is returned, but
+    only when the halves differ by more than ``min_ratio`` (a real CSDE split).
+    Otherwise every frame is kept -- so the selection is inert on acquisitions
+    without the alternating transmit (a uniform water reference, or too few
+    frames), leaving those reconstructions byte-identical.
+    """
+    frames = np.asarray(water_frames)
+    if frames.shape[0] < 4:
+        return frames
+    amp = np.abs(frames[:, 0])
+    order = np.argsort(amp)
+    half = frames.shape[0] // 2
+    low, high = amp[order[:half]], amp[order[half:]]
+    if high.mean() <= min_ratio * low.mean():
+        return frames                       # no clear CSDE split -> keep all
+    return frames[order[half:]]             # the on-water (larger) frames
+
+
 def reconstruct(
     pairs: Iterable[tuple[np.ndarray, np.ndarray]],
     *,
@@ -453,6 +483,7 @@ def reconstruct(
     ecc_per_coil: bool = False,
     align_freq: bool = False,
     pws: bool = True,
+    water_no_csde: bool = True,
     target_residual: float = DEFAULT_TARGET_RESIDUAL,
     extrapolation: Extrapolation = "linear",
     lowpass_hz: float = DEFAULT_LOWPASS_HZ,
@@ -485,7 +516,10 @@ def reconstruct(
         ecc_applied = True
 
     metab = metab_frames.mean(axis=0)
-    water = water_frames.mean(axis=0)
+    # The water reference averages only the on-water frames when the transmit
+    # alternated (CSDE-displaced frames under-measure the voxel water); inert
+    # when there is no such split. The metabolite average keeps every frame.
+    water = (no_csde_water_frames(water_frames) if water_no_csde else water_frames).mean(axis=0)
 
     shape = lineshape_ratio(metab, water, spectral_width, hzppm)
     before = residual_fraction(metab, water, spectral_width, lowpass_hz)
