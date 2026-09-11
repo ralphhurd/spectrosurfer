@@ -44,6 +44,7 @@ mrsi-truth = "mrsi_pipeline.sim.build_truth:main"
 mrsi-bias = "mrsi_pipeline.sim.cli:main"
 mrsi-sim-pfile = "mrsi_pipeline.sim.sim_pfile:main"
 mrsi-wsupp = "mrsi_pipeline.wsupp.cli:main"
+mrsi-residual-water = "mrsi_pipeline.residual_water:main"
 
 [tool.hatch.version]
 path = "src/mrsi_pipeline/__init__.py"
