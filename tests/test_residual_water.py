@@ -101,6 +101,19 @@ def test_csf_fraction_is_the_tissue_remainder_mapped_row_major(tmp_path):
     assert csf[1, 1] == pytest.approx(0.0)     # mask 4: over-1 clips to 0
 
 
+def test_csf_slope_is_the_within_sequence_regression():
+    """slope < 0 when residual water falls with CSF fraction; nan on degenerate input."""
+    from mrsi_pipeline.residual_water import csf_slope
+
+    csf = np.array([[0.0, 0.25], [0.5, 1.0]])
+    water = 6.0 - 4.0 * csf              # exact slope -4, perfect negative correlation
+    slope, r = csf_slope(water, csf)
+    assert slope == pytest.approx(-4.0) and r == pytest.approx(-1.0)
+    # a constant CSF fraction has no slope to fit
+    flat, _ = csf_slope(water, np.full_like(csf, 0.3))
+    assert np.isnan(flat)
+
+
 _SEG = Path("/Users/ralphh/Desktop/out")
 
 

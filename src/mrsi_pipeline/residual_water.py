@@ -175,6 +175,27 @@ def csf_fraction_grid(seg_dir: str | Path, grid) -> np.ndarray:
     return out
 
 
+def csf_slope(water_iu: np.ndarray, csf: np.ndarray) -> tuple[float, float]:
+    """Within-sequence slope of residual water IU against CSF fraction.
+
+    A least-squares fit of ``water_iu ~ a * csf_fraction + b`` over the voxels
+    with a finite CSF fraction, returning ``(slope, pearson_r)``. This is the
+    read on whether *this* suppression train nulls CSF: a steep **negative**
+    slope means residual water falls off toward CSF while the parenchyma
+    reference stays strong. It is a per-sequence quantity, so -- unlike a
+    cross-sequence ratio -- it is not confounded when two trains leave a
+    different overall reference amplitude. ``nan`` if fewer than two voxels
+    have a finite CSF fraction, or CSF fraction is constant.
+    """
+    good = np.isfinite(csf)
+    x, y = csf[good], water_iu[good]
+    if x.size < 2 or np.ptp(x) == 0:
+        return float("nan"), float("nan")
+    slope = float(np.polyfit(x, y, 1)[0])
+    r = float(np.corrcoef(x, y)[0, 1])
+    return slope, r
+
+
 def _resolve_pfile(spec: str) -> Path:
     """A P-file path, or a study dir (optionally ``dir:series``) to discover in."""
     from .io.config import discover_pfile
@@ -269,16 +290,20 @@ def main(argv=None) -> int:
         rich, paren = csf > thr, csf < (1.0 - thr)
         print(f"{'':>10}  tissue split (CSF = 1 - gm - wm - subcort; "
               f"{int(np.nansum(rich))} CSF-rich >{thr:g}, {int(np.nansum(paren))} parenchyma):")
+        slopes = []
         for i, m in enumerate(measured):
             cr = np.median(m.water_iu[rich]) if rich.any() else float("nan")
             pr = np.median(m.water_iu[paren]) if paren.any() else float("nan")
+            slope, r = csf_slope(m.water_iu, csf)
+            slopes.append(slope)
             print(f"{_label_for(i, labels):>10}:   residual water IU  "
-                  f"CSF-rich {cr:.3e}   parenchyma {pr:.3e}   ratio {cr / pr:.2f}")
-        if len(measured) == 2 and rich.any():
-            drop = np.median(measured[1].water_iu[rich]) / np.median(measured[0].water_iu[rich])
-            print(f"{'CSF change':>10}: {drop:.3f} "
-                  f"({_label_for(1, labels)}/{_label_for(0, labels)} in CSF-rich voxels — "
-                  f"<1 means the modified train suppresses CSF water better)")
+                  f"CSF-rich {cr:.3e}   parenchyma {pr:.3e}   "
+                  f"slope vs CSF frac {slope:+.2e}/frac (r {r:+.2f})")
+        if len(measured) == 2 and np.isfinite(slopes[0]) and slopes[0] != 0:
+            factor = slopes[1] / slopes[0]
+            print(f"{'CSF null':>10}: {_label_for(1, labels)} slope is {factor:.1f}x the "
+                  f"{_label_for(0, labels)} slope — a steeper negative slope means residual "
+                  f"water falls off more toward CSF (better CSF null, parenchyma reference kept)")
 
     if getattr(args, "out", None):
         _plot_mrsi(measured, labels, args.out, csf)
@@ -308,8 +333,12 @@ def _plot_mrsi(measured, labels, out: Path, csf=None) -> None:
         cols = ("#1f77b4", "#e6550d", "#2ca02c")
         for i, m in enumerate(measured):
             good = np.isfinite(csf)
+            slope, r = csf_slope(m.water_iu, csf)
+            label = _label_for(i, labels)
+            if np.isfinite(slope):
+                label += f"  (slope {slope:+.1e}/frac, r {r:+.2f})"
             ax.scatter(csf[good], m.water_iu[good], s=18, alpha=0.7,
-                       color=cols[i % len(cols)], label=_label_for(i, labels))
+                       color=cols[i % len(cols)], label=label)
         ax.set_xlabel("CSF fraction")
         ax.set_ylabel("residual water (IU)")
         ax.set_title("residual water vs CSF fraction", fontsize=9)
