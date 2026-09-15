@@ -5,6 +5,45 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## 0.9.1 — 2026-09-15
+
+### ⚠️ This release re-baselines single-voxel numbers (MRSI untouched)
+
+Single-voxel ECC now references the **acquired unsuppressed water coherently** —
+the same phase applied to both the metabolite and the water frames — instead of
+phasing each suppressed frame to its *own* residual water. That per-frame path
+gave the metabolite FID and the water reference different corrections, which
+**de-cohered the mechanical gradient sidebands** (symmetric about water, scaling
+with water) between them, so pure water subtraction (`metab − β·water`) could no
+longer cancel them; on a strongly-suppressed train it also fit phase to noise and
+**amplified** them. They surfaced as an echo-like beat near 4.0–4.1 ppm on the
+modified-VAPOR single voxel — one SAGE does not show, because SAGE references the
+water coherently.
+
+The fix lets PWS cancel the sidebands and narrows the lines (NAA FWHM
+0.096 → 0.076 ppm on the modified test, 0.096 → 0.086 default) — strictly better,
+no drift regression. Reproduce pre-fix single-voxel numbers with
+`mrsi-svs --ecc-per-frame`. **MRSI numbers do not move.**
+
+### Added
+
+- **HSVD residual-water removal** (`--remove-water` on `mrsi-recon`/`mrsi-svs`, a
+  GUI checkbox), on both the MRSI and single-voxel paths. **Off by default** — the
+  pipeline's own ECC already removes most of the residual-water dispersion (a
+  one-sided FID's 1/Δf dispersive wing), so this is an opt-in extra that trims the
+  remaining wing near the myo/Glx band, useful on the higher-residual suppression
+  designs. Default runs are bit-for-bit unchanged; the manifest records the
+  setting when on.
+- **`mrsi-residual-water`** — measure the residual water a suppression train
+  leaves (single voxel: absolute Mz/M0; MRSI: institutional units + ÷NAA, with a
+  CSF-vs-parenchyma tissue split), for evaluating the CSF-null VAPOR designs.
+
+### Fixed
+
+- Single-voxel gradient-sideband echo near 4.0–4.1 ppm (see the re-baseline note).
+
+---
+
 ## 0.9.0 — 2026-08-25 — release candidate
 
 Functionally complete: one study directory holding a T1, a phase map and a

@@ -14,4 +14,4 @@ summaries.
 #: but costs five sub-voxels in the lipid corner) and SAGE's combine weighting
 #: (a smooth per-voxel intensity factor, harmless to ratios). See
 #: ``docs/changelog.md``.
-__version__ = "0.9.0"
+__version__ = "0.9.1"
