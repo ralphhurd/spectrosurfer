@@ -475,16 +475,21 @@ def test_a_channel_with_a_flat_reference_is_left_alone():
     assert np.allclose(plain, corrected)
 
 
-def test_reconstruct_records_whether_per_coil_ecc_ran():
-    """The setting changes every number and nothing else would reveal it."""
+def test_reconstruct_records_whether_reference_ecc_ran():
+    """The default is coherent reference-based ECC; the legacy per-frame path and
+    no-ECC both leave the reference-ECC flag off. The setting changes every
+    number and nothing else would reveal it."""
     from mrsi_pipeline.svs.recon import reconstruct
 
     pairs = [_coil(ramp=1.5), _coil(ramp=-0.5)]
     r = reconstruct(list(pairs), spectral_width=5000.0, hzppm=127.8, pws=False)
-    assert r.ecc_per_coil is False
+    assert r.ecc_applied and r.ecc_per_coil is True     # coherent reference ECC
     r = reconstruct(list(pairs), spectral_width=5000.0, hzppm=127.8, pws=False,
-                    ecc_per_coil=True)
-    assert r.ecc_per_coil is True
+                    ecc_per_frame=True)
+    assert r.ecc_applied and r.ecc_per_coil is False    # legacy per-frame path
+    r = reconstruct(list(pairs), spectral_width=5000.0, hzppm=127.8, pws=False,
+                    ecc=False)
+    assert not r.ecc_applied and r.ecc_per_coil is False
 
 
 

@@ -480,7 +480,7 @@ def reconstruct(
     n_water: int = 0,
     n_average: int = 0,
     ecc: bool = True,
-    ecc_per_coil: bool = False,
+    ecc_per_frame: bool = False,
     align_freq: bool = False,
     pws: bool = True,
     water_no_csde: bool = True,
@@ -488,17 +488,30 @@ def reconstruct(
     extrapolation: Extrapolation = "linear",
     lowpass_hz: float = DEFAULT_LOWPASS_HZ,
 ) -> SVSResult:
-    """Combine, correct per frame, average, and subtract water.
+    """Combine, ECC coherently against the acquired water, average, subtract water.
 
-    Order is not interchangeable: ECC must precede both the average (it is what
-    makes the frames coherent) and the subtraction (it is what puts the two
-    signals' water on a common phase, without which ``W - S`` does not cancel
-    the metabolites).
+    🔑 **ECC is referenced to the acquired UNSUPPRESSED water, and the SAME phase
+    is applied to both the metabolite and the water frames** (inside the combine).
+    That coherence is what lets pure water subtraction cancel the mechanical
+    gradient sidebands: those sidebands scale with water and sit in the reference
+    too, so ``metab - beta*water`` removes them -- but only while the two are on a
+    common phase. The legacy ``ecc_per_frame`` path phased each SUPPRESSED frame
+    to *its own* residual water instead, a different correction per frame that
+    de-cohered the sidebands (PWS then could not cancel them) and, on a strongly
+    suppressed train, fit phase to noise and amplified them. Kept only to
+    reproduce pre-fix numbers.
+
+    Order is not interchangeable: ECC must precede both the average and the
+    subtraction (it is what puts the two signals' water on a common phase,
+    without which ``W - S`` does not cancel the metabolites).
     """
+    # Reference-based coherent ECC happens in the combine (ecc_per_coil=True):
+    # phase both signals by each channel's acquired unsuppressed water. The
+    # legacy path leaves the combine at t=0 alignment and does per-frame ECC below.
     metab_frames, water_frames, n_coils = combine_with_water(
-        pairs, ecc_per_coil=ecc_per_coil)
+        pairs, ecc_per_coil=(ecc and not ecc_per_frame))
 
-    # Frequency first, then phase: ECC's per-frame phase estimate is made on the
+    # Frequency first, then phase: a per-frame phase estimate is made on the
     # water, so removing the frequency spread beforehand is what lets the two
     # corrections compose instead of fighting.
     if align_freq:
@@ -507,12 +520,14 @@ def reconstruct(
 
     ecc_applied = False
     if ecc:
-        metab_frames = ecc_each_frame(metab_frames, spectral_width,
-                                      extrapolation=extrapolation,
-                                      lowpass_hz=lowpass_hz)
-        water_frames = ecc_each_frame(water_frames, spectral_width,
-                                      extrapolation=extrapolation,
-                                      lowpass_hz=lowpass_hz)
+        if ecc_per_frame:
+            metab_frames = ecc_each_frame(metab_frames, spectral_width,
+                                          extrapolation=extrapolation,
+                                          lowpass_hz=lowpass_hz)
+            water_frames = ecc_each_frame(water_frames, spectral_width,
+                                          extrapolation=extrapolation,
+                                          lowpass_hz=lowpass_hz)
+        # else: the reference-based coherent ECC was applied in the combine.
         ecc_applied = True
 
     metab = metab_frames.mean(axis=0)
@@ -542,7 +557,7 @@ def reconstruct(
         lineshape_ratio=shape, n_coils=n_coils,
         n_water=n_water, n_average=n_average,
         spectral_width=spectral_width, hzppm=hzppm, ecc_applied=ecc_applied,
-        ecc_per_coil=ecc_per_coil,
+        ecc_per_coil=(ecc and not ecc_per_frame),
         residual_before=before, residual_after=after,
     )
 

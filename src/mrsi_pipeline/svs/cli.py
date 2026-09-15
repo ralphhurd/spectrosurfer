@@ -132,18 +132,16 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--no-pws", action="store_true",
                    help="Skip pure water subtraction and fit the residual as "
                         "acquired.")
-    r.add_argument("--ecc-per-coil", action="store_true",
-                   help="Remove each CHANNEL's whole phase trajectory before "
-                        "combining, instead of only its value at t=0. Without "
-                        "it, per-channel time-dependent phase survives into "
-                        "the sum and the channels interfere at later t; SAGE "
-                        "corrects inside the combination for this reason, and "
-                        "on the MRSI path it is the default because it wins on "
-                        "spectral quality. Here the phase comes from the "
-                        "ACQUIRED unsuppressed water, which is ~40x larger "
-                        "than residual water and uncontaminated by the "
-                        "metabolites it corrects. OFF by default: untested on "
-                        "single-voxel data, which is what this flag is for.")
+    r.add_argument("--ecc-per-frame", action="store_true",
+                   help="LEGACY: phase each SUPPRESSED frame to its own residual "
+                        "water (the pre-2026-09 behaviour) instead of referencing "
+                        "the acquired unsuppressed water coherently for both the "
+                        "metabolite and water frames. The default (coherent, "
+                        "reference-based) is what lets PWS cancel the mechanical "
+                        "gradient sidebands and gives sharper lines; the per-frame "
+                        "path de-cohered the sidebands and, on a strongly "
+                        "suppressed train, amplified them. Use only to reproduce "
+                        "pre-fix numbers.")
     r.add_argument("--align-frequency", action="store_true",
                    help="Align each average onto the median water frequency "
                         "before ECC. OFF by default: measured drift on the "
@@ -276,7 +274,7 @@ def run(args: argparse.Namespace) -> int:
             continue
         result = reconstruct_pfile(
             pfile, ecc=not args.no_ecc,
-            ecc_per_coil=args.ecc_per_coil,
+            ecc_per_frame=args.ecc_per_frame,
             pws=not (args.no_pws or args.no_ecc),
             align_freq=args.align_frequency,
             target_residual=args.target_residual,

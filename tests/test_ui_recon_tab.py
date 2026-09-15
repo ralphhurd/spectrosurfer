@@ -201,15 +201,17 @@ def test_single_voxels_does_not_inherit_the_GRID_ecc_settings(qtbot, tmp_path):
         assert flag not in svs, flag
 
 
-def test_the_svs_button_can_turn_per_coil_ecc_on(qtbot, tmp_path):
-    """And its own box is what does it — the control has to actually work."""
+def test_the_svs_button_can_request_legacy_per_frame_ecc(qtbot, tmp_path):
+    """Its own box requests the legacy per-frame ECC; the default is the coherent
+    reference-based ECC (no flag). The control has to actually work."""
     from mrsi_pipeline.ui.recon_tab import ReconTab
 
     tab = ReconTab()
     qtbot.addWidget(tab)
     tab.data_dir_edit.setText(str(tmp_path))
+    assert "--ecc-per-frame" not in tab.build_svs_argv()   # default = reference ECC
     tab.svs_ecc_check.setChecked(True)
-    assert "--ecc-per-coil" in tab.build_svs_argv()
+    assert "--ecc-per-frame" in tab.build_svs_argv()
     # and turning the GRID box off must not disturb it
     tab.ecc_per_coil_check.setChecked(False)
-    assert "--ecc-per-coil" in tab.build_svs_argv()
+    assert "--ecc-per-frame" in tab.build_svs_argv()

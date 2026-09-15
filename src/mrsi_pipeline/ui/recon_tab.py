@@ -105,19 +105,18 @@ class ReconTab(QWidget):
         # unsuppressed water rather than residual water, and the two
         # acquisitions are set up independently. Wiring the MRSI box to this
         # button would silently change SVS whenever the grid setting moved.
-        self.svs_ecc_check = QCheckBox("per-coil ECC")
+        self.svs_ecc_check = QCheckBox("Legacy per-frame SVS ECC")
         self.svs_ecc_check.setChecked(False)
         self.svs_ecc_check.setToolTip(
-            "Apply ECC to each channel before combining them, taking the phase "
-            "from the ACQUIRED unsuppressed water — ~40x larger than residual "
-            "water and not contaminated by the metabolites it corrects.\n\n"
-            "OFF by default, matching mrsi-svs, because it is still under "
-            "test. Measured on testcsi30's 9 voxels it RESCUES FAILING FITS "
-            "rather than improving precision: rows at 999 %SD 98 -> 88 and S/N "
-            "up in 7 voxels and down in none, but core-metabolite %SD is 12 "
-            "better against 10 worse, and svs12's MYO goes 20 -> 999.\n\n"
-            "⚠️ Independent of the grid's per-coil ECC setting above: a "
-            "different reference, from a different acquisition.")
+            "LEGACY (reproduce pre-2026-09 numbers): phase each suppressed frame "
+            "to its own residual water instead of referencing the acquired "
+            "unsuppressed water coherently.\n\n"
+            "OFF by default. The default now takes ECC from the ACQUIRED "
+            "unsuppressed water and applies the SAME phase to the metabolite and "
+            "water frames, which lets pure water subtraction cancel the mechanical "
+            "gradient sidebands and gives sharper lines. The per-frame path "
+            "de-cohered those sidebands and amplified them on strongly suppressed "
+            "trains. Check this only to reproduce old fits.")
         self.svs_ecc_check.setEnabled(False)
         self._sync_svs()
         self.progress = QProgressBar()
@@ -734,10 +733,9 @@ class ReconTab(QWidget):
         voxel does not have, so passing them would imply a control that does
         not exist.
 
-        ⚠️ The per-coil ECC flag comes from :attr:`svs_ecc_check`, never from
-        the grid's ``ecc_per_coil_check``. Same flag name, different meaning:
-        here the phase is taken from the acquired unsuppressed water, and the
-        two acquisitions are prescribed independently.
+        ⚠️ The default SVS ECC references the acquired unsuppressed water
+        coherently (no flag). :attr:`svs_ecc_check` only requests the LEGACY
+        per-frame path for reproducing old numbers.
         """
         argv = ["--data-dir", self.data_dir_edit.text().strip()]
         if self.out_dir_edit.text().strip():
@@ -749,7 +747,7 @@ class ReconTab(QWidget):
         if self.basis_edit.text().strip():
             argv += ["--basis", self.basis_edit.text().strip()]
         if self.svs_ecc_check.isChecked():
-            argv.append("--ecc-per-coil")
+            argv.append("--ecc-per-frame")
         # HSVD water removal box is shared with the grid path; opt-in (default OFF).
         if self.remove_water_check.isChecked():
             argv.append("--remove-water")
