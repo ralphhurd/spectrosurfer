@@ -120,7 +120,11 @@ def find_panel_c(out_dir: str | Path, scan_id: str | None = None,
     out_dir = Path(out_dir)
     figs = figures_dir(out_dir, exam, scan_id)
     if scan_id or exam:
-        for candidate in (figs / f"{exam or scan_id}_panelC.png",
+        # Prefer the scan-id name the recon now writes (unique per run, so two
+        # same-exam series do not collide); fall back to the legacy exam name for
+        # studies fitted before this change, then the root legacy name.
+        for candidate in (figs / f"{scan_id}_panelC.png" if scan_id else None,
+                          figs / f"{exam}_panelC.png" if exam else None,
                           out_dir / f"{scan_id}{LEGACY_PANEL_C}" if scan_id else None):
             if candidate is not None and candidate.is_file():
                 return candidate

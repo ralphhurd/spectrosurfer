@@ -534,12 +534,16 @@ def _render_spectra(args, result, fids, grid, noise, out_root: Path, scan_id: st
     from ..imaging.render import figures_dir
     from .spectra import MatplotlibMissing, render_spectral_grid
 
-    # The exam number, so this lands in the same directory the imaging panels
-    # will — the two must not name it differently for one study.
+    # Named by SCAN ID, not exam: a study can hold two same-exam MRSI series
+    # (a cortical and a subcortical grid, or a default vs modified acquisition)
+    # reconstructed into one out-dir, and an exam-based name makes the second
+    # overwrite the first. The scan id is unique per run (it gains a _<series>
+    # suffix when a study offers a choice), so per-run panels never collide.
+    # find_panel_c prefers this name and still finds the legacy exam-named file.
     exam = detect_exam(args.data_dir) if args.data_dir else None
     figs = figures_dir(out_root, exam, scan_id)
     figs.mkdir(parents=True, exist_ok=True)
-    out = figs / f"{exam or scan_id}_panelC.png"
+    out = figs / f"{scan_id}_panelC.png"
     try:
         render_spectral_grid(
             fids, grid, out,

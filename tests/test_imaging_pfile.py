@@ -125,8 +125,13 @@ def test_panel_c_is_found_in_the_figures_directory(tmp_path):
     figs = figures_dir(tmp_path, "32599", "testcsi53")
     assert figs == tmp_path / "32599_figures"
     figs.mkdir()
+    # Legacy exam-named file is still found (studies fitted before the rename).
     (figs / "32599_panelC.png").write_bytes(b"")
     assert find_panel_c(tmp_path, "testcsi53", "32599") == figs / "32599_panelC.png"
+    # But the scan-id name wins when both are present — so two same-exam series
+    # in one out-dir keep their own panels.
+    (figs / "testcsi53_panelC.png").write_bytes(b"")
+    assert find_panel_c(tmp_path, "testcsi53", "32599") == figs / "testcsi53_panelC.png"
 
 
 def test_figures_dir_falls_back_to_the_scan_id(tmp_path):
@@ -185,7 +190,9 @@ def test_recon_writes_panel_c_into_the_figures_directory(tmp_path, monkeypatch):
     noise = types.SimpleNamespace(variance=1.0)
     cli._render_spectra(args, result, None, None, noise, out_root, "testcsi53", 127.765)
 
-    assert seen["out"] == out_root / "32599_figures" / "32599_panelC.png"
+    # Filed in the exam's figures directory, but named by SCAN ID so two same-exam
+    # MRSI series reconstructed into one out-dir do not overwrite each other.
+    assert seen["out"] == out_root / "32599_figures" / "testcsi53_panelC.png"
 
 
 def test_cell_16_16_is_the_prescription_centre():
