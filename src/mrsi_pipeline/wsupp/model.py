@@ -74,6 +74,13 @@ class Tissue:
 # --- The two schemes, with RH's measured max-point-to-max-point timings ---
 # CHESS: 3 pulses, 69 / 69 / 62.3 ms (the last interval carries six default OVS
 # pulses, assumed not to touch in-VOI water). VAPOR: 8 pulses.
+#
+# VAPOR delays were re-measured on 3t2 (plotter) and CONFIRMED (RH, 2026-09):
+# 160/110/132/115/112/71/88/23 ms (train 811 ms), replacing the earlier
+# 160/110/132/116/112/87/96/40 (train 853 ms) -- the last three gaps are shorter.
+# Both the product and the modified sequence run this same timing; only the flip
+# angles differ. Residual is dominated by T1 regrowth in the final gaps, so this
+# timing change matters: the recommended angles below are re-optimized for it.
 SCHEMES: dict[str, SuppressionScheme] = {
     "CHESS": SuppressionScheme(
         "CHESS",
@@ -82,8 +89,9 @@ SCHEMES: dict[str, SuppressionScheme] = {
     ),
     "VAPOR": SuppressionScheme(
         "VAPOR",
-        (160.0, 110.0, 132.0, 116.0, 112.0, 87.0, 96.0, 40.0),
-        note="8 pulses; stock pattern nulls GM/WM/CSF uniformly (T1-flat).",
+        (160.0, 110.0, 132.0, 115.0, 112.0, 71.0, 88.0, 23.0),
+        note="8 pulses; timing measured + confirmed on 3t2 (2026-09). "
+             "Stock pattern nulls GM/WM/CSF uniformly (T1-flat).",
     ),
 }
 

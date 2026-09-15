@@ -38,10 +38,14 @@ FIG_MAP_VAPOR = REPO + "/docs/assets/wsupp_map_vapor.png"
 OUT = REPO + "/docs/Water-Suppression-Design.docx"
 
 # Recommended designs (worst-case over B1 +/-20% and the T1 spread), TR 2000 ms.
+# VAPOR angles re-optimized for the CONFIRMED 3t2 delays (160/110/132/115/112/
+# 71/88/23 ms); the earlier angles were tuned to the pre-measurement timing and
+# leave too little residual under the shorter final gaps. The HARD set is the one
+# RH ran on 3t2 as the "modified" sequence and validated (see the 3t2 section).
 CHESS_SOFT = [100.3, 71.7, 122.6]
 CHESS_HARD = [76.2, 85.1, 120.3]
-VAPOR_SOFT = [124.5, 52.1, 152.4, 70.2, 114.9, 35.8, 135.1, 128.6]
-VAPOR_HARD = [125.4, 69.8, 172.4, 42.4, 112.7, 30.4, 123.4, 139.7]
+VAPOR_SOFT = [32.1, 75.6, 56.9, 59.5, 96.1, 73.0, 145.9, 55.8]
+VAPOR_HARD = [125.7, 132.1, 30.2, 95.0, 115.1, 64.1, 174.9, 30.6]
 
 # The current sequence defaults, overlaid (grey dashed) for reference.
 CHESS_CUR = [105.0, 80.0, 145.0]
@@ -421,19 +425,20 @@ figure_block(doc, FIG,
 # ---- VAPOR design ----
 heading(doc, "Recommended design — VAPOR (per-pulse; needs sequence modification)")
 p = para(doc)
-run(p, "Eight tip angles, one per VAPOR pulse (delays 160 / 110 / 132 / 116 / 112 / 87 / 96 / 40 ms). "
-       "With eight degrees of freedom the parenchyma residual is far flatter against B₁ than CHESS can "
-       "manage, and the CSF null is deeper — the hard null reaches ≤0.4% while GM stays ≥1.0% (usable):")
-code(doc, "soft (recommended)  pulses 1→8 (°):  124.5, 52.1, 152.4, 70.2, 114.9, 35.8, 135.1, 128.6")
-code(doc, "hard                pulses 1→8 (°):  125.4, 69.8, 172.4, 42.4, 112.7, 30.4, 123.4, 139.7")
+run(p, "Eight tip angles, one per VAPOR pulse (delays 160 / 110 / 132 / 115 / 112 / 71 / 88 / 23 ms, "
+       "measured and confirmed on 3t2). With eight degrees of freedom the parenchyma residual is far "
+       "flatter against B₁ than CHESS can manage, and the CSF null is deeper — the hard null reaches "
+       "≤0.29% while GM stays ≥0.9% (usable):")
+code(doc, "soft (recommended)  pulses 1→8 (°):  32.1, 75.6, 56.9, 59.5, 96.1, 73.0, 145.9, 55.8")
+code(doc, "hard                pulses 1→8 (°):  125.7, 132.1, 30.2, 95.0, 115.1, 64.1, 174.9, 30.6")
 p = para(doc, before=3)
 run(p, "Worst-case residual water M")
 run(p, "z", size=7.5)
 run(p, "/M₀ over B₁ ±20% and the T₁ spread:")
 design_table(doc, [
     ("Design", "GM", "WM", "CSF"),
-    ("soft null  (recommended)", "+2.0…+2.8%", "+2.7…+4.3%", "≤ 0.83%"),
-    ("hard null", "+1.0…+1.6%", "+1.4…+2.6%", "≤ 0.40%"),
+    ("soft null  (recommended)", "+2.0…+3.0%", "+2.8…+4.9%", "≤ 0.80%"),
+    ("hard null  (tested on 3t2)", "+0.9…+2.1%", "+1.4…+4.0%", "≤ 0.29%"),
 ], [Inches(1.95), Inches(1.3), Inches(1.3), Inches(1.1)])
 figure_block(doc, FIG_VAPOR,
     "VAPOR (per-pulse): residual water vs. water T₁. Grey dashed = the current default pattern "
@@ -444,27 +449,32 @@ figure_block(doc, FIG_VAPOR,
 # ---- minimal-change option ----
 heading(doc, "A minimal-change option — pulse 5 → 60°")
 p = para(doc)
-run(p, "If retuning all eight flips isn’t practical, one change goes a long way: set ")
+run(p, "If retuning all eight flips isn’t practical, one free change helps a little: set ")
 run(p, "pulse 5 to 60°", bold=True)
-run(p, " (the scanner already sets it — to 95.1°). That alone lifts GM/WM back into a healthy "
-       "residual band. It is a genuinely good, free improvement — with one honest limit: it does "
-       "not selectively null CSF. Because it is still a near-uniform VAPOR, it lifts CSF along with "
-       "the parenchyma. Three options, in increasing cost:")
+run(p, " (the scanner already sets it — to 95.1°). At the confirmed timing it lifts the GM residual "
+       "floor from +0.1% to +0.6%, but that is still below the 2–5% band, and it does not selectively "
+       "null CSF — being a near-uniform VAPOR, it lifts CSF along with the parenchyma. It is worth "
+       "doing where the sequence cannot be reprogrammed, but it is not a substitute for the per-pulse "
+       "redesign. Three options, in increasing cost:")
 design_table(doc, [
     ("Option", "GM", "WM", "CSF", "CSF/GM"),
-    ("scanner default (p5=95.1)", "+1.3…+4.0%", "+1.7…+5.9%", "1.31%", "1.01"),
-    ("minimal: pulse 5 → 60°", "+1.7…+4.0%", "+2.2…+5.9%", "1.32%", "0.78"),
-    ("per-pulse redesign (soft)", "+2.0…+2.8%", "+2.7…+4.3%", "0.83%", "0.41"),
+    ("scanner default (p5=95.1)", "+0.1…+2.5%", "+0.2…+3.8%", "0.84%", "5.7"),
+    ("minimal: pulse 5 → 60°", "+0.6…+2.6%", "+0.8…+3.8%", "0.85%", "1.38"),
+    ("per-pulse redesign (soft)", "+2.0…+3.0%", "+2.8…+4.9%", "0.80%", "0.40"),
 ], [Inches(2.35), Inches(1.25), Inches(1.25), Inches(0.95), Inches(0.9)])
 para(doc, after=3)
 p = para(doc)
-run(p, "The ")
-run(p, "CSF/GM ratio", bold=True)
-run(p, " is the tell — how large CSF’s residual is relative to the parenchyma you are keeping. "
-       "Pulse 5 → 60° brings it from 1.0 to 0.78 (CSF still ~80% of GM); the per-pulse redesign "
-       "halves it to 0.41 while holding GM to a 3× tighter B₁ band. If usable residual water is all "
-       "you need, the one-flip change delivers it. If CSF phase contamination and B₁-robustness are "
-       "the point, the full redesign is what earns the sequence work.")
+run(p, "At the confirmed 3t2 timing the shorter final gaps leave less regrowth, so the near-uniform "
+       "options now ")
+run(p, "under-supply parenchyma", bold=True)
+run(p, ": the scanner default’s GM residual falls to +0.1% at a B₁ corner (its CSF/GM tell blows up to "
+       "5.7 — CSF is fine, GM has collapsed), and pulse 5 → 60° only lifts the GM floor to +0.6%. Both "
+       "sit below the 2–5% ECC band across B₁. The ")
+run(p, "per-pulse redesign", bold=True)
+run(p, " is the only option that holds GM/WM in the band ")
+run(p, "and", italic=True)
+run(p, " keeps CSF/GM at 0.40 — the parenchyma reference the ECC needs, with CSF suppressed well below "
+       "it. This is the regime the 3t2 test then confirmed (next section).")
 figure_block(doc, FIG_OPTS,
     "The three options. Line = nominal B₁; shaded = B₁ ±20% spread (its width is the B₁-robustness). "
     "In the CSF band, the redesign (blue) sits lowest and tightest; the minimal change (orange) lifts "
@@ -481,32 +491,34 @@ run(p, " (that is B₁ ×1.0 here); the stock scanner ")
 run(p, "default overdrives it to 75°", bold=True)
 run(p, " (B₁ ×1.25), and it was backed off to ")
 run(p, "65°", bold=True)
-run(p, " (B₁ ×1.08). The catch: all three sit on a ")
-run(p, "flat suppression minimum", bold=True)
-run(p, ".")
+run(p, " (B₁ ×1.08). At the confirmed 3t2 timing all three sit ")
+run(p, "below the ECC band and fall further as the flip rises", bold=True)
+run(p, " (nominal GM, central T₁):")
 design_table(doc, [
     ("Input flip", "B₁×", "GM", "WM", "CSF"),
-    ("60°  (as designed)", "1.00", "1.72%", "2.43%", "0.59%"),
-    ("65°  (backed-off)", "1.08", "1.51%", "2.09%", "0.53%"),
-    ("75°  (default, overdriven)", "1.25", "1.44%", "1.95%", "0.53%"),
+    ("60°  (as designed)", "1.00", "0.56%", "0.78%", "0.19%"),
+    ("65°  (backed-off)", "1.08", "0.32%", "0.42%", "0.12%"),
+    ("75°  (default, overdriven)", "1.25", "0.11%", "0.09%", "0.07%"),
 ], [Inches(2.35), Inches(0.85), Inches(1.15), Inches(1.15), Inches(1.0)])
 figure_block(doc, FIG_INPUT,
-    "Residual vs the scanner input flip. The three settings sit on the flat minimum: the residual "
-    "barely moves (~1.5% GM, ~0.5% CSF) and there is no inversion. Deepest suppression is near 72°.")
+    "Residual vs the scanner input flip, confirmed 3t2 timing. Even the as-designed 60° leaves only "
+    "~0.6% GM, and overdriving toward 75° drives it toward zero — the global flip only makes an already "
+    "over-suppressed parenchyma reference weaker. No inversion until ~110°.")
 p = para(doc)
 run(p, "Three consequences. ", bold=True)
 run(p, "(1) ")
 run(p, "Overdriving to 75° gives the least residual water, not the most", bold=True)
-run(p, " — the deepest null is near 72°; backing off toward 60° is what leaves more water. "
-       "(2) ")
-run(p, "No inversion anywhere", bold=True)
-run(p, " across this flip range, so the inverted water seen in vivo is not produced by this knob "
-       "(it points back at flow / off-resonance). (3) The knob ")
+run(p, " — residual falls monotonically as the flip rises, so backing off toward 60° is what leaves "
+       "more water. (2) ")
+run(p, "No inversion", bold=True)
+run(p, " across the used flip range (the GM residual only crosses zero past ~110°), so the inverted "
+       "water seen in vivo is not produced by this knob (it points back at flow / off-resonance). (3) The knob ")
 run(p, "cannot null CSF selectively", bold=True)
-run(p, " — CSF just tracks GM/WM down the curve — and cannot give a residual that is both healthy "
-       "and B₁-robust: reaching 2–5% needs ~50–55°, the steep part, where B₁ inhomogeneity would "
-       "scatter voxels. Healthy and robust is the per-pulse case. (The retuned pulse 5 shows per-pulse "
-       "values are settable in the sequence, even though the UI exposes only the global flip.)")
+run(p, " — CSF just tracks GM/WM down the curve — and at this timing cannot give a residual that is "
+       "even healthy, let alone B₁-robust: the as-designed 60° already sits at ~0.6% GM, so reaching "
+       "2–5% would mean dropping well below 60° into the steep, B₁-sensitive regime. Healthy and robust "
+       "is the per-pulse case. (The retuned pulse 5 shows per-pulse values are settable in the sequence, "
+       "even though the UI exposes only the global flip.)")
 
 # ---- where CHESS today sits ----
 heading(doc, "Where CHESS’s default sits")
@@ -570,8 +582,9 @@ run(p, "The figure below is the case in one picture. Across ")
 run(p, "B₁ ±20%", bold=True)
 run(p, " (thin bands), the proposed per-pulse design holds a tight, in-band GM/WM residual — a ")
 run(p, "B₁-insensitive", bold=True)
-run(p, " reference — while CSF stays suppressed well below it (worst-case CSF/GM 0.41 vs 0.78 for "
-       "the default). The ECC reference is therefore built almost entirely from ")
+run(p, " reference — while CSF stays suppressed well below it (worst-case CSF/GM 0.40, versus a product "
+       "default whose GM residual itself collapses toward zero at B₁ corners). The ECC reference is "
+       "therefore built almost entirely from ")
 run(p, "static GM/WM water", bold=True)
 run(p, "; CSF, which carries the pulsatile shot-to-shot phase, contributes little. That is exactly "
        "what a clean, ")
@@ -582,6 +595,48 @@ figure_block(doc, FIG_PROP,
     "Proposed per-pulse VAPOR (blue) vs. current default (grey dashed), TR 2000. The proposed design "
     "keeps GM/WM in the 2–5% band with a tight B₁ ±20% spread; the default sits lower and drifts more. "
     "In the CSF band both are low, but the proposed holds a higher parenchyma-to-CSF ratio across B₁.")
+
+# ---- 3t2 validation ----
+heading(doc, "Validated on the scanner (3t2, September 2026)")
+p = para(doc)
+run(p, "The design was tested on 3t2 (SIGNA Premier, sLASER, TR 2000, TE 30). Two acquisitions — a ")
+run(p, "single voxel", bold=True)
+run(p, " (2 cm, sited half-CSF / half-tissue over the ventricles) and a ")
+run(p, "focal MRSI slab", bold=True)
+run(p, " with ventricular CSF in the PRESS box — were each run with the ")
+run(p, "product default flips", bold=True)
+run(p, " (60, 60, 106.7, 60, 95.1, 60, 106.7, 106.7°) and with the ")
+run(p, "per-pulse hard redesign", bold=True)
+run(p, " (125.7, 132.1, 30.2, 95.0, 115.1, 64.1, 174.9, 30.6°). Both sequences ran the confirmed timing "
+       "above; only the flip angles differed. Residual water was measured with ")
+run(p, "mrsi-residual-water", font="Consolas", size=9.5)
+run(p, " (single voxel: absolute M")
+run(p, "z", size=7.5)
+run(p, "/M₀ against the acquired water reference; MRSI: per-voxel amplitude split by CSF fraction).")
+design_table(doc, [
+    ("Quantity", "Predicted", "Measured"),
+    ("Single-voxel residual — default", "~0.5–1% (GM 0.56% nom.)", "1.04%"),
+    ("Single-voxel residual — modified", "~1–2% (GM +0.9…2.1%)", "1.98%"),
+    ("Parenchyma reference, modified ÷ default", "≈ 2.3×", "1.9× (SVS), 1.86× (MRSI)"),
+    ("CSF null (modified)", "CSF ≤ 0.29% worst-case", "residual↓ with CSF, slope 10× default"),
+], [Inches(2.7), Inches(1.95), Inches(2.05)])
+para(doc, after=3)
+p = para(doc)
+run(p, "The measurement matched the model where it counts — ", )
+run(p, "direction and ratio", bold=True)
+run(p, ". The redesign roughly doubled the parenchyma reference versus the product flips (predicted "
+       "≈2.3×, measured ≈1.9×) and, in the MRSI, drove residual water down steeply with CSF fraction "
+       "(10× the default’s slope) while the default stayed flat — the CSF-selective null the global "
+       "knob cannot make. Note the corollary the default acquisition confirmed directly: at the "
+       "confirmed timing the ")
+run(p, "product flips leave only ~1% parenchyma residual", bold=True)
+run(p, " — below the 2–5% ECC band — which the redesign restored.")
+p = para(doc)
+run(p, "One honest gap. ", bold=True, italic=True)
+run(p, "The absolute single-voxel residuals ran ~2× the nominal-B₁ prediction (1.04 / 1.98% vs a "
+       "half-CSF proxy of ~0.4 / 0.9%), but inside the B₁ ±20% worst-case bands — consistent with "
+       "in-vivo B₁ above nominal, plus off-resonance and imperfect-spoiling water the nominal model "
+       "omits. The relative comparison, which is what the design turns on, is unaffected.", italic=True)
 
 # ---- caveats ----
 heading(doc, "Two honest caveats")
@@ -607,7 +662,7 @@ run(p, "mrsi_pipeline.wsupp", font="Consolas", size=9.5)
 run(p, "). It optimizes, evaluates and plots any scheme/TR/T₁ set:")
 code(doc, "mrsi-wsupp optimize --scheme VAPOR --tr 2000 --mode soft")
 code(doc, "mrsi-wsupp evaluate --scheme VAPOR --tr 2000 \\")
-code(doc, "    --tips 124.5,52.1,152.4,70.2,114.9,35.8,135.1,128.6")
+code(doc, "    --tips 32.1,75.6,56.9,59.5,96.1,73.0,145.9,55.8")
 code(doc, "mrsi-wsupp plot     --scheme VAPOR --tr 2000 --out vapor_design.png")
 code(doc, "mrsi-wsupp plot     --scheme CHESS --tr 2000 --compare-tips 105,80,145 \\")
 code(doc, "    --out chess_vs_current.png   # overlay today's default (grey dashed)")
