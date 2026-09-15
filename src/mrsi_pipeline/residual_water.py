@@ -323,7 +323,10 @@ def _plot_mrsi(measured, labels, out: Path, csf=None) -> None:
     fig, axes = plt.subplots(1, ncol, figsize=(4.6 * ncol, 4.4), squeeze=False)
     for i, m in enumerate(measured):
         ax = axes[0][i]
-        im = ax.imshow(m.water_iu, origin="lower", cmap="viridis", vmin=0, vmax=vmax)
+        # origin="upper" so row_min is at the top, matching panel C and the
+        # anatomical images (anterior up). "lower" here rendered the maps
+        # vertically flipped against the anatomy.
+        im = ax.imshow(m.water_iu, origin="upper", cmap="viridis", vmin=0, vmax=vmax)
         ax.set_title(f"{_label_for(i, labels)}\nresidual water (IU), "
                      f"median {np.median(m.water_iu):.2e}", fontsize=9)
         ax.set_xticks([]); ax.set_yticks([])
