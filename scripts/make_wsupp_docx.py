@@ -171,14 +171,16 @@ def plot_tr_saturation(out):
 
 
 def plot_proposed_vs_default(out):
-    """Capstone: proposed per-pulse VAPOR (soft) vs the current default, TR 2000,
-    with B1 +/-20% bands -- the B1-insensitive, parenchyma-dominated reference."""
+    """Capstone: the recommended hard per-pulse VAPOR (validated on 3t2) vs the
+    current default, TR 2000, with B1 +/-20% bands -- the B1-insensitive,
+    parenchyma-dominated reference; soft overlaid (nominal) as the alternative."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     from mrsi_pipeline.wsupp.model import DEG, residual_curve
 
-    proposed = np.array(VAPOR_SOFT) * DEG
+    hard = np.array(VAPOR_HARD) * DEG
+    soft = np.array(VAPOR_SOFT) * DEG
     default = np.array(VAPOR_CUR) * DEG
     t1s = np.linspace(400, 5200, 420)
     fig, ax = plt.subplots(figsize=(9.2, 5.4))
@@ -195,8 +197,10 @@ def plot_proposed_vs_default(out):
             ax.plot(t1s, y, color=col, lw=lw, ls=ls, alpha=a, label=(lab if b1 == 1.0 else None))
 
     draw(default, "#6b6b6b", "current default", ls="--")
-    draw(proposed, "#1f77b4", "proposed (per-pulse, soft)")
-    ax.set_title("Proposed per-pulse VAPOR vs. current default (3T, TR 2000)\n"
+    draw(hard, "#1f77b4", "recommended (per-pulse, hard)")
+    ax.plot(t1s, residual_curve(soft, SCHEMES["VAPOR"], t1s, 1.0, 2000.0) * 100.0,
+            color="#1f77b4", lw=1.2, ls=":", alpha=0.9, label="soft alternative (B1x1.0)")
+    ax.set_title("Recommended per-pulse VAPOR (hard) vs. current default (3T, TR 2000)\n"
                  "thick = B1x1.0, thin = B1 +/-20%", fontweight="bold")
     ax.set_xlabel("water T1 (ms)")
     ax.set_ylabel("residual water  Mz/M0  (%)")
@@ -427,19 +431,22 @@ heading(doc, "Recommended design — VAPOR (per-pulse; needs sequence modificati
 p = para(doc)
 run(p, "Eight tip angles, one per VAPOR pulse (delays 160 / 110 / 132 / 115 / 112 / 71 / 88 / 23 ms, "
        "measured and confirmed on 3t2). With eight degrees of freedom the parenchyma residual is far "
-       "flatter against B₁ than CHESS can manage, and the CSF null is deeper — the hard null reaches "
-       "≤0.29% while GM stays ≥0.9% (usable):")
-code(doc, "soft (recommended)  pulses 1→8 (°):  32.1, 75.6, 56.9, 59.5, 96.1, 73.0, 145.9, 55.8")
-code(doc, "hard                pulses 1→8 (°):  125.7, 132.1, 30.2, 95.0, 115.1, 64.1, 174.9, 30.6")
+       "flatter against B₁ than CHESS can manage, and the CSF null is deeper. The ")
+run(p, "hard design is the recommendation", bold=True)
+run(p, " — it is the one run and validated on 3t2 (below): it drives CSF to ≤0.29% while holding GM "
+       "≥0.9% (usable, and ~2% at realistic B₁). The soft design is the alternative when a study is "
+       "CSF-light and more parenchyma headroom is wanted (GM +2–3%) at a looser CSF null (≤0.80%):")
+code(doc, "hard (recommended, tested)  pulses 1→8 (°):  125.7, 132.1, 30.2, 95.0, 115.1, 64.1, 174.9, 30.6")
+code(doc, "soft (more GM headroom)     pulses 1→8 (°):  32.1, 75.6, 56.9, 59.5, 96.1, 73.0, 145.9, 55.8")
 p = para(doc, before=3)
 run(p, "Worst-case residual water M")
 run(p, "z", size=7.5)
 run(p, "/M₀ over B₁ ±20% and the T₁ spread:")
 design_table(doc, [
     ("Design", "GM", "WM", "CSF"),
-    ("soft null  (recommended)", "+2.0…+3.0%", "+2.8…+4.9%", "≤ 0.80%"),
-    ("hard null  (tested on 3t2)", "+0.9…+2.1%", "+1.4…+4.0%", "≤ 0.29%"),
-], [Inches(1.95), Inches(1.3), Inches(1.3), Inches(1.1)])
+    ("hard null  (recommended — validated 3t2)", "+0.9…+2.1%", "+1.4…+4.0%", "≤ 0.29%"),
+    ("soft null  (alternative — more GM)", "+2.0…+3.0%", "+2.8…+4.9%", "≤ 0.80%"),
+], [Inches(2.55), Inches(1.1), Inches(1.1), Inches(1.0)])
 figure_block(doc, FIG_VAPOR,
     "VAPOR (per-pulse): residual water vs. water T₁. Grey dashed = the current default pattern "
     "(60/60/106.7/60/95.1/60/106.7/106.7°) at B₁ 0.8/1.0/1.2. The redesign’s B₁ ±20% lines (thin, "
@@ -580,9 +587,9 @@ heading(doc, "Bottom line — a B₁-insensitive, CSF-clean reference")
 p = para(doc)
 run(p, "The figure below is the case in one picture. Across ")
 run(p, "B₁ ±20%", bold=True)
-run(p, " (thin bands), the proposed per-pulse design holds a tight, in-band GM/WM residual — a ")
+run(p, " (thin bands), the recommended hard per-pulse design holds a tight, usable GM/WM residual — a ")
 run(p, "B₁-insensitive", bold=True)
-run(p, " reference — while CSF stays suppressed well below it (worst-case CSF/GM 0.40, versus a product "
+run(p, " reference — while driving CSF hard below it (worst-case CSF/GM 0.31, versus a product "
        "default whose GM residual itself collapses toward zero at B₁ corners). The ECC reference is "
        "therefore built almost entirely from ")
 run(p, "static GM/WM water", bold=True)
@@ -592,9 +599,10 @@ run(p, "pulsation-free ECC phase reference", bold=True)
 run(p, " needs — and the current default, with its wider B₁ spread and larger relative CSF term, "
        "does not deliver.")
 figure_block(doc, FIG_PROP,
-    "Proposed per-pulse VAPOR (blue) vs. current default (grey dashed), TR 2000. The proposed design "
-    "keeps GM/WM in the 2–5% band with a tight B₁ ±20% spread; the default sits lower and drifts more. "
-    "In the CSF band both are low, but the proposed holds a higher parenchyma-to-CSF ratio across B₁.")
+    "Recommended hard per-pulse VAPOR (blue solid, B₁ ±20% bands) vs. current default (grey dashed), "
+    "TR 2000; the soft alternative is the blue dotted line. The hard design holds a usable, "
+    "B₁-insensitive GM/WM residual (~1–2%) while driving CSF hardest of all — the default sits lower "
+    "in parenchyma and carries a much larger relative CSF term.")
 
 # ---- 3t2 validation ----
 heading(doc, "Validated on the scanner (3t2, September 2026)")
