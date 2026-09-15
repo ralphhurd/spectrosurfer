@@ -48,6 +48,25 @@ def test_defaults_match_the_measured_recommendation(qtbot):
     assert s["ecc"] is False
     assert s["prewhiten"] is False
 
+    # HSVD residual-water removal is opt-in: OFF by default (ECC handles the
+    # dispersion; HSVD is a noisier extra).
+    assert s["remove_water"] is False
+
+
+def test_remove_water_flag_only_speaks_when_checked(qtbot):
+    """Opt-in (default OFF), so the grid AND the single-voxel argv carry
+    --remove-water only when the box is set."""
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+
+    assert "--remove-water" not in tab.build_argv()          # off = the default, unspoken
+    assert "--no-remove-water" not in tab.build_argv()
+    assert "--remove-water" not in tab.build_svs_argv()
+
+    tab.remove_water_check.setChecked(True)
+    assert "--remove-water" in tab.build_argv()
+    assert "--remove-water" in tab.build_svs_argv()
+
 
 def test_workers_defaults_to_the_core_count(qtbot):
     """Fits scale near-linearly with cores (measured 10.7x on 18), so the

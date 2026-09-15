@@ -34,6 +34,10 @@ from typing import Callable
 import numpy as np
 
 from .fermi import DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT
+from .water_removal import (
+    DEFAULT_CUTOFF_HZ as WATER_DEFAULT_CUTOFF_HZ,
+    DEFAULT_ORDER as WATER_DEFAULT_ORDER,
+)
 from ..cli.help_format import NoHyphenBreak
 
 
@@ -168,6 +172,25 @@ def build_parser() -> argparse.ArgumentParser:
                          "this to investigate a study whose water suppression "
                          "was not T1/B1-insensitive; expect its numbers to "
                          "differ from any SAGE comparison.")
+    rc.add_argument("--remove-water", dest="remove_water",
+                    action=argparse.BooleanOptionalAction, default=False,
+                    help="Model the residual water by HSVD and subtract its full "
+                         "complex lineshape (absorptive base + dispersive wing) "
+                         "before fitting. OFF by default: the pipeline's ECC "
+                         "(per-coil + post-ZF) already removes most of the "
+                         "residual-water dispersion (measured on troy_3t2 -- the "
+                         "left-of-water dip goes from -0.24 to +0.11 xNAA), so HSVD "
+                         "is an opt-in EXTRA that trims the remaining wing but adds "
+                         "noise and can over-subtract. It recovers a few CSF-edge "
+                         "voxels on the higher-residual designs.")
+    rc.add_argument("--water-cutoff-hz", type=float,
+                    default=WATER_DEFAULT_CUTOFF_HZ, metavar="HZ",
+                    help="HSVD keeps components within this of the carrier as "
+                         f"water (default {WATER_DEFAULT_CUTOFF_HZ:g}; the nearest "
+                         "metabolite is ~100 Hz away).")
+    rc.add_argument("--water-order", type=int, default=WATER_DEFAULT_ORDER,
+                    metavar="K", help="HSVD model order (default "
+                    f"{WATER_DEFAULT_ORDER}).")
     rc.add_argument("--prewhiten", action="store_true",
                     help="Roemer coil combination using the measured noise "
                          "covariance. Loses SNR when --fermi is on; see the module "
@@ -360,6 +383,18 @@ def main(argv: list[str] | None = None,
                   + (" ..." if bad.size > 20 else ""), file=sys.stderr)
     grid = result.label_grid(args.label_center)
     noise = spatial_noise(fids, result.layout.spectral_width)
+
+    # Model-based residual-water removal (HSVD). MRSI has no water reference, so
+    # the residual water's dispersive wing reaches into the metabolite band; this
+    # subtracts its full complex lineshape. Applied to the fids everything
+    # downstream shares -- the fits AND panel C -- so the QC picture matches what
+    # is fitted. The noise band (10-24 ppm) is untouched, so SNR is unchanged.
+    if getattr(args, "remove_water", False):
+        from .water_removal import remove_water
+        fids = remove_water(fids, result.layout.spectral_width,
+                            order=args.water_order, cutoff_hz=args.water_cutoff_hz)
+        print(f"# HSVD water removal: cutoff {args.water_cutoff_hz:g} Hz, "
+              f"order {args.water_order}", file=sys.stderr)
 
     # HZPPPM describes THIS acquisition's field, from the P-file header. The
     # basis was collected on a different scanner and carries its own HZPPPM;
@@ -887,6 +922,12 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
             # the file and nothing else in the output would reveal it.
             "ecc_per_coil": (args.ecc_extrapolation
                              if args.ecc_per_coil else None),
+            # HSVD residual-water removal. Recorded because, like ECC placement,
+            # it changes every fitted number near the water-adjacent metabolites.
+            "remove_water": (
+                {"method": "hsvd", "cutoff_hz": args.water_cutoff_hz,
+                 "order": args.water_order}
+                if getattr(args, "remove_water", False) else None),
             "prewhiten": bool(args.prewhiten),
         },
         "n_independent": {

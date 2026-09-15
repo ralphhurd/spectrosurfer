@@ -26,6 +26,10 @@ from ..imaging.pfile import MRSIGeometry, read_mrsi_geometry
 from ..lcmodel.control import LCModelControl
 from ..lcmodel.regional import RegionCombination, fit_regions, summary_frame
 from ..recon.cli import _default_basis
+from ..recon.water_removal import (
+    DEFAULT_CUTOFF_HZ as WATER_DEFAULT_CUTOFF_HZ,
+    DEFAULT_ORDER as WATER_DEFAULT_ORDER,
+)
 from .compose import (CSF_WARN_FRACTION, compose, coverage_note, volume_ml,
                       write_composition)
 from .pfile import NotSingleVoxel, read_svs_layout
@@ -35,6 +39,22 @@ from .recon import (DEFAULT_TARGET_RESIDUAL, PWS_LINESHAPE_WARN, SVSResult,
 
 #: ``<exam>_<series>_<n>...pfile.7`` — the Flywheel layout.
 _SERIES_RE = re.compile(r"^(\d+)_(\d+)_")
+
+
+def _remove_water(result: SVSResult, args) -> SVSResult:
+    """HSVD-clean the leftover residual water from the combined FID, if enabled.
+
+    Applied after PWS (or after ECC on the reference-less SPF files): PWS scales
+    the *acquired* water out, but the shape mismatch it leaves is still a large
+    peak beside the metabolites. Off with ``--no-remove-water``.
+    """
+    if not getattr(args, "remove_water", False):
+        return result
+    from dataclasses import replace
+    from ..recon.water_removal import remove_water
+    clean = remove_water(result.fid, result.spectral_width,
+                         order=args.water_order, cutoff_hz=args.water_cutoff_hz)
+    return replace(result, fid=clean)
 
 
 def discover_svs(data_dir: str | Path) -> list[tuple[str, Path]]:
@@ -136,6 +156,21 @@ def build_parser() -> argparse.ArgumentParser:
                         "loading LCModel's spline; the pre-subtraction spectrum "
                         "is kept for the temperature and line-shape "
                         "measurements that do need it.")
+    r.add_argument("--remove-water", dest="remove_water",
+                   action=argparse.BooleanOptionalAction, default=False,
+                   help="After PWS, model the leftover residual water by HSVD and "
+                        "subtract its full complex lineshape (absorptive base + "
+                        "dispersive wing). OFF by default: ECC + PWS (which uses "
+                        "the acquired water reference) already handle most of the "
+                        "residual-water dispersion; HSVD is an opt-in extra that "
+                        "trims the remaining wing but adds noise and can "
+                        "over-subtract. --remove-water enables it.")
+    r.add_argument("--water-cutoff-hz", type=float,
+                   default=WATER_DEFAULT_CUTOFF_HZ, metavar="HZ",
+                   help="HSVD keeps components within this of the carrier as "
+                        f"water (default {WATER_DEFAULT_CUTOFF_HZ:g}).")
+    r.add_argument("--water-order", type=int, default=WATER_DEFAULT_ORDER,
+                   metavar="K", help=f"HSVD model order (default {WATER_DEFAULT_ORDER}).")
 
     f = p.add_argument_group("fitting and anatomy")
     f.add_argument("--basis", type=Path, help="LCModel basis; defaults to $MRSI_BASIS.")
@@ -225,6 +260,7 @@ def run(args: argparse.Namespace) -> int:
                   f"{volume_ml(geom):.2f} mL, "
                   f"ECC {'per encode' if result.ecc_applied else 'off'}, "
                   f"no water reference so no PWS", file=sys.stderr)
+            result = _remove_water(result, args)
             results[series] = result
             geometries[series] = geom
             combos.append(_combination(series, result, kind))
@@ -260,6 +296,7 @@ def run(args: argparse.Namespace) -> int:
                   f"compartment. Treat this voxel's fit as provisional.",
                   file=sys.stderr)
 
+        result = _remove_water(result, args)
         results[series] = result
         geometries[series] = geom
         combos.append(_combination(series, result, kind))

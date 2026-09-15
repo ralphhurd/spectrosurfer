@@ -326,6 +326,19 @@ class ReconTab(QWidget):
         )
         form.addRow(self.prewhiten_check)
 
+        self.remove_water_check = QCheckBox("Remove residual water (HSVD)")
+        self.remove_water_check.setChecked(False)
+        self.remove_water_check.setToolTip(
+            "Opt-in HSVD residual-water removal: model the water and subtract its "
+            "full complex lineshape (absorptive base + dispersive wing) before "
+            "fitting. OFF by default — the pipeline's ECC (per-coil + post-ZF) "
+            "already removes most of the residual-water dispersion; HSVD trims the "
+            "remaining wing but adds noise and can over-subtract. It recovers a few "
+            "CSF-edge voxels on higher-residual designs. Applies to the "
+            "single-voxel path too (after PWS)."
+        )
+        form.addRow(self.remove_water_check)
+
         self.fermi_check.toggled.connect(self._sync_enabled)
         self.ecc_zf_check.toggled.connect(self._sync_enabled)
         self._sync_enabled()
@@ -625,6 +638,7 @@ class ReconTab(QWidget):
             "ecc_per_coil": self.ecc_per_coil_check.isChecked(),
             "ecc_lipid": self.ecc_lipid_check.isChecked(),
             "ecc_lipid_ratio": self.ecc_lipid_ratio.value(),
+            "remove_water": self.remove_water_check.isChecked(),
             "workers": self.workers_spin.value(),
             "reuse": self.reuse_check.isChecked(),
         }
@@ -637,6 +651,7 @@ class ReconTab(QWidget):
             "prewhiten": self.prewhiten_check, "reuse": self.reuse_check,
             "ecc_per_coil": self.ecc_per_coil_check,
             "ecc_lipid": self.ecc_lipid_check,
+            "remove_water": self.remove_water_check,
         }
         for key, widget in mapping.items():
             if key in values:
@@ -688,6 +703,9 @@ class ReconTab(QWidget):
             argv.append("--no-ecc-per-coil")
         if settings.get("ecc_lipid"):
             argv += ["--ecc-lipid-limit", str(settings["ecc_lipid_ratio"])]
+        # Opt-in (default OFF), so the box speaks only when checked.
+        if settings.get("remove_water", False):
+            argv.append("--remove-water")
         argv += ["--ecc-extrapolation", settings["ecc_extrapolation"],
                  "--workers", str(settings["workers"])]
         if settings["reuse"]:
@@ -732,6 +750,9 @@ class ReconTab(QWidget):
             argv += ["--basis", self.basis_edit.text().strip()]
         if self.svs_ecc_check.isChecked():
             argv.append("--ecc-per-coil")
+        # HSVD water removal box is shared with the grid path; opt-in (default OFF).
+        if self.remove_water_check.isChecked():
+            argv.append("--remove-water")
         return argv
 
     def has_single_voxels(self) -> bool:
