@@ -37,8 +37,33 @@ from ..cli.help_format import NoHyphenBreakRawDescription
 from .recon import (DEFAULT_TARGET_RESIDUAL, PWS_LINESHAPE_WARN, SVSResult,
                     reconstruct_pfile, reconstruct_spf)
 
-#: ``<exam>_<series>_<n>...pfile.7`` — the Flywheel layout.
-_SERIES_RE = re.compile(r"^(\d+)_(\d+)_")
+#: ``<exam>_<series>_<n>...pfile.7`` — exam, series, and the pass number ``n``.
+_SERIES_RE = re.compile(r"^(\d+)_(\d+)_(\d+)")
+
+
+def _disambiguate(found: "list[tuple[int, int, str, Path]]") -> "list[tuple[str, Path]]":
+    """``[(id, pfile)]`` with a repeated series disambiguated by its pass number.
+
+    A series with a single P-file keeps its plain number (``3``). Two acquisitions
+    of the same series -- a default and a modified single voxel staged into one
+    study, say -- would otherwise both be named ``svs3`` and overwrite each other;
+    they gain the pass number instead (``3_1``, ``3_2``). Non-canonical files
+    (series 0) keep their unique stem.
+    """
+    from collections import Counter
+
+    counts = Counter(se for se, _, _, _ in found)
+    out = []
+    for se, pn, se_str, pfile in sorted(found):
+        ident = f"{se_str}_{pn}" if (se and counts[se] > 1) else se_str
+        out.append((ident, pfile))
+    return out
+
+
+def _base_series(ident: str) -> int:
+    """The plain series number behind an id (``3`` from ``3`` or ``3_1``)."""
+    head = str(ident).split("_")[0]
+    return int(head) if head.isdigit() else 0
 
 
 def _remove_water(result: SVSResult, args) -> SVSResult:
@@ -63,7 +88,7 @@ def discover_svs(data_dir: str | Path) -> list[tuple[str, Path]]:
     Sorted by series number. A P-file that is not single-voxel is skipped
     silently — that is the MRSI acquisition, and it is *expected* to be there.
     """
-    found: list[tuple[int, str, Path]] = []
+    found: list[tuple[int, int, str, Path]] = []
     for folder in sorted(Path(data_dir).expanduser().glob("*pfile.7")):
         match = _SERIES_RE.match(folder.name)
         for pfile in sorted(folder.glob("P*.7")):
@@ -71,10 +96,13 @@ def discover_svs(data_dir: str | Path) -> list[tuple[str, Path]]:
                 read_svs_layout(pfile)
             except NotSingleVoxel:
                 continue
-            series = match.group(2) if match else pfile.stem
-            found.append((int(series) if match else 0, str(series), pfile))
+            if match:
+                found.append((int(match.group(2)), int(match.group(3)),
+                              match.group(2), pfile))
+            else:
+                found.append((0, 0, pfile.stem, pfile))
             break
-    return [(series, path) for _, series, path in sorted(found)]
+    return _disambiguate(found)
 
 
 def discover_spf(data_dir: str | Path) -> list[tuple[str, Path]]:
@@ -88,14 +116,17 @@ def discover_spf(data_dir: str | Path) -> list[tuple[str, Path]]:
     from .pfile import is_spf
 
     data_dir = Path(data_dir).expanduser()
-    found: list[tuple[int, str, Path]] = []
+    found: list[tuple[int, int, str, Path]] = []
     for folder in sorted(data_dir.glob("*pfile.7")):
         match = _SERIES_RE.match(folder.name)
         for pfile in sorted(folder.glob("P*.7")):
             if not is_spf(pfile):
                 continue
-            series = match.group(2) if match else pfile.stem
-            found.append((int(series) if match else 0, str(series), pfile))
+            if match:
+                found.append((int(match.group(2)), int(match.group(3)),
+                              match.group(2), pfile))
+            else:
+                found.append((0, 0, pfile.stem, pfile))
             break
     # ⚠️ Also accept BARE P-files sitting directly in the study directory. The
     # Flywheel layout nests each series in its own <exam>_<series>_<n>_pfile.7
@@ -105,8 +136,8 @@ def discover_spf(data_dir: str | Path) -> list[tuple[str, Path]]:
     for pfile in sorted(data_dir.glob("P*.7")):
         if pfile.is_dir() or not is_spf(pfile):
             continue
-        found.append((0, pfile.stem, pfile))
-    return [(series, path) for _, series, path in sorted(found, key=lambda f: f[1])]
+        found.append((0, 0, pfile.stem, pfile))
+    return _disambiguate(found)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -231,10 +262,13 @@ def run(args: argparse.Namespace) -> int:
     # PRESS box: MRSI-shaped, but with nothing to resolve spatially.
     voxels = [(s, p, "svs") for s, p in discover_svs(data_dir)]
     voxels += [(s, p, "spf") for s, p in discover_spf(data_dir)]
-    voxels.sort(key=lambda v: (int(v[0]) if str(v[0]).isdigit() else 0, v[2]))
+    voxels.sort(key=lambda v: (_base_series(v[0]), str(v[0]), v[2]))
     if args.series:
+        # A base series number selects every acquisition of it (3 -> 3_1, 3_2);
+        # a full id (3_1) selects just that one.
         wanted = {str(s) for s in args.series}
-        voxels = [v for v in voxels if v[0] in wanted]
+        voxels = [v for v in voxels
+                  if v[0] in wanted or str(_base_series(v[0])) in wanted]
     if not voxels:
         print(f"error: no single-voxel or SPF P-files under {data_dir}",
               file=sys.stderr)

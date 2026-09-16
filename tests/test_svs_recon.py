@@ -596,3 +596,26 @@ def test_no_csde_water_frames_selects_the_on_water_half():
 
     # Too few frames to split: kept as-is.
     assert no_csde_water_frames(np.ones((2, 16), dtype=np.complex128)).shape[0] == 2
+
+
+def test_duplicate_series_are_named_per_acquisition():
+    """Two acquisitions of one series get their pass number so they never
+    collide; a lone series keeps its plain number; a bare P-file keeps its stem."""
+    from pathlib import Path
+
+    from mrsi_pipeline.svs.cli import _base_series, _disambiguate
+
+    found = [
+        (3, 1, "3", Path("a/20061_3_1_pfile.7/P13824.7")),   # default
+        (3, 2, "3", Path("a/20061_3_2_pfile.7/P14336.7")),   # modified
+        (8, 1, "8", Path("a/32599_8_1_pfile.7/P91136.7")),   # lone series
+        (0, 0, "P58880", Path("a/P58880.7")),                # bare, non-canonical
+    ]
+    ids = {p.name: ident for ident, p in _disambiguate(found)}
+    assert ids["P13824.7"] == "3_1" and ids["P14336.7"] == "3_2"   # disambiguated
+    assert ids["P91136.7"] == "8"                                  # lone stays plain
+    assert ids["P58880.7"] == "P58880"                             # bare keeps stem
+
+    # a base series number reaches every acquisition of it; a full id, just one
+    assert _base_series("3_1") == 3 and _base_series("3") == 3
+    assert _base_series("P58880") == 0
