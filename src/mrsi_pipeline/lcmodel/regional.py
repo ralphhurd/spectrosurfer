@@ -57,6 +57,15 @@ class RegionCombination:
     #: just silently fix it.
     misalignment: float = 0.0
     excluded: dict[int, str] = field(default_factory=dict)
+    #: Unsuppressed water reference for absolute (water-scaled) quantification.
+    #: When set, ``fit_regions`` writes a ``.H2O`` and turns on LCModel's DOWS
+    #: water scaling with ``wconc``/``atth2o``/``attmet``. ``None`` (the default)
+    #: leaves the fit tCr-referenced, exactly as before — MRSI regional fits and
+    #: single-voxel acquisitions without a water reference are unaffected.
+    water: np.ndarray | None = None
+    wconc: float | None = None
+    atth2o: float = 1.0
+    attmet: float = 1.0
 
     @property
     def n_voxels(self) -> int:
@@ -252,6 +261,15 @@ def fit_regions(
     def work(item: RegionCombination) -> tuple[str, TabResult]:
         stem = f"{scan_id}_{item.region}"
         raw = write_raw(out_dir / f"{stem}.RAW", item.fid, stem)
+        water_kw: dict = {}
+        if item.water is not None:
+            # Absolute water scaling: an unsuppressed reference alongside the
+            # metabolite RAW turns on LCModel's DOWS. wconc/atth2o carry the
+            # tissue-water content and water relaxation; attmet stays 1 (the
+            # per-metabolite T2 correction is applied to the output, not here).
+            h2o = write_raw(out_dir / f"{stem}.H2O", item.water, stem)
+            water_kw = dict(filh2o=h2o, wconc=item.wconc,
+                            atth2o=item.atth2o, attmet=item.attmet)
         control = dataclasses.replace(
             template,
             raw=raw,
@@ -259,6 +277,7 @@ def fit_regions(
             csv=out_dir / f"{stem}.csv",
             ps=out_dir / f"{stem}.PS",
             title=_title(scan_id, item, note),
+            **water_kw,
         )
         control.write(out_dir / f"{stem}.CONTROL")
         run_control(control, binary=binary)

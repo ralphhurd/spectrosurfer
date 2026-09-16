@@ -460,11 +460,54 @@ prescribed: `svs9` sits 20 mm from the grid centre and is a reference for nothin
 
 ```
 <scan>_svs<N>_composition.csv     region -> volume fraction, plus box mm and mL
-<scan>_svs_results.csv            one row per series x metabolite, ratios to Cre+PCr
-<scan>_svs/                       .RAW/.CONTROL/.tab/.csv/.PS/.png per voxel
+<scan>_svs_results.csv            one row per series x metabolite; ratios + conc
+<scan>_svs/                       .RAW/.H2O/.CONTROL/.tab/.csv/.PS/.png per voxel
 <exam>_figures/<exam>_svs<N>_box.png, _svs<N>_seg.png
 ```
 
-Absolute (water-scaled) quantification is deliberately **out of scope** for now;
-the water reference is retained on `SVSResult.water` so it can be added without
-re-reconstructing.
+`<scan>_svs_results.csv` carries `ratio_af` (to Cre+PCr) plus, for water-scaled
+voxels, `conc_af` and `conc_mM_af` (see below).
+
+## Absolute quantification (water-scaled concentrations)
+
+A single voxel with an unsuppressed water reference is quantified in millimolar
+by default (`--no-water-scale` reports ratios only). The reference is the
+**CSDE-free** acquired water already on `SVSResult.water`: the on-water frames of
+the alternating-transmit reference, combined coherently with the metabolites (the
+metabolite-centred frames are chemical-shift-displaced and under-measure the voxel
+water, so they are dropped — see `no_csde_water_frames`). No re-reconstruction is
+needed; the water RAW is written as `<stem>.H2O` and LCModel's `DOWS` water
+scaling is turned on.
+
+**Tissue-water model (Gasparovic et al., MRM 2006).** The unsuppressed water in a
+voxel is a mix of GM, WM and CSF, each with its own visible-water content and
+relaxation, and the metabolites live only in the parenchyma (GM+WM), not the CSF.
+Per voxel, with tissue fractions `f_t` (from the composition, renormalised over
+gm/wm/csf), water density `d_t` and water relaxation
+`R^w_t = (1 − e^{−TR/T1^w_t})·e^{−TE/T2^w_t}`:
+
+```
+WCONC  = 55556 · Σ_t f_t d_t / (1 − f_csf)      # fully-relaxed visible water, parenchymal basis
+ATTH2O = Σ_t f_t d_t R^w_t / Σ_t f_t d_t        # signal-weighted water attenuation
+ATTMET = 1                                       # metabolite side corrected on the output, not here
+```
+
+LCModel then reports the apparent concentration `conc_af = (S_M/S_W)·WCONC·ATTH2O`.
+For a pure-WM voxel `WCONC = 55556·0.65 ≈ 36111`, essentially LCModel's own 35880
+default (which assumes ~65 % water). When no segmentation is available the voxel is
+scaled as white matter and flagged.
+
+**Per-metabolite T2 correction.** LCModel takes a single `ATTMET`, but NAA, Cr and
+Cho have quite different 3T T2, so one value would bias their ratios. `ATTMET` is
+left at 1 and each metabolite is divided by its own relaxation factor
+`R^m = (1 − e^{−TR/T1^m})·e^{−TE/T2^m}` on the output, giving the fully-relaxed,
+CSF-corrected `conc_mM_af`. Metabolites with no literature T2 (macromolecules,
+lipids, the LCModel sum rows) are left blank rather than divided by 1.
+
+Constants and citations live in `src/mrsi_pipeline/quant/relaxation.py`
+(water T1/T2: Stanisz 2005 / Wansapura 1999; metabolite T1/T2: Mlynárik 2001 /
+Träber 2004 / Wyss 2018; water content: Gasparovic 2006). They are literature
+point estimates — assumptions, not measurements from the scan — and are easy to
+override there. `conc_af` is kept beside `conc_mM_af` so the correction is
+auditable. TE/TR come from the P-file header (`rhi_te`/`rhi_tr`); a voxel whose
+header lacks them is reported as ratios with a warning.

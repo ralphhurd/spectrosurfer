@@ -1,0 +1,100 @@
+"""SVS absolute-quantification wiring: water scale attach + mM post-correction."""
+
+from __future__ import annotations
+
+import math
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
+
+from mrsi_pipeline.imaging.pfile import MRSIGeometry
+from mrsi_pipeline.lcmodel.regional import RegionCombination
+from mrsi_pipeline.svs.cli import (
+    _add_absolute_concentrations,
+    _apply_water_scale,
+)
+
+
+def _geom(te_ms=30.0, tr_ms=2000.0) -> MRSIGeometry:
+    z = np.zeros(3)
+    return MRSIGeometry(
+        center=z, row_dir=z, col_dir=z, normal=z, fov=(1.0, 1.0),
+        slice_thickness=1.0, matrix=(1, 1), zerofill=1, press_center=z,
+        press_size=np.ones(3), psd="slaser", revision=27.0,
+        te_ms=te_ms, tr_ms=tr_ms,
+    )
+
+
+def _combo(region="svs3"):
+    fid = np.ones(8, dtype=complex)
+    return RegionCombination(region=region, fid=fid, mask_values=[1], weights=[1.0])
+
+
+def test_apply_water_scale_attaches_reference_and_scaling():
+    combo = _combo()
+    result = SimpleNamespace(water=np.full(8, 5.0, dtype=complex))
+    scale = _apply_water_scale(combo, result, _geom(),
+                               {"gm": 0.5, "wm": 0.4, "csf": 0.1}, "3")
+    assert scale is not None
+    assert combo.water is not None and np.allclose(combo.water, 5.0)
+    assert combo.wconc > 0 and 0.0 < combo.atth2o < 1.0
+    assert combo.attmet == 1.0
+
+
+def test_apply_water_scale_without_te_tr_declines():
+    combo = _combo()
+    result = SimpleNamespace(water=np.ones(8, dtype=complex))
+    scale = _apply_water_scale(combo, result, _geom(te_ms=float("nan")),
+                               {"wm": 1.0}, "3")
+    assert scale is None
+    assert combo.water is None            # nothing attached -> stays ratio-only
+
+
+def test_apply_water_scale_falls_back_without_segmentation():
+    combo = _combo()
+    result = SimpleNamespace(water=np.ones(8, dtype=complex))
+    scale = _apply_water_scale(combo, result, _geom(), None, "3")
+    assert scale is not None and scale.low_coverage    # WM default
+    assert combo.water is not None
+
+
+def test_add_absolute_concentrations_post_corrects_only_scaled_regions():
+    from mrsi_pipeline.lcmodel.tab import Concentration, TabResult
+
+    scaled = _combo("svs3")
+    scaled.water = np.ones(8, dtype=complex)      # marks it water-scaled
+    plain = _combo("spf4")                        # no water reference
+
+    voxels = [("3", "P.7", "svs"), ("4", "P2.7", "spf")]
+    geometries = {"3": _geom(), "4": _geom()}
+
+    def _tab(pairs):
+        return TabResult(
+            concentrations=[Concentration(metabolite=m, concentration=c,
+                                           pct_sd=5.0, ratio=0.0)
+                            for m, c in pairs],
+            fwhm_ppm=0.05, snr=20.0)
+
+    fits = {
+        "svs3": _tab([("NAA", 10.0), ("Tau", 3.0)]),
+        "spf4": _tab([("NAA", 8.0)]),
+    }
+    frame = pd.DataFrame([
+        {"structure": "svs3", "metabolite": "NAA"},
+        {"structure": "svs3", "metabolite": "Tau"},   # untabulated relaxation
+        {"structure": "spf4", "metabolite": "NAA"},    # region not water-scaled
+    ])
+
+    out = _add_absolute_concentrations(frame, [scaled, plain], fits, voxels, geometries)
+    conc = {(r.structure, r.metabolite): r.conc_af for r in out.itertuples()}
+    mM = {(r.structure, r.metabolite): r.conc_mM_af for r in out.itertuples()}
+
+    # Apparent concentration is read from the fit for the water-scaled region.
+    assert conc[("svs3", "NAA")] == 10.0
+    # And the fully-relaxed value is boosted (divided by its factor < 1).
+    assert mM[("svs3", "NAA")] > 10.0
+    # Untabulated metabolite: apparent known, mM left NaN (never silently 1x).
+    assert conc[("svs3", "Tau")] == 3.0 and math.isnan(mM[("svs3", "Tau")])
+    # Unscaled region: both NaN, never a ratio masquerading as a concentration.
+    assert math.isnan(conc[("spf4", "NAA")]) and math.isnan(mM[("spf4", "NAA")])

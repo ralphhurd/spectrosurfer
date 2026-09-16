@@ -16,11 +16,13 @@ two voxels and an MRSI grid has three sets of fits that never collide.
 from __future__ import annotations
 
 import argparse
+import math
 import re
 import sys
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 from ..imaging.pfile import MRSIGeometry, read_mrsi_geometry
 from ..lcmodel.control import LCModelControl
@@ -29,6 +31,9 @@ from ..recon.cli import _default_basis
 from ..recon.water_removal import (
     DEFAULT_CUTOFF_HZ as WATER_DEFAULT_CUTOFF_HZ,
     DEFAULT_ORDER as WATER_DEFAULT_ORDER,
+)
+from ..quant.relaxation import (
+    WaterScale, fallback_scaling, metabolite_factor, water_scaling,
 )
 from .compose import (CSF_WARN_FRACTION, compose, coverage_note, volume_ml,
                       write_composition)
@@ -217,6 +222,20 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--no-fit", action="store_true", help="Reconstruct only.")
     f.add_argument("--no-figures", action="store_true",
                    help="Skip the per-voxel figures.")
+
+    q = p.add_argument_group("absolute quantification")
+    q.add_argument("--water-scale", dest="water_scale", action="store_true",
+                   default=True,
+                   help="Report absolute (water-scaled) concentrations for SVS "
+                        "with an unsuppressed water reference. ON by default. "
+                        "Uses the CSDE-free acquired water plus a tissue-weighted "
+                        "WCONC/ATTH2O and 3T literature T2/T1 (Gasparovic 2006; "
+                        "Wansapura 1999; Stanisz 2005; Mlynarik 2001), adding "
+                        "conc_af (apparent) and conc_mM_af (fully relaxed, "
+                        "CSF-corrected) to the results CSV.")
+    q.add_argument("--no-water-scale", dest="water_scale", action="store_false",
+                   help="Disable water scaling; report tCr ratios only "
+                        "(the pre-0.9.2 behaviour).")
     return p
 
 
@@ -240,6 +259,85 @@ def _combination(series: str, result: SVSResult,
     """
     return RegionCombination(region=f"{kind}{series}", fid=result.fid,
                              mask_values=[1], weights=[1.0])
+
+
+def _apply_water_scale(combo: RegionCombination, result: SVSResult,
+                       geom: MRSIGeometry, composition: dict | None,
+                       series: str) -> WaterScale | None:
+    """Attach the water reference and tissue-water WCONC/ATTH2O to ``combo``.
+
+    Returns the :class:`WaterScale` used (for logging) or ``None`` when scaling
+    could not be set up. The metabolite side stays ``ATTMET=1``; the fully-relaxed
+    per-metabolite correction is applied to the results frame later.
+    """
+    te, tr = geom.te_ms, geom.tr_ms
+    if not (math.isfinite(te) and math.isfinite(tr)):
+        print(f"# WARNING svs{series}: no TE/TR in the header, so no water "
+              f"scaling — reported as tCr ratios.", file=sys.stderr)
+        return None
+    if composition is not None and sum(composition.get(t, 0.0)
+                                       for t in ("gm", "wm", "csf")) > 0:
+        scale = water_scaling(composition, te, tr)
+        if scale.low_coverage:
+            print(f"# NOTE svs{series}: the segmentation covers little of the "
+                  f"box; water scaling used a partial composition.",
+                  file=sys.stderr)
+    else:
+        scale = fallback_scaling(te, tr)
+        print(f"# NOTE svs{series}: no segmentation — water scaling assumes a "
+              f"white-matter voxel (WCONC {scale.wconc:.0f}).", file=sys.stderr)
+    combo.water = result.water
+    combo.wconc = scale.wconc
+    combo.atth2o = scale.atth2o
+    combo.attmet = 1.0
+    return scale
+
+
+def _add_absolute_concentrations(frame, combos, fits, voxels, geometries):
+    """Add absolute-concentration columns to the SVS results frame.
+
+    Two columns, and only for water-scaled regions (SPF and ``--no-water-scale``
+    stay ``NaN``, never a ratio masquerading as a concentration):
+
+    * ``conc_af`` — LCModel's water-scaled *apparent* concentration (``ATTMET=1``,
+      i.e. metabolite relaxation uncorrected), read straight from the fit.
+    * ``conc_mM_af`` — the fully-relaxed value, ``conc_af`` divided by the
+      metabolite's own 3T relaxation factor. A metabolite with no literature
+      entry (MM, lipids, the LCModel sum rows) is left ``NaN``, never silently
+      divided by 1.
+
+    ``conc_af`` is deliberately kept beside ``conc_mM_af`` so the correction is
+    auditable. This is SVS-only: the shared ``summary_frame`` is untouched, so
+    MRSI regional output is unchanged.
+    """
+    scaled = {c.region for c in combos if c.water is not None}
+    region_tetr = {
+        f"{kind}{series}": (g.te_ms, g.tr_ms)
+        for series, _pfile, kind in voxels
+        if (g := geometries.get(series)) is not None
+    }
+    tables = {region: tab.by_metabolite() for region, tab in fits.items()}
+
+    def _apparent(region: str, metabolite: str) -> float:
+        entry = tables.get(region, {}).get(metabolite)
+        return float("nan") if entry is None else entry.concentration
+
+    def _cols(row) -> pd.Series:
+        region, metab = row["structure"], row["metabolite"]
+        if region not in scaled:
+            return pd.Series({"conc_af": float("nan"), "conc_mM_af": float("nan")})
+        conc = _apparent(region, metab)
+        te, tr = region_tetr.get(region, (float("nan"), float("nan")))
+        mM = float("nan")
+        if math.isfinite(te) and math.isfinite(tr) and math.isfinite(conc):
+            factor = metabolite_factor(metab, te, tr)
+            if factor is not None and factor > 0:
+                mM = conc / factor
+        return pd.Series({"conc_af": conc, "conc_mM_af": mM})
+
+    frame = frame.copy()
+    frame[["conc_af", "conc_mM_af"]] = frame.apply(_cols, axis=1)
+    return frame
 
 
 def run(args: argparse.Namespace) -> int:
@@ -338,10 +436,18 @@ def run(args: argparse.Namespace) -> int:
         result = _remove_water(result, args)
         results[series] = result
         geometries[series] = geom
-        combos.append(_combination(series, result, kind))
+        combo = _combination(series, result, kind)
+        # Absolute water scaling (default on): the CSDE-free unsuppressed water
+        # reference plus a tissue-weighted WCONC/ATTH2O from the composition. The
+        # metabolite side stays ATTMET=1; the per-metabolite T2 correction is
+        # applied to the results frame after the fit.
+        composition = (compose(labels, geom, sample_mm=args.sample_mm)
+                       if labels is not None else None)
+        if args.water_scale:
+            _apply_water_scale(combo, result, geom, composition, series)
+        combos.append(combo)
 
-        if labels is not None:
-            composition = compose(labels, geom, sample_mm=args.sample_mm)
+        if composition is not None:
             path = write_composition(
                 out_dir / f"{scan_id}_svs{series}_composition.csv",
                 composition, geom, sample_mm=args.sample_mm)
@@ -380,6 +486,8 @@ def run(args: argparse.Namespace) -> int:
                            note="single voxel")
         frame = summary_frame(combos, fits)
         if not frame.empty:
+            frame = _add_absolute_concentrations(
+                frame, combos, fits, voxels, geometries)
             path = out_dir / f"{scan_id}_svs_results.csv"
             frame.to_csv(path, index=False)
             print(f"wrote {path}", file=sys.stderr)

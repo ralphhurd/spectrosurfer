@@ -5,6 +5,33 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## 0.9.2 — 2026-09-16
+
+### Added
+
+- **Absolute water-referenced SVS concentrations** (on by default for single
+  voxels with an unsuppressed water reference; `--no-water-scale` to disable).
+  The fit turns on LCModel water scaling (`DOWS`) against the **CSDE-free**
+  acquired water we already reconstruct, with a **tissue-weighted** `WCONC`/
+  `ATTH2O` derived per voxel from the segmentation composition and **3T literature
+  relaxation** (Gasparovic 2006 tissue-water model; water T1/T2 Stanisz 2005 /
+  Wansapura 1999; metabolite T1/T2 Mlynárik 2001 / Träber 2004 / Wyss 2018). The
+  metabolite side is left at `ATTMET=1` and corrected **per metabolite** on the
+  output, so inter-metabolite ratios are not biased by a single `ATTMET`. The SVS
+  results CSV gains two columns: `conc_af` (LCModel's apparent, T2-uncorrected
+  concentration) and `conc_mM_af` (fully relaxed, CSF-corrected). Metabolites with
+  no literature T2 (macromolecules, lipids, the LCModel sum rows) are left blank
+  rather than divided by 1. New module `mrsi_pipeline.quant.relaxation`.
+
+### Unchanged
+
+- **No existing number moves.** Water scaling only *adds* the two concentration
+  columns; the `ratio_af`/CRLB/FWHM/SNR columns are as before. MRSI regional and
+  per-voxel output, and SPF (no water reference), are byte-identical. `MRSIGeometry`
+  now carries `te_ms`/`tr_ms` (read from `rhi_te`/`rhi_tr`) for the attenuation.
+
+---
+
 ## 0.9.1 — 2026-09-15
 
 ### ⚠️ This release re-baselines single-voxel numbers (MRSI untouched)

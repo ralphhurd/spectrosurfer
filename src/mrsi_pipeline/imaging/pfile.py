@@ -70,6 +70,8 @@ class MRSIGeometry:
     press_size: np.ndarray  # (3,) mm along (row, col, normal)
     psd: str
     revision: float
+    te_ms: float = float("nan")  # echo time, ms (rhi_te, µs in header)
+    tr_ms: float = float("nan")  # repetition time, ms (rhi_tr, µs in header)
 
     # --- derived geometry ------------------------------------------------
 
@@ -203,4 +205,14 @@ def read_mrsi_geometry(pfile_path: str | Path) -> MRSIGeometry:
         press_size=press_size,
         psd=_text(hdr, "rhi_psdname"),
         revision=_read_revision(pfile_path),
+        te_ms=_us_to_ms(hdr, "rhi_te"),
+        tr_ms=_us_to_ms(hdr, "rhi_tr"),
     )
+
+
+def _us_to_ms(hdr, name: str) -> float:
+    """A timing field (GE stores TE/TR in microseconds), in ms; NaN if absent."""
+    try:
+        return _f(hdr, name) / 1000.0
+    except Exception:
+        return float("nan")

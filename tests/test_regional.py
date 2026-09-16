@@ -106,6 +106,46 @@ def test_progress_counts_only_the_regions_actually_fitted(
     assert list(got) == ["put", "caud"]
 
 
+def test_water_reference_turns_on_dows_and_writes_h2o(tmp_path, monkeypatch):
+    """A combination with a water reference gets a .H2O and DOWS water scaling;
+    without one the control is unchanged (no FILH2O/DOWS)."""
+    from pathlib import Path
+
+    from mrsi_pipeline.lcmodel import regional
+    from mrsi_pipeline.lcmodel.control import LCModelControl
+    from mrsi_pipeline.lcmodel.regional import RegionCombination
+    from mrsi_pipeline.lcmodel.tab import TabResult
+
+    monkeypatch.setattr(regional, "run_control", lambda control, binary=None: None)
+    monkeypatch.setattr(
+        regional, "parse_tab",
+        lambda path: TabResult(concentrations=[], fwhm_ppm=0.05, snr=20.0),
+    )
+
+    fid = np.full(8, 1.0, dtype=complex)
+    water = np.full(8, 5.0, dtype=complex)
+    scaled = RegionCombination(region="svs3", fid=fid, mask_values=[1], weights=[1.0],
+                               water=water, wconc=36111.0, atth2o=0.53, attmet=1.0)
+    plain = RegionCombination(region="svs4", fid=fid, mask_values=[1], weights=[1.0])
+
+    regional.fit_regions(
+        [scaled, plain],
+        LCModelControl(basis=Path("/dev/null"), raw=Path("/dev/null"), title="t"),
+        tmp_path, scan_id="s", render=False,
+    )
+
+    assert (tmp_path / "s_svs3.H2O").is_file()          # water reference written
+    assert not (tmp_path / "s_svs4.H2O").exists()       # none for the plain fit
+
+    scaled_ctrl = (tmp_path / "s_svs3.CONTROL").read_text()
+    assert "DOWS=.TRUE." in scaled_ctrl
+    assert "WCONC=" in scaled_ctrl and "ATTH2O=" in scaled_ctrl
+    assert "FILH2O='" in scaled_ctrl and "s_svs3.H2O" in scaled_ctrl
+
+    plain_ctrl = (tmp_path / "s_svs4.CONTROL").read_text()
+    assert "DOWS" not in plain_ctrl and "FILH2O" not in plain_ctrl
+
+
 def test_weights_frame_records_included_and_excluded():
     seg = _seg(put={1: 1.0, 2: 1.0})
     denom = pd.Series({1: 3.0, 2: 40.0})
