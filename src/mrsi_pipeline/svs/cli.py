@@ -213,8 +213,15 @@ def _combination(series: str, result: SVSResult,
 
 def run(args: argparse.Namespace) -> int:
     from ..io.config import detect_scan_id
+    from ..io.sources import resolve_data_dir
 
-    data_dir = args.data_dir.expanduser()
+    # Accept any source layout (Flywheel download, scanner export, standard).
+    _study, data_dir, args.scan_id = resolve_data_dir(args.data_dir, args.scan_id)
+    if _study.staged:
+        print(f"# resolved {_study.layout} source (exam {_study.exam}, "
+              f"label {_study.label}) -> {data_dir}", file=sys.stderr)
+        for _n in _study.notes:
+            print(f"#   {_n}", file=sys.stderr)
     out_dir = args.out_dir.expanduser()
     out_dir.mkdir(parents=True, exist_ok=True)
     scan_id = args.scan_id or detect_scan_id(data_dir) or data_dir.name

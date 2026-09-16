@@ -1,0 +1,84 @@
+"""Resolve any on-disk layout to the canonical study directory."""
+
+from __future__ import annotations
+
+import gzip
+import io
+import os
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from mrsi_pipeline.io.sources import resolve_study
+
+
+def _write_pfile_zip(zip_path: Path, exam: int, series: int) -> None:
+    """A Flywheel pfile zip: <exam>_<series>_1_pfile.7/P#####.7.gz inside."""
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    inner = gzip.compress(b"PFILE-BYTES")
+    with zipfile.ZipFile(zip_path, "w") as z:
+        z.writestr(f"{exam}_{series}_1_pfile.7/P{10000 + series}.7.gz", inner)
+
+
+def _write_dicom_zip(zip_path: Path, exam: int, series: int) -> None:
+    """A Flywheel dicom zip: <exam>_<series>_1.dicom/<uid>.MR.dcm inside."""
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "w") as z:
+        z.writestr(f"{exam}_{series}_1.dicom/1.2.3.{series}.MR.dcm", b"DICOM")
+
+
+def test_flywheel_download_is_staged_to_the_canonical_layout(tmp_path):
+    """spectrowips/<subject>/<exam>/<acq>/*.zip -> <exam>_<series>_1_pfile.7/P*.7."""
+    exam = 32599
+    subj = tmp_path / "spectrowips" / "testcsi53"
+    ed = subj / str(exam)
+    _write_pfile_zip(ed / "R_Subcort_sLASER_30" / f"{exam}_5_1_pfile.7.zip", exam, 5)
+    _write_dicom_zip(ed / "T1w 1mm" / f"{exam}_2_1.dicom.zip", exam, 2)
+
+    s = resolve_study(subj, cache=tmp_path / "cache", force=True)
+
+    assert s.layout == "flywheel"
+    assert s.exam == str(exam)
+    assert s.label == "testcsi53"          # the subject dir, preserved for ref
+    # canonical, and the inner .7.gz was gunzipped to a real .7
+    pfile = s.data_dir / f"{exam}_5_1_pfile.7" / "P10005.7"
+    assert pfile.is_file() and pfile.read_bytes() == b"PFILE-BYTES"
+    assert (s.data_dir / f"{exam}_2_1.dicom" / "1.2.3.2.MR.dcm").is_file()
+
+
+def test_standard_layout_is_returned_as_is(tmp_path):
+    """Already <exam>_<series>_*pfile.7/ -> no staging, dir name is the label."""
+    (tmp_path / "study" / "32599_5_1_pfile.7").mkdir(parents=True)
+    (tmp_path / "study" / "32599_5_1_pfile.7" / "P1.7").write_bytes(b"x")
+
+    s = resolve_study(tmp_path / "study", cache=tmp_path / "cache")
+
+    assert s.layout == "standard" and s.staged is False
+    assert s.data_dir == (tmp_path / "study").resolve()
+    assert s.label == "study"
+
+
+def test_a_directory_with_no_pfiles_is_refused(tmp_path):
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(ValueError, match="no P-files"):
+        resolve_study(tmp_path / "empty", cache=tmp_path / "cache")
+
+
+_TROY = Path("/Users/ralphh/Desktop/MRS_data/troy_3t2_csf_null_9_14_26")
+
+
+@pytest.mark.skipif(not (_TROY / "P13824.7").exists(), reason="troy data absent")
+def test_scanner_export_symlinks_by_header(tmp_path):
+    """Raw P#####.7 + bare numbered DICOM dirs -> canonical, exam from header."""
+    from mrsi_pipeline.io import config as C
+
+    s = resolve_study(_TROY, cache=tmp_path / "cache", force=True)
+    assert s.layout == "scanner_export"
+    assert s.exam == "20061"                       # from the P-file header
+    assert s.label == "troy_3t2_csf_null_9_14_26"  # parent dir, preserved
+    names = {p.parent.name for p in C.all_pfiles(s.data_dir)}
+    # duplicate series 3 and 4 are disambiguated, not overwritten
+    assert {"20061_3_1_pfile.7", "20061_3_2_pfile.7",
+            "20061_4_1_pfile.7", "20061_4_2_pfile.7"} <= names
+    assert (s.data_dir / "20061_2_1.dicom").is_dir()   # the T1 series

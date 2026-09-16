@@ -307,7 +307,16 @@ def main(argv: list[str] | None = None,
     args = build_parser().parse_args(argv)
     report = progress or (lambda fraction, stage: None)
     report(0.0, "reading the P-file")
-    data_dir = args.data_dir.expanduser()
+    # Accept any source layout (Flywheel download, scanner export, or standard):
+    # stage it to the canonical form, keyed by the study label.
+    from ..io.sources import resolve_data_dir
+    _study, data_dir, args.scan_id = resolve_data_dir(args.data_dir, args.scan_id)
+    args.data_dir = data_dir
+    if _study.staged:
+        print(f"# resolved {_study.layout} source (exam {_study.exam}, "
+              f"label {_study.label}) -> {data_dir}", file=sys.stderr)
+        for _n in _study.notes:
+            print(f"#   {_n}", file=sys.stderr)
 
     pfile = args.pfile or discover_pfile(data_dir, series=args.series)
     # ⚠️ Two MRSI series in one study are indistinguishable by name, matrix and

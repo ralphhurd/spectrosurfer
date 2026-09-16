@@ -110,6 +110,16 @@ def main(argv: list[str] | None = None, progress=None) -> int:
                              mrsi_pfiles, series_of)
     from ..segmentation.project import load_label_volume, project_study
 
+    # Accept any source layout (Flywheel download, scanner export, standard).
+    if args.data_dir:
+        import sys
+        from ..io.sources import resolve_data_dir
+        _study, args.data_dir, args.scan_id = resolve_data_dir(
+            args.data_dir, args.scan_id)
+        if _study.staged:
+            print(f"# resolved {_study.layout} source (exam {_study.exam}, "
+                  f"label {_study.label}) -> {args.data_dir}", file=sys.stderr)
+
     pfile = args.pfile
     if pfile is None:
         if not args.data_dir:
