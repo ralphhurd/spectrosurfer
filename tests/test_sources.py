@@ -63,6 +63,29 @@ def test_detect_study_names_a_flywheel_source_without_extracting(tmp_path):
     assert not (tmp_path / "cache").exists()
 
 
+def test_enumerate_studies_lists_each_subject_in_a_dump(tmp_path):
+    """A spectrowips tree with several subjects -> one StudyInfo per exam,
+    each with the exam dir to resolve; a single study -> one entry."""
+    from mrsi_pipeline.io.sources import enumerate_studies
+
+    sw = tmp_path / "spectrowips"
+    for subj, exam, nser in [("testcsi53", 32599, (5, 6)), ("testcsi40", 25986, (5,))]:
+        for s in nser:
+            _write_pfile_zip(sw / subj / str(exam) / "acq" / f"{exam}_{s}_1_pfile.7.zip",
+                             exam, s)
+
+    studies = enumerate_studies(sw)
+    assert len(studies) == 2
+    by_label = {s.label: s for s in studies}
+    assert by_label["testcsi53"].exam == "32599" and by_label["testcsi53"].n_pfiles == 2
+    assert by_label["testcsi53"].path == sw / "testcsi53" / "32599"
+    assert by_label["testcsi40"].exam == "25986"
+
+    # a single subject dir is one study, keyed to its own root
+    one = enumerate_studies(sw / "testcsi53")
+    assert len(one) == 1 and one[0].label == "testcsi53"
+
+
 def test_standard_layout_is_returned_as_is(tmp_path):
     """Already <exam>_<series>_*pfile.7/ -> no staging, dir name is the label."""
     (tmp_path / "study" / "32599_5_1_pfile.7").mkdir(parents=True)

@@ -204,3 +204,33 @@ def test_a_flywheel_source_is_recognised_in_the_data_dir(qtbot, tmp_path):
     assert "testcsi53" in tab.source_label.text()
     assert tab.svs_btn.isEnabled()                 # source enables SVS too
     assert tab.scan_id_edit.text() == "testcsi53"  # keyed to the study label
+
+
+def test_a_multi_subject_dump_shows_a_subject_picker(qtbot, tmp_path):
+    """A spectrowips dump with several subjects offers a picker; choosing one
+    points the data dir at that subject/exam and loads it as a single study."""
+    import gzip
+    import zipfile
+
+    sw = tmp_path / "spectrowips"
+    for subj, exam in [("testcsi53", 32599), ("testcsi40", 25986)]:
+        ed = sw / subj / str(exam) / "acq"
+        ed.mkdir(parents=True)
+        with zipfile.ZipFile(ed / f"{exam}_5_1_pfile.7.zip", "w") as z:
+            z.writestr(f"{exam}_5_1_pfile.7/P1.7.gz", gzip.compress(b"P"))
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.data_dir_edit.setText(str(sw))
+
+    assert not tab.subject_combo.isHidden()
+    assert tab.subject_combo.count() == 2
+    assert "choose a subject" in tab.source_label.text()
+
+    # choosing a subject drills in
+    i = next(k for k in range(tab.subject_combo.count())
+             if "testcsi53" in tab.subject_combo.itemText(k))
+    tab._on_subject_chosen(i)
+    assert tab.data_dir_edit.text().endswith("testcsi53/32599")
+    assert tab.subject_combo.isHidden()                # now a single study
+    assert "flywheel" in tab.source_label.text() and "testcsi53" in tab.source_label.text()

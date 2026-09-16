@@ -158,6 +158,17 @@ class ReconTab(QWidget):
         self.source_label = QLabel("")
         self.source_label.setStyleSheet("color:#667; font-size:11px;")
         form.addRow("", self.source_label)
+        # Multi-subject Flywheel dump: a spectrowips tree holds many subjects.
+        # Pick one; choosing it points the data dir at that subject/exam.
+        self.subject_combo = QComboBox()
+        self.subject_combo.setToolTip(
+            "This folder holds several subjects (a Flywheel spectrowips dump). "
+            "Choose one to load its study.")
+        self.subject_combo.activated.connect(self._on_subject_chosen)
+        self._subject_row_label = QLabel("Subject / exam")
+        form.addRow(self._subject_row_label, self.subject_combo)
+        self.subject_combo.setVisible(False)
+        self._subject_row_label.setVisible(False)
 
         self.scan_id_edit = QLineEdit()
         self.scan_id_edit.setPlaceholderText("auto-detected from the study files")
@@ -459,13 +470,21 @@ class ReconTab(QWidget):
 
     def _discover(self) -> None:
         from ..io.config import detect_scan_id, effective_scan_id, discover_pfile
-        from ..io.sources import detect_study
+        from ..io.sources import enumerate_studies
 
         data_dir = Path(self.data_dir_edit.text().strip() or ".")
-        # A Flywheel download or scanner export won't discover as a canonical
-        # study until it is staged (on run); say what was recognised, and key the
-        # scan id to the study label the way resolve_data_dir will.
-        info = detect_study(data_dir) if data_dir.is_dir() else None
+        # A multi-subject Flywheel dump (spectrowips) resolves to several studies;
+        # show a picker instead of trying to read one. A single study (or scanner
+        # export, or standard dir) is one entry and flows through as normal.
+        studies = enumerate_studies(data_dir) if data_dir.is_dir() else []
+        if len(studies) > 1:
+            self._show_subject_picker(studies)
+            return
+        self._hide_subject_picker()
+        # A Flywheel download / scanner export won't discover as a canonical study
+        # until it is staged (on run); say what was recognised, and key the scan
+        # id to the study label the way resolve_data_dir will.
+        info = studies[0] if studies else None
         self.source_label.setText(info.summary() if info else "")
         self._populate_series(data_dir)
         pfile = self._refresh_pfile()
@@ -476,6 +495,32 @@ class ReconTab(QWidget):
               and self._scan_id_is_auto()):
             self._set_auto_scan_id(info.label)
         self._sync_svs()
+
+    def _show_subject_picker(self, studies) -> None:
+        """List the subjects in a multi-subject dump; the rest is cleared until
+        one is chosen (choosing points the data dir at that subject/exam)."""
+        self.subject_combo.blockSignals(True)
+        self.subject_combo.clear()
+        for s in studies:
+            self.subject_combo.addItem(s.choice_label(), str(s.path))
+        self.subject_combo.blockSignals(False)
+        self.subject_combo.setVisible(True)
+        self._subject_row_label.setVisible(True)
+        self.source_label.setText(
+            f"{len(studies)} studies in this folder — choose a subject")
+        self.series_combo.clear()
+        self.series_combo.setVisible(False)
+        self.pfile_label.setText("—")
+        self.svs_btn.setEnabled(False)
+
+    def _hide_subject_picker(self) -> None:
+        self.subject_combo.setVisible(False)
+        self._subject_row_label.setVisible(False)
+
+    def _on_subject_chosen(self, index: int) -> None:
+        path = self.subject_combo.itemData(index)
+        if path:
+            self.data_dir_edit.setText(path)   # -> _discover, now a single study
 
     def current_pfile(self):
         """The P-file for the CHOSEN series, for tabs that need its geometry.

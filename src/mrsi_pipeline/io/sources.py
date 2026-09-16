@@ -258,6 +258,14 @@ class StudyInfo:
     exam: str | None
     label: str
     n_pfiles: int
+    #: The directory to hand :func:`resolve_study` for THIS study -- the study
+    #: root, or, for one exam picked out of a multi-subject dump, its exam dir.
+    path: Path | None = None
+
+    def choice_label(self) -> str:
+        """One line for a picker: ``testcsi53 · exam 32599 · 7 P-files``."""
+        exam = f" · exam {self.exam}" if self.exam else ""
+        return f"{self.label}{exam} · {self.n_pfiles} P-file{'s' if self.n_pfiles != 1 else ''}"
 
     def summary(self) -> str:
         if self.layout == "unknown":
@@ -301,6 +309,40 @@ def detect_study(root: str | Path) -> StudyInfo:
         return StudyInfo("scanner_export", exam, root.name, len(raw))
 
     return StudyInfo("unknown", None, root.name, 0)
+
+
+def enumerate_studies(root: str | Path) -> list[StudyInfo]:
+    """Every study under ``root`` (for a multi-subject Flywheel dump), no extract.
+
+    Pointed at a ``spectrowips`` tree with many subjects, returns one
+    :class:`StudyInfo` per ``<subject>/<exam>`` (``.path`` is that exam dir, ready
+    for :func:`resolve_study`). Pointed at a single study (one exam, a scanner
+    export, or a standard dir) returns a one-element list. Empty if unrecognised.
+    """
+    root = Path(root).expanduser()
+    if not root.is_dir():
+        return []
+
+    exam_dirs: set[Path] = set()
+    for z in list(root.rglob("*_pfile.7.zip")) + list(root.rglob("*.dicom.zip")):
+        for anc in z.parents:                    # nearest all-digit ancestor
+            if anc.name.isdigit():
+                exam_dirs.add(anc)
+                break
+    if len(exam_dirs) > 1:
+        out = []
+        for ed in sorted(exam_dirs, key=lambda p: (p.parent.name, p.name)):
+            zips = list(ed.rglob("*_pfile.7.zip"))
+            exam = next((m.group(1) for z in zips
+                         if (m := _PFILE_ZIP.match(z.name))), ed.name)
+            out.append(StudyInfo("flywheel", exam, ed.parent.name, len(zips), path=ed))
+        return out
+
+    info = detect_study(root)
+    if info.layout == "unknown":
+        return []
+    info.path = root
+    return [info]
 
 
 def resolve_data_dir(data_dir: str | Path, scan_id: str | None = None, *,
