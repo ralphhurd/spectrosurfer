@@ -153,6 +153,11 @@ class ReconTab(QWidget):
         row_layout.addWidget(self.data_dir_edit, stretch=1)
         row_layout.addWidget(browse)
         form.addRow("Data directory", row)
+        # Recognised-source feedback: a Flywheel download or scanner export is
+        # staged to the canonical layout on run, so say what was detected.
+        self.source_label = QLabel("")
+        self.source_label.setStyleSheet("color:#667; font-size:11px;")
+        form.addRow("", self.source_label)
 
         self.scan_id_edit = QLineEdit()
         self.scan_id_edit.setPlaceholderText("auto-detected from the study files")
@@ -454,13 +459,22 @@ class ReconTab(QWidget):
 
     def _discover(self) -> None:
         from ..io.config import detect_scan_id, effective_scan_id, discover_pfile
+        from ..io.sources import detect_study
 
         data_dir = Path(self.data_dir_edit.text().strip() or ".")
+        # A Flywheel download or scanner export won't discover as a canonical
+        # study until it is staged (on run); say what was recognised, and key the
+        # scan id to the study label the way resolve_data_dir will.
+        info = detect_study(data_dir) if data_dir.is_dir() else None
+        self.source_label.setText(info.summary() if info else "")
         self._populate_series(data_dir)
         pfile = self._refresh_pfile()
         if pfile and self._scan_id_is_auto():
             self._set_auto_scan_id(effective_scan_id(
                 data_dir, self.current_series()) or "")
+        elif (info and info.layout in ("flywheel", "scanner_export")
+              and self._scan_id_is_auto()):
+            self._set_auto_scan_id(info.label)
         self._sync_svs()
 
     def current_pfile(self):
@@ -760,10 +774,16 @@ class ReconTab(QWidget):
             return False
         try:
             from ..svs.cli import discover_spf, discover_svs
+            from ..io.sources import detect_study
 
             # SPF acquisitions run from this same button (RH), so a study that
             # holds only those must still enable it.
-            return bool(discover_svs(data_dir) or discover_spf(data_dir))
+            if discover_svs(data_dir) or discover_spf(data_dir):
+                return True
+            # A Flywheel download / scanner export is not canonical until staged,
+            # so its SVS series are invisible to discover_svs here. Enable the
+            # button for a recognised source and let the run stage and find them.
+            return detect_study(data_dir).layout in ("flywheel", "scanner_export")
         except Exception as exc:
             # ⚠️ Do not let a real failure look like "this study has none".
             # Reading P-file headers can fail for its own reasons, and silently

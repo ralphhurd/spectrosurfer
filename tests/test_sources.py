@@ -47,6 +47,22 @@ def test_flywheel_download_is_staged_to_the_canonical_layout(tmp_path):
     assert (s.data_dir / f"{exam}_2_1.dicom" / "1.2.3.2.MR.dcm").is_file()
 
 
+def test_detect_study_names_a_flywheel_source_without_extracting(tmp_path):
+    """The GUI needs the layout/label/exam without paying for a 200 MB gunzip."""
+    from mrsi_pipeline.io.sources import detect_study
+
+    exam = 32599
+    subj = tmp_path / "spectrowips" / "testcsi53"
+    _write_pfile_zip(subj / str(exam) / "acq" / f"{exam}_5_1_pfile.7.zip", exam, 5)
+
+    info = detect_study(subj)
+    assert info.layout == "flywheel" and info.exam == "32599"
+    assert info.label == "testcsi53" and info.n_pfiles == 1
+    assert "staged on run" in info.summary()
+    # and it did NOT extract anything into a cache
+    assert not (tmp_path / "cache").exists()
+
+
 def test_standard_layout_is_returned_as_is(tmp_path):
     """Already <exam>_<series>_*pfile.7/ -> no staging, dir name is the label."""
     (tmp_path / "study" / "32599_5_1_pfile.7").mkdir(parents=True)

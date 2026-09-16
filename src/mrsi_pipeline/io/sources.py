@@ -250,6 +250,59 @@ def resolve_study(root: str | Path, *, cache: Path = DEFAULT_CACHE,
         f"<exam>_<series>_*pfile.7/, Flywheel *_pfile.7.zip, or raw P*.7)")
 
 
+@dataclass
+class StudyInfo:
+    """A cheap description of a source, without extracting anything."""
+
+    layout: str            # "standard" | "flywheel" | "scanner_export" | "unknown"
+    exam: str | None
+    label: str
+    n_pfiles: int
+
+    def summary(self) -> str:
+        if self.layout == "unknown":
+            return ""
+        stage = " (staged on run)" if self.layout != "standard" else ""
+        exam = f" · exam {self.exam}" if self.exam else ""
+        return (f"{self.layout} · {self.label}{exam} · "
+                f"{self.n_pfiles} P-file{'s' if self.n_pfiles != 1 else ''}{stage}")
+
+
+def detect_study(root: str | Path) -> StudyInfo:
+    """Identify a source's layout/exam/label WITHOUT extracting (for the GUI).
+
+    Reads at most one P-file header (for scanner exports) and zip *names* (for
+    Flywheel) -- never a 200 MB gunzip. ``layout='unknown'`` for a directory that
+    is none of the three.
+    """
+    root = Path(root).expanduser()
+    if not root.is_dir():
+        return StudyInfo("unknown", None, root.name if root.name else "", 0)
+
+    if _is_standard(root):
+        from ..imaging.discover import detect_exam
+        n = sum(1 for d in root.iterdir()
+                if d.is_dir() and _CANON_PFILE_DIR.match(d.name))
+        return StudyInfo("standard", detect_exam(root), root.name, n)
+
+    exam_dir = _flywheel_exam_dir(root)
+    if exam_dir is not None:
+        zips = list(exam_dir.rglob("*_pfile.7.zip"))
+        exam = next((m.group(1) for z in zips
+                     if (m := _PFILE_ZIP.match(z.name))), exam_dir.name)
+        return StudyInfo("flywheel", exam, exam_dir.parent.name, len(zips))
+
+    raw = _raw_pfiles(root)
+    if raw:
+        try:
+            exam = str(_pfile_exam_series(raw[0])[0])
+        except Exception:
+            exam = None
+        return StudyInfo("scanner_export", exam, root.name, len(raw))
+
+    return StudyInfo("unknown", None, root.name, 0)
+
+
 def resolve_data_dir(data_dir: str | Path, scan_id: str | None = None, *,
                      cache: Path = DEFAULT_CACHE) -> tuple[StagedStudy, Path, str | None]:
     """CLI/GUI entry point: stage ``data_dir`` if needed.

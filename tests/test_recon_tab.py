@@ -182,3 +182,25 @@ def test_gates_default_when_the_tab_stands_alone(qtbot):
     # its own copy would fit to different gates than the rest of the pipeline.
     assert argv[argv.index("--denom-crlb") + 1] == str(Gates().denom_crlb_limit)
     assert "--gm-gate" not in argv
+
+
+def test_a_flywheel_source_is_recognised_in_the_data_dir(qtbot, tmp_path):
+    """Pointing the data dir at a Flywheel download shows what was detected,
+    enables the SVS button (staged on run), and keys the scan id to the label."""
+    import gzip
+    import zipfile
+
+    exam = 32599
+    ed = tmp_path / "spectrowips" / "testcsi53" / str(exam) / "acq"
+    ed.mkdir(parents=True)
+    with zipfile.ZipFile(ed / f"{exam}_5_1_pfile.7.zip", "w") as z:
+        z.writestr(f"{exam}_5_1_pfile.7/P88064.7.gz", gzip.compress(b"P"))
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.data_dir_edit.setText(str(tmp_path / "spectrowips" / "testcsi53"))
+
+    assert "flywheel" in tab.source_label.text()
+    assert "testcsi53" in tab.source_label.text()
+    assert tab.svs_btn.isEnabled()                 # source enables SVS too
+    assert tab.scan_id_edit.text() == "testcsi53"  # keyed to the study label
