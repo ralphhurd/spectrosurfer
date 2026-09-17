@@ -176,6 +176,54 @@ def test_segment_writes_panel_e_into_the_figures_directory(tmp_path, monkeypatch
         "panel E was skipped -- check the captured stderr for the reason"
 
 
+def test_segment_only_runs_fastsurfer_and_skips_projection(tmp_path, monkeypatch):
+    """Panel 1's --segment-only: FastSurfer on the study, no projection and no
+    P-file needed. Projecting per series is Panel 2's job."""
+    from mrsi_pipeline.cli import segment
+
+    calls = {"fs": 0, "proj": 0}
+
+    def fake_fs(args, out_dir, scan_id, progress):
+        calls["fs"] += 1
+        return tmp_path / "labels.mgz"
+
+    monkeypatch.setattr(segment, "_run_fastsurfer", fake_fs)
+    monkeypatch.setattr("mrsi_pipeline.segmentation.project.project_study",
+                        lambda *a, **k: calls.__setitem__("proj", calls["proj"] + 1))
+
+    study = tmp_path / "study"
+    (study / "20061_4_1_pfile.7").mkdir(parents=True)
+    (study / "20061_4_1_pfile.7" / "P1.7").write_bytes(b"")
+
+    code = segment.main(["--data-dir", str(study), "--out-dir", str(tmp_path / "out"),
+                         "--scan-id", "s01", "--segment-only"])
+    assert code == 0
+    assert calls["fs"] == 1 and calls["proj"] == 0
+
+
+def test_completed_fits_lists_one_per_fitted_acquisition(tmp_path):
+    from mrsi_pipeline.io.config import completed_fits
+
+    for name in ("base_4_1", "base_4_2", "base_5"):
+        (tmp_path / f"{name}_r_subcort.csv").write_text("x\n")
+    (tmp_path / "notes.txt").write_text("ignore")
+    assert completed_fits(tmp_path) == ["base_4_1", "base_4_2", "base_5"]
+
+
+def test_completed_fits_filters_to_one_study_by_base(tmp_path):
+    """The output root is shared across studies, so the pickers must restrict to
+    the study on screen (base / base_<ident>), not list every study's fits."""
+    from mrsi_pipeline.io.config import completed_fits
+
+    for name in ("troyX_4_1", "troyX_4_2", "cniY_4", "cniY_6"):
+        (tmp_path / f"{name}_r_subcort.csv").write_text("x\n")
+    assert completed_fits(tmp_path, base="troyX") == ["troyX_4_1", "troyX_4_2"]
+    assert completed_fits(tmp_path, base="cniY") == ["cniY_4", "cniY_6"]
+    # a base that is a prefix of another study's name must not leak it
+    (tmp_path / "cni_9_r_subcort.csv").write_text("x\n")
+    assert completed_fits(tmp_path, base="cni") == ["cni_9"]  # not cniY_*
+
+
 def test_panel_e_failure_does_not_fail_the_projection(tmp_path, monkeypatch, capsys):
     """The .txt files are the deliverable; the figure is evidence for them.
 

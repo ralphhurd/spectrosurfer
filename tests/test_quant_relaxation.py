@@ -49,9 +49,12 @@ def test_fractions_are_renormalised_over_the_three_tissues():
     assert ws.low_coverage is True
 
 
-def test_atth2o_is_between_the_tissue_extremes():
+def test_atth2o_is_one_matching_cpb():
+    """The acquired water reference is taken at face value (ATTH2O=1), the cpb-mrs
+    convention on this shared 37 C basis — an explicit water relaxation attenuation
+    double-counted its calibrated WCONC and pulled concentrations ~1.5x low."""
     ws = water_scaling({"gm": 0.4, "wm": 0.4, "csf": 0.2}, TE, TR)
-    assert 0.0 < ws.atth2o < 1.0
+    assert ws.atth2o == 1.0
 
 
 def test_fallback_is_white_matter_and_flagged():

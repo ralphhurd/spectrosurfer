@@ -1,37 +1,27 @@
 
 
-def test_scan_id_carries_the_series_and_both_tabs_agree(qtbot, tmp_path):
-    """⚠️ The scan id IS the filename. If it does not move with the series,
-    two grids write the same <scan>_percentages_*.txt and the second silently
-    replaces the first -- then a 99-row region file meets a 165-voxel grid.
-
-    Three places fill this field: both tabs and app._autofill_ids. The last of
-    them was the bare directory name, which undid the other two.
-    """
+def test_the_base_scan_id_is_series_less_and_shared(qtbot, tmp_path):
+    """🔑 The scan id is now the BASE, series-less. Per-acquisition ids
+    ({base}_{ident}) are formed at run time; a suffix on the base would split
+    Panel 1's one FastSurfer cache per series. Anatomy is FastSurfer-only and
+    takes no series; both tabs share the one base."""
     from mrsi_pipeline.ui.app import AppWindow
 
     study = tmp_path / "twoseries"
-    (study / "9001_4_1_pfile.7").mkdir(parents=True)
-    (study / "9001_8_1_pfile.7").mkdir(parents=True)
-    (study / "9001_4_1_pfile.7" / "P1.7").write_bytes(b"")
-    (study / "9001_8_1_pfile.7" / "P2.7").write_bytes(b"")
+    for s in (4, 8):
+        d = study / f"9001_{s}_1_pfile.7"
+        d.mkdir(parents=True)
+        (d / f"P{s}.7").write_bytes(b"")
 
     w = AppWindow()
     qtbot.addWidget(w)
     w.anatomy.data_dir_edit.setText(str(study))
 
-    def ids():
-        a, r = w.anatomy.build_argv(), w.recon.build_argv()
-        get = lambda v, f: v[v.index(f) + 1] if f in v else None
-        return (get(a, "--scan-id"), get(a, "--series"),
-                get(r, "--scan-id"), get(r, "--series"))
-
-    if w.recon.series_combo.count() >= 2:
-        w.recon.series_combo.setCurrentIndex(1)
-        a_id, a_s, r_id, r_s = ids()
-        assert a_id == r_id, "the two tabs must write the same study"
-        assert a_s == r_s, "and project onto the series they fit"
-        assert a_id.endswith(f"_{a_s}"), "the id must carry the series"
+    a = w.anatomy.build_argv()
+    assert "--segment-only" in a, "Panel 1 is the overall segmentation only"
+    assert "--series" not in a, "Anatomy is series-independent now"
+    assert (w.anatomy.scan_id_edit.text() == w.recon.scan_id_edit.text()
+            == "twoseries"), "one series-less base, shared by both tabs"
 
 
 def test_a_single_series_study_keeps_its_plain_name(qtbot, tmp_path):
@@ -46,14 +36,9 @@ def test_a_single_series_study_keeps_its_plain_name(qtbot, tmp_path):
     assert effective_scan_id(study) == "oneseries"
 
 
-def test_results_follows_the_series_too(qtbot, tmp_path):
-    """⚠️ EVERY tab that names the study, not just Anatomy.
-
-    Results looks the study CSV up by scan id and validates its grid against
-    the P-file. Left on the default series it did both wrong: it opened
-    <scan>_4_r_subcort.csv (or, via the handed-over path, series 8's CSV under
-    series 4's name) and then compared a 15x11 grid to a 9x11 geometry.
-    """
+def test_every_tab_shares_the_base_and_the_acquisitions_are_listed(qtbot, tmp_path):
+    """All tabs name one study by its series-less base, and the Recon tab lists
+    every MRSI acquisition (all ticked), so the full set can be fitted at once."""
     from mrsi_pipeline.ui.app import AppWindow
 
     study = tmp_path / "many"
@@ -65,20 +50,19 @@ def test_results_follows_the_series_too(qtbot, tmp_path):
     w = AppWindow()
     qtbot.addWidget(w)
     w.anatomy.data_dir_edit.setText(str(study))
-    if w.recon.series_combo.count() < 2:
-        return
-    w.recon.series_combo.setCurrentIndex(w.recon.series_combo.findData(8))
 
     ids = {w.anatomy.scan_id_edit.text(), w.recon.scan_id_edit.text(),
            w.segmentation.scan_id_edit.text()}
-    assert len(ids) == 1, f"all three tabs must name one study, got {ids}"
-    assert ids.pop().endswith("_8")
+    assert ids == {"many"}, f"all tabs share the series-less base, got {ids}"
+    assert set(w.recon.checked_idents()) == {"4", "8"}, "both acquisitions ticked"
 
 
-def test_a_stale_csv_cannot_survive_a_series_change(qtbot, tmp_path):
+def test_a_stale_csv_is_dropped_when_the_selection_changes(qtbot, tmp_path):
     """⚠️ recon_csv() prefers the handed-over path over the scan id, so a CSV
-    left from the previous series still exists and still opens -- Results would
-    show the WRONG study rather than fail, which is worse than crashing."""
+    left from a previous run still exists and still opens -- Results would show
+    the WRONG study rather than fail. Changing the acquisition selection drops it."""
+    from PySide6.QtCore import Qt
+
     from mrsi_pipeline.ui.app import AppWindow
 
     study = tmp_path / "many2"
@@ -90,12 +74,12 @@ def test_a_stale_csv_cannot_survive_a_series_change(qtbot, tmp_path):
     w = AppWindow()
     qtbot.addWidget(w)
     w.anatomy.data_dir_edit.setText(str(study))
-    if w.recon.series_combo.count() < 2:
+    if w.recon.series_list.count() < 2:
         return
     stale = tmp_path / "stale_r_subcort.csv"
     stale.write_text("Col ,Row \n")
     w.segmentation.csv_path = stale
-    w.recon.series_combo.setCurrentIndex(w.recon.series_combo.findData(8))
+    w.recon.series_list.item(0).setCheckState(Qt.Unchecked)  # fires the hook
     assert w.segmentation.csv_path is None, "the handed-over CSV must be dropped"
 
 

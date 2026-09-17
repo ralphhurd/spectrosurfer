@@ -112,6 +112,31 @@ REDUCED_SUFFIX = "_subvoxel_value_selection.txt"
 KNOWN_ROI_ORDER = ["put", "caud", "pal", "thal", "ins", "nacc"]
 
 
+def completed_fits(output_root: str | Path, base: str | None = None) -> list[str]:
+    """Scan ids that have a study CSV under ``output_root``, sorted.
+
+    The GUI's Results/Figure-2 pull-downs list only acquisitions that have
+    actually been fitted — one ``<scan>_r_subcort.csv`` per acquisition. A
+    multi-MRSI run writes ``<base>_<ident>_r_subcort.csv`` per acquisition, so
+    each shows up here as its own entry.
+
+    🔑 ``base`` restricts the result to ONE study — the scan ids equal to ``base``
+    or beginning ``<base>_``. The output root is a single shared directory
+    (``~/Desktop/GUI_output``), so without this the pickers would list every study
+    ever fitted there, not the one on screen.
+    """
+    root = Path(output_root).expanduser()
+    if not root.is_dir():
+        return []
+    ids = set()
+    for suffix in (DEFAULT_CSV_SUFFIX, LEGACY_CSV_SUFFIX):
+        for f in root.glob(f"*{suffix}"):
+            ids.add(f.name[: -len(suffix)])
+    if base:
+        ids = {i for i in ids if i == base or i.startswith(f"{base}_")}
+    return sorted(ids)
+
+
 class NoRegionFiles(ValueError):
     """A study has no tissue-fraction files yet.
 

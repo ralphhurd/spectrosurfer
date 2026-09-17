@@ -11,7 +11,7 @@ post-correction (metabolite side), the Gasparovic tissue-water concentration is:
     WCONC  = PURE_WATER_MM * sum_t f_t d_t / (1 - f_csf)   # fully-relaxed visible water
     ATTH2O = sum_t f_t d_t R^w_t / sum_t f_t d_t            # signal-weighted water attenuation
     Conc_M = (S_M / S_W) * WCONC * ATTH2O                   # LCModel output (apparent, ATTMET=1)
-    conc_mM(M) = Conc_M / R^m_M,  R^m_M = (1 - e^{-TR/T1^m}) e^{-TE/T2^m}
+    conc_mM(M) = Conc_M / R^m_M,  R^m_M = e^{-TE/T2^m}       # T2 only — see metabolite_factor
 
 The ``(1 - f_csf)`` factor puts the metabolite concentration on a *parenchymal*
 basis (per unit tissue that actually holds metabolites), which is the standard
@@ -145,9 +145,14 @@ def water_scaling(fractions: dict[str, float], te_ms: float, tr_ms: float) -> Wa
     dens = {t: WATER_DENSITY[t] for t in _TISSUES}
     weight = {t: f[t] * dens[t] for t in _TISSUES}          # f_t d_t
     denom = sum(weight.values())
-    att = sum(weight[t] * relax_att(*WATER_RELAX_3T[t], te_ms, tr_ms)
-              for t in _TISSUES)
-    atth2o = att / denom if denom > 0 else 1.0
+    # 🔑 ATTH2O = 1, matching cpb-mrs (RH). The acquired water reference is taken
+    # at face value rather than being corrected back to a fully-relaxed signal —
+    # the same convention cpb uses with its calibrated WCONC (44000 = 88 M protons,
+    # ATTH2O=ATTMET=1) on this shared 37 °C sLASER basis. Applying an explicit water
+    # relaxation attenuation here double-counted what that calibration already holds
+    # and pulled the absolute concentrations ~1.5× low. WATER_RELAX_3T is kept for
+    # reference/QC but is no longer used to scale the water.
+    atth2o = 1.0
 
     parenchyma = 1.0 - f["csf"]
     if parenchyma <= 1e-3:
@@ -169,8 +174,7 @@ def _fallback_scale(te_ms: float, tr_ms: float) -> WaterScale:
     """
     f = {"gm": 0.0, "wm": 1.0, "csf": 0.0}
     d = WATER_DENSITY["wm"]
-    atth2o = relax_att(*WATER_RELAX_3T["wm"], te_ms, tr_ms)
-    return WaterScale(wconc=PURE_WATER_MM * d, atth2o=atth2o, fractions=f,
+    return WaterScale(wconc=PURE_WATER_MM * d, atth2o=1.0, fractions=f,
                       low_coverage=True)
 
 
@@ -180,13 +184,22 @@ def fallback_scaling(te_ms: float, tr_ms: float) -> WaterScale:
 
 
 def metabolite_factor(name: str, te_ms: float, tr_ms: float) -> float | None:
-    """Relaxation factor ``R^m`` for one metabolite, or ``None`` if untabulated.
+    """T2 relaxation factor ``e^{-TE/T2}`` for one metabolite, or ``None``.
 
-    Divide LCModel's apparent (``ATTMET=1``) concentration by this to recover the
-    fully-relaxed concentration. ``None`` means the metabolite has no 3T literature
-    entry here and must be left uncorrected rather than silently divided by 1.
+    Divide LCModel's concentration by this to correct for metabolite T2 decay.
+    ``None`` means the metabolite has no 3T literature T2 here and must be left
+    uncorrected rather than silently divided by 1.
+
+    🔑 **T2 only — no T1 saturation term — to stay consistent with the water
+    reference.** The water is scaled at ``ATTH2O=1`` (taken at face value, no T1/T2
+    correction, the cpb-mrs convention on this basis), so correcting the metabolites
+    for T1 saturation against an *uncorrected* water double-counts and over-boosts
+    the concentrations (it inflated tNAA ~1.3x). Water and metabolites are acquired
+    at the same TR, so their T1 saturations largely cancel in the ratio; the
+    residual is the T2 difference, which this corrects. ``tr_ms`` is accepted for
+    API symmetry but unused. At TE 30 ms this correction is small (~10 %).
     """
     relax = METAB_RELAX_3T.get(name)
     if relax is None:
         return None
-    return relax_att(relax[0], relax[1], te_ms, tr_ms)
+    return math.exp(-te_ms / relax[1])

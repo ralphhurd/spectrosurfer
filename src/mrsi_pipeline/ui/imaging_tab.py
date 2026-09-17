@@ -34,18 +34,14 @@ from PySide6.QtWidgets import (
 
 
 def default_gui_output_dir(data_dir: str | None) -> str:
-    """Default folder for GUI exports: a ``GUI_out`` sibling of the input parent.
+    """Default folder for GUI exports: ``~/Desktop/GUI_output``.
 
-    For a study picked at ``~/Desktop/mrsi_data/<study>`` this yields
-    ``~/Desktop/GUI_out`` — keeping the ``mrsi_data`` input tree clean, next to the
-    CLI ``out`` / ``server_out`` folders. Falls back sensibly for shallow paths.
+    One fixed location (matching ``recon.cli.default_output_root``), not derived
+    from the input tree — so exports, the recon's CSVs and the figures all land in
+    the same syncable place regardless of where the source study sits. ``data_dir``
+    is accepted for the call-site signature but no longer used.
     """
-    if data_dir and data_dir.strip():
-        p = Path(data_dir).expanduser()
-        base = p.parent.parent if p.parent.parent != p.parent else p.parent
-    else:
-        base = Path.home()
-    return str(base / "GUI_out")
+    return str(Path.home() / "Desktop" / "GUI_output")
 
 
 def _imaging_available() -> bool:
@@ -79,6 +75,12 @@ class ImagingTab(QWidget):
         #: Supplied by AppWindow: where the recon put panel C, the spectral
         #: array. It is produced there because it needs the FIDs, not images.
         self.panel_c_getter = None
+        #: Supplied by AppWindow: the output root, to list completed fits and to
+        #: resolve the chosen acquisition's panel C by scan id.
+        self.output_root_getter = None
+        #: The completed fit (scan id) the user picked, when a study has several.
+        #: None means "follow the recon's last panel C" (the single-fit default).
+        self._selected_scan_id = None
         #: Supplied by AppWindow: the labelled volume this study has, from the
         #: Anatomy tab. Panel E is the check that the anatomy being counted is
         #: where the spectra are sampled, so it is drawn from the volume
@@ -139,9 +141,22 @@ class ImagingTab(QWidget):
         row_w = QWidget()
         row_w.setLayout(row)
         form.addRow("Data directory", row_w)
+        # Resolve the exam and drop stale state whenever the study directory
+        # changes — from Browse here, or a sync from another tab.
+        self.dir_edit.textChanged.connect(self._on_dir_changed)
         self.exam_edit = QLineEdit()
         self.exam_edit.setPlaceholderText("e.g. 32599")
         form.addRow("Exam number", self.exam_edit)
+        # Which fitted MRSI's panel C (spectral map) to show, when a study holds
+        # several. Populated from the completed CSVs; hidden for a single fit.
+        self.fit_combo = QComboBox()
+        self.fit_combo.setToolTip(
+            "The fitted MRSI acquisitions. Choosing one shows its panel C.")
+        self.fit_combo.activated.connect(self._on_fit_chosen)
+        self._fit_row_label = QLabel("Completed fit")
+        form.addRow(self._fit_row_label, self.fit_combo)
+        self.fit_combo.setVisible(False)
+        self._fit_row_label.setVisible(False)
         discover = QPushButton("Discover inputs")
         discover.clicked.connect(self.discover)
         form.addRow(discover)
@@ -222,38 +237,111 @@ class ImagingTab(QWidget):
             self.set_data_dir(path)
 
     def set_data_dir(self, path: str) -> None:
-        """Set the data directory and auto-fill the exam number from its contents."""
+        """Set the data directory; the textChanged handler resolves the exam."""
         if getattr(self, "dir_edit", None) is None:
             return
         if self.dir_edit.text() != path:
-            self.dir_edit.setText(path)
+            self.dir_edit.setText(path)          # -> _on_dir_changed
+        else:
+            self._on_dir_changed(path)
+
+    @staticmethod
+    def _resolve_exam(path: str) -> str | None:
+        """The exam number for a study, staging-free, for any source layout.
+
+        ``detect_exam`` needs the canonical layout, so a Flywheel / scanner-export
+        source (not staged until a run) reads the exam from its header/zip names via
+        ``detect_study`` instead.
+        """
+        from ..imaging.discover import detect_exam
+
+        exam = detect_exam(path)
+        if not exam:
+            try:
+                from ..io.sources import detect_study
+
+                exam = detect_study(path).exam
+            except Exception:
+                exam = None
+        return exam
+
+    def _on_dir_changed(self, text: str) -> None:
+        """A new study directory: drop the previous study's stale state and exam.
+
+        The data dir is shared across tabs, so it changes when the user switches
+        studies anywhere. Without resetting, page 4 kept the old exam (→ "T1 not
+        found" against the new study) and the old figures / fit selection.
+        """
+        path = (text or "").strip()
+        if getattr(self, "dir_edit", None) is None or path == getattr(self, "_loaded_dir", None):
+            return
         from pathlib import Path
 
-        if Path(path).expanduser().is_dir():
-            from ..imaging.discover import detect_exam
-
-            exam = detect_exam(path)
-            if exam:
-                self.exam_edit.setText(exam)
+        if not (path and Path(path).expanduser().is_dir()):
+            return
+        self._loaded_dir = path
+        # Stale from the previous study — clear so nothing carries over.
+        self._selected_scan_id = None
+        self._exam = None
+        self._result = None
+        if getattr(self, "fig_tabs", None) is not None:
+            self.fig_tabs.clear()
+        exam = self._resolve_exam(path)
+        self.exam_edit.setText(exam or "")
+        self.refresh_fits()          # repopulate the picker for the new study
 
     # --- discovery / render ----------------------------------------------
 
+    def _selected_pfile(self, staged):
+        """The staged P-file for the completed fit chosen in ``fit_combo``, if any.
+
+        The fit's scan id is ``{base}_{ident}``, so it ends with the acquisition
+        ident — match that against the staged acquisitions to pick the right grid.
+        """
+        if not self._selected_scan_id:
+            return None
+        from ..io.sources import staged_mrsi_pfiles
+
+        for ident, pfile in staged_mrsi_pfiles(staged):
+            if (self._selected_scan_id == ident
+                    or self._selected_scan_id.endswith(f"_{ident}")):
+                return pfile
+        return None
+
     def discover(self):
-        from ..imaging.discover import discover_exam_inputs
+        from ..imaging.discover import detect_exam, discover_exam_inputs
 
         data_dir = self.dir_edit.text().strip()
-        exam = self.exam_edit.text().strip()
-        if not data_dir or not exam:
-            self.status.setText("Set a data directory and exam number.")
+        if not data_dir:
+            self.status.setText("Set a data directory.")
             return None
-        ex = discover_exam_inputs(data_dir, exam)
-        series = self.series_getter() if self.series_getter else None
-        if series is not None:
-            from ..io.config import discover_pfile
+        # 🔑 Stage a Flywheel/scanner-export source to the canonical layout first:
+        # detect_exam/discover_exam_inputs need it, and the CLIs stage the same way
+        # on run. Without this, Figure 2 found no T1/P-file for those sources.
+        from ..io.sources import resolve_data_dir
 
-            chosen = discover_pfile(data_dir, series=series)
-            if chosen is not None:
-                ex = ex.__class__(**{**ex.__dict__, "pfile": chosen})
+        try:
+            _study, staged, _ = resolve_data_dir(data_dir)
+        except Exception as exc:
+            self.status.setText(f"Could not read the study: {exc}")
+            return None
+        exam = self.exam_edit.text().strip() or (detect_exam(staged) or "")
+        if not exam:
+            self.status.setText("No exam number found in this study.")
+            return None
+        self.exam_edit.setText(exam)
+
+        ex = discover_exam_inputs(staged, exam)
+        # P-file: the selected completed fit's acquisition, else the recon's series.
+        pfile = self._selected_pfile(staged)
+        if pfile is None:
+            series = self.series_getter() if self.series_getter else None
+            if series is not None:
+                from ..io.config import discover_pfile
+
+                pfile = discover_pfile(staged, series=series)
+        if pfile is not None:
+            ex = ex.__class__(**{**ex.__dict__, "pfile": pfile})
         self._exam = ex
         self.t1_label.setText(f"T1: {ex.t1.name if ex.t1 else '— not found'}")
         self.pfile_label.setText(
@@ -262,6 +350,12 @@ class ImagingTab(QWidget):
         self.phase_combo.clear()
         for c in ex.phase_candidates:
             self.phase_combo.addItem(c.label, c.path)
+        # Populate the completed-fit picker from the output tree, so a study fitted
+        # earlier shows its panel C here without a recon run this session. Default
+        # to the first fit when nothing is selected yet, so panel C resolves.
+        self.refresh_fits()
+        if self._selected_scan_id is None and self.fit_combo.count():
+            self._selected_scan_id = self.fit_combo.itemText(0) or None
         miss = ex.missing()
         self.status.setText("Inputs found." if not miss else f"Missing: {', '.join(miss)}")
         return ex
@@ -461,14 +555,82 @@ class ImagingTab(QWidget):
                     self.fig_tabs.setCurrentIndex(i)
                     break
 
+    def _panel_c_path(self):
+        """The panel C to show: the chosen completed fit's, else the recon's last.
+
+        When a study holds several fitted MRSI the user picks one (``fit_combo``);
+        its panel C is resolved by scan id under the output root. With no choice
+        (the single-fit case) this falls back to whatever the recon last produced.
+        """
+        from ..imaging.render import find_panel_c
+
+        root = self.output_root_getter() if self.output_root_getter else None
+        if self._selected_scan_id and root:
+            path = find_panel_c(root, scan_id=self._selected_scan_id)
+            if path:
+                return path
+        getter = getattr(self, "panel_c_getter", None)
+        path = getter() if getter else None
+        if path:
+            return path
+        # Fallback: a study fitted in a PREVIOUS session (just browsed here, no
+        # recon run this session) has its panel C on disk under the output root.
+        # Resolve it by exam so page 4 shows it without re-running the recon.
+        if root:
+            exam = (self.exam_edit.text().strip()
+                    or (self._exam.exam if self._exam else None))
+            return find_panel_c(root, scan_id=self._selected_scan_id, exam=exam)
+        return None
+
+    def refresh_fits(self) -> None:
+        """Repopulate the completed-fit picker from the output tree, for THIS study."""
+        if getattr(self, "fit_combo", None) is None:
+            return
+        root = self.output_root_getter() if self.output_root_getter else None
+        from ..io.config import completed_fits
+        from ..io.sources import base_scan_id
+
+        # The output root is shared across studies; restrict to this one's fits.
+        data_dir = self.dir_edit.text().strip() if self.dir_edit else ""
+        base = base_scan_id(data_dir) if data_dir else None
+        fits = completed_fits(root, base=base) if root else []
+        current = self._selected_scan_id or self.fit_combo.currentText()
+        self.fit_combo.blockSignals(True)
+        self.fit_combo.clear()
+        self.fit_combo.addItems(fits)
+        if current in fits:
+            self.fit_combo.setCurrentText(current)
+        elif fits:
+            self.fit_combo.setCurrentIndex(0)
+            self._selected_scan_id = fits[0]
+        self.fit_combo.blockSignals(False)
+        several = len(fits) > 1
+        self.fit_combo.setVisible(several)
+        self._fit_row_label.setVisible(several)
+
+    def _on_fit_chosen(self, index: int) -> None:
+        self._selected_scan_id = self.fit_combo.itemText(index) or None
+        # Swap the panel C sub-tab in place if the figures are already drawn.
+        if self._result is not None:
+            self._replace_panel_c()
+
+    def _replace_panel_c(self) -> None:
+        """Rebuild just the Panel C sub-tab for the current selection."""
+        for i in range(self.fig_tabs.count()):
+            if self.fig_tabs.tabText(i) == "Panel C":
+                self.fig_tabs.removeTab(i)
+                break
+        page = self._panel_c_page()
+        if page is not None:
+            self.fig_tabs.addTab(page, "Panel C")
+
     def _panel_c_page(self):
         """A scrollable view of the recon's panel C, or ``None`` if not drawn.
 
         Best-effort by design: the imaging panels must render whether or not a
         recon has been run for this study.
         """
-        getter = getattr(self, "panel_c_getter", None)
-        path = getter() if getter else None
+        path = self._panel_c_path()
         if not path or not Path(path).exists():
             return None
 
@@ -512,10 +674,9 @@ class ImagingTab(QWidget):
         from ..imaging.render import save_all
 
         exam = self._exam.exam if self._exam else self.exam_edit.text().strip()
-        # Panel C comes from the Recon tab, so the export carries whatever that
-        # tab last produced -- exactly the panel already shown as a sub-tab here.
-        getter = getattr(self, "panel_c_getter", None)
-        panel_c = getter() if getter else None
+        # Panel C is whichever fit is selected here (or the recon's last), so the
+        # export carries exactly the panel already shown as a sub-tab.
+        panel_c = self._panel_c_path()
         if panel_c and not Path(panel_c).exists():
             panel_c = None
         written = save_all(self._result, d, self._geom, export_editable=True,

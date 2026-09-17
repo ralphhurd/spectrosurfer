@@ -104,6 +104,57 @@ def test_a_directory_with_no_pfiles_is_refused(tmp_path):
         resolve_study(tmp_path / "empty", cache=tmp_path / "cache")
 
 
+def test_mrsi_acquisitions_lists_duplicate_series_separately(tmp_path):
+    """A study can hold two MRSI of the SAME series (different flips/ROIs). They
+    must list as distinct acquisitions (N_1/N_2), not collapse to one series."""
+    from mrsi_pipeline.io.sources import mrsi_acquisitions, staged_mrsi_pfiles
+
+    study = tmp_path / "dup"
+    for name in ("20061_4_1_pfile.7", "20061_4_2_pfile.7", "20061_5_1_pfile.7"):
+        d = study / name
+        d.mkdir(parents=True)
+        (d / "P1.7").write_bytes(b"")
+
+    # 4_1/4_2 disambiguated, unique series 5 stays plain "5".
+    assert mrsi_acquisitions(study) == [("4_1", 4), ("4_2", 4), ("5", 5)]
+    # The staged mapping lines up ident -> P-file dir.
+    staged = [(i, p.parent.name) for i, p in staged_mrsi_pfiles(study)]
+    assert staged == [("4_1", "20061_4_1_pfile.7"),
+                      ("4_2", "20061_4_2_pfile.7"),
+                      ("5", "20061_5_1_pfile.7")]
+
+
+def test_flywheel_acquisitions_list_only_mrsi_by_label(tmp_path):
+    """A Flywheel dump has no header to read without extracting, so MRSI/SVS is
+    split by the CNI acquisition-folder name: 'MRSI ...' kept, 'SV ...' dropped."""
+    from mrsi_pipeline.io.sources import mrsi_acquisitions
+
+    exam = 25838
+    ed = tmp_path / "spectrowips" / "testcsi35" / str(exam)
+    labels = {
+        4: "MRSI R Subcort sLASER 30 CHESS",
+        6: "MRSI L Subcort sLASER 30 CHESS",
+        8: "MRSI Cortical sLASER 30 CHESS",
+        9: "SV R DLPFC sLASER 30",
+        15: "SV ACC sLASER 30",
+    }
+    for series, label in labels.items():
+        _write_pfile_zip(ed / label / f"{exam}_{series}_1_pfile.7.zip", exam, series)
+
+    assert mrsi_acquisitions(ed) == [("4", 4), ("6", 6), ("8", 8)]  # SV 9/15 dropped
+
+
+def test_base_scan_id_is_series_less_for_a_standard_study(tmp_path):
+    from mrsi_pipeline.io.sources import base_scan_id
+
+    study = tmp_path / "mystudy"
+    for s in (4, 5):
+        d = study / f"20061_{s}_1_pfile.7"
+        d.mkdir(parents=True)
+        (d / "P1.7").write_bytes(b"")
+    assert base_scan_id(study) == "mystudy"   # no series suffix
+
+
 _TROY = Path("/Users/ralphh/Desktop/MRS_data/troy_3t2_csf_null_9_14_26")
 
 
@@ -121,3 +172,12 @@ def test_scanner_export_symlinks_by_header(tmp_path):
     assert {"20061_3_1_pfile.7", "20061_3_2_pfile.7",
             "20061_4_1_pfile.7", "20061_4_2_pfile.7"} <= names
     assert (s.data_dir / "20061_2_1.dicom").is_dir()   # the T1 series
+
+
+@pytest.mark.skipif(not (_TROY / "P13824.7").exists(), reason="troy data absent")
+def test_mrsi_acquisitions_picks_up_an_UNSTAGED_scanner_export():
+    """The reported bug: the GUI listed no MRSI for an unstaged source. Series 3
+    is SVS (excluded); series 4 has two MRSI passes -> 4_1/4_2."""
+    from mrsi_pipeline.io.sources import mrsi_acquisitions
+
+    assert mrsi_acquisitions(_TROY) == [("4_1", 4), ("4_2", 4)]

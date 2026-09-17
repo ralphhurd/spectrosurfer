@@ -311,6 +311,133 @@ def detect_study(root: str | Path) -> StudyInfo:
     return StudyInfo("unknown", None, root.name, 0)
 
 
+def _looks_single_voxel(acq_label: str) -> bool:
+    """Best-effort MRSI/SVS split from a Flywheel acquisition folder name.
+
+    A Flywheel dump has no canonical layout to read the P-file header from without
+    extracting, so the "Series to fit" list can't cheaply call ``is_single_voxel``
+    there (as it does for standard/scanner sources). CNI labels its acquisitions —
+    ``MRSI Cortical sLASER 30`` vs ``SV PCC sLASER 30`` — so classify by name.
+    Excludes clear single-voxel labels UNLESS the label also says MRSI/CSI; an
+    uninformative label is kept (better to show a real MRSI than hide it). The run
+    stages and re-checks with the header, so a miss here is only cosmetic.
+    """
+    up = acq_label.upper()
+    if "MRSI" in up or "CSI" in up:
+        return False
+    tokens = up.replace("_", " ").split()
+    return "SV" in tokens or "SVS" in up or "SINGLE" in up
+
+
+def _idents(pairs: list[tuple[int, int]]) -> list[str]:
+    """Per-acquisition ids from ``(series, pass_n)`` pairs, in the given order.
+
+    ``"{series}"`` when that series appears once, ``"{series}_{n}"`` when it does
+    not — the same scheme the stager (:func:`_stage_scanner_export`) and the SVS
+    discovery use, so two passes of one series (troy's default+modified, both
+    series 4) stay distinct as ``4_1``/``4_2`` and never collide on one scan id.
+    """
+    from collections import Counter
+
+    counts = Counter(s for s, _ in pairs)
+    return [f"{s}_{n}" if counts[s] > 1 else str(s) for s, n in pairs]
+
+
+def base_scan_id(root: str | Path) -> str | None:
+    """The SERIES-LESS scan id for a study, from any source, without staging.
+
+    The one segmentation and every per-acquisition id (``{base}_{ident}``) hang
+    off this, so it must never carry a series suffix. A Flywheel/scanner-export
+    source uses its study label (the canonical layout does not exist until the run
+    stages); a standard directory uses :func:`detect_scan_id`.
+    """
+    info = detect_study(root)
+    if info.layout in ("flywheel", "scanner_export") and info.label:
+        return info.label
+    from .config import detect_scan_id
+    return detect_scan_id(root)
+
+
+def mrsi_acquisitions(root: str | Path) -> list[tuple[str, int]]:
+    """``(ident, series)`` per MRSI acquisition in a study, from ANY source, no stage.
+
+    The GUI enumerates before a run stages the source, so it cannot rely on the
+    canonical ``*pfile.7/`` layout (which only exists post-stage) — that is why an
+    unstaged scanner export or Flywheel download showed no MRSI. Reads headers/zip
+    names in place, and crucially lists each ACQUISITION separately: a study may
+    hold two MRSI of the SAME series number (different flips/ROIs), which a bare
+    series list would collapse into one. ``ident`` matches the staged layout's
+    ``_{n}`` disambiguation and the scan-id suffix.
+
+    * **standard/staged** → the canonical ``*pfile.7/`` dirs (:func:`mrsi_pfiles`).
+    * **scanner_export** → each raw ``P*.7`` header, MRSI only, ``_{n}`` by order.
+    * **flywheel** → the ``<exam>_<series>_<n>_pfile.7.zip`` names (SVS/MRSI split
+      is finalised when the run stages, so every series is listed here).
+    """
+    root = Path(root).expanduser()
+    if not root.is_dir():
+        return []
+
+    if _is_standard(root):
+        from .config import mrsi_pfiles
+        pairs = []
+        for p in mrsi_pfiles(root):
+            m = _CANON_PFILE_DIR.match(p.parent.name)
+            if m:
+                # the third field (pass) is not captured by the regex; read it here
+                n = int(p.parent.name.split("_")[2])
+                pairs.append((int(m.group(2)), n))
+        return list(zip(_idents(pairs), (s for s, _ in pairs)))
+
+    exam_dir = _flywheel_exam_dir(root)
+    if exam_dir is not None:
+        seen = []
+        for z in sorted(exam_dir.rglob("*_pfile.7.zip"), key=lambda p: p.name):
+            m = _PFILE_ZIP.match(z.name)
+            if m and not _looks_single_voxel(z.parent.name):
+                seen.append((int(m.group(2)), int(m.group(3))))
+        return list(zip(_idents(seen), (s for s, _ in seen)))
+
+    raw = _raw_pfiles(root)
+    if raw:
+        from ..svs.pfile import is_single_voxel
+        seen_counts: dict[int, int] = {}
+        pairs = []
+        for p in raw:
+            try:
+                if is_single_voxel(p) is True:
+                    continue                       # SVS: handled by its own path
+                se = _pfile_exam_series(p)[1]
+            except Exception:
+                continue                           # unreadable header: skip, don't crash
+            seen_counts[se] = seen_counts.get(se, 0) + 1
+            pairs.append((se, seen_counts[se]))
+        return list(zip(_idents(pairs), (s for s, _ in pairs)))
+
+    return []
+
+
+def staged_mrsi_pfiles(staged_dir: str | Path) -> list[tuple[str, Path]]:
+    """``(ident, pfile)`` per MRSI acquisition in a STAGED/standard study.
+
+    The run-time counterpart of :func:`mrsi_acquisitions`: after the source is
+    staged to the canonical layout, this maps each acquisition's ident to the P-file
+    the pipeline should run with (``--pfile``). Idents match ``mrsi_acquisitions``,
+    so a checklist built pre-stage lines up with the files run post-stage.
+    """
+    from .config import mrsi_pfiles
+
+    staged_dir = Path(staged_dir).expanduser()
+    pfiles = mrsi_pfiles(staged_dir)
+    pairs: list[tuple[int, int]] = []
+    for p in pfiles:
+        m = _CANON_PFILE_DIR.match(p.parent.name)
+        if not m:
+            continue
+        pairs.append((int(m.group(2)), int(p.parent.name.split("_")[2])))
+    return list(zip(_idents(pairs), pfiles))
+
+
 def enumerate_studies(root: str | Path) -> list[StudyInfo]:
     """Every study under ``root`` (for a multi-subject Flywheel dump), no extract.
 

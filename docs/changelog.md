@@ -5,6 +5,83 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## 0.9.3 — 2026-09-16
+
+### GUI: segment once, fit the set, pick which to view
+
+A study can hold several MRSI acquisitions with different ROIs — distinct series,
+or two passes of one series (e.g. a default and a modified prescription, both
+series 4). The GUI now handles the whole set in one pass:
+
+- **Panel 1 (Anatomy) is the overall segmentation only** — FastSurfer on the T1,
+  once, series-independent (`mrsi-segment --segment-only`, new). It no longer
+  projects onto a chosen series, so switching MRSI no longer re-runs the
+  ~2-minute FastSurfer (its cache was keyed on the series-suffixed scan id).
+- **Panel 2 (Recon + fit) fits the full set** — the MRSI acquisitions are a
+  checkable list (all ticked by default); a run projects Panel 1's one labelled
+  volume onto each acquisition's grid and reconstructs + fits it, keyed to
+  `{base}_{ident}` so two passes of one series never collide.
+- **Panels 3 (Results) & 4 (Figure 2) gain a "Completed fit" pull-down** listing
+  the acquisitions actually fitted, to choose which one's table / panel C to view.
+
+**Bug fix:** the MRSI list is now populated from any source *without staging*
+(`io.sources.mrsi_acquisitions`), so an unstaged scanner-export / Flywheel
+download lists its MRSI instead of showing nothing ("the UI isn't picking up mrsi
+files"). Obliquity is unaffected: FastSurfer already runs on the raw T1 and each
+acquisition's tilt is resolved at projection time from its own P-file.
+
+Single-MRSI studies are unchanged — one acquisition runs exactly as before, and no
+*MRSI* fitted number moves. Pipeline CLIs are unchanged apart from the additive
+`--segment-only` flag.
+
+### GUI: staged-source discovery, output location, and the series list
+
+- **Staged-source discovery.** The anatomy T1 preview and the Figure-2 "Discover
+  inputs" step ran on the *raw* directory, so a Flywheel / scanner-export source
+  showed "T1 not found" and Figure 2 rendered nothing (the CLIs stage internally,
+  so a *run* was fine). Now the anatomy T1 preview reports "found after staging"
+  for a stageable source; Figure 2 stages first (`resolve_data_dir`) before
+  discovering, finds the exam / T1 / P-file and renders A/C/D/E, and its exam number
+  auto-fills on Browse (from the source header/zip names). Its A/D box and panel C
+  follow the **selected completed fit's** acquisition (`_selected_pfile` by ident),
+  and page 4 now finds a panel C left by an earlier session (resolved from the
+  output root by exam), not only one produced this session.
+- **Output location.** A defaulted run and the GUI exports now go to a single fixed
+  `~/Desktop/GUI_output`, not a data-dir-relative `GUI_out` sibling (which landed
+  *inside* a deep Flywheel `spectrowips` tree and varied by depth). One directory,
+  keyed by scan id, keeps every study's output together and syncable (e.g. to a
+  server).
+- **"Series to fit" list.** The recon list is re-labelled "Series to fit" and now
+  excludes single-voxel series on Flywheel sources too (by the CNI acquisition
+  label — `MRSI …` kept, `SV …` dropped — since a Flywheel P-file header can't be
+  read without extracting; standard/scanner sources already filtered by header).
+  A CNI exam with 15 spectroscopy series now lists only its 3 MRSI.
+- **No stale state across studies.** Because the output root is now shared, the
+  Results and Figure-2 "completed fit" pickers are restricted to the study on
+  screen (`completed_fits(base=…)`), not every study ever fitted there; when the
+  base names no CSV (after a multi-run) the first real fit is auto-opened. Figure 2
+  resets its exam / figures / selection whenever the study directory changes and
+  re-resolves the exam for any source (so a study switch no longer left the old
+  exam → "T1 not found"). A handed-over CSV from another study is dropped.
+
+### ⚠️ SVS water-referenced concentrations re-calibrated (0.9.2 numbers move)
+
+The absolute (water-scaled) SVS concentrations added in 0.9.2 read ~1.5× low. Two
+changes, matching cpb-mrs's convention on the shared 37 °C sLASER basis:
+- **`ATTH2O = 1`** — the acquired water reference is taken at face value rather than
+  corrected back to a fully-relaxed signal. Applying an explicit water-relaxation
+  attenuation double-counted what cpb's calibrated `WCONC` already holds.
+- **metabolite correction is now T2-only** (`e^{-TE/T2}`, no T1-saturation term) —
+  required for consistency with the uncorrected water; correcting metabolite T1
+  against an uncorrected water over-boosted tNAA. At TE 30 ms this term is small.
+
+The per-voxel CSF exclusion (`÷(1−f_csf)`) and the per-metabolite `conc_mM_af`
+column are unchanged. On the troy CSF-null SVS this moves NAA/tCr/Glu/mI into normal
+range (tNAA ~12, tCr ~8, Glu ~7, mI ~8 mM). MRSI concentrations are unaffected —
+they remain institutional units (tCr ratios), not mM.
+
+---
+
 ## 0.9.2 — 2026-09-16
 
 ### Added

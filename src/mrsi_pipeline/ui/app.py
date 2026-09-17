@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QCheckBox,
+    QComboBox,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
@@ -88,6 +89,17 @@ class MainWindow(QWidget):
         in_form.addRow("Data directory", dir_row_w)
         self.scan_id_edit = QLineEdit()
         in_form.addRow("Scan id", self.scan_id_edit)
+        # Which fitted MRSI to show, when a study holds several. Populated from
+        # the completed CSVs under the output root; hidden for a single fit.
+        self.fit_combo = QComboBox()
+        self.fit_combo.setToolTip(
+            "The MRSI acquisitions that have been fitted. Choosing one shows its "
+            "results; the list fills as Panel 2 finishes each.")
+        self.fit_combo.activated.connect(self._on_fit_chosen)
+        self._fit_row_label = QLabel("Completed fit")
+        in_form.addRow(self._fit_row_label, self.fit_combo)
+        self.fit_combo.setVisible(False)
+        self._fit_row_label.setVisible(False)
         root.addWidget(in_box)
 
         # Metabolite set (radio buttons)
@@ -327,6 +339,60 @@ class MainWindow(QWidget):
         self.data_dir_edit.setText(str(data_dir))
         self.scan_id_edit.setText(scan_id)
 
+    def refresh_fits(self) -> None:
+        """Repopulate the completed-fit picker from the output tree, for THIS study.
+
+        The output root is shared across studies, so the list is restricted to the
+        current study's fits (``base`` / ``base_<ident>``). Shown only when the
+        study has more than one fit. If the current scan id names no CSV (e.g. the
+        base after a multi-run), the first fit is selected so Results can open one.
+        """
+        from pathlib import Path
+
+        root = self.output_root_getter() if self.output_root_getter else None
+        from ..io.config import completed_fits
+        from ..io.sources import base_scan_id
+
+        data_dir = self.data_dir_edit.text().strip()
+        base = base_scan_id(data_dir) if data_dir else None
+        fits = completed_fits(root, base=base) if root else []
+        current = self.scan_id_edit.text().strip()
+        self.fit_combo.blockSignals(True)
+        self.fit_combo.clear()
+        self.fit_combo.addItems(fits)
+        if current in fits:
+            self.fit_combo.setCurrentText(current)
+        else:
+            # A handed-over CSV from THIS study's run is kept (recon_csv prefers
+            # csv_path); one left over from ANOTHER study — its scan id not among
+            # this study's fits — is stale and dropped, and the first real fit is
+            # opened so the page is not stuck beside a full picker.
+            csv_id = None
+            if self.csv_path and str(self.csv_path).endswith(STUDY_CSV_SUFFIX):
+                csv_id = Path(self.csv_path).name[: -len(STUDY_CSV_SUFFIX)]
+            if csv_id and csv_id in fits:
+                self.fit_combo.setCurrentText(csv_id)
+            else:
+                self.csv_path = None
+                if fits:
+                    self.fit_combo.setCurrentIndex(0)
+                    self.scan_id_edit.setText(fits[0])
+        self.fit_combo.blockSignals(False)
+        several = len(fits) > 1
+        self.fit_combo.setVisible(several)
+        self._fit_row_label.setVisible(several)
+
+    def _on_fit_chosen(self, index: int) -> None:
+        scan_id = self.fit_combo.itemText(index)
+        if not scan_id:
+            return
+        # The scan id drives the CSV lookup, so hand control back to it (a stale
+        # csv_path override from the recon would otherwise win).
+        self.csv_path = None
+        self.scan_id_edit.setText(scan_id)
+        if self.result is not None:
+            self.run()
+
     def run(self) -> None:
         if not self.data_dir_edit.text().strip() or not self.scan_id_edit.text().strip():
             self.status.setText("Set a data directory and scan id first.")
@@ -561,18 +627,21 @@ class AppWindow(QWidget):
         # else would produce a study that cannot be analysed.
         self.segmentation.output_root_getter = self.recon.output_root
         self.anatomy.output_root_getter = self.recon.output_root
-        # One MRSI-series choice for the whole study, owned by the Recon tab and
-        # read by Anatomy — the same shape as the gates and the output root.
-        # Anatomy projects onto the series Recon fits, by construction.
-        self.anatomy.series_getter = self.recon.current_series
+        self.imaging.output_root_getter = self.recon.output_root
+        # 🔑 Anatomy no longer takes a series: it produces ONE study-level labelled
+        # volume (FastSurfer), which Panel 2 projects onto each acquisition's grid.
+        # Panel 2 needs that volume, so the getter reaches the other way now.
+        self.recon.labels_getter = self.anatomy.labels_path
+        # Results/imaging read the first ticked acquisition for the grid/box; the
+        # per-tab "completed fit" pull-down overrides which one is shown.
         self.segmentation.pfile_getter = self.recon.current_pfile
         self.imaging.series_getter = self.recon.current_series
-        # Anatomy runs FIRST but the series lives on Recon, so the choice has
-        # to reach back. ⚠️ EVERY tab that names the study needs it, not just
-        # Anatomy: Results looks the study CSV up by scan id, so leaving it on
-        # the default series made it open the wrong study -- or none.
+        # ⚠️ EVERY tab that names the study needs the scan id: Results looks the
+        # study CSV up by it, so a stale one opens the wrong study -- or none.
         self.recon.series_changed_hook = self._refresh_scan_ids
         self.recon.run_finished.connect(self._on_recon_finished)
+        # As each acquisition's fit lands in a multi-run, add it to the pickers.
+        self.recon.acquisition_finished.connect(self._on_acquisition_finished)
 
         # Panel E is drawn from whatever labelled volume this study actually
         # has — segmented here, or one that was supplied. Passing the getter
@@ -586,10 +655,21 @@ class AppWindow(QWidget):
             return
         self.segmentation.csv_path = self.recon.csv_path()
         self.imaging.panel_c_getter = self.recon.panel_c_path
+        # A study may now hold several fitted MRSI: refresh the pickers so each
+        # tab can choose which one to show.
+        self.segmentation.refresh_fits()
+        self.imaging.refresh_fits()
         # Refresh only a page that has already been run, so a first-time user
         # still chooses when to move on rather than finding a table appear.
         if self.segmentation.result is not None:
             self.segmentation.run()
+
+    def _on_acquisition_finished(self, scan_id: str, code: int) -> None:
+        """One acquisition of a multi-run finished: add it to the pickers."""
+        if code != 0:
+            return
+        self.segmentation.refresh_fits()
+        self.imaging.refresh_fits()
 
     def _on_segment_finished(self, code: int) -> None:
         """New tissue fractions: re-run Results if it has already been run.
@@ -615,6 +695,10 @@ class AppWindow(QWidget):
                 if name != source and edit is not None and edit.text() != text:
                     edit.setText(text)
             self._autofill_ids(text)
+            # Switching studies: repopulate the Results picker for the new study so
+            # it does not keep the previous one's fits. (Figure 2 refreshes from its
+            # own dir handler.)
+            self.segmentation.refresh_fits()
         finally:
             self._syncing = False
 
@@ -639,15 +723,12 @@ class AppWindow(QWidget):
 
         if not Path(path).expanduser().is_dir():
             return
-        from ..io.config import effective_scan_id
+        from ..io.sources import base_scan_id
 
-        # ⚠️ effective_, not detect_. This is the THIRD place that fills the
-        # scan id -- the two tabs do it as well -- and being the last to run it
-        # was overwriting their series-suffixed value with the bare directory
-        # name. Both series then wrote the same <scan>_percentages_*.txt and
-        # the same <scan>_r_subcort.csv, one silently replacing the other.
-        series = self.recon.current_series() if hasattr(self.recon, "current_series") else None
-        scan_id = effective_scan_id(path, series)
+        # The BASE (series-less) scan id, shared by every tab. Per-acquisition ids
+        # ({base}_{ident}) are formed at run time, so this stays unsuffixed — a
+        # suffix here would split Panel 1's segmentation cache per series.
+        scan_id = base_scan_id(path)
         if scan_id:
             for tab in (self.segmentation, self.recon, self.anatomy):
                 edit = getattr(tab, "scan_id_edit", None)
@@ -662,12 +743,8 @@ class AppWindow(QWidget):
                 edit.setText(scan_id)
                 if hasattr(tab, "_auto_scan_id"):
                     tab._auto_scan_id = scan_id
-        if getattr(self.imaging, "exam_edit", None) is not None:
-            from ..imaging.discover import detect_exam
-
-            exam = detect_exam(path)
-            if exam:
-                self.imaging.exam_edit.setText(exam)
+        # The imaging tab resolves its own exam (and clears stale state) from its
+        # dir_edit.textChanged handler, for any source layout — nothing to do here.
 
 
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover

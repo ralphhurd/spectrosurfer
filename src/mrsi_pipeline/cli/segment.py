@@ -79,6 +79,12 @@ def build_parser() -> argparse.ArgumentParser:
                      help="Re-run even if a labelled volume is already "
                           "cached. Segmentation is cached per study, so "
                           "normally a re-run only re-projects.")
+    seg.add_argument("--segment-only", action="store_true",
+                     help="Segment the T1 and STOP — no projection, no P-file "
+                          "needed. Keeps the series-less scan id so the one "
+                          "labelled volume is shared by every MRSI series' "
+                          "projection (the GUI's Anatomy step). Project each "
+                          "series afterwards with --labels pointing at it.")
 
     p.add_argument("--no-panel-e", action="store_true",
                    help="Skip Figure 2's panel E. It is drawn here for the same "
@@ -95,6 +101,41 @@ def build_parser() -> argparse.ArgumentParser:
 #: and the projection is seconds, so a bar that gave them equal weight would sit
 #: at 50 % for the whole job and then jump.
 SEGMENT_SHARE = 0.9
+
+
+def _run_fastsurfer(args, out_dir: Path, scan_id: str, progress):
+    """Segment the study's T1 into ``out_dir/<scan_id>_seg`` and return the labels.
+
+    The T1 is the RAW series (never resliced): FreeSurfer conforms internally, so
+    a resliced input is interpolated twice. Cached per ``scan_id``; a re-run with
+    the same id reuses it.
+    """
+    import sys
+
+    from ..imaging.discover import detect_exam, discover_exam_inputs
+    from ..segmentation.fastsurfer import FastSurferError, segment
+
+    t1 = args.t1
+    if t1 is None:
+        exam = detect_exam(args.data_dir) if args.data_dir else None
+        found = discover_exam_inputs(args.data_dir, exam) if exam else None
+        t1 = found.t1 if found else None
+    if t1 is None:
+        raise SystemExit(
+            "error: no T1 found; give --t1, or --labels to project a volume "
+            "you already have"
+        )
+    try:
+        result = segment(
+            t1, out_dir, scan_id, home=args.fastsurfer,
+            device=args.device, threads=args.threads,
+            reuse=not args.resegment, progress=progress,
+        )
+    except FastSurferError as exc:
+        raise SystemExit(f"error: {exc}")
+    print(f"# labels: {result.labels}"
+          f"{' (reused)' if result.reused else ''}", file=sys.stderr)
+    return result.labels
 
 
 def main(argv: list[str] | None = None, progress=None) -> int:
@@ -119,6 +160,22 @@ def main(argv: list[str] | None = None, progress=None) -> int:
         if _study.staged:
             print(f"# resolved {_study.layout} source (exam {_study.exam}, "
                   f"label {_study.label}) -> {args.data_dir}", file=sys.stderr)
+
+    if args.segment_only:
+        # FastSurfer for the whole study, no projection: the GUI's Anatomy step.
+        # 🔑 Keep the BASE (series-less) scan id. A series-suffixed id would give
+        # each MRSI series its own FastSurfer cache and re-run the ~2-minute
+        # segmentation per series; every series' projection shares this one volume.
+        base = args.scan_id or (detect_scan_id(args.data_dir) if args.data_dir else None)
+        if not base:
+            raise SystemExit("error: could not detect a scan id; pass --scan-id")
+        seg_out = args.out_dir or args.data_dir
+        if seg_out is None:
+            raise SystemExit("error: give --out-dir (or --data-dir)")
+        _run_fastsurfer(args, seg_out, base,
+                        progress=lambda f, stage: report(f, stage))
+        report(1.0, "done")
+        return 0
 
     pfile = args.pfile
     if pfile is None:
@@ -151,32 +208,11 @@ def main(argv: list[str] | None = None, progress=None) -> int:
     label_path = args.labels
     if label_path is None:
         # No volume given: segment the T1 here, which is what makes a study
-        # self-contained. Cached, so a re-run only re-projects.
-        from ..imaging.discover import detect_exam, discover_exam_inputs
-        from ..segmentation.fastsurfer import FastSurferError, segment
-
-        t1 = args.t1
-        if t1 is None:
-            exam = detect_exam(args.data_dir) if args.data_dir else None
-            found = discover_exam_inputs(args.data_dir, exam) if exam else None
-            t1 = found.t1 if found else None
-        if t1 is None:
-            raise SystemExit(
-                "error: no T1 found; give --t1, or --labels to project a volume "
-                "you already have"
-            )
-        try:
-            result = segment(
-                t1, out_dir, scan_id, home=args.fastsurfer,
-                device=args.device, threads=args.threads,
-                reuse=not args.resegment,
-                progress=lambda f, stage: report(f * SEGMENT_SHARE, stage),
-            )
-        except FastSurferError as exc:
-            raise SystemExit(f"error: {exc}")
-        label_path = result.labels
-        print(f"# labels: {label_path}"
-              f"{' (reused)' if result.reused else ''}", file=sys.stderr)
+        # self-contained. Cached, so a re-run only re-projects. The bar's last
+        # tenth is the projection, so FastSurfer owns the first SEGMENT_SHARE.
+        label_path = _run_fastsurfer(
+            args, out_dir, scan_id,
+            progress=lambda f, stage: report(f * SEGMENT_SHARE, stage))
     elif not label_path.is_file():
         raise SystemExit(f"error: label volume not found: {label_path}")
 

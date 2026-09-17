@@ -38,6 +38,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
@@ -67,6 +69,9 @@ class ReconTab(QWidget):
     #: Emitted with the exit code once a run finishes, success or failure. The
     #: fit runs on a worker thread, so this is the only completion point.
     run_finished = Signal(int)
+    #: Emitted after each acquisition's fit in a multi-run (scan_id, exit code),
+    #: so Panels 3/4 can add the completed fit as soon as it lands.
+    acquisition_finished = Signal(str, int)
 
     def __init__(self) -> None:
         super().__init__()
@@ -74,8 +79,17 @@ class ReconTab(QWidget):
         #: Supplied by AppWindow so the Recon tab fits with the Segmentation
         #: tab's gates — two pages must not disagree about which sub-voxels count.
         self.gates_getter = None
+        #: Supplied by AppWindow: Panel 1's study labelled volume, projected onto
+        #: each acquisition's grid before its fit. None when Anatomy hasn't run.
+        self.labels_getter = None
+        #: Emitted (ident, scan_id, code) after each acquisition in a multi-run,
+        #: so Panels 3/4 can add the completed fit as it lands.
         self._worker = None
         self._thread = None
+        #: Queue of (kind, argv) jobs for a multi-acquisition run, and a label for
+        #: the progress line ("series k of m").
+        self._jobs: list = []
+        self._job_label = ""
         self._build_ui()
 
     # --- construction ----------------------------------------------------
@@ -175,27 +189,27 @@ class ReconTab(QWidget):
         form.addRow("Scan id", self.scan_id_edit)
 
         self.out_dir_edit = QLineEdit()
-        self.out_dir_edit.setPlaceholderText("defaults to a GUI_out sibling")
+        self.out_dir_edit.setPlaceholderText("defaults to ~/Desktop/GUI_output")
         form.addRow("Output root", self.out_dir_edit)
 
-        # 🔑 Which MRSI, when a study holds several. testcsi51 has series 5 and
-        # 6 with the same matrix and the same box, so nothing on the P-file line
-        # distinguishes them; without this the GUI could only ever reach the
-        # lowest-numbered one, which is why a series was once extracted into a
-        # directory of its own by hand.
+        # 🔑 Which MRSI, when a study holds several. A study can hold more than one
+        # MRSI acquisition — different series (testcsi51 s5/s6) OR two passes of the
+        # same series (troy default+modified, both series 4). Each is one row here,
+        # all ticked by default: Panel 2 fits the ticked set against Panel 1's one
+        # segmentation, so there is no going back to re-segment per series.
         #: The scan id WE filled in, so a user's own is never overwritten.
         self._auto_scan_id = ""
         #: Called when the series changes, so Anatomy can follow it.
         self.series_changed_hook = None
-        self.series_combo = QComboBox()
-        self.series_combo.setToolTip(
-            "Which MRSI series to reconstruct. Shown only when the study holds "
-            "more than one.\n\nThe Anatomy tab projects onto the series chosen "
-            "here, so the two cannot disagree about the grid.")
-        self.series_combo.currentIndexChanged.connect(self._on_series_changed)
-        form.addRow("MRSI series", self.series_combo)
-        self.pfile_label = QLabel("—")
-        form.addRow("P-file", self.pfile_label)
+        self.series_list = QListWidget()
+        self.series_list.setToolTip(
+            "The spectroscopy series in this study. Ticked ones are fitted through "
+            "the MRSI path (against Panel 1's segmentation). Single-voxel series are "
+            "reconstructed from the Single voxels button, not here. Two acquisitions "
+            "of the same series are shown as N_1 / N_2.")
+        self.series_list.setMaximumHeight(96)
+        self.series_list.itemChanged.connect(self._on_series_changed)
+        form.addRow("Series to fit", self.series_list)
         self.data_dir_edit.textChanged.connect(self._discover)
         return box
 
@@ -487,13 +501,12 @@ class ReconTab(QWidget):
         info = studies[0] if studies else None
         self.source_label.setText(info.summary() if info else "")
         self._populate_series(data_dir)
-        pfile = self._refresh_pfile()
-        if pfile and self._scan_id_is_auto():
-            self._set_auto_scan_id(effective_scan_id(
-                data_dir, self.current_series()) or "")
-        elif (info and info.layout in ("flywheel", "scanner_export")
-              and self._scan_id_is_auto()):
-            self._set_auto_scan_id(info.label)
+        # The scan id here is the BASE (series-less): Panel 1's one segmentation and
+        # Panel 2's per-acquisition ids ({base}_{ident}) both hang off it. Never
+        # suffix it with a series, or the segmentation cache splits per series.
+        if self._scan_id_is_auto():
+            from ..io.sources import base_scan_id
+            self._set_auto_scan_id(base_scan_id(data_dir) or "")
         self._sync_svs()
 
     def _show_subject_picker(self, studies) -> None:
@@ -508,9 +521,8 @@ class ReconTab(QWidget):
         self._subject_row_label.setVisible(True)
         self.source_label.setText(
             f"{len(studies)} studies in this folder — choose a subject")
-        self.series_combo.clear()
-        self.series_combo.setVisible(False)
-        self.pfile_label.setText("—")
+        self.series_list.clear()
+        self._set_series_row_visible(False)
         self.svs_btn.setEnabled(False)
 
     def _hide_subject_picker(self) -> None:
@@ -523,11 +535,11 @@ class ReconTab(QWidget):
             self.data_dir_edit.setText(path)   # -> _discover, now a single study
 
     def current_pfile(self):
-        """The P-file for the CHOSEN series, for tabs that need its geometry.
+        """The P-file for the first checked acquisition, for tabs needing geometry.
 
-        Results validates the CSV's grid against the P-file, so it has to be
-        this one: checking a 15x11 CSV against series 4's 9x11 geometry reports
-        a shape mismatch that is really a wrong-P-file mismatch.
+        Results validates the CSV's grid against the P-file, so it has to match
+        the acquisition whose CSV is shown; a 15x11 CSV against a 9x11 geometry
+        reports a shape mismatch that is really a wrong-P-file mismatch.
         """
         from ..io.config import discover_pfile
 
@@ -539,85 +551,88 @@ class ReconTab(QWidget):
         except ValueError:
             return None
 
-    def _refresh_pfile(self):
-        """Update the P-file line for the current series. Does NOT re-enumerate.
-
-        ⚠️ Changing the series must not repopulate the dropdown: clearing it
-        resets the selection to the first entry, so choosing series 6 snapped
-        straight back to series 5 and the choice could not be made at all.
-        """
-        from ..io.config import discover_pfile
-
-        data_dir = Path(self.data_dir_edit.text().strip() or ".")
-        try:
-            pfile = (discover_pfile(data_dir, series=self.current_series())
-                     if data_dir.is_dir() else None)
-        except ValueError:
-            pfile = None
-        self.pfile_label.setText(pfile.name if pfile else "— none found —")
-        return pfile
-
     def _populate_series(self, data_dir: Path) -> None:
-        """List the study's MRSI series, and hide the row when there is one.
+        """List the study's MRSI acquisitions as a checkable list, all ticked.
 
-        A single-series study is the normal case and gains nothing from a
-        one-entry dropdown, so the row disappears entirely rather than showing
-        a choice that is not a choice.
+        One row per acquisition (:func:`io.sources.mrsi_acquisitions`): a distinct
+        series, or two passes of one series shown as ``N_1``/``N_2``. The row is
+        hidden for a single-acquisition study (the normal case), which then runs
+        exactly as before. Works pre-stage, so an unstaged scanner export /
+        Flywheel download lists its MRSI instead of showing nothing.
         """
-        from ..io.config import mrsi_pfiles, series_of
+        from ..io.sources import mrsi_acquisitions
 
         try:
-            found = mrsi_pfiles(data_dir) if data_dir.is_dir() else []
+            acqs = mrsi_acquisitions(data_dir) if data_dir.is_dir() else []
         except Exception:
-            found = []
-        numbers = [series_of(f) for f in found]
-        numbers = [x for x in numbers if x is not None]
+            acqs = []
 
-        # Keep the chosen series across a re-enumeration, or picking one and
-        # then touching any other control silently reverts it.
-        previous = self.series_combo.currentData()
+        # Keep the tick state across a re-enumeration (touching another control
+        # re-runs discovery); default every acquisition on for a fresh study.
+        previous = set(self.checked_idents())
+        fresh = self.series_list.count() == 0
         blocked, self._series_blocked = getattr(self, "_series_blocked", False), True
-        self.series_combo.clear()
-        for num in numbers:
-            self.series_combo.addItem(f"series {num}", num)
-        if previous is not None:
-            found_at = self.series_combo.findData(previous)
-            if found_at >= 0:
-                self.series_combo.setCurrentIndex(found_at)
+        self.series_list.clear()
+        for ident, series in acqs:
+            label = (f"series {ident}" if "_" not in ident
+                     else f"series {series} · pass {ident.split('_')[1]}")
+            item = QListWidgetItem(label)
+            item.setData(Qt.UserRole, (ident, series))
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            on = fresh or not previous or ident in previous
+            item.setCheckState(Qt.Checked if on else Qt.Unchecked)
+            self.series_list.addItem(item)
         self._series_blocked = blocked
 
-        several = len(numbers) > 1
-        self.series_combo.setVisible(several)
+        several = len(acqs) > 1
+        self.series_list.setVisible(several)
         self._set_series_row_visible(several)
 
+    def acquisitions(self) -> list[tuple[str, int]]:
+        """``(ident, series)`` for every listed acquisition, in order."""
+        return [self.series_list.item(i).data(Qt.UserRole)
+                for i in range(self.series_list.count())]
+
+    def checked_idents(self) -> list[str]:
+        """Idents of the ticked acquisitions (all, when the row is hidden)."""
+        out = []
+        for i in range(self.series_list.count()):
+            it = self.series_list.item(i)
+            if it.checkState() == Qt.Checked:
+                out.append(it.data(Qt.UserRole)[0])
+        return out
+
     def _set_series_row_visible(self, visible: bool) -> None:
-        """Hide the LABEL too, not only the combo.
+        """Hide the LABEL too, not only the list.
 
         ⚠️ QFormLayout.addRow returns None in PySide6, so the label has to be
         found through labelForField; hiding only the field leaves an orphan
-        "MRSI series" caption beside empty space.
+        caption beside empty space.
         """
-        form = self.series_combo.parentWidget()
+        form = self.series_list.parentWidget()
         layout = form.layout() if form is not None else None
         if layout is None or not hasattr(layout, "labelForField"):
             return
-        label = layout.labelForField(self.series_combo)
+        label = layout.labelForField(self.series_list)
         if label is not None:
             label.setVisible(visible)
 
     def current_series(self) -> int | None:
-        """The chosen MRSI series, or None when the study has only one."""
-        if self.series_combo.count() < 2:
+        """The first checked acquisition's series, or None for a single-MRSI study.
+
+        Kept for the SVS path and P-file preview. A single-acquisition study
+        returns None (no ``--series`` needed), exactly as the old dropdown did.
+        """
+        if self.series_list.count() < 2:
             return None
-        data = self.series_combo.currentData()
-        return int(data) if data is not None else None
+        for i in range(self.series_list.count()):
+            it = self.series_list.item(i)
+            if it.checkState() == Qt.Checked:
+                return int(it.data(Qt.UserRole)[1])
+        return None
 
     def _scan_id_is_auto(self) -> bool:
-        """Has the user typed their own id, or is this still ours to manage?
-
-        Anything we filled in we may replace when the series changes; anything
-        the user typed is theirs and is left alone.
-        """
+        """Has the user typed their own id, or is this still ours to manage?"""
         text = self.scan_id_edit.text().strip()
         return not text or text == self._auto_scan_id
 
@@ -625,19 +640,17 @@ class ReconTab(QWidget):
         self._auto_scan_id = value
         self.scan_id_edit.setText(value)
 
-    def _on_series_changed(self) -> None:
+    def _on_series_changed(self, *args) -> None:
         if getattr(self, "_series_blocked", False):
             return
-        self._refresh_pfile()
-        # 🔑 The scan id CARRIES the series, so it has to move with it. Leaving
-        # it behind is what let two series write the same files.
+        # The scan id is the BASE (series-less); per-acquisition ids {base}_{ident}
+        # are built at run time, so ticking a box does not move the base.
         if self._scan_id_is_auto():
-            from ..io.config import effective_scan_id
+            from ..io.sources import base_scan_id
 
             data_dir = self.data_dir_edit.text().strip()
             if data_dir:
-                self._set_auto_scan_id(
-                    effective_scan_id(data_dir, self.current_series()) or "")
+                self._set_auto_scan_id(base_scan_id(data_dir) or "")
         self._sync_svs()
         if self.series_changed_hook:
             self.series_changed_hook()
@@ -726,18 +739,31 @@ class ReconTab(QWidget):
 
     # --- run -------------------------------------------------------------
 
-    def build_argv(self) -> list[str]:
+    def build_argv(self, *, data_dir=None, pfile=None, scan_id=None,
+                   out_dir=None) -> list[str]:
         """The `mrsi-recon` command line these controls describe.
 
         The tab drives the same CLI the terminal does, so a run is reproducible
-        from what the manifest records — there is no second code path.
+        from what the manifest records — there is no second code path. The
+        ``data_dir``/``pfile``/``scan_id`` overrides are for a multi-acquisition
+        run, which points each fit at one staged P-file and its own scan id; the
+        no-argument form is the single-acquisition case, unchanged.
         """
-        argv = ["--data-dir", self.data_dir_edit.text().strip()]
-        argv += self._series_argv()
-        if self.out_dir_edit.text().strip():
-            argv += ["--out-dir", self.out_dir_edit.text().strip()]
-        if self.scan_id_edit.text().strip():
-            argv += ["--scan-id", self.scan_id_edit.text().strip()]
+        argv = ["--data-dir", data_dir or self.data_dir_edit.text().strip()]
+        if pfile is not None:
+            argv += ["--pfile", str(pfile)]
+        else:
+            argv += self._series_argv()
+        # ⚠️ A multi-acquisition run points --data-dir at the STAGED tree, so the
+        # out-dir must be given explicitly — otherwise mrsi-recon would default it
+        # to a sibling of the staged temp dir and lose the study's output root
+        # (where the projection just wrote its region files).
+        out_dir = out_dir or self.out_dir_edit.text().strip()
+        if out_dir:
+            argv += ["--out-dir", str(out_dir)]
+        scan_id = scan_id or self.scan_id_edit.text().strip()
+        if scan_id:
+            argv += ["--scan-id", scan_id]
         if self.basis_edit.text().strip():
             argv += ["--basis", self.basis_edit.text().strip()]
 
@@ -846,10 +872,139 @@ class ReconTab(QWidget):
         if not self.data_dir_edit.text().strip():
             self.status.setText("Choose a study directory first.")
             return
-        if self._thread is not None:
+        if self._thread is not None or self._jobs:
             return  # already running; the button is disabled, but be certain
 
-        self._start(self.build_argv(), kind="recon")
+        # Single-acquisition study (or none listed yet): the original single run,
+        # byte-identical to before.
+        if len(self.acquisitions()) < 2:
+            self._start(self.build_argv(), kind="recon")
+            return
+
+        self._run_acquisitions()
+
+    def _run_acquisitions(self) -> None:
+        """Fit the ticked MRSI acquisitions in turn, against Panel 1's segmentation.
+
+        Per acquisition, two jobs: project Panel 1's labelled volume onto THIS
+        acquisition's grid (``mrsi-segment --labels …``, reusing the one
+        segmentation), then reconstruct + fit (``mrsi-recon --pfile …``). Each is
+        keyed to ``{base}_{ident}`` so two passes of one series never collide.
+        """
+        checked = self.checked_idents()
+        if not checked:
+            self.status.setText("Tick at least one MRSI acquisition to fit.")
+            return
+        data_dir = self.data_dir_edit.text().strip()
+        try:
+            from ..io.sources import resolve_data_dir, staged_mrsi_pfiles
+
+            _study, staged, _ = resolve_data_dir(data_dir)
+            pmap = dict(staged_mrsi_pfiles(staged))
+        except Exception as exc:  # staging can fail on a malformed source
+            self.status.setText(f"Could not stage the study: {exc}")
+            return
+
+        labels = self.labels_getter() if self.labels_getter else None
+        base = self.scan_id_edit.text().strip() or "scan"
+        # One study output root for every acquisition, taken from the RAW study
+        # dir (not the staged temp tree), so the region files and the fits land
+        # together where Results looks for them.
+        out_root = str(self.output_root()) if self.output_root() else None
+
+        jobs: list = []
+        for ident in checked:
+            pfile = pmap.get(ident)
+            if pfile is None:
+                continue
+            sid = f"{base}_{ident}"
+            if labels is not None:
+                jobs.append(("segment",
+                             self._project_argv(staged, pfile, labels, sid, out_root),
+                             ident, sid))
+            jobs.append(("recon",
+                         self.build_argv(data_dir=str(staged), pfile=pfile,
+                                         scan_id=sid, out_dir=out_root),
+                         ident, sid))
+        if not jobs:
+            self.status.setText("No MRSI acquisitions to fit.")
+            return
+        if labels is None:
+            self.status.setText(
+                "No segmentation yet — fitting without tissue ROIs. Run Panel 1 "
+                "(Anatomy) first for the region join.")
+
+        self._jobs = jobs
+        self._jobs_total = sum(1 for j in jobs if j[0] == "recon")
+        self._jobs_done = 0
+        self.log.setPlainText("")
+        self.run_btn.setEnabled(False)
+        self.svs_btn.setEnabled(False)
+        self.svs_ecc_check.setEnabled(False)
+        self._run_next_job()
+
+    def _project_argv(self, staged, pfile, labels, scan_id, out_root) -> list[str]:
+        """`mrsi-segment` argv that projects the one labelled volume onto a grid.
+
+        ``--labels`` skips FastSurfer entirely, so this is the cheap per-series
+        projection; ``--pfile`` selects the exact acquisition and ``--scan-id``
+        names its region files, all under the shared study output root.
+        """
+        argv = ["--data-dir", str(staged), "--pfile", str(pfile),
+                "--labels", str(labels), "--scan-id", scan_id]
+        if out_root:
+            argv += ["--out-dir", str(out_root)]
+        return argv
+
+    def _run_next_job(self) -> None:
+        if not self._jobs:
+            self.run_btn.setEnabled(True)
+            self.svs_btn.setEnabled(self.has_single_voxels())
+            self.svs_ecc_check.setEnabled(self.has_single_voxels())
+            self.progress.setValue(100)
+            self.status.setText(
+                f"Done — {self._jobs_total} acquisition"
+                f"{'s' if self._jobs_total != 1 else ''} fitted.")
+            self.run_finished.emit(0)
+            return
+        kind, argv, ident, sid = self._jobs[0]
+        stage = "projecting" if kind == "segment" else "reconstructing + fitting"
+        self.status.setText(
+            f"{ident} ({self._jobs_done + 1}/{self._jobs_total}): {stage}…")
+        self.progress.setValue(0)
+        self._thread = QThread(self)
+        self._worker = _ReconWorker(argv, kind=kind)
+        self._worker.moveToThread(self._thread)
+        self._thread.started.connect(self._worker.run)
+        self._worker.progress.connect(self._on_progress)
+        self._worker.finished.connect(self._on_job_finished)
+        self._thread.start()
+
+    def _on_job_finished(self, code: int, log: str, error: str) -> None:
+        self._thread.quit()
+        self._thread.wait()
+        self._thread.deleteLater()
+        self._thread = None
+        self._worker = None
+
+        kind, _argv, ident, sid = self._jobs.pop(0)
+        if log:
+            self.log.appendPlainText(log.rstrip() + "\n")
+        if error or code != 0:
+            self._jobs = []
+            self.run_btn.setEnabled(True)
+            self.svs_btn.setEnabled(self.has_single_voxels())
+            self.svs_ecc_check.setEnabled(self.has_single_voxels())
+            msg = error or f"exit {code}"
+            self.status.setText(f"{ident} failed: {msg}")
+            QMessageBox.warning(self, "Reconstruction error",
+                                f"{ident}: {msg}")
+            self.run_finished.emit(code or 1)
+            return
+        if kind == "recon":
+            self._jobs_done += 1
+            self.acquisition_finished.emit(sid, 0)   # Panels 3/4 add this fit
+        self._run_next_job()
 
     def segmentation_missing(self) -> str | None:
         """The output root that holds no region files yet, or None.
@@ -980,6 +1135,8 @@ class _ReconWorker(QObject):
 
         if self._kind == "svs":
             from ..svs import cli
+        elif self._kind == "segment":
+            from ..cli import segment as cli
         else:
             from ..recon import cli
 
@@ -994,6 +1151,7 @@ class _ReconWorker(QObject):
                     self.progress.emit(0, "reconstructing single voxels…")
                     code = cli.main(self._argv)
                 else:
+                    # recon and segment both take a progress callback.
                     code = cli.main(self._argv, progress=self._report)
         except SystemExit as exc:  # argparse and _config_for both use it
             # NoRegionFiles no longer reaches here — cli.run() handles it and

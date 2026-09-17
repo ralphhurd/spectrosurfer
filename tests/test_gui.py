@@ -266,12 +266,10 @@ def test_anatomy_shares_the_recon_output_root(qtbot, tmp_path):
     assert argv[argv.index("--out-dir") + 1] == str(out)
 
 
-def test_anatomy_segments_unless_given_a_volume(qtbot, tmp_path):
-    """An empty "Labelled volume" segments; filling it in projects instead.
-
-    Those are different jobs — minutes vs seconds, non-reproducible vs exact —
-    so the command line must differ, not just the timing.
-    """
+def test_anatomy_is_fastsurfer_only(qtbot, tmp_path):
+    """Panel 1 does the overall segmentation only (FastSurfer, --segment-only),
+    series-independent. A supplied volume IS that segmentation, so nothing runs
+    and labels_path follows it (Panel 2 projects it per series)."""
     from mrsi_pipeline.ui.app import AppWindow
 
     win = AppWindow()
@@ -281,14 +279,13 @@ def test_anatomy_segments_unless_given_a_volume(qtbot, tmp_path):
     win.anatomy.scan_id_edit.setText("s01")
 
     argv = win.anatomy.build_argv()
-    assert "--device" in argv and "--labels" not in argv
+    assert "--segment-only" in argv and "--device" in argv
+    assert "--series" not in argv and "--labels" not in argv
 
     vol = tmp_path / "aparc+aseg.mgz"
     vol.write_bytes(b"")
     win.anatomy.labels_edit.setText(str(vol))
-    argv = win.anatomy.build_argv()
-    assert "--labels" in argv and "--device" not in argv
-    # Given a volume, that is the one panel E must be drawn from.
+    # Given a volume, that is the one panel E and Panel 2 must use.
     assert win.anatomy.labels_path() == vol
 
 
@@ -400,33 +397,86 @@ def test_the_series_row_is_hidden_when_there_is_no_choice(qtbot, tmp_path):
     assert "--series" not in tab.build_argv()
 
 
-def test_anatomy_projects_onto_the_series_recon_fits(qtbot):
-    """🔑 One choice, shared — not two that can disagree.
-
-    The projection is onto one series' lattice, so segmenting a 9x11 grid while
-    fitting a 15x11 one mismatches every voxel against its anatomy and nothing
-    about the numbers looks wrong. The Recon tab owns the choice; Anatomy reads
-    it, the same shape as the gates and the output root.
+def test_anatomy_is_independent_of_the_recon_series(qtbot):
+    """🔑 Panel 1 produces ONE study segmentation; projecting it onto each MRSI
+    grid is Panel 2's per-series job. So Anatomy takes no series and never
+    re-segments per series, and Panel 2 reaches back for its labelled volume.
     """
     from mrsi_pipeline.ui.app import AppWindow
 
     win = AppWindow()
     qtbot.addWidget(win)
-    assert win.anatomy.series_getter == win.recon.current_series
+    assert not hasattr(win.anatomy, "series_getter"), "Anatomy has no series now"
+    assert win.recon.labels_getter == win.anatomy.labels_path, \
+        "Panel 2 projects Panel 1's labelled volume"
+    assert "--series" not in win.anatomy.build_argv()
 
-    win.recon.series_combo.clear()
-    for num in (4, 8):
-        win.recon.series_combo.addItem(f"series {num}", num)
-    win.recon.series_combo.setCurrentIndex(1)
 
-    assert win.recon.current_series() == 8
-    assert "--series" in win.recon.build_argv()
-    argv = win.recon.build_argv()
-    assert argv[argv.index("--series") + 1] == "8"
+def _add_acq(tab, ident: str, series: int, checked: bool = True):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QListWidgetItem
 
-    anat = win.anatomy.build_argv()
-    assert anat[anat.index("--series") + 1] == "8", \
-        "Anatomy must segment the series Recon fits"
+    it = QListWidgetItem(f"series {ident}")
+    it.setData(Qt.UserRole, (ident, series))
+    it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+    it.setCheckState(Qt.Checked if checked else Qt.Unchecked)
+    tab.series_list.addItem(it)
+
+
+def test_multi_acquisition_argv_targets_each_pfile_and_scan_id(qtbot, tmp_path):
+    """Each acquisition's fit points at ONE staged P-file and its own scan id, so
+    two passes of one series never collide on --series."""
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.out_dir_edit.setText(str(tmp_path / "out"))
+    staged = tmp_path / "staged"
+    pfile = staged / "20061_4_1_pfile.7" / "P1.7"
+
+    r = tab.build_argv(data_dir=str(staged), pfile=pfile, scan_id="base_4_1")
+    assert r[r.index("--pfile") + 1] == str(pfile)
+    assert r[r.index("--scan-id") + 1] == "base_4_1"
+    assert "--series" not in r
+
+    labels = tmp_path / "labels.mgz"
+    p = tab._project_argv(staged, pfile, labels, "base_4_1", str(tmp_path / "out"))
+    assert p[p.index("--labels") + 1] == str(labels)
+    assert p[p.index("--pfile") + 1] == str(pfile)
+    assert p[p.index("--scan-id") + 1] == "base_4_1"
+    assert p[p.index("--out-dir") + 1] == str(tmp_path / "out")
+
+
+def test_multi_run_queues_project_then_recon_per_acquisition(qtbot, tmp_path, monkeypatch):
+    """The full set in one go: project (reusing Panel 1's labels) then recon for
+    each ticked acquisition, in order."""
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    # data dir first: setting it re-runs discovery, which would clear the list.
+    tab.data_dir_edit.setText(str(tmp_path))
+    tab.scan_id_edit.setText("base")
+    _add_acq(tab, "4_1", 4)
+    _add_acq(tab, "4_2", 4)
+    tab.labels_getter = lambda: tmp_path / "labels.mgz"
+
+    staged = tmp_path / "staged"
+    monkeypatch.setattr("mrsi_pipeline.io.sources.resolve_data_dir",
+                        lambda d: (object(), staged, None))
+    monkeypatch.setattr(
+        "mrsi_pipeline.io.sources.staged_mrsi_pfiles",
+        lambda s: [("4_1", staged / "20061_4_1_pfile.7" / "P1.7"),
+                   ("4_2", staged / "20061_4_2_pfile.7" / "P1.7")])
+    monkeypatch.setattr(tab, "_run_next_job", lambda: None)  # don't spawn threads
+
+    tab._run_acquisitions()
+    assert [(k, ident) for k, _a, ident, _s in tab._jobs] == [
+        ("segment", "4_1"), ("recon", "4_1"),
+        ("segment", "4_2"), ("recon", "4_2")]
+    # each recon carries its own scan id
+    recon_sids = [sid for k, _a, _i, sid in tab._jobs if k == "recon"]
+    assert recon_sids == ["base_4_1", "base_4_2"]
 
 
 def test_the_svs_run_does_not_get_an_mrsi_series_number(qtbot):
@@ -439,11 +489,9 @@ def test_the_svs_run_does_not_get_an_mrsi_series_number(qtbot):
 
     tab = ReconTab()
     qtbot.addWidget(tab)
-    tab.series_combo.clear()
-    for num in (5, 6):
-        tab.series_combo.addItem(f"series {num}", num)
-    tab.series_combo.setCurrentIndex(1)
-    assert tab.current_series() == 6
+    _add_acq(tab, "5", 5)
+    _add_acq(tab, "6", 6)
+    assert tab.current_series() == 5   # first checked acquisition
     assert "--series" not in tab.build_svs_argv()
 
 

@@ -26,13 +26,14 @@ def test_discover_exam_inputs():
 
 
 def test_default_gui_output_dir():
+    from pathlib import Path
+
     from mrsi_pipeline.ui.imaging_tab import default_gui_output_dir
 
-    # A study under mrsi_data -> GUI_out is a sibling of mrsi_data (input tree stays clean).
-    assert default_gui_output_dir("/Users/x/Desktop/mrsi_data/testcsi_test") == \
-        "/Users/x/Desktop/GUI_out"
-    # Shallow / empty paths still yield a usable GUI_out.
-    assert default_gui_output_dir("").endswith("/GUI_out")
+    # One fixed, syncable location regardless of where the source study sits.
+    expected = str(Path.home() / "Desktop" / "GUI_output")
+    assert default_gui_output_dir("/Users/x/Desktop/mrsi_data/testcsi_test") == expected
+    assert default_gui_output_dir("") == expected
 
 
 def test_discover_returns_missing_for_empty(tmp_path):

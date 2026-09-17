@@ -242,13 +242,17 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def default_output_root(data_dir: Path) -> Path:
-    """Where a run writes when ``--out-dir`` is not given: a ``GUI_out`` sibling.
+    """Where a run writes when ``--out-dir`` is not given: ``~/Desktop/GUI_output``.
 
-    Shared with the GUI, which looks here for the study CSV: if the two computed
-    it separately, a defaulted run would write where the Results page does not
-    look, and the page would report no fits for a study it had just fitted.
+    A single fixed location, NOT a sibling of the data dir: a data-dir-relative
+    default landed inside the source tree (e.g. deep in a Flywheel spectrowips
+    dump), which differed by tree depth and was awkward to sync. One directory,
+    keyed by scan id, keeps every study's output together and syncable (e.g. to a
+    server). Shared with the GUI, which looks here for the study CSV, so the two
+    never disagree about where a defaulted run wrote. ``data_dir`` is unused now,
+    kept for the call-site signature.
     """
-    return data_dir.parent.parent / "GUI_out"
+    return Path.home() / "Desktop" / "GUI_output"
 
 
 def _gates_from(args):

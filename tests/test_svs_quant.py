@@ -38,7 +38,7 @@ def test_apply_water_scale_attaches_reference_and_scaling():
                                {"gm": 0.5, "wm": 0.4, "csf": 0.1}, "3")
     assert scale is not None
     assert combo.water is not None and np.allclose(combo.water, 5.0)
-    assert combo.wconc > 0 and 0.0 < combo.atth2o < 1.0
+    assert combo.wconc > 0 and combo.atth2o == 1.0  # cpb convention
     assert combo.attmet == 1.0
 
 

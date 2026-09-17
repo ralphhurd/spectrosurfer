@@ -33,7 +33,6 @@ from PySide6.QtCore import QObject, QThread, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QGroupBox,
@@ -65,11 +64,6 @@ class SegmentTab(QWidget):
         #: the pipeline reads generated files from there, so a tab writing
         #: somewhere else would produce a study that cannot be analysed.
         self.output_root_getter = None
-        #: Which MRSI series supplies the grid, read from the Recon tab so the
-        #: two cannot disagree. 🔑 They MUST agree: the projection is onto one
-        #: series' lattice, so segmenting a 9x11 grid while fitting a 15x11 one
-        #: mismatches every voxel against its anatomy with no numerical symptom.
-        self.series_getter = None
         #: The scan id WE filled in, so a user's own is never overwritten.
         self._auto_scan_id = ""
         self._worker = None
@@ -82,10 +76,14 @@ class SegmentTab(QWidget):
         root = QVBoxLayout(self)
         root.addWidget(self._inputs_box())
         root.addWidget(self._segment_box())
-        root.addWidget(self._projection_box())
+        # 🔑 No projection here. Panel 1 produces ONE study-level labelled volume;
+        # projecting it onto each MRSI acquisition's grid is Panel 2's per-series
+        # job (a study may hold several MRSI with different grids). Keeping the
+        # segmentation series-independent is also what stops a series switch from
+        # re-running the ~2-minute FastSurfer under a series-suffixed cache key.
 
         actions = QHBoxLayout()
-        self.run_btn = QPushButton("Segment && project")
+        self.run_btn = QPushButton("Segment (FastSurfer)")
         self.run_btn.clicked.connect(self.run)
         # Determinate, driven by FastSurfer's own per-plane and per-batch log:
         # this job runs for minutes, and an indeterminate bar on a job that long
@@ -179,24 +177,6 @@ class SegmentTab(QWidget):
         form.addRow("", self.resegment_check)
         return box
 
-    def _projection_box(self) -> QGroupBox:
-        box = QGroupBox("Projection")
-        form = QFormLayout(box)
-
-        self.sample_spin = QDoubleSpinBox()
-        self.sample_spin.setRange(0.25, 5.0)
-        self.sample_spin.setSingleStep(0.25)
-        self.sample_spin.setDecimals(2)
-        self.sample_spin.setValue(1.0)
-        self.sample_spin.setSuffix(" mm")
-        self.sample_spin.setToolTip(
-            "Lattice spacing. 1.0 reproduces the received files' 250 samples per "
-            "5x5x10 mm sub-voxel; finer costs time and changes the quantisation, "
-            "so it is not a free accuracy knob."
-        )
-        form.addRow("Sample spacing", self.sample_spin)
-        return box
-
     # --- inputs ----------------------------------------------------------
 
     def _browse_data_dir(self) -> None:
@@ -224,18 +204,36 @@ class SegmentTab(QWidget):
         if not data_dir or not Path(data_dir).expanduser().is_dir():
             self.t1_label.setText("—")
             return
-        from ..io.config import detect_scan_id, effective_scan_id
+        from ..io.sources import base_scan_id
 
         if self._scan_id_is_auto():
-            series = self.series_getter() if self.series_getter else None
-            value = effective_scan_id(data_dir, series) or ""
+            # The BASE (series-less) scan id: Panel 1's one labelled volume is
+            # shared by every series, so it must not carry a series suffix.
+            value = base_scan_id(data_dir) or ""
             self._auto_scan_id = value
             self.scan_id_edit.setText(value)
-        self.t1_label.setText(str(self.t1_dir() or "not found"))
+        t1 = self.t1_dir()
+        if t1 is not None:
+            self.t1_label.setText(str(t1))
+        else:
+            # A Flywheel / scanner-export source is not in the canonical layout
+            # until the run stages it, so its T1 is invisible to a no-extract
+            # preview. Say it will be found on the run rather than "not found".
+            from ..io.sources import detect_study
+
+            layout = detect_study(data_dir).layout
+            self.t1_label.setText(
+                "found after staging" if layout in ("flywheel", "scanner_export")
+                else "not found")
         self._sync_enabled()
 
     def t1_dir(self) -> Path | None:
-        """The T1 series that would be segmented, discovered from the study."""
+        """The T1 series that would be segmented, discovered from the study.
+
+        Best-effort and no-extract: returns None for an unstaged Flywheel /
+        scanner-export source (the run stages and finds it); the preview label
+        says so rather than claiming the T1 is missing.
+        """
         data_dir = self.data_dir_edit.text().strip()
         if not data_dir:
             return None
@@ -285,48 +283,29 @@ class SegmentTab(QWidget):
         text = self.scan_id_edit.text().strip()
         return not text or text == self._auto_scan_id
 
-    def refresh_for_series(self) -> None:
-        """Follow a series change made on the Recon tab.
-
-        Anatomy is tab 1 and the series selector is on tab 2, so the value can
-        change after this tab has already filled itself in.
-        """
-        data_dir = self.data_dir_edit.text().strip()
-        if not data_dir or not self._scan_id_is_auto():
-            return
-        from ..io.config import effective_scan_id
-
-        series = self.series_getter() if self.series_getter else None
-        value = effective_scan_id(data_dir, series) or ""
-        self._auto_scan_id = value
-        self.scan_id_edit.setText(value)
-
     def build_argv(self) -> list[str]:
-        """The ``mrsi-segment`` command line these controls describe.
+        """The ``mrsi-segment --segment-only`` command line these controls describe.
 
         The tab drives the same CLI the terminal does, so a run is reproducible
-        from what is written down — there is no second code path.
+        from what is written down — there is no second code path. This is the
+        overall segmentation only (FastSurfer on the T1); projection onto each MRSI
+        grid is Panel 2's job. The scan id is the BASE (series-less) one so the one
+        labelled volume is shared by every series — a suffixed id would give each
+        series its own FastSurfer cache.
         """
-        argv = ["--data-dir", self.data_dir_edit.text().strip()]
-        series = self.series_getter() if self.series_getter else None
-        if series is not None:
-            argv += ["--series", str(series)]
+        argv = ["--data-dir", self.data_dir_edit.text().strip(), "--segment-only"]
         root = self.output_root()
         if root:
             argv += ["--out-dir", str(root)]
         if self.scan_id_edit.text().strip():
             argv += ["--scan-id", self.scan_id_edit.text().strip()]
-        if self.labels_edit.text().strip():
-            argv += ["--labels", self.labels_edit.text().strip()]
-        else:
-            if self.fastsurfer_edit.text().strip():
-                argv += ["--fastsurfer", self.fastsurfer_edit.text().strip()]
-            argv += ["--device", self.device_combo.currentText()]
-            if self.threads_spin.value():
-                argv += ["--threads", str(self.threads_spin.value())]
-            if self.resegment_check.isChecked():
-                argv.append("--resegment")
-        argv += ["--sample-mm", str(self.sample_spin.value())]
+        if self.fastsurfer_edit.text().strip():
+            argv += ["--fastsurfer", self.fastsurfer_edit.text().strip()]
+        argv += ["--device", self.device_combo.currentText()]
+        if self.threads_spin.value():
+            argv += ["--threads", str(self.threads_spin.value())]
+        if self.resegment_check.isChecked():
+            argv.append("--resegment")
         return argv
 
     # --- run -------------------------------------------------------------
@@ -343,12 +322,20 @@ class SegmentTab(QWidget):
         if self._thread is not None:
             return  # already running; the button is disabled, but be certain
 
+        # A supplied labelled volume IS the study segmentation — there is nothing
+        # for FastSurfer to do. Panel 2 projects it per series; just confirm it.
+        if self.labels_edit.text().strip():
+            ok = self.labels_path() is not None
+            self.status.setText(
+                "Using the supplied labelled volume — run Panel 2 to fit."
+                if ok else "Labelled volume not found.")
+            self.progress.setValue(100 if ok else 0)
+            self.run_finished.emit(0 if ok else 1)
+            return
+
         self.log.setPlainText("Running…")
         self.progress.setValue(0)
-        self.status.setText(
-            "projecting…" if self.labels_edit.text().strip()
-            else "segmenting — a few minutes on CPU…"
-        )
+        self.status.setText("segmenting — a few minutes on CPU…")
         self.run_btn.setEnabled(False)
 
         # Minutes long on a first run, so it runs off the GUI thread: a frozen
