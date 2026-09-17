@@ -67,7 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
                      help="GE P-file. Auto-discovered from --data-dir when omitted.")
     src.add_argument("--scan-id", help="Scan id prefix. Auto-detected when omitted.")
     src.add_argument("--out-dir", type=Path,
-                     help="Output root (default: a GUI_out sibling of the study).")
+                     help="Output root (default: ~/Desktop/GUI_output).")
 
     rc = p.add_argument_group("recon")
     rc.add_argument("--no-fermi", dest="fermi", action="store_false",
