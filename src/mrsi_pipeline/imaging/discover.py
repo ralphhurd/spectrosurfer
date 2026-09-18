@@ -106,7 +106,11 @@ def _is_t1(desc: str) -> bool:
 
 def _is_phase(desc: str) -> bool:
     d = desc.lower()
-    return any(k in d for k in ("hospatch", "b0map", "b0 map", "hos", "field"))
+    # ``shim`` catches GE builds that label the HOS B0 field map "Shim" rather
+    # than "HOS"/"HOSpatch" (e.g. the slaser_csf_null protocol). Where several
+    # phase series exist the finest is chosen, so a coarse shim map still yields
+    # to a real field map when one is present.
+    return any(k in d for k in ("hospatch", "b0map", "b0 map", "hos", "field", "shim"))
 
 
 def discover_exam_inputs(data_dir: str | Path, exam: str) -> ExamInputs:

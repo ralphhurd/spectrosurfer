@@ -25,6 +25,18 @@ def test_discover_exam_inputs():
     assert "hos" in ex.phase_candidates[0].description.lower() or ex.phase is not None
 
 
+def test_is_phase_recognizes_shim_and_hos_labels():
+    """GE builds label the HOS B0 field map variously: HOS/HOSpatch, or just
+    'Shim' (the slaser_csf_null protocol). All must be recognized; ordinary
+    anatomy must not."""
+    from mrsi_pipeline.imaging.discover import _is_phase
+
+    for desc in ("GE HOSpatch FOV28", "GE HOS FOV28", "Shim", "B0map", "field map"):
+        assert _is_phase(desc), desc
+    for desc in ("3D T1 FSPGR BRAVO", "LOCALIZER", "T2 anatomy", "slaser_null_csf_svs"):
+        assert not _is_phase(desc), desc
+
+
 def test_default_gui_output_dir():
     from pathlib import Path
 
