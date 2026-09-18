@@ -581,7 +581,7 @@ class AppWindow(QWidget):
         self.tabs.addTab(self.anatomy, "1 · Anatomy")
         self.tabs.addTab(self.recon, "2 · Recon + fit")
         self.tabs.addTab(self.segmentation, "3 · Results")
-        self.tabs.addTab(self.imaging, "4 · Figure 2 (imaging)")
+        self.tabs.addTab(self.imaging, "4 · Figures")
         # 🔑 In the tab bar's corner, not only in the window title: a title bar
         # is not part of the widget, so it appears in neither a screenshot nor a
         # screen-shared window. The manual's figures are QWidget.grab()s, and
