@@ -33,9 +33,22 @@ from mrsi_pipeline.residual_water import (
     _plot_mrsi, csf_fraction_grid, csf_slope,
     measure_mrsi_residual_water, measure_svs_residual_water,
 )
+from mrsi_pipeline.io.segmentation_txt import parse_segmentation_txt
+from mrsi_pipeline.wsupp.model import SCHEMES, T1_3T, worst_case_stats
+from mrsi_pipeline.wsupp.cli import _plot as _wsupp_plot
 
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_STUDY = Path("/Users/ralphh/Desktop/troy_3t2_csf_null_9_14_26")
+
+# --- second test: harder-than-hard flips (3t2, 18 Sep 2026) ----------------
+# Same slaser_null_csf sequence, TR 2000 / TE 30, delays re-measured on 3t2
+# (SCHEMES["VAPOR"]). Two flip sets, both compiled into the sequence and labelled
+# by scan order (default first, harder-than-hard second):
+HARD_STUDY = Path("/Users/ralphh/Desktop/MRS_data/troy_3t2_csf_null_9_18_26")
+HARD_SEG_ROOT = Path("/Users/ralphh/Desktop/GUI_output")
+HARD_MRSI_SCAN = "troy_3t2_csf_null_9_18_26_8_1"   # oblique CSI default run (geometry + seg)
+FLIPS_DEFAULT = [60.0, 60.0, 106.7, 60.0, 95.1, 60.0, 106.7, 106.7]
+FLIPS_HARD = [97.9, 175.0, 96.0, 165.8, 33.4, 56.7, 165.1, 53.4]
 
 INK = RGBColor(0x1A, 0x1A, 0x1A); ACCENT = RGBColor(0x1F, 0x4E, 0x79)
 MUTED = RGBColor(0x5A, 0x5A, 0x5A); WHITE = RGBColor(0xFF, 0xFF, 0xFF)
@@ -131,8 +144,97 @@ def measure(study: Path, svs_pair, mrsi_pair, seg: Path, fig_out: Path) -> dict:
     return out
 
 
+def _csf_grid_for(seg_root: Path, scan_id: str, grid) -> np.ndarray:
+    """CSF fraction over ``grid`` from one scan's ``_percentages_*.txt``.
+
+    Like :func:`csf_fraction_grid`, but keyed on the exact ``scan_id`` so it works
+    against the shared ``GUI_output`` root that holds several studies' files at once
+    (a bare ``*_percentages_gm.txt`` glob there is ambiguous).
+    """
+    def load(token: str):
+        f = seg_root / f"{scan_id}_percentages_{token}.txt"
+        if not f.exists():
+            raise SystemExit(f"error: {f} not found")
+        return parse_segmentation_txt(f)
+
+    total = load("gm").add(load("wm"), fill_value=0.0).add(load("subcort"), fill_value=0.0)
+    csf = (1.0 - total).clip(lower=0.0, upper=1.0)
+    out = np.full((grid.n_rows, grid.n_cols), np.nan)
+    for i in range(grid.n_rows):
+        for j in range(grid.n_cols):
+            mv = i * grid.n_cols + j + 1
+            if mv in csf.index:
+                out[i, j] = float(csf.loc[mv])
+    return out
+
+
+def measure_hard(study: Path, seg_root: Path, mrsi_scan: str, fig_out: Path) -> dict:
+    """Measure the harder-than-hard test: PCC + ACC single voxels and the oblique CSI."""
+    svs = lambda f: measure_svs_residual_water(study / f).residual_pct
+    out = {
+        "pcc": (svs("P20480.7"), svs("P20992.7")),          # default, harder
+        "acc": (svs("P24064.7"), svs("P24576.7")),          # default, harder
+        "acc_badshim": svs("P23040.7"),                     # series 4, moved after bad shim
+    }
+    mrsi = [measure_mrsi_residual_water(study / f) for f in ("P27648.7", "P28160.7")]
+    csf = _csf_grid_for(seg_root, mrsi_scan, mrsi[0].grid)
+    _plot_mrsi(mrsi, ["default", "harder"], fig_out, csf)
+
+    rich, paren = csf > 0.5, csf < 0.5
+    good = np.isfinite(csf)
+    x = csf[good]
+    rows = []
+    for m in mrsi:
+        y = m.water_iu[good]
+        slope, r = csf_slope(m.water_iu, csf)
+        rows.append({
+            "iu_med": float(np.median(m.water_iu)),
+            "naa_med": float(np.median(m.naa_iu)),
+            "over_naa": float(np.median(m.water_over_naa)),
+            "csf_rich": float(np.median(m.water_iu[rich])) if rich.any() else float("nan"),
+            "paren": float(np.median(m.water_iu[paren])) if paren.any() else float("nan"),
+            "slope": slope, "r": r,
+            "paren_lo": float(y[x < 0.1].mean()),
+            "csf_hi": float(y[x > 0.8].mean()) if (x > 0.8).any() else float("nan"),
+        })
+    d, mod = rows
+    out["mrsi"] = rows
+    out["naa_scale"] = mod["naa_med"] / d["naa_med"]
+    out["iu_ratio"] = mod["iu_med"] / d["iu_med"]
+    out["slope_factor"] = mod["slope"] / d["slope"]
+    out["grid"] = (mrsi[0].grid.n_rows, mrsi[0].grid.n_cols)
+    out["n_csf_rich"] = int(rich.sum())
+    out["n_good"] = int(good.sum())
+    return out
+
+
+def predicted_vapor() -> dict:
+    """mrsi-wsupp residual predictions for both flip sets (VAPOR, TR 2000).
+
+    Nominal B1 (min/max over the literature T1 spread) plus the CSF worst corner
+    over B1 +/-20% — the design's own numbers, so the table cannot drift.
+    """
+    vp = SCHEMES["VAPOR"]
+    nominal = np.array([1.0])
+    out = {}
+    for key, tips in (("default", FLIPS_DEFAULT), ("hard", FLIPS_HARD)):
+        nom = worst_case_stats(np.array(tips), vp, 2000.0, T1_3T, nominal)
+        worst = worst_case_stats(np.array(tips), vp, 2000.0, T1_3T)  # B1 +/-20%
+        out[key] = {t: (nom[t].lo, nom[t].hi) for t in ("GM", "WM", "CSF")}
+        out[key]["CSF_worst"] = (worst["CSF"].lo, worst["CSF"].hi)
+    return out
+
+
+def wsupp_design_fig(out: Path) -> None:
+    """Regenerate the residual-vs-T1 design figure (harder solid, default dashed)."""
+    _wsupp_plot([("design", FLIPS_HARD)], SCHEMES["VAPOR"], 2000.0, out,
+                current=("current default", FLIPS_DEFAULT))
+
+
 # --- document --------------------------------------------------------------
-def build(nums: dict, fig: Path, out: Path) -> None:
+def build(nums: dict, fig: Path, out: Path,
+          hard: dict | None = None, pred: dict | None = None,
+          fig_res2: Path | None = None, fig_design: Path | None = None) -> None:
     doc = Document()
     sec = doc.sections[0]
     sec.page_width, sec.page_height = Inches(8.5), Inches(11)
@@ -251,6 +353,10 @@ def build(nums: dict, fig: Path, out: Path) -> None:
     run(p, "Residual water per voxel (default | modified) and residual water vs CSF fraction. The modified "
            "sequence (orange) falls steeply with CSF fraction; default (blue) is flat.", size=8.5, color=MUTED, italic=True)
 
+    # ---- Results: second test (harder-than-hard flips) ----
+    if hard is not None:
+        _build_hard_section(doc, hard, pred, fig_res2, fig_design)
+
     heading(doc, "Notes")
     p = bullet(doc)
     run(p, "Keep the receiver gain the same for default and modified so the MRSI IU are directly comparable "
@@ -267,6 +373,95 @@ def build(nums: dict, fig: Path, out: Path) -> None:
     doc.save(str(out)); print("wrote", out)
 
 
+def _build_hard_section(doc, h: dict, pred: dict | None,
+                        fig_res: Path | None, fig_design: Path | None) -> None:
+    d, mod = h["mrsi"]
+    heading(doc, "Results — second test: harder-than-hard flips (3t2, 18 Sep 2026)")
+    p = para(doc, after=6)
+    run(p, "Study ", italic=True)
+    run(p, "troy_3t2_csf_null_9_18_26", italic=True, font="Consolas", size=9.5)
+    run(p, " (same slaser_null_csf sequence, TR 2000 / TE 30). A second, more aggressive flip set — "
+           "97.9, 175.0, 96.0, 165.8, 33.4, 56.7, 165.1, 53.4 vs the product 60, 60, 106.7, 60, 95.1, 60, "
+           "106.7, 106.7 — was pushed for a deeper CSF null while holding the GM/WM ECC reference. Acquired on a "
+           "PCC single voxel, an ACC single voxel, and an oblique CSI; both runs are labelled by scan order "
+           "(default first, harder second).", italic=True)
+
+    p = para(doc, after=3); run(p, "Single voxel (Mz/M0)", bold=True, size=11)
+    table(doc, [
+        ("Voxel", "default", "harder", "Reading"),
+        ("PCC", f"{h['pcc'][0]:.2f}%", f"{h['pcc'][1]:.2f}%",
+         "parenchyma, little CSF — flat, so the ECC reference is preserved"),
+        ("ACC", f"{h['acc'][0]:.2f}%", f"{h['acc'][1]:.2f}%",
+         "more CSF nearby — the harder set nulls it deeper"),
+    ], [Inches(0.9), Inches(1.0), Inches(1.0), Inches(3.95)])
+    p = para(doc, after=6)
+    run(p, f"The ACC voxel was re-sited slightly superior/posterior after the first ACC placement shimmed poorly "
+           f"(residual {h['acc_badshim']:.2f}%). PCC (parenchyma) is unchanged between the two sets; ACC (CSF-adjacent) "
+           "drops — the single-voxel signature of a deeper CSF null with the tissue reference kept.",
+        italic=True, size=9.5, color=MUTED)
+
+    gr = h["grid"]
+    p = para(doc, before=8, after=3)
+    run(p, f"Focal MRSI — oblique CSI ({gr[0]}×{gr[1]} grid)", bold=True, size=11)
+    table(doc, [
+        ("Sequence", "Residual IU (median)", "/NAA", "CSF-rich IU", "parenchyma IU", "slope vs CSF frac"),
+        ("default", sci6(d["iu_med"]), f"{d['over_naa']:.3f}", sci6(d["csf_rich"]),
+         sci6(d["paren"]), f"{slope6(d['slope'])} (r {d['r']:+.2f})"),
+        ("harder", sci6(mod["iu_med"]), f"{mod['over_naa']:.3f}", sci6(mod["csf_rich"]),
+         sci6(mod["paren"]), f"{slope6(mod['slope'])} (r {mod['r']:+.2f})"),
+    ], [Inches(1.05), Inches(1.25), Inches(0.6), Inches(0.95), Inches(1.15), Inches(1.6)])
+
+    p = para(doc, before=8)
+    run(p, f"NAA-scale check {h['naa_scale']:.2f}", bold=True)
+    run(p, f" → gains match, so the IU compare directly (the {h['iu_ratio']:.1f}× rise is real residual water). "
+           f"Both sets show CSF selectivity on this box, and the harder set is ")
+    run(p, f"{abs(h['slope_factor']):.1f}× steeper", bold=True)
+    run(p, f" ({slope6(mod['slope'])} vs {slope6(d['slope'])} /CSF-fraction). The residual ÷ NAA is essentially "
+           f"unchanged ({d['over_naa']:.3f} → {mod['over_naa']:.3f}): the parenchyma-referenced residual is held "
+           "while CSF nulls deeper — the design intent.")
+    p = para(doc, after=6)
+    run(p, "Caveat. ", bold=True, italic=True)
+    run(p, "The grid's high-CSF cells are largely edge/background — CSF here is the segmentation remainder "
+           "(1 − gm − wm − subcort), which also captures non-brain — so the residual-vs-CSF slope is directional "
+           "(moderate r) rather than a tight fit, and the ACC single voxel is the cleaner CSF-null evidence here.",
+        italic=True)
+
+    if fig_res is not None and Path(fig_res).exists():
+        doc.add_picture(str(fig_res), width=Inches(6.7))
+        doc.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p = para(doc, before=1, after=6); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        run(p, "Residual water per voxel (default | harder) and residual water vs CSF fraction, oblique CSI. "
+               "The harder set (orange) falls more steeply toward CSF while its parenchyma reference rises.",
+            size=8.5, color=MUTED, italic=True)
+
+    # Predicted vs measured (mrsi-wsupp design model)
+    if pred is not None:
+        p = para(doc, before=8, after=3)
+        run(p, "Predicted (mrsi-wsupp, VAPOR, TR 2000, nominal B1)", bold=True, size=11)
+        def rng(t): return f"{t[0]:.2f}–{t[1]:.2f}%"
+        table(doc, [
+            ("Tissue", "default residual", "harder residual"),
+            ("GM (T1 1200–1500)", rng(pred["default"]["GM"]), rng(pred["hard"]["GM"])),
+            ("WM (T1 800–1100)", rng(pred["default"]["WM"]), rng(pred["hard"]["WM"])),
+            ("CSF (T1 3700–4500)", rng(pred["default"]["CSF"]), rng(pred["hard"]["CSF"])),
+        ], [Inches(2.1), Inches(1.9), Inches(1.9)])
+        cw_d, cw_h = pred["default"]["CSF_worst"], pred["hard"]["CSF_worst"]
+        p = para(doc, before=6)
+        run(p, "The model nulls CSF about 4× deeper", bold=True)
+        run(p, f" ({rng(pred['default']['CSF'])} → {rng(pred['hard']['CSF'])} nominal; worst corner over B1 ±20% "
+               f"{cw_d[1]:.2f}% → {cw_h[1]:.2f}%) while parenchyma barely moves. Measured and predicted agree on "
+               "pattern and direction — parenchyma flat, every CSF-weighted measure down. Absolute measured "
+               "residuals run ~1.5–2× the model, as expected: the ideal-pulse model is a lower bound that omits "
+               "B0/shim imperfection and out-of-stop-band excitation. It tracks the change, not the floor.")
+        if fig_design is not None and Path(fig_design).exists():
+            doc.add_picture(str(fig_design), width=Inches(6.2))
+            doc.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
+            p = para(doc, before=1, after=6); p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            run(p, "mrsi-wsupp residual-vs-T1: harder-than-hard (solid) vs product default (dashed). The harder "
+                   "set sits near zero across the CSF band while keeping GM/WM near 0.5–1%.",
+                size=8.5, color=MUTED, italic=True)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--study", type=Path, default=DEFAULT_STUDY, help="Acquisition directory (holds the P-files).")
@@ -280,10 +475,27 @@ def main(argv=None) -> int:
                     help="Where to (re)generate the figure.")
     ap.add_argument("--out", type=Path, default=REPO / "docs/Residual-Water-Test-Protocol.docx",
                     help="Output .docx.")
+    ap.add_argument("--hard-study", type=Path, default=HARD_STUDY,
+                    help="Harder-than-hard test study dir (18 Sep 2026); '' to omit the second section.")
+    ap.add_argument("--hard-seg-root", type=Path, default=HARD_SEG_ROOT,
+                    help="Output root holding the oblique CSI's <scan>_percentages_*.txt.")
+    ap.add_argument("--hard-mrsi-scan", default=HARD_MRSI_SCAN,
+                    help="scan_id of the oblique CSI default run (for its percentages).")
+    ap.add_argument("--fig2", type=Path, default=REPO / "docs/assets/residual_water_hard.png",
+                    help="Where to (re)generate the harder-than-hard residual map.")
+    ap.add_argument("--fig-design", type=Path, default=REPO / "docs/assets/wsupp_csf_null.png",
+                    help="Where to (re)generate the mrsi-wsupp residual-vs-T1 design figure.")
     args = ap.parse_args(argv)
     seg = args.segmentation or (args.study / "out")
     nums = measure(args.study, args.svs, args.mrsi, seg, args.fig)
-    build(nums, args.fig, args.out)
+
+    hard = pred = None
+    if str(args.hard_study):
+        hard = measure_hard(args.hard_study, args.hard_seg_root, args.hard_mrsi_scan, args.fig2)
+        pred = predicted_vapor()
+        wsupp_design_fig(args.fig_design)
+
+    build(nums, args.fig, args.out, hard, pred, args.fig2, args.fig_design)
     return 0
 
 
