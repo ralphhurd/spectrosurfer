@@ -25,8 +25,9 @@ class RenderOptions:
     show_macro: bool = True
     #: Second view in panels A/B: "oblique" (the MRSI plane, default) or "axial".
     ab_plane: str = "oblique"
-    #: Panel E's field of view (mm). Tighter than D's -- it is a zoom on the
-    #: subcortical structures, not a whole-slice view.
+    #: Panel E's minimum field of view (mm). Tighter than D's -- it is a zoom on
+    #: the subcortical structures -- but grown automatically so the PRESS box and
+    #: grid always fit (a large oblique box would otherwise run off the panel).
     fov_seg: float = 90.0
     #: Blend weight of the label colours over the T1 in panel E.
     seg_alpha: float = 0.45

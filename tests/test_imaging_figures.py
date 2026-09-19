@@ -115,6 +115,41 @@ def test_panel_e_labels_anterior_superior_at_the_top():
     plt.close(fig)
 
 
+def test_panel_e_fov_grows_to_fit_an_oversized_box():
+    """A box larger than the default FOV must not be clipped.
+
+    The sampled anatomy + segmentation has to cover the whole grid, or panel E
+    lies about coverage. An oblique CSI whose in-plane box is ~104 mm ran off the
+    top and bottom of the fixed 90 mm FOV, so the grid sat over unsampled margin
+    and the segmentation looked like it "did not cover the grid".
+    """
+    from mrsi_pipeline.imaging.figures import render_panel_E
+    from mrsi_pipeline.imaging.grid import press_polygon
+
+    vol, small_geom = _synthetic_scene()
+    labels = Volume(data=np.zeros_like(vol.data, dtype=np.int16), affine=vol.affine)
+    big = MRSIGeometry(
+        center=np.zeros(3), row_dir=np.array([1.0, 0, 0]), col_dir=np.array([0, 1.0, 0]),
+        normal=np.array([0, 0, 1.0]), fov=(32.0, 32.0), slice_thickness=10.0,
+        matrix=(16, 16), zerofill=32, press_center=np.zeros(3),
+        press_size=np.array([30.0, 104.0, 10.0]), psd="probe", revision=30.0,
+    )
+    fig, info = render_panel_E(vol, labels, big, fov=90, px=100)
+    plane = info["plane"]
+    xmin, xmax, ymin, ymax = plane.extent
+    pp = press_polygon(big, plane)
+    assert pp[:, 1].max() < ymax and pp[:, 1].min() > ymin  # box fits vertically
+    assert pp[:, 0].max() < xmax and pp[:, 0].min() > xmin  # and horizontally
+    assert plane.fov_v > 90  # it grew
+
+    # a box that already fits keeps the tighter default -- no needless zoom-out.
+    _, info_small = render_panel_E(vol, labels, small_geom, fov=90, px=100)
+    assert info_small["plane"].fov_v == 90
+
+    import matplotlib.pyplot as plt
+    plt.close(fig)
+
+
 def test_lut_follows_fastsurfer_home(tmp_path, monkeypatch):
     """The colour table is found where FastSurfer actually is, not on a Desktop.
 

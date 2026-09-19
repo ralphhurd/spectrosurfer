@@ -95,6 +95,27 @@ def _oblique_plane(t1: Volume, geom: MRSIGeometry, fov: float, px: int) -> Plane
     return sample_plane(t1, geom.center, geom.row_dir, -geom.col_dir, fov, fov, px, px)
 
 
+def _box_fitted_plane(t1: Volume, geom: MRSIGeometry, fov: float, px: int,
+                      margin: float = 8.0) -> tuple[float, Plane]:
+    """Reformatted MRSI plane whose FOV is grown so the whole PRESS box fits.
+
+    Panels D and E draw the box and grid over this plane at a fixed default FOV
+    (D 100 mm, E 90 mm). That crops any prescription whose in-plane box is larger
+    -- an oblique CSI with a ~104 mm box ran off the top and bottom, so the grid
+    sat over unsampled margin and the segmentation looked like it "did not cover
+    the grid". The box extent projected onto the plane is FOV-independent, so we
+    sample once, and only re-sample at a larger FOV when the box (plus ``margin``
+    on every side) would not fit. Small-box studies keep the tighter default.
+    """
+    plane = _oblique_plane(t1, geom, fov, px)
+    pp = press_polygon(geom, plane)  # (4,2) in-plane mm about the centre
+    need = 2.0 * float(max(np.abs(pp[:, 0]).max(), np.abs(pp[:, 1]).max())) + 2.0 * margin
+    if need > fov:
+        fov = need
+        plane = _oblique_plane(t1, geom, fov, px)
+    return fov, plane
+
+
 # --- Panel A: prescription on sagittal + (axial | MRSI plane) --------------
 
 def second_plane(vol: Volume, geom: MRSIGeometry, kind: str, fov: float, px: int) -> Plane:
@@ -240,7 +261,7 @@ def render_panel_E(t1: Volume, labels: Volume, geom: MRSIGeometry, *,
     # which is what puts anterior/superior at the top. Sampling +col_dir here
     # rendered panel E flipped relative to every other panel in Figure 2 — P/I
     # above A/S — and the two must be comparable at a glance.
-    plane = _oblique_plane(t1, geom, fov, px)
+    fov, plane = _box_fitted_plane(t1, geom, fov, px)
     seg = sample_plane(labels, geom.center, plane.u_dir, plane.v_dir,
                        fov, fov, px, px, order=0)
 
@@ -277,7 +298,7 @@ def render_panel_D(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
     import matplotlib.pyplot as plt
 
     win = resolve_window(t1.data, level, window, clip)
-    pl = _oblique_plane(t1, geom, fov, px)
+    fov, pl = _box_fitted_plane(t1, geom, fov, px)
     fig, ax = plt.subplots(figsize=(6.5, 6.5), layout="constrained")
     gray = _show_gray(ax, pl, win)
     if show_subvoxels:  # native full analyzed grid (e.g. 9x9 or 9x11)

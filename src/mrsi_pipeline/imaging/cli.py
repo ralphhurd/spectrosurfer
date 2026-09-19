@@ -48,7 +48,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out-dir", required=True, type=Path,
                    help="Where the panels and phase stats are written.")
 
-    p.add_argument("--fov-oblique", type=float, default=100.0, help="Panel D FOV (mm).")
+    p.add_argument("--fov-oblique", type=float, default=100.0,
+                   help="Panel D minimum FOV (mm); grown automatically to fit the box.")
     p.add_argument("--fov-ortho", type=float, default=200.0, help="Panels A/B FOV (mm).")
     p.add_argument("--px", type=int, default=400,
                    help="Panel size in pixels.")
@@ -76,7 +77,8 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--labels", type=Path,
                    help="Segmentation volume for panel E. Found automatically in "
                         "--out-dir when mrsi-segment has run there.")
-    e.add_argument("--fov-seg", type=float, default=90.0, help="Panel E FOV (mm).")
+    e.add_argument("--fov-seg", type=float, default=90.0,
+                   help="Panel E minimum FOV (mm); grown automatically to fit the box.")
     e.add_argument("--no-panel-e", action="store_true",
                    help="Skip panel E. It is drawn by mrsi-segment, "
                         "which is the step that has the labels.")
