@@ -202,6 +202,38 @@ def test_pws_cancels_metabolites_and_hits_the_target():
     assert np.abs(got - expected).max() < 0.05 * np.abs(metab).max()
 
 
+def test_pws_removes_a_phase_mismatched_residual():
+    """A residual out of phase with the reference must still be subtracted.
+
+    A CSF-null train's residual water is a different compartment from the
+    unsuppressed reference, so the two are not on a common phase. The real scale
+    ``(a - r)/(1 - a)`` removes only the in-phase part and leaves a dispersive,
+    non-decaying residual -- the ringing that LCModel fit into NAA/MYO. The
+    complex least-squares scale corrects the phase and removes it.
+    """
+    from mrsi_pipeline.svs.recon import pure_water_subtraction, residual_fraction
+
+    sw, n = 5000.0, 2048
+    t = np.arange(n) / sw
+    water = np.exp(-t * 8.0).astype(complex)                          # at carrier
+    metab = 0.02 * np.exp(-t * 25.0) * np.exp(2j * np.pi * 340.0 * t)  # far off
+    alpha, phi = 0.06, 0.9   # residual water 0.9 rad out of phase with reference
+    supp = alpha * np.exp(1j * phi) * water + metab
+    ref = water + metab
+
+    got, before, after = pure_water_subtraction(supp, ref, sw, target_residual=0.0)
+    assert before == pytest.approx(alpha, rel=0.03)
+    assert after < 0.05 * before                       # residual essentially gone
+
+    # The old real-scalar subtraction would leave most of it (dispersive).
+    beta = before / (1.0 - before)
+    real_after = residual_fraction(supp - beta * (ref - supp), ref, sw)
+    assert real_after > 0.5 * before and after < 0.1 * real_after
+
+    # Metabolite is common to both, so it must survive the subtraction.
+    assert np.abs(got - metab).max() < 0.05 * np.abs(metab).max()
+
+
 def test_pws_declines_when_already_below_target():
     """Subtracting further would over-rotate — the baseline damage to avoid."""
     from mrsi_pipeline.svs.recon import pure_water_subtraction

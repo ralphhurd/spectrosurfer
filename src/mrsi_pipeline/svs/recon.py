@@ -400,6 +400,13 @@ def residual_fraction(metab: np.ndarray, water: np.ndarray, sw: float,
     return float(got / ref) if ref else float("nan")
 
 
+#: Half-width (Hz) of the water band the PWS scale is fitted over. ~0.43 ppm at
+#: 3T, matching :data:`WATER_BAND_PPM`: wide enough for the water line and its
+#: near wings, narrow enough to exclude every metabolite (the nearest, mI at
+#: ~3.5 ppm, is >140 Hz from water).
+WATER_LSQ_BAND_HZ = 55.0
+
+
 def pure_water_subtraction(
     metab: np.ndarray,
     water: np.ndarray,
@@ -407,6 +414,7 @@ def pure_water_subtraction(
     *,
     target_residual: float = DEFAULT_TARGET_RESIDUAL,
     lowpass_hz: float = DEFAULT_LOWPASS_HZ,
+    band_hz: float = WATER_LSQ_BAND_HZ,
 ) -> tuple[np.ndarray, float, float]:
     """Figure 1's PWS. Returns ``(corrected, residual_before, residual_after)``.
 
@@ -415,14 +423,24 @@ def pure_water_subtraction(
     remove the baseline artifacts which scale with the water resonance —
     information a metabolite-blind filter does not have.
 
-    With ``a`` the residual fraction and ``r`` the target, the scale follows
-    from ``pure = (1 - a) * W_full``::
+    ⚠️ **The scale is complex, fitted by least squares over the water band, not
+    the real ``(a - r) / (1 - a)`` from the t=0 magnitude ratio.** A real scale
+    removes the water's *amplitude* but not a *phase* offset between the residual
+    and the reference: where the two disagree (e.g. a CSF-null train, whose
+    residual is a different water compartment than the unsuppressed reference —
+    ``lineshape_ratio`` far from 1), a real subtraction leaves a **dispersive,
+    non-decaying** residual whose truncation ringing LCModel then fits into the
+    water-adjacent basis components (NAA, MYO look "corrupted"). SAGE's PWS
+    leaves a small, well-behaved residual; ours did not until this fix. A complex
+    ``c = <P, M> / <P, P>`` over the water band corrects amplitude and phase at
+    once and, when the phases already match, is exactly the old ``beta``.
 
-        a * W_full - beta * (1 - a) * W_full = r * W_full
-        beta = (a - r) / (1 - a)
+    ``pure`` scales with the water everywhere, so one ``c`` fitted at the main
+    line also removes the gradient sidebands that ride on it. ``target_residual``
+    leaves that fraction of the original residual behind, via ``(a - r) / a``.
 
-    Requires ECC to have been applied to both first, so their water is on a
-    common phase; otherwise the difference does not cancel the metabolites.
+    Requires ECC to have been applied to both first, so their water is close to a
+    common phase; the complex fit absorbs the small offset ECC leaves.
     """
     metab = np.asarray(metab)
     water = np.asarray(water)
@@ -437,8 +455,22 @@ def pure_water_subtraction(
             f"'suppressed' spectrum is not suppressed. Check that the water and "
             f"metabolite frames were not swapped."
         )
-    beta = (before - target_residual) / (1.0 - before)
-    corrected = metab - beta * (water - metab)
+    pure = water - metab  # water only: the metabolites are common and cancel
+    n = metab.shape[-1]
+    freq = np.fft.fftfreq(n, d=1.0 / sw)
+    M = np.fft.fft(metab)
+    P = np.fft.fft(pure)
+    w0 = freq[int(np.argmax(np.abs(np.fft.fft(water))))]  # actual water line
+    band = np.abs(freq - w0) <= band_hz
+    denom = float(np.vdot(P[band], P[band]).real)
+    # Complex LS scale that best removes the residual water over the band; falls
+    # back to the real ratio if the band is degenerate (no water to fit).
+    if denom > 0:
+        c_full = np.vdot(P[band], M[band]) / denom
+    else:
+        c_full = complex(before / (1.0 - before))
+    c = c_full * ((before - target_residual) / before)
+    corrected = metab - c * pure
     return corrected, before, residual_fraction(corrected, water, sw, lowpass_hz)
 
 
