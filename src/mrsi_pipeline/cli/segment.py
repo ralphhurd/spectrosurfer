@@ -94,6 +94,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Lattice spacing. 1.0 reproduces the received files' "
                         "250 samples per 5x5x10 mm sub-voxel; finer costs time "
                         "and changes the quantisation.")
+    p.add_argument("--quiet", action="store_true",
+                   help="Suppress the FastSurfer progress milestones printed to "
+                        "stderr (the segmentation is otherwise silent for minutes).")
     return p
 
 
@@ -139,8 +142,20 @@ def _run_fastsurfer(args, out_dir: Path, scan_id: str, progress):
 
 
 def main(argv: list[str] | None = None, progress=None) -> int:
-    """``progress(fraction, stage)`` is optional; the GUI passes one, the CLI does not."""
+    """``progress(fraction, stage)`` is optional; the GUI passes one.
+
+    Without a callback the CLI installs one that prints FastSurfer's milestones to
+    stderr, so a command-line run -- and the web GUI's Segment job, which captures
+    this subprocess's stderr -- shows "predicting coronal plane (1 of 3)…" instead
+    of sitting silent for the minutes FastSurfer takes. ``--quiet`` opts out.
+    """
+    import sys
     args = build_parser().parse_args(argv)
+
+    if progress is None and not args.quiet:
+        def progress(fraction: float, stage: str) -> None:
+            print(f"# [{int(round(fraction * 100)):3d}%] {stage}",
+                  file=sys.stderr, flush=True)
 
     def report(fraction: float, stage: str) -> None:
         if progress:

@@ -201,6 +201,46 @@ def test_segment_only_runs_fastsurfer_and_skips_projection(tmp_path, monkeypatch
     assert calls["fs"] == 1 and calls["proj"] == 0
 
 
+def _segment_only_study(tmp_path):
+    study = tmp_path / "study"
+    (study / "20061_4_1_pfile.7").mkdir(parents=True)
+    (study / "20061_4_1_pfile.7" / "P1.7").write_bytes(b"")
+    return study
+
+
+def test_segment_cli_prints_progress_by_default(tmp_path, monkeypatch, capsys):
+    """The command line -- and the web Segment job that captures this subprocess's
+    stderr -- shows FastSurfer's milestones instead of sitting silent for minutes."""
+    from mrsi_pipeline.cli import segment
+
+    def fake_fs(args, out_dir, scan_id, progress):
+        progress(0.34, "predicting coronal plane (1 of 3)")
+        return tmp_path / "labels.mgz"
+
+    monkeypatch.setattr(segment, "_run_fastsurfer", fake_fs)
+    code = segment.main(["--data-dir", str(_segment_only_study(tmp_path)),
+                         "--out-dir", str(tmp_path / "out"), "--scan-id", "s01",
+                         "--segment-only"])
+    err = capsys.readouterr().err
+    assert code == 0
+    assert "predicting coronal plane (1 of 3)" in err and "%]" in err
+
+
+def test_segment_cli_quiet_suppresses_progress(tmp_path, monkeypatch, capsys):
+    from mrsi_pipeline.cli import segment
+
+    def fake_fs(args, out_dir, scan_id, progress):
+        progress(0.5, "predicting coronal plane (1 of 3)")
+        return tmp_path / "labels.mgz"
+
+    monkeypatch.setattr(segment, "_run_fastsurfer", fake_fs)
+    code = segment.main(["--data-dir", str(_segment_only_study(tmp_path)),
+                         "--out-dir", str(tmp_path / "out"), "--scan-id", "s01",
+                         "--segment-only", "--quiet"])
+    assert code == 0
+    assert "%]" not in capsys.readouterr().err
+
+
 def test_completed_fits_lists_one_per_fitted_acquisition(tmp_path):
     from mrsi_pipeline.io.config import completed_fits
 
