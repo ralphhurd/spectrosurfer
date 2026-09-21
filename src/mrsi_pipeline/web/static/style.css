@@ -40,3 +40,30 @@ ul.fits li { padding: .15rem 0; }
 .gallery img { width: 100%; height: auto; display: block; background: #fff; }
 .gallery figcaption { color: var(--muted); font-size: .75rem; margin-top: .3rem; word-break: break-all; }
 @media (max-width: 640px) { ul.fits { columns: 1; } }
+
+/* --- compute (Phase 2) --- */
+section.compute .controls { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin: .5rem 0; }
+section.compute .lbl { color: var(--muted); font-weight: 600; }
+button.run {
+  background: var(--accent); color: #fff; border: 0; border-radius: 5px;
+  padding: .4rem .8rem; font-size: .9rem; cursor: pointer;
+}
+button.run:hover { background: #17385a; }
+button.run:disabled { background: #9db3ca; cursor: default; }
+label.acq { background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: .2rem .5rem; font-size: .85rem; }
+label.acq small { color: var(--muted); }
+.hint { color: var(--muted); font-size: .8rem; }
+#joblog-wrap { margin-top: .8rem; }
+.jobstatus { font-weight: 600; font-size: .85rem; margin-bottom: .3rem; }
+.jobstatus.running { color: #b5850b; }
+.jobstatus.done { color: #2e7d32; }
+.jobstatus.failed { color: #c62828; }
+#joblog {
+  background: #0f1720; color: #d6e2f0; border-radius: 6px; padding: .7rem 1rem;
+  font: 12px/1.45 "SFMono-Regular", Menlo, Consolas, monospace;
+  max-height: 340px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+}
+details.jobs { margin-top: .8rem; font-size: .85rem; }
+details.jobs ul { margin: .4rem 0; padding-left: 1.2rem; }
+.st { font-weight: 600; }
+.st-done { color: #2e7d32; } .st-failed { color: #c62828; } .st-running { color: #b5850b; } .st-queued { color: var(--muted); }

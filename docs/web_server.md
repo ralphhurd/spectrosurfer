@@ -81,17 +81,41 @@ it is not required behind the VPN.
 
 ## What a member sees
 
-- **Studies** — every fitted study, its source/exam, how many MRSI fits and
-  whether it has single-voxel fits, and a one-click **zip** of everything.
+- **Studies** — every study (fitted, or with raw data on the server), its
+  source/exam, how many MRSI fits and whether it has single-voxel fits, and a
+  one-click **zip** of everything.
 - **A study** — its MRSI fits (→ ROI results table), single-voxel results +
-  per-voxel LCModel fit PDFs, and the Figure-2 panels inline.
+  per-voxel LCModel fit PDFs, the Figure-2 panels inline, and — when the raw study
+  is on the server — a **Compute** section.
 - **Download / sync** — any table (CSV), figure, or fit PDF is a direct download,
   plus the per-study zip, so results reach a member's own machine. This is safe
   because they already hold server credentials.
 
-## Roadmap
+## Running compute from the browser (Phase 2)
 
-- **Phase 2** — trigger compute from the browser (segment, then recon+fit an
-  acquisition set) with a live log, mirroring the desktop GUI's workflow.
-- The four CLIs the desktop GUI drives (`mrsi-segment`, `mrsi-recon`, `mrsi-svs`,
-  `mrsi-figures`) are what Phase 2 will subprocess — no new science.
+When `--data-root` points at the raw studies, the study page gains a **Compute**
+section: *Segment (FastSurfer)*, an MRSI acquisition multi-select with *Fit
+selected*, and *Fit single-voxel*. Clicking one runs the same CLIs the desktop
+GUI drives (`mrsi-segment` → `mrsi-recon` per series; `mrsi-svs`), one job at a
+time, streaming the live log; when it finishes the results/figures appear.
+
+Compute needs the pipeline's tools and config **in the environment `mrsi-web`
+inherits**, so set them before launching (csh syntax on svid3):
+
+```csh
+setenv LCMODEL_BINARY  /home/lcmuser/LCModel/LCModel
+setenv MRSI_BASIS      /home/lcmuser/slaser_30ms_37c_no_mm_pol_Oct_22.basis
+setenv FASTSURFER_HOME /home/lcmuser/FastSurfer
+uv run --extra web --extra imaging mrsi-web \
+    --data-root /home/lcmuser/MRS_data --output-root /home/lcmuser/GUI_output \
+    --host 0.0.0.0 --port 8000
+```
+
+- The `imaging` extra is required for recon/segment/figures (scipy, pydicom,
+  spec2nii, matplotlib).
+- Single-voxel fitting needs only LCModel + the basis; MRSI fitting also needs
+  FastSurfer (Segment first, then Fit) for the tissue ROIs.
+- One job runs at a time; further requests queue.
+
+Fitting stays at pipeline defaults — per-fit tuning (metabolite set, Fermi, ECC)
+remains on the CLI/desktop GUI.

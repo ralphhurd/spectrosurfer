@@ -82,6 +82,17 @@ def list_studies(data_root: str | Path | None, output_root: str | Path) -> list[
             base = s.label  # scanner-export/standard: the dir name is the scan id
             views[base] = StudyView(base=base, label=s.label, exam=s.exam,
                                     layout=s.layout, n_sources=s.n_pfiles)
+        # enumerate_studies is Flywheel-first and skips a top-level scanner-export
+        # or standard study dir (like troy) when a Flywheel tree sits beside it.
+        # Scan the immediate subdirectories to pick those up too, so an unfitted
+        # study is still reachable to segment/fit from the browser.
+        for sub in sorted(data_root_p.iterdir()):
+            if not sub.is_dir() or sub.name in views:
+                continue
+            s = detect_study(sub)
+            if s.layout in ("scanner_export", "standard"):
+                views[sub.name] = StudyView(base=sub.name, label=sub.name, exam=s.exam,
+                                           layout=s.layout, n_sources=s.n_pfiles)
 
     if output_root.is_dir():
         for base in _bases_in_output(output_root):
@@ -105,7 +116,10 @@ def list_studies(data_root: str | Path | None, output_root: str | Path) -> list[
             fd = _figures_dir_for(output_root, v.base, v.exam)
             v.figures_dir = fd.name if fd else None
 
-    return sorted((v for v in views.values() if v.mrsi_fits or v.has_svs),
+    # Keep a study if it has been fitted OR its raw data is on the server (so an
+    # unfitted study is still reachable to segment/fit from the browser).
+    return sorted((v for v in views.values()
+                   if v.mrsi_fits or v.has_svs or v.n_sources > 0),
                   key=lambda v: v.label)
 
 

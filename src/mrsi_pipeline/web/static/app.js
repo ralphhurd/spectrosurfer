@@ -1,0 +1,80 @@
+// Compute controls for the study page: POST a job, then stream its log over SSE.
+(function () {
+  const section = document.querySelector('section.compute');
+  if (!section) return;
+  const base = section.dataset.base;
+  const wrap = document.getElementById('joblog-wrap');
+  const logEl = document.getElementById('joblog');
+  const statusEl = document.getElementById('jobstatus');
+
+  function setBusy(on) {
+    section.querySelectorAll('button.run').forEach(b => (b.disabled = on));
+  }
+
+  function stream(id) {
+    wrap.hidden = false;
+    logEl.textContent = '';
+    statusEl.textContent = 'starting…';
+    statusEl.className = 'jobstatus running';
+    const es = new EventSource(`/jobs/${id}/stream`);
+    es.onmessage = (e) => {
+      logEl.textContent += e.data + '\n';
+      logEl.scrollTop = logEl.scrollHeight;
+    };
+    es.addEventListener('status', (e) => { statusEl.textContent = e.data; });
+    es.addEventListener('end', (e) => {
+      const [state] = e.data.split(':');
+      statusEl.textContent = state;
+      statusEl.className = 'jobstatus ' + state;
+      es.close();
+      setBusy(false);
+      if (state === 'done') {
+        // new results/figures — reload so Results and Figures pick them up.
+        setTimeout(() => location.reload(), 1200);
+      }
+    });
+    es.onerror = () => { statusEl.textContent += ' (stream lost)'; es.close(); setBusy(false); };
+  }
+
+  async function submit(url, form) {
+    setBusy(true);
+    try {
+      const r = await fetch(url, { method: 'POST', body: form });
+      if (!r.ok) {
+        const t = await r.text();
+        statusEl.className = 'jobstatus failed';
+        wrap.hidden = false;
+        statusEl.textContent = 'error: ' + (t || r.status);
+        setBusy(false);
+        return;
+      }
+      const { id } = await r.json();
+      stream(id);
+    } catch (err) {
+      wrap.hidden = false;
+      statusEl.textContent = 'error: ' + err;
+      setBusy(false);
+    }
+  }
+
+  section.addEventListener('click', (e) => {
+    const btn = e.target.closest('button.run');
+    if (btn) {
+      const action = btn.dataset.action;
+      const form = new FormData();
+      form.append('base', base);
+      if (action === 'segment') {
+        submit('/jobs/segment', form);
+      } else if (action === 'fit-mrsi') {
+        section.querySelectorAll('input[name=ident]:checked').forEach(c => form.append('idents', c.value));
+        submit('/jobs/fit', form);
+      } else if (action === 'fit-svs') {
+        form.append('svs', 'true');
+        submit('/jobs/fit', form);
+      }
+      return;
+    }
+    const view = e.target.closest('a.jobview');
+    if (view) { e.preventDefault(); stream(view.dataset.id); }
+  });
+})();

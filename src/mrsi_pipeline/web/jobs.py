@@ -1,0 +1,194 @@
+"""Run the pipeline CLIs from the web app, one job at a time, with a live log.
+
+A job is a high-level task (segment a study, fit an acquisition set) that expands
+into a sequence of CLI **subprocess** steps -- the same console scripts the
+desktop GUI drives (``mrsi-segment``/``mrsi-recon``/``mrsi-svs``), in the same
+order (``ui/recon_tab.py:_run_acquisitions``). Subprocessing (rather than the
+desktop's in-process ``_ReconWorker``) keeps a run isolated from the server and
+lets its combined stdout/stderr stream to the browser line by line.
+
+Config (LCModel/basis/FastSurfer) is inherited from the server's environment, so
+the operator sets ``MRSI_BASIS`` / ``LCMODEL_BINARY`` / ``FASTSURFER_HOME`` once
+before launching ``mrsi-web`` and every job sees them.
+"""
+from __future__ import annotations
+
+import asyncio
+import itertools
+import os
+import shutil
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from ..segmentation.fastsurfer import SEG_RELPATH
+
+
+def labels_path(output_root: Path, base: str) -> Path | None:
+    """The study's cached labelled volume, if it has been segmented."""
+    p = Path(output_root) / f"{base}_seg" / base / SEG_RELPATH
+    return p if p.is_file() else None
+
+
+def _resolve(program: str) -> str:
+    """The console script next to the running interpreter (the app's venv), else PATH."""
+    if Path(program).is_absolute() and Path(program).exists():
+        return program
+    cand = Path(sys.executable).with_name(program)
+    if cand.exists():
+        return str(cand)
+    found = shutil.which(program)
+    if found:
+        return found
+    raise FileNotFoundError(f"{program} not found next to {sys.executable} or on PATH")
+
+
+@dataclass
+class Step:
+    label: str
+    program: str
+    argv: list[str]
+
+
+def segment_steps(base: str, study_dir: Path, out_root: Path, *,
+                  device: str = "cpu", fastsurfer: str | None = None) -> list[Step]:
+    argv = ["--data-dir", str(study_dir), "--segment-only",
+            "--out-dir", str(out_root), "--scan-id", base, "--device", device]
+    if fastsurfer:
+        argv += ["--fastsurfer", fastsurfer]
+    return [Step("segment (FastSurfer)", "mrsi-segment", argv)]
+
+
+def fit_steps(base: str, study_dir: Path, out_root: Path,
+              idents: list[str], do_svs: bool) -> list[Step]:
+    """Per ident: project the one segmentation onto its grid, then recon+fit.
+
+    Mirrors ``ui/recon_tab.py:_run_acquisitions`` / ``_project_argv``. Staging is
+    done here (Python) so the per-series subprocesses point at the staged tree,
+    exactly as the desktop does.
+    """
+    steps: list[Step] = []
+    labels = labels_path(out_root, base)
+    if idents:
+        from ..io.sources import resolve_data_dir, staged_mrsi_pfiles
+
+        _study, staged, _ = resolve_data_dir(study_dir)
+        pmap = dict(staged_mrsi_pfiles(staged))
+        for ident in idents:
+            pfile = pmap.get(ident)
+            if pfile is None:
+                continue
+            sid = f"{base}_{ident}"
+            if labels is not None:
+                steps.append(Step(
+                    f"project {ident}", "mrsi-segment",
+                    ["--data-dir", str(staged), "--pfile", str(pfile),
+                     "--labels", str(labels), "--scan-id", sid, "--out-dir", str(out_root)]))
+            steps.append(Step(
+                f"recon + fit {ident}", "mrsi-recon",
+                ["--data-dir", str(staged), "--pfile", str(pfile),
+                 "--scan-id", sid, "--out-dir", str(out_root)]))
+    if do_svs:
+        argv = ["--data-dir", str(study_dir), "--out-dir", str(out_root)]
+        if labels is None:  # no tissue fractions → tCr ratios only
+            argv.append("--no-water-scale")
+        steps.append(Step("single-voxel fit", "mrsi-svs", argv))
+    return steps
+
+
+@dataclass
+class Job:
+    id: str
+    kind: str                       # "segment" | "fit"
+    base: str
+    title: str
+    state: str = "queued"           # queued | running | done | failed
+    log: list[str] = field(default_factory=list)
+    returncode: int | None = None
+    created: float = field(default_factory=time.time)
+    build: object = None            # callable() -> list[Step], run in the worker
+
+    def snapshot(self) -> dict:
+        return {"id": self.id, "kind": self.kind, "base": self.base,
+                "title": self.title, "state": self.state,
+                "returncode": self.returncode, "lines": len(self.log)}
+
+
+class JobManager:
+    """In-memory FIFO queue with a single worker. One heavy job at a time."""
+
+    def __init__(self, data_root: Path | None, output_root: Path) -> None:
+        self.data_root = Path(data_root) if data_root else None
+        self.output_root = Path(output_root)
+        self.jobs: dict[str, Job] = {}
+        self._order: list[str] = []
+        self._ids = itertools.count(1)
+        self._queue: asyncio.Queue[str] | None = None
+        self._task: asyncio.Task | None = None
+
+    def start(self) -> None:
+        if self._task is None:
+            self._queue = asyncio.Queue()
+            self._task = asyncio.create_task(self._worker())
+
+    def submit(self, job: Job) -> Job:
+        self.jobs[job.id] = job
+        self._order.append(job.id)
+        assert self._queue is not None, "JobManager.start() not called"
+        self._queue.put_nowait(job.id)
+        return job
+
+    def new_id(self) -> str:
+        return f"job{next(self._ids)}"
+
+    def recent(self, limit: int = 25) -> list[Job]:
+        return [self.jobs[i] for i in reversed(self._order[-limit:])]
+
+    async def _worker(self) -> None:
+        assert self._queue is not None
+        while True:
+            jid = await self._queue.get()
+            await self._run(self.jobs[jid])
+
+    async def _run(self, job: Job) -> None:
+        job.state = "running"
+        job.log.append(f"# {job.title}")
+        try:
+            steps: list[Step] = await asyncio.to_thread(job.build)
+        except Exception as exc:  # staging/discovery can fail on a bad source
+            job.log.append(f"error: {exc}")
+            job.state = "failed"
+            job.returncode = -1
+            return
+        if not steps:
+            job.log.append("nothing to do (no matching acquisitions).")
+            job.state = "done"
+            job.returncode = 0
+            return
+        for step in steps:
+            job.log.append(f"$ {step.program} {' '.join(step.argv)}   # {step.label}")
+            rc = await self._exec(job, step)
+            if rc != 0:
+                job.log.append(f"— {step.label} failed (exit {rc})")
+                job.state = "failed"
+                job.returncode = rc
+                return
+        job.state = "done"
+        job.returncode = 0
+        job.log.append("✓ done")
+
+    async def _exec(self, job: Job, step: Step) -> int:
+        try:
+            exe = _resolve(step.program)
+        except FileNotFoundError as exc:
+            job.log.append(str(exc))
+            return 127
+        proc = await asyncio.create_subprocess_exec(
+            exe, *step.argv, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT, env=os.environ.copy())
+        assert proc.stdout is not None
+        async for raw in proc.stdout:
+            job.log.append(raw.decode(errors="replace").rstrip("\n"))
+        await proc.wait()
+        return proc.returncode or 0

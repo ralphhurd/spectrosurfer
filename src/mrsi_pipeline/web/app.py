@@ -1,22 +1,27 @@
-"""FastAPI app for the pipeline web GUI (Phase 1: read-only viewer).
+"""FastAPI app for the pipeline web GUI.
 
-``create_app(data_root, output_root)`` builds an app that lists the studies
-fitted under ``output_root``, renders their results tables and Figure-2 panels,
-and lets a member download any artifact (or a per-study zip) to their machine.
-Access is gated by the server the app runs on, so there is no auth here.
+``create_app(data_root, output_root)`` builds an app that lists the studies under
+``output_root``, renders their results tables and Figure-2 panels, lets a member
+download any artifact (Phase 1), and -- when the raw study is on the server --
+segment and fit it from the browser with a live log (Phase 2). Access is gated by
+the server the app runs on, so there is no auth here.
 """
 from __future__ import annotations
 
+import asyncio
 import io
 import zipfile
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi import FastAPI, Form, HTTPException, Query, Request
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
+                               StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from . import discovery
+from .jobs import Job, JobManager, fit_steps, segment_steps
 
 _HERE = Path(__file__).resolve().parent
 _INLINE = {".png", ".pdf", ".svg", ".jpg", ".jpeg", ".gif", ".txt"}
@@ -37,11 +42,31 @@ def create_app(data_root: str | Path | None, output_root: str | Path) -> FastAPI
     output_root = Path(output_root).expanduser()
     data_root = Path(data_root).expanduser() if data_root else None
     templates = Jinja2Templates(directory=str(_HERE / "templates"))
-    app = FastAPI(title="MRSI–LCModel pipeline")
+    jm = JobManager(data_root, output_root)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        jm.start()               # spin up the single job worker on the running loop
+        yield
+
+    app = FastAPI(title="MRSI–LCModel pipeline", lifespan=lifespan)
+    app.state.jobs = jm
     app.mount("/static", StaticFiles(directory=str(_HERE / "static")), name="static")
 
     def rel(path: Path) -> str:
         return str(Path(path).resolve().relative_to(output_root.resolve()))
+
+    def study_dir(base: str) -> Path | None:
+        """The raw study on the server for ``base``, if present (needed to compute)."""
+        if data_root is None:
+            return None
+        d = data_root / base
+        return d if d.is_dir() else None
+
+    def acquisitions(base: str) -> list[tuple[str, int]]:
+        from ..io.sources import mrsi_acquisitions
+        d = study_dir(base)
+        return mrsi_acquisitions(d) if d else []
 
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):
@@ -60,13 +85,80 @@ def create_app(data_root: str | Path | None, output_root: str | Path) -> FastAPI
             raise HTTPException(status_code=404, detail="study not found")
         figures = discovery.figure_pngs(output_root, view.figures_dir, base)
         pdfs = discovery.svs_pdfs(output_root, base)
+        from .jobs import labels_path
         return templates.TemplateResponse(
             request, "study.html",
             {"s": view,
              "figures": [rel(p) for p in figures],
              "svs_pdfs": [(p.name, rel(p)) for p in pdfs],
-             "has_svs_csv": (output_root / f"{base}_svs_results.csv").is_file()},
+             "has_svs_csv": (output_root / f"{base}_svs_results.csv").is_file(),
+             "can_compute": study_dir(base) is not None,
+             "acquisitions": acquisitions(base),
+             "segmented": labels_path(output_root, base) is not None,
+             "jobs": [j.snapshot() for j in jm.recent() if j.base == base]},
         )
+
+    # --- compute (Phase 2) -------------------------------------------------
+    @app.post("/jobs/segment")
+    def submit_segment(base: str = Form(...)):
+        sdir = study_dir(base)
+        if sdir is None:
+            raise HTTPException(status_code=400, detail="raw study not on the server")
+        job = Job(id=jm.new_id(), kind="segment", base=base,
+                  title=f"Segment {base} (FastSurfer)",
+                  build=lambda: segment_steps(base, sdir, output_root))
+        jm.submit(job)
+        return JSONResponse({"id": job.id})
+
+    @app.post("/jobs/fit")
+    def submit_fit(base: str = Form(...), idents: list[str] = Form(default=[]),
+                   svs: bool = Form(default=False)):
+        sdir = study_dir(base)
+        if sdir is None:
+            raise HTTPException(status_code=400, detail="raw study not on the server")
+        valid = {i for i, _ in acquisitions(base)}
+        picked = [i for i in idents if i in valid]
+        if not picked and not svs:
+            raise HTTPException(status_code=400, detail="pick an MRSI acquisition or single-voxel")
+        what = ", ".join(picked) + (" + single-voxel" if svs else "") if picked else "single-voxel"
+        job = Job(id=jm.new_id(), kind="fit", base=base,
+                  title=f"Fit {base}: {what}",
+                  build=lambda: fit_steps(base, sdir, output_root, picked, svs))
+        jm.submit(job)
+        return JSONResponse({"id": job.id})
+
+    @app.get("/jobs")
+    def list_jobs():
+        return JSONResponse([j.snapshot() for j in jm.recent()])
+
+    @app.get("/jobs/{jid}")
+    def job_detail(jid: str):
+        job = jm.jobs.get(jid)
+        if job is None:
+            raise HTTPException(status_code=404, detail="no such job")
+        return JSONResponse({**job.snapshot(), "log": job.log})
+
+    @app.get("/jobs/{jid}/stream")
+    async def job_stream(jid: str):
+        job = jm.jobs.get(jid)
+        if job is None:
+            raise HTTPException(status_code=404, detail="no such job")
+
+        async def gen():
+            i = 0
+            yield f"event: status\ndata: {job.state}\n\n"
+            while True:
+                while i < len(job.log):
+                    yield f"data: {job.log[i]}\n\n"
+                    i += 1
+                if job.state in ("done", "failed"):
+                    yield f"event: end\ndata: {job.state}:{job.returncode}\n\n"
+                    return
+                await asyncio.sleep(0.3)
+
+        return StreamingResponse(gen(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache",
+                                          "X-Accel-Buffering": "no"})
 
     @app.get("/results/{scan_id}", response_class=HTMLResponse)
     def results(request: Request, scan_id: str):

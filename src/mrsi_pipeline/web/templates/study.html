@@ -4,6 +4,44 @@
 {% block content %}
 <p><a href="/">← all studies</a> · <a class="dl" href="/study/{{ s.base }}/bundle.zip">⬇ download everything (zip)</a></p>
 
+{% if can_compute %}
+<section class="compute" data-base="{{ s.base }}">
+  <h2>Compute</h2>
+  <div class="controls">
+    <button class="run" data-action="segment"{% if segmented %} title="Already segmented — re-runs FastSurfer"{% endif %}>
+      {% if segmented %}Re-segment{% else %}Segment (FastSurfer){% endif %}
+    </button>
+    {% if not segmented %}<span class="hint">segment first so fits get tissue ROIs</span>{% endif %}
+  </div>
+  {% if acquisitions %}
+  <div class="controls">
+    <span class="lbl">MRSI:</span>
+    {% for ident, series in acquisitions %}
+    <label class="acq"><input type="checkbox" name="ident" value="{{ ident }}" checked> {{ ident }} <small>(series {{ series }})</small></label>
+    {% endfor %}
+    <button class="run" data-action="fit-mrsi">Fit selected</button>
+  </div>
+  {% endif %}
+  <div class="controls">
+    <button class="run" data-action="fit-svs">Fit single-voxel</button>
+    <span class="hint">reconstructs + fits every 1×1 voxel in the study</span>
+  </div>
+  <div id="joblog-wrap" hidden>
+    <div class="jobstatus" id="jobstatus"></div>
+    <pre id="joblog"></pre>
+  </div>
+  {% if jobs %}
+  <details class="jobs"><summary>Recent jobs ({{ jobs|length }})</summary>
+    <ul>
+      {% for j in jobs %}
+      <li><a href="#" class="jobview" data-id="{{ j.id }}">{{ j.title }}</a> — <span class="st st-{{ j.state }}">{{ j.state }}</span></li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+</section>
+{% endif %}
+
 <section>
   <h2>MRSI fits</h2>
   {% if s.mrsi_fits %}
