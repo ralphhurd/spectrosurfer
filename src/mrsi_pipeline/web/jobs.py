@@ -52,11 +52,16 @@ class Step:
 
 
 def segment_steps(base: str, study_dir: Path, out_root: Path, *,
-                  device: str = "cpu", fastsurfer: str | None = None) -> list[Step]:
+                  device: str = "cpu", fastsurfer: str | None = None,
+                  resegment: bool = False) -> list[Step]:
     argv = ["--data-dir", str(study_dir), "--segment-only",
             "--out-dir", str(out_root), "--scan-id", base, "--device", device]
     if fastsurfer:
         argv += ["--fastsurfer", fastsurfer]
+    # Without --resegment the CLI reuses an existing labelled volume and returns
+    # at once; "Re-segment" must actually re-run FastSurfer, so force it.
+    if resegment:
+        argv.append("--resegment")
     return [Step("segment (FastSurfer)", "mrsi-segment", argv)]
 
 

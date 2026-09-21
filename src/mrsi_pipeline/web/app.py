@@ -100,13 +100,14 @@ def create_app(data_root: str | Path | None, output_root: str | Path) -> FastAPI
 
     # --- compute (Phase 2) -------------------------------------------------
     @app.post("/jobs/segment")
-    def submit_segment(base: str = Form(...)):
+    def submit_segment(base: str = Form(...), resegment: bool = Form(default=False)):
         sdir = study_dir(base)
         if sdir is None:
             raise HTTPException(status_code=400, detail="raw study not on the server")
+        verb = "Re-segment" if resegment else "Segment"
         job = Job(id=jm.new_id(), kind="segment", base=base,
-                  title=f"Segment {base} (FastSurfer)",
-                  build=lambda: segment_steps(base, sdir, output_root))
+                  title=f"{verb} {base} (FastSurfer)",
+                  build=lambda: segment_steps(base, sdir, output_root, resegment=resegment))
         jm.submit(job)
         return JSONResponse({"id": job.id})
 

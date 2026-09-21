@@ -8,7 +8,7 @@
 <section class="compute" data-base="{{ s.base }}">
   <h2>Compute</h2>
   <div class="controls">
-    <button class="run" data-action="segment"{% if segmented %} title="Already segmented — re-runs FastSurfer"{% endif %}>
+    <button class="run" data-action="segment" data-resegment="{{ 'true' if segmented else 'false' }}"{% if segmented %} title="Re-runs FastSurfer from scratch (~minutes)"{% endif %}>
       {% if segmented %}Re-segment{% else %}Segment (FastSurfer){% endif %}
     </button>
     {% if not segmented %}<span class="hint">segment first so fits get tissue ROIs</span>{% endif %}

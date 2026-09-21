@@ -21,6 +21,13 @@ def test_segment_steps_argv(tmp_path):
     assert steps.program == "mrsi-segment"
     assert "--segment-only" in steps.argv
     assert steps.argv[steps.argv.index("--scan-id") + 1] == "demo"
+    assert "--resegment" not in steps.argv        # default reuses the cache
+
+
+def test_segment_steps_resegment_forces_rerun(tmp_path):
+    # "Re-segment" must pass --resegment, or the CLI reuses the cache and no-ops.
+    (steps,) = jobs.segment_steps("demo", tmp_path / "s", tmp_path / "o", resegment=True)
+    assert "--resegment" in steps.argv
 
 
 def test_fit_steps_sequence_and_labels(tmp_path, monkeypatch):

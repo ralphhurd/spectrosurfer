@@ -64,6 +64,7 @@
       const form = new FormData();
       form.append('base', base);
       if (action === 'segment') {
+        if (btn.dataset.resegment === 'true') form.append('resegment', 'true');
         submit('/jobs/segment', form);
       } else if (action === 'fit-mrsi') {
         section.querySelectorAll('input[name=ident]:checked').forEach(c => form.append('idents', c.value));
