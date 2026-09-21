@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ s.label }} · MRSI–LCModel pipeline{% endblock %}
+{% block subtitle %}{{ s.label }}{% endblock %}
+{% block content %}
+<p><a href="/">← all studies</a> · <a class="dl" href="/study/{{ s.base }}/bundle.zip">⬇ download everything (zip)</a></p>
+
+<section>
+  <h2>MRSI fits</h2>
+  {% if s.mrsi_fits %}
+  <ul class="fits">
+    {% for scan in s.mrsi_fits %}
+    <li><a href="/results/{{ scan }}">{{ scan }}</a></li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="empty">No MRSI fits.</p>{% endif %}
+</section>
+
+<section>
+  <h2>Single voxel</h2>
+  {% if has_svs_csv %}
+  <p><a href="/svs/{{ s.base }}">Results table</a></p>
+  {% endif %}
+  {% if svs_pdfs %}
+  <ul class="fits">
+    {% for name, path in svs_pdfs %}
+    <li><a href="/file?path={{ path|urlencode }}">{{ name }}</a>
+        <a class="dl" href="/file?path={{ path|urlencode }}&download=true">⬇</a></li>
+    {% endfor %}
+  </ul>
+  {% elif not has_svs_csv %}<p class="empty">No single-voxel fits.</p>{% endif %}
+</section>
+
+<section>
+  <h2>Figures</h2>
+  {% if figures %}
+  <div class="gallery">
+    {% for path in figures %}
+    <figure>
+      <a href="/file?path={{ path|urlencode }}"><img src="/file?path={{ path|urlencode }}" loading="lazy" alt=""></a>
+      <figcaption>{{ path.split('/')[-1] }}</figcaption>
+    </figure>
+    {% endfor %}
+  </div>
+  {% else %}<p class="empty">No figure panels found.</p>{% endif %}
+</section>
+{% endblock %}

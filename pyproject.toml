@@ -18,10 +18,19 @@ dependencies = [
 dev = [
     "pytest>=8.0",
     "pytest-qt>=4.4",
+    "httpx>=0.27",
 ]
 # Desktop GUI. Not needed on a headless server (the CLIs are Qt-free).
 gui = [
     "PySide6>=6.6",
+]
+# Web GUI for the server: a browser front end over the same Qt-free CLIs, so a
+# few lab members reach the pipeline over the VPN without a local install.
+web = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "jinja2>=3.1",
+    "python-multipart>=0.0.9",
 ]
 # Phase 2 (imaging / Figure 2 panels): heavy deps kept out of the core install.
 imaging = [
@@ -45,6 +54,7 @@ mrsi-bias = "mrsi_pipeline.sim.cli:main"
 mrsi-sim-pfile = "mrsi_pipeline.sim.sim_pfile:main"
 mrsi-wsupp = "mrsi_pipeline.wsupp.cli:main"
 mrsi-residual-water = "mrsi_pipeline.residual_water:main"
+mrsi-web = "mrsi_pipeline.web.cli:main"
 
 [tool.hatch.version]
 path = "src/mrsi_pipeline/__init__.py"

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block subtitle %}results{% endblock %}
+{% block content %}
+<p><a href="/study/{{ back }}">← {{ back }}</a> · <a class="dl" href="/file?path={{ csv|urlencode }}&download=true">⬇ CSV</a></p>
+<h2>{{ title }}</h2>
+<div class="tablewrap">
+  <table class="data">
+    <thead><tr>{% for h in header %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

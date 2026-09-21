@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block subtitle %}studies{% endblock %}
+{% block content %}
+<p class="roots">data root: <code>{{ data_root }}</code> · output root: <code>{{ output_root }}</code></p>
+
+{% if not studies %}
+  <p class="empty">No fitted studies found under the output root yet.</p>
+{% else %}
+<table class="studies">
+  <thead>
+    <tr><th>Study</th><th>Exam</th><th>Source</th><th>MRSI fits</th><th>Single-voxel</th><th></th></tr>
+  </thead>
+  <tbody>
+    {% for s in studies %}
+    <tr>
+      <td><a href="/study/{{ s.base }}">{{ s.label }}</a></td>
+      <td>{{ s.exam or "—" }}</td>
+      <td>{{ s.layout }}{% if s.n_sources %} ({{ s.n_sources }}){% endif %}</td>
+      <td>{{ s.n_mrsi }}</td>
+      <td>{% if s.has_svs %}yes{% else %}—{% endif %}</td>
+      <td><a class="dl" href="/study/{{ s.base }}/bundle.zip">⬇ zip</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}
