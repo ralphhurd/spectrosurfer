@@ -1,5 +1,9 @@
 # Web GUI over the VPN (`mrsi-web`)
 
+> Standing this up on a **fresh server**? Follow **`deploy_web_server.md`** — an
+> ordered runbook (code → uv → LCModel → FastSurfer → data → launch) that ties
+> this in with `server_install.md`. This file is the reference for running it.
+
 A browser front end so a few lab members can review what the pipeline has fitted
 — results tables, Figure-2 panels, per-voxel LCModel fits — and download any of
 it to their own machines, without a local install of the desktop GUI or the heavy
