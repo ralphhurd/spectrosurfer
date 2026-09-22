@@ -176,6 +176,7 @@ def figure_pngs(output_root: Path, figures_dir: str | None, base: str) -> list[P
         p = d / f"{exam}_{name}.png"
         if p.is_file():
             out.append(p)
+    out += sorted(d.glob(f"{base}_*panelCE.png"))  # spectra over segmentation
     out += sorted(d.glob(f"{base}_*panelC.png"))
     out += sorted(d.glob(f"{exam}_svs*_box.png")) + sorted(d.glob(f"{exam}_svs*_seg.png"))
     return out

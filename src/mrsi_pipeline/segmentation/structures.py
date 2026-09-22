@@ -74,10 +74,28 @@ def load_segmentation(
         structures[name] = series
 
     gm_fraction = None
-    if config.gm_path is not None and config.wm_path is not None:
-        gm = parse_segmentation_txt(config.gm_path)
+    wm = None
+    if config.wm_path is not None:
         wm = parse_segmentation_txt(config.wm_path)
+    if config.gm_path is not None and wm is not None:
+        gm = parse_segmentation_txt(config.gm_path)
         gm_fraction = gm_over_gm_plus_wm(gm, wm)
+
+    # A high-purity white-matter region: the same WM fractions, gated at >75% in
+    # aggregation (analysis.gates.REGION_MIN_PURITY) rather than the shared >10%.
+    # Synthesised here so it needs no separate `_percentages_` file and flows
+    # through the regional spectra and the aggregate like any region. ``wm`` is a
+    # RESERVED token (io.config.RESERVED_TOKENS) — it is never a discovered region
+    # in ``structure_paths``, only ``config.wm_path`` — so the fractions come from
+    # there; a caller that registers ``wm`` as a structure supplies them instead.
+    if "wm75" not in structures:
+        wm_src = structures.get("wm")
+        if wm_src is None and wm is not None:
+            wm_src = wm
+        if wm_src is not None:
+            wm75 = wm_src.copy()
+            wm75.name = "wm75"
+            structures["wm75"] = wm75
     return Segmentation(
         structures=structures,
         gm_fraction=gm_fraction,

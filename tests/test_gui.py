@@ -15,17 +15,17 @@ def test_gui_run_and_radio_rerun(qtbot, synthetic_scan):
     qtbot.addWidget(win)
     win.set_inputs(data_dir, scan)
 
-    # Core set: 4 metabolites x 6 structures = 24 rows.
+    # 6 fixture structures + the synthesised wm75 WM reference (gm/wm present) = 7.
     win.run()
     assert win.result is not None
-    assert win.table.rowCount() == 18   # 3 core metabolites, was 4 with Glx
+    assert win.table.rowCount() == 21   # 3 core metabolites x 7 structures
     assert win.export_btn.isEnabled()
 
     # Switching to "All" re-resolves the metabolite set and refreshes the table
-    # automatically (5 non-denominator metabolites x 6 structures = 30 rows).
+    # automatically (5 non-denominator metabolites x 7 structures = 35 rows).
     win.radio_all.setChecked(True)
     assert win.selected_metabolite_set() == "all"
-    assert win.table.rowCount() == 30
+    assert win.table.rowCount() == 35
 
 
 def test_gui_interp_factor_defaults_to_unknown(qtbot, tmp_path):

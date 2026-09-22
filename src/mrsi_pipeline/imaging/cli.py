@@ -82,6 +82,10 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--no-panel-e", action="store_true",
                    help="Skip panel E. It is drawn by mrsi-segment, "
                         "which is the step that has the labels.")
+    e.add_argument("--no-panel-ce", action="store_true",
+                   help="Skip panel C+E (the per-voxel spectra drawn over the "
+                        "segmentation). Needs the labels and reconstructs the "
+                        "P-file for the spectra (no LCModel).")
 
     c = p.add_argument_group("panel C (the spectral array)")
     c.add_argument("--panel-c", type=Path,
@@ -212,6 +216,41 @@ def main(argv: list[str] | None = None) -> int:
                        panel_c=panel_c)
     for p in written:
         print(f"wrote {p}", file=sys.stderr)
+
+    # Panel C+E: this acquisition's spectra drawn over the segmentation. Needs the
+    # labels (like panel E) and the FIDs, reconstructed here from the P-file — the
+    # same real-part-after-phasing data panel C shows (cheap; no LCModel). Best
+    # effort, like panel E: a failure must not lose the panels that succeeded.
+    if labels is not None and not args.no_panel_ce:
+        from ..io.config import detect_scan_id
+        scan_id = (args.scan_id or (detect_scan_id(args.data_dir) if args.data_dir else None)
+                   or args.exam or "scan")
+        try:
+            import numpy as np
+
+            from ..recon.neff import spatial_noise
+            from ..recon.recon import reconstruct
+            from ..recon.spectra import _positions, spectral_grid
+            from .figures import render_spectra_on_seg
+            from .render import figures_dir
+
+            res = reconstruct(pfile)
+            fids = res.fids()
+            noise = spatial_noise(fids, res.layout.spectral_width)
+            ppm, spectra = spectral_grid(
+                fids, sw=res.layout.spectral_width, hzppm=res.hzppm,
+                noise_sd=np.sqrt(noise.variance))
+            fig, _ = render_spectra_on_seg(
+                t1, labels, geom, _positions(res.label_grid()), ppm, spectra)
+            out_ce = figures_dir(args.out_dir, args.exam, scan_id) / f"{scan_id}_panelCE.png"
+            out_ce.parent.mkdir(parents=True, exist_ok=True)
+            fig.savefig(out_ce, dpi=150)
+            import matplotlib.pyplot as plt
+            plt.close(fig)
+            print(f"wrote {out_ce}", file=sys.stderr)
+        except Exception as exc:  # noqa: BLE001 - best effort, never fail the run
+            print(f"# panel C+E skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
+
     if phase is None:
         print("no phase map: skipped panel B and phase_stats.csv", file=sys.stderr)
     if labels is None and not args.no_panel_e:

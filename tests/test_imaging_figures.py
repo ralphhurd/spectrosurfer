@@ -150,6 +150,32 @@ def test_panel_e_fov_grows_to_fit_an_oversized_box():
     plt.close(fig)
 
 
+def test_render_spectra_on_seg_draws_a_yellow_trace_per_voxel():
+    """Panel C+E: one spectrum per analyzed sub-voxel, over the segmentation.
+
+    The spectrum→cell pairing is by ``positions`` (fids' raster order, which equals
+    ``geom.analyzed_indices()``); a mismatch would be read as an anatomical finding.
+    """
+    from mrsi_pipeline.imaging.figures import render_spectra_on_seg
+
+    vol, geom = _synthetic_scene()
+    labels = Volume(data=np.zeros_like(vol.data, dtype=np.int16), affine=vol.affine)
+    positions = list(geom.analyzed_indices())
+    ppm = np.linspace(4.0, 1.0, 40)
+    spectra = np.random.default_rng(0).standard_normal((len(positions), 40))
+
+    fig, info = render_spectra_on_seg(vol, labels, geom, positions, ppm, spectra,
+                                      fov=40, px=80)
+    ax = fig.axes[0]
+    yellow = [ln for ln in ax.lines if ln.get_color() == "yellow"]
+    # one trace per voxel, plus the PRESS box outline
+    assert len(yellow) >= len(positions)
+    assert "plane" in info
+
+    import matplotlib.pyplot as plt
+    plt.close(fig)
+
+
 def test_lut_follows_fastsurfer_home(tmp_path, monkeypatch):
     """The colour table is found where FastSurfer actually is, not on a Desktop.
 

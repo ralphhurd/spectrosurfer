@@ -12,6 +12,18 @@ import pandas as pd
 
 from ..io.config import Gates
 
+#: Regions that override the shared ``tissue_threshold`` with a higher purity
+#: floor. ``wm75`` is the white-matter labels (identical fractions to ``wm``)
+#: restricted to sub-voxels that are >75% WM — a clean WM reference spectrum, as
+#: opposed to ``wm``'s partial-volume >10% (:data:`Gates.tissue_threshold`).
+REGION_MIN_PURITY: dict[str, float] = {"wm75": 0.75}
+
+
+def region_min(region: str, gates: Gates) -> float:
+    """The tissue-fraction floor for one region: its purity override, else the
+    shared ``tissue_threshold``. Always at least the shared threshold."""
+    return max(gates.tissue_threshold, REGION_MIN_PURITY.get(region, 0.0))
+
 
 def quality_pass(
     metab_sd: pd.Series,
@@ -35,6 +47,10 @@ def quality_pass(
     return mask.fillna(False)
 
 
-def in_structure(tissue: pd.Series, gates: Gates) -> pd.Series:
-    """Boolean Series of sub-voxels belonging to a structure (tissue% > threshold)."""
-    return tissue > gates.tissue_threshold
+def in_structure(tissue: pd.Series, gates: Gates, region: str | None = None) -> pd.Series:
+    """Boolean Series of sub-voxels belonging to a structure (tissue% > threshold).
+
+    ``region`` applies that region's purity floor (:func:`region_min`) — e.g.
+    ``wm75`` at 0.75 — instead of the shared ``tissue_threshold``.
+    """
+    return tissue > (region_min(region, gates) if region else gates.tissue_threshold)

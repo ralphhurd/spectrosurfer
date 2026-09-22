@@ -56,7 +56,9 @@ def test_cli_runs_from_config(synthetic_scan, tmp_path):
     df = pd.read_csv(out)
     # alt set (naa, glu+gln) resolved case-insensitively, restricted to putamen.
     assert set(df["metabolite"]) == {"NAA", "Glu+Gln"}
-    assert set(df["structure"]) == {"put"}
+    # wm75 is synthesised whenever gm/wm fractions exist (the WM reference), so
+    # it accompanies the requested structures.
+    assert set(df["structure"]) == {"put", "wm75"}
 
 
 def test_flag_overrides_config(synthetic_scan, tmp_path):

@@ -34,6 +34,7 @@ from typing import Callable
 import numpy as np
 import pandas as pd
 
+from ..analysis.gates import region_min
 from ..io.config import Gates
 from ..reporting.writer import decimals_for
 from ..segmentation.structures import Segmentation
@@ -175,11 +176,12 @@ def combine_regions(
         used_w: list[float] = []
         excluded: dict[int, str] = {}
 
+        floor = region_min(region, gates)
         for mask_value, fraction in tissue.items():
             index = int(mask_value) - 1
             if not 0 <= index < len(fids):
                 continue
-            if not fraction > gates.tissue_threshold:
+            if not fraction > floor:
                 continue  # not in the structure at all; not an exclusion
             if denom_sd is not None:
                 sd = denom_sd.get(mask_value, np.nan)

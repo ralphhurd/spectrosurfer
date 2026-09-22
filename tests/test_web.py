@@ -40,6 +40,7 @@ def out_tree(tmp_path):
     figs = root / "20099_figures"; figs.mkdir()
     (figs / "20099_panelA.png").write_bytes(PNG)
     (figs / "demo_8_1_panelC.png").write_bytes(PNG)
+    (figs / "demo_8_1_panelCE.png").write_bytes(PNG)   # spectra over segmentation
     return root
 
 
@@ -60,6 +61,13 @@ def test_discovery_finds_mrsi_svs_and_figures(out_tree):
     assert studies.mrsi_fits == ["demo_8_1"]
     assert studies.has_svs is True
     assert studies.figures_dir == "20099_figures"
+
+
+def test_figure_pngs_include_panel_ce(out_tree):
+    from mrsi_pipeline.web.discovery import figure_pngs
+    names = [p.name for p in figure_pngs(out_tree, "20099_figures", "demo")]
+    assert "demo_8_1_panelCE.png" in names
+    assert "20099_panelA.png" in names
 
 
 def test_study_page_has_fits_svs_and_figures(client):

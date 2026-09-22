@@ -61,7 +61,8 @@ def test_pipeline_reports_arbitrary_region(
     )
     cfg = PipelineConfig.from_scan_dir(tmp_path, "s01", metabolite_set="all")
     result = run_pipeline(cfg)
-    assert set(result.results["structure"]) == {"newlocation"}
+    # gm/wm present -> the synthesised wm75 WM reference accompanies the region.
+    assert set(result.results["structure"]) == {"newlocation", "wm75"}
     # NAA ratio present and finite for the discovered region.
     row = result.results[result.results.metabolite == "NAA"].iloc[0]
     assert row["structure"] == "newlocation"

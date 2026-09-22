@@ -158,7 +158,7 @@ def aggregate(
     extra_cols = list(extras.columns) if extras is not None else []
     records: list[dict] = []
     for structure, tissue in segmentation.structures.items():
-        members = in_structure(tissue, gates)
+        members = in_structure(tissue, gates, region=structure)
         n_in_structure = int(members.sum())
         for metab in metabolites:
             mf = metabolite_frame(long, metab)

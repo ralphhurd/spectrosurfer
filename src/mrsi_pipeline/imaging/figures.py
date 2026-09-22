@@ -291,6 +291,68 @@ def render_panel_E(t1: Volume, labels: Volume, geom: MRSIGeometry, *,
     return fig, {"plane": plane, "seg": seg}
 
 
+def render_spectra_on_seg(t1: Volume, labels: Volume, geom: MRSIGeometry,
+                          positions, ppm, spectra, *, color: str = "yellow",
+                          fov: float = 90.0, px: int = 500, alpha: float = 0.45,
+                          lut=None, home=None, title: str | None = None):
+    """**Panel C over panel E** — each sub-voxel's spectrum drawn in its grid cell
+    over the subcortical segmentation, on the MRSI plane.
+
+    ``positions[i]`` is the ``(col, row)`` of ``spectra[i]`` (the fids' raster
+    order, which equals :meth:`MRSIGeometry.analyzed_indices`), ``ppm`` the shared
+    axis. Traces share one arbitrary scale and are drawn in ``color`` (default
+    yellow) with **no backing** — legible over both the light T1 and the coloured
+    labels. Same plane/box/grid as panel E so the two are comparable at a glance.
+    """
+    import matplotlib.pyplot as plt
+
+    lut = lut or read_freesurfer_lut(home=home)
+    fov, plane = _box_fitted_plane(t1, geom, fov, px)
+    seg = sample_plane(labels, geom.center, plane.u_dir, plane.v_dir,
+                       fov, fov, px, px, order=0)
+    ids = seg.image.astype(int)
+    rgb = np.zeros(ids.shape + (3,))
+    for lab in np.unique(ids):
+        if lab > 0:
+            rgb[ids == lab] = lut.get(lab, (1.0, 0.0, 1.0))
+    a = np.where(ids > 0, alpha, 0.0)[..., None]
+    good = t1.data[np.isfinite(t1.data) & (t1.data > 0)]
+    lo, hi = np.percentile(good, [1, 99])
+    grey = np.clip((plane.image - lo) / (hi - lo), 0, 1)[..., None]
+
+    fig, ax = plt.subplots(figsize=(6.5, 6.5), layout="constrained")
+    ax.imshow(grey * (1 - a) + rgb * a, origin="lower", extent=plane.extent)
+    press = press_polygon(geom, plane)
+    press = np.vstack([press, press[:1]])
+    ax.plot(press[:, 0], press[:, 1], color="yellow", lw=1.4)
+    draw_polygons(ax, subvoxel_polygons(geom, plane), lw=0.3, alpha=0.4)
+
+    spectra = np.asarray(spectra)
+    finite = spectra[np.isfinite(spectra).all(axis=1)]
+    gmin, gmax = (float(finite.min()), float(finite.max())) if len(finite) else (-1.0, 1.0)
+    span = (gmax - gmin) or 1.0
+    hi_ppm, lo_ppm = float(np.max(ppm)), float(np.min(ppm))
+    ppm_span = (hi_ppm - lo_ppm) or 1.0
+    for i, (col, row) in enumerate(positions):
+        spec = spectra[i]
+        if not np.isfinite(spec).all():
+            continue  # a noise-less voxel — left blank, as panel C does
+        uv = plane.world_to_pixel(geom.cell_corners(int(col), int(row)))
+        u0, u1 = float(uv[:, 0].min()), float(uv[:, 0].max())
+        v0, v1 = float(uv[:, 1].min()), float(uv[:, 1].max())
+        mx, my = 0.06 * (u1 - u0), 0.12 * (v1 - v0)
+        # ppm high at the cell's left, low at its right (spectra read 4→0 ppm).
+        x = u0 + mx + (hi_ppm - ppm) / ppm_span * ((u1 - u0) - 2 * mx)
+        y = v0 + my + (spec - gmin) / span * ((v1 - v0) - 2 * my)
+        ax.plot(x, y, color=color, linewidth=0.35)
+
+    _orientation_markers(ax, plane)
+    ax.set_title(title or "C+E  spectra over subcortical segmentation, MRSI plane",
+                 fontsize=9)
+    ax.set_xticks([]); ax.set_yticks([])
+    return fig, {"plane": plane}
+
+
 def render_panel_D(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
                    clip=None, fov: float = 100.0, px: int = 400,
                    show_subvoxels: bool = True, show_macro: bool = True,
