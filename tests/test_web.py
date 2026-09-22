@@ -29,6 +29,11 @@ def out_tree(tmp_path):
     (root / "demo_8_1_regional_results.csv").write_text("structure,NAA\npcc,4.2\n")
     (root / "demo_svs_results.csv").write_text(
         "structure,metabolite,ratio_af\nsvs1,NAA,1.6\n")
+    (root / "demo_svs1_composition.csv").write_text("tissue,frac\ngm,0.6\n")
+    regions = root / "demo_8_1_regions"; regions.mkdir()
+    (regions / "demo_8_1_acc.pdf").write_bytes(b"%PDF-1.4 region")
+    (regions / "demo_8_1_acc.csv").write_text("metabolite,conc\nNAA,4.2\n")
+    (regions / "demo_8_1_acc.RAW").write_bytes(b"bulky intermediate")  # must NOT be bundled
     (root / "demo_seg").mkdir()
     svs = root / "demo_svs"; svs.mkdir()
     (svs / "demo_svs1.pdf").write_bytes(b"%PDF-1.4 fake")
@@ -86,6 +91,11 @@ def test_bundle_zip_contains_the_artifacts(client):
     assert "demo/demo_svs_results.csv" in names
     assert "demo/demo_svs1.pdf" in names
     assert "demo/20099_panelA.png" in names
+    # SVS composition + the regional spectra (grouped), but not the RAW intermediate
+    assert "demo/demo_svs1_composition.csv" in names
+    assert "demo/demo_8_1_regions/demo_8_1_acc.pdf" in names
+    assert "demo/demo_8_1_regions/demo_8_1_acc.csv" in names
+    assert not any(n.endswith(".RAW") for n in names)
 
 
 def test_missing_study_and_fit_are_404(client):

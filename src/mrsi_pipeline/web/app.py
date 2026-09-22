@@ -199,20 +199,31 @@ def create_app(data_root: str | Path | None, output_root: str | Path) -> FastAPI
         view = discovery.find_study(data_root, output_root, base)
         if view is None:
             raise HTTPException(status_code=404, detail="study not found")
-        members: list[Path] = []
+        # (path, arcname) so per-region files stay grouped in the zip.
+        members: list[tuple[Path, str]] = []
+
+        def add(path: Path, sub: str = "") -> None:
+            members.append((path, f"{base}/{sub}{path.name}" if sub else f"{base}/{path.name}"))
+
         for scan in view.mrsi_fits:
-            members += [output_root / f"{scan}_r_subcort.csv",
-                        output_root / f"{scan}_regional_results.csv"]
+            add(output_root / f"{scan}_r_subcort.csv")
+            add(output_root / f"{scan}_regional_results.csv")
+            for p in discovery.regional_spectra(output_root, scan):
+                add(p, f"{scan}_regions/")
         if view.has_svs:
-            members.append(output_root / f"{base}_svs_results.csv")
-        members += discovery.svs_pdfs(output_root, base)
-        members += discovery.figure_pngs(output_root, view.figures_dir, base)
+            add(output_root / f"{base}_svs_results.csv")
+        for p in discovery.svs_composition_csvs(output_root, base):
+            add(p)
+        for p in discovery.svs_pdfs(output_root, base):
+            add(p)
+        for p in discovery.figure_pngs(output_root, view.figures_dir, base):
+            add(p)
 
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            for m in members:
+            for m, arc in members:
                 if m.is_file():
-                    zf.write(m, arcname=f"{base}/{m.name}")
+                    zf.write(m, arcname=arc)
         buf.seek(0)
         return StreamingResponse(
             buf, media_type="application/zip",

@@ -147,6 +147,22 @@ def svs_pdfs(output_root: Path, base: str) -> list[Path]:
     return sorted(d.glob("*.pdf")) if d.is_dir() else []
 
 
+def svs_composition_csvs(output_root: Path, base: str) -> list[Path]:
+    """Per-voxel tissue-composition CSVs for the single-voxel acquisitions."""
+    return sorted(output_root.glob(f"{base}_svs*_composition.csv"))
+
+
+def regional_spectra(output_root: Path, scan_id: str) -> list[Path]:
+    """An MRSI fit's per-anatomical-region spectra: the fit plot + numbers per
+    region (acc, caud, …), from ``<scan>_regions/``. The bulky recon intermediates
+    (.RAW/.PS/.CONTROL/.tab) are left out -- the .pdf is the regional spectrum, the
+    .csv its metabolite table."""
+    d = output_root / f"{scan_id}_regions"
+    if not d.is_dir():
+        return []
+    return sorted(list(d.glob("*.pdf")) + list(d.glob("*.csv")))
+
+
 def figure_pngs(output_root: Path, figures_dir: str | None, base: str) -> list[Path]:
     """Figure-2 panels and locator images relevant to a study, in panel order."""
     if not figures_dir:
