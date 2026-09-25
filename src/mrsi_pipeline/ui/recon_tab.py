@@ -875,9 +875,13 @@ class ReconTab(QWidget):
         if self._thread is not None or self._jobs:
             return  # already running; the button is disabled, but be certain
 
-        # Single-acquisition study (or none listed yet): the original single run,
-        # byte-identical to before.
-        if len(self.acquisitions()) < 2:
+        # No acquisition listed, or one with no segmentation to project: the
+        # original single run. ⚠️ A single acquisition WITH a segmentation must
+        # still be projected -- Anatomy runs --segment-only, so without the
+        # project step no region files are ever written for it.
+        n_acq = len(self.acquisitions())
+        labels = self.labels_getter() if self.labels_getter else None
+        if n_acq == 0 or (n_acq == 1 and labels is None):
             self._start(self.build_argv(), kind="recon")
             return
 
@@ -889,7 +893,8 @@ class ReconTab(QWidget):
         Per acquisition, two jobs: project Panel 1's labelled volume onto THIS
         acquisition's grid (``mrsi-segment --labels …``, reusing the one
         segmentation), then reconstruct + fit (``mrsi-recon --pfile …``). Each is
-        keyed to ``{base}_{ident}`` so two passes of one series never collide.
+        keyed to ``{base}_{ident}`` so two passes of one series never collide; a
+        single-acquisition study keeps the series-less ``{base}``, as it always has.
         """
         checked = self.checked_idents()
         if not checked:
@@ -912,12 +917,13 @@ class ReconTab(QWidget):
         # together where Results looks for them.
         out_root = str(self.output_root()) if self.output_root() else None
 
+        single = len(self.acquisitions()) == 1
         jobs: list = []
         for ident in checked:
             pfile = pmap.get(ident)
             if pfile is None:
                 continue
-            sid = f"{base}_{ident}"
+            sid = base if single else f"{base}_{ident}"
             if labels is not None:
                 jobs.append(("segment",
                              self._project_argv(staged, pfile, labels, sid, out_root),

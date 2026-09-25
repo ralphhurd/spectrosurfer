@@ -479,6 +479,33 @@ def test_multi_run_queues_project_then_recon_per_acquisition(qtbot, tmp_path, mo
     assert recon_sids == ["base_4_1", "base_4_2"]
 
 
+def test_single_acquisition_with_labels_is_projected_under_the_base_id(
+        qtbot, tmp_path, monkeypatch):
+    """⚠️ Anatomy runs --segment-only, so a single-MRSI study that skipped the
+    project step got fits but no region files (testcsi27/testcsi44). It must be
+    projected too, keeping the series-less scan id it has always had."""
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.data_dir_edit.setText(str(tmp_path))
+    tab.scan_id_edit.setText("base")
+    _add_acq(tab, "4", 4)
+    tab.labels_getter = lambda: tmp_path / "labels.mgz"
+
+    staged = tmp_path / "staged"
+    monkeypatch.setattr("mrsi_pipeline.io.sources.resolve_data_dir",
+                        lambda d: (object(), staged, None))
+    monkeypatch.setattr("mrsi_pipeline.io.sources.staged_mrsi_pfiles",
+                        lambda s: [("4", staged / "20061_4_1_pfile.7" / "P1.7")])
+    monkeypatch.setattr(tab, "_run_next_job", lambda: None)
+    monkeypatch.setattr(tab, "_start", lambda *a, **k: pytest.fail("single run"))
+
+    tab.run()
+    assert [(k, sid) for k, _a, _i, sid in tab._jobs] == [
+        ("segment", "base"), ("recon", "base")]
+
+
 def test_the_svs_run_does_not_get_an_mrsi_series_number(qtbot):
     """⚠️ mrsi-svs takes --series too, meaning SVS series -- different files.
 
