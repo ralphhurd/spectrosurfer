@@ -136,6 +136,25 @@ systemctl --user enable --now mrsi-web
 - Stop any hand-started `mrsi-web` first (`pkill -f "mrsi-web --data-root"`), or
   the service will fail to bind the port.
 
+**Once the service is installed, the manual launch sequence is retired.** Each
+step of it is now done by the unit:
+
+| Manual step | Now done by |
+|---|---|
+| `cd mrsi-lcmodel-pipeline` | `WorkingDirectory=` |
+| `setenv LCMODEL_BINARY / MRSI_BASIS / FASTSURFER_HOME` | the `Environment=` lines |
+| `uv run --extra web --extra imaging mrsi-web …` | `ExecStart=` (at boot, restarted on failure) |
+| `uv sync --extra web --extra imaging` | nothing — `uv run` syncs the environment itself on start, so a changed `pyproject.toml`/`uv.lock` is picked up by the restart (just slower the first time) |
+
+- ⚠️ **Don't run the `uv run … mrsi-web` line by hand any more** — the service
+  already holds the port, so a second copy fails to bind.
+- **Deploying code is two steps:** rsync from the laptop
+  (`deploy_web_server.md` §1b), then `systemctl --user restart mrsi-web`.
+- The `setenv` lines in `.cshrc` still matter for running the CLIs by hand in a
+  shell (`mrsi-recon`, `mrsi-segment`, …) — not for the service. On svid3,
+  `.cshrc` sets `MRSI_BASIS` and `FASTSURFER_HOME`; `LCMODEL_BINARY` can be
+  left unset because `~/LCModel/LCModel` is the built-in default.
+
 Put a reverse proxy (nginx/caddy) in front only if you want TLS or a hostname;
 it is not required behind the VPN.
 
