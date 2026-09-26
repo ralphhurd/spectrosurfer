@@ -128,6 +128,9 @@ systemctl --user enable --now mrsi-web
 - **Logs go to `~/mrsi-web.log`**, not the journal: user-unit journals are often
   not persisted (svid3 reports "No journal files were found"), so
   `journalctl --user` shows nothing.
+- **Reaching it on svid3:** its firewall blocks 8888, so connect through a
+  tunnel from your machine — `ssh -N -L 8888:localhost:8888 svid3`, then
+  `http://localhost:8888/` (`deploy_web_server.md` §6).
 - **After a code deploy:** `systemctl --user restart mrsi-web`. Status:
   `systemctl --user status mrsi-web`.
 - Stop any hand-started `mrsi-web` first (`pkill -f "mrsi-web --data-root"`), or
