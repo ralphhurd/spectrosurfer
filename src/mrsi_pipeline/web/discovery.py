@@ -163,6 +163,18 @@ def regional_spectra(output_root: Path, scan_id: str) -> list[Path]:
     return sorted(list(d.glob("*.pdf")) + list(d.glob("*.csv")))
 
 
+def regional_pdfs(output_root: Path, scan_id: str) -> list[Path]:
+    """An MRSI fit's regional LCModel fit PDFs (``<scan>_regions/<scan>_<region>.pdf``)."""
+    d = output_root / f"{scan_id}_regions"
+    return sorted(d.glob("*.pdf")) if d.is_dir() else []
+
+
+def region_label(path: Path, scan_id: str) -> str:
+    """``troy_..._8_2_caud.pdf`` -> ``caud``: the region token, for a link label."""
+    stem = Path(path).stem
+    return stem[len(scan_id) + 1:] if stem.startswith(scan_id + "_") else stem
+
+
 def figure_pngs(output_root: Path, figures_dir: str | None, base: str) -> list[Path]:
     """Figure-2 panels and locator images relevant to a study, in panel order."""
     if not figures_dir:
@@ -176,7 +188,11 @@ def figure_pngs(output_root: Path, figures_dir: str | None, base: str) -> list[P
         p = d / f"{exam}_{name}.png"
         if p.is_file():
             out.append(p)
-    out += sorted(d.glob(f"{base}_*panelCE.png"))  # spectra over segmentation
-    out += sorted(d.glob(f"{base}_*panelC.png"))
+    # Spectra over segmentation (recon/mrsi-figures name it by scan id; a GUI
+    # export names it by exam), then panel C the same way.
+    ce = sorted(d.glob(f"{base}_*panelCE.png"))
+    out += ce or [p for p in [d / f"{exam}_panelCE.png"] if p.is_file()]
+    c = sorted(d.glob(f"{base}_*panelC.png"))
+    out += c or [p for p in [d / f"{exam}_panelC.png"] if p.is_file()]
     out += sorted(d.glob(f"{exam}_svs*_box.png")) + sorted(d.glob(f"{exam}_svs*_seg.png"))
     return out

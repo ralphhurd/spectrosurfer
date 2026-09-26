@@ -30,6 +30,7 @@ from ..lcmodel.regional import RegionCombination, fit_regions, summary_frame
 from ..recon.cli import _default_basis
 from ..recon.water_removal import (
     DEFAULT_CUTOFF_HZ as WATER_DEFAULT_CUTOFF_HZ,
+    DEFAULT_FIT as WATER_DEFAULT_FIT,
     DEFAULT_ORDER as WATER_DEFAULT_ORDER,
 )
 from ..quant.relaxation import (
@@ -83,7 +84,8 @@ def _remove_water(result: SVSResult, args) -> SVSResult:
     from dataclasses import replace
     from ..recon.water_removal import remove_water
     clean = remove_water(result.fid, result.spectral_width,
-                         order=args.water_order, cutoff_hz=args.water_cutoff_hz)
+                         order=args.water_order, cutoff_hz=args.water_cutoff_hz,
+                         fit=getattr(args, "water_fit", WATER_DEFAULT_FIT))
     return replace(result, fid=clean)
 
 
@@ -205,6 +207,10 @@ def build_parser() -> argparse.ArgumentParser:
                         f"water (default {WATER_DEFAULT_CUTOFF_HZ:g}).")
     r.add_argument("--water-order", type=int, default=WATER_DEFAULT_ORDER,
                    metavar="K", help=f"HSVD model order (default {WATER_DEFAULT_ORDER}).")
+    r.add_argument("--water-fit", default=WATER_DEFAULT_FIT, choices=("joint", "kept"),
+                   help="HSVD water amplitudes: 'joint' (default) fits every "
+                        "component together; 'kept' is the pre-2026-09-23 "
+                        "water-only fit, which over-subtracts near water.")
 
     f = p.add_argument_group("fitting and anatomy")
     f.add_argument("--basis", type=Path, help="LCModel basis; defaults to $MRSI_BASIS.")

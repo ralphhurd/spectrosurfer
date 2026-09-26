@@ -36,6 +36,7 @@ import numpy as np
 from .fermi import DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT
 from .water_removal import (
     DEFAULT_CUTOFF_HZ as WATER_DEFAULT_CUTOFF_HZ,
+    DEFAULT_FIT as WATER_DEFAULT_FIT,
     DEFAULT_ORDER as WATER_DEFAULT_ORDER,
 )
 from ..cli.help_format import NoHyphenBreak
@@ -161,6 +162,18 @@ def build_parser() -> argparse.ArgumentParser:
     rc.add_argument("--ecc-extrapolation", default="linear",
                     choices=("linear", "hold", "none"),
                     help="Phase treatment past water decay. Default linear.")
+    rc.add_argument("--ecc-reference", default="smooth", choices=("brick", "smooth"),
+                    help="How ECC obtains the water phase. 'smooth' (default "
+                         "since 2026-09-24): raised-cosine low-pass (no ringing, "
+                         "no sidebands); the combined-signal stages (post-zero-"
+                         "fill, acquired grid) use a smooth per-voxel phase model "
+                         "(constant + linear + 1-100 ms exponentials), the per-coil "
+                         "stage the raw tapered phase -- a single coil's water is "
+                         "too noisy, and in CSF-nulled voxels too beat-ridden, for "
+                         "the model. Tracks SAGE at least as well. 'brick': the "
+                         "original brick-wall 40 Hz low-pass and raw phase, which "
+                         "rings and puts ~1.5-2%% sidebands at +-40 Hz on water and "
+                         "every metabolite; reproduces runs before 2026-09-24.")
     rc.add_argument("--repair-water-phase", dest="phase_align",
                     action="store_true",
                     help="Flip the sub-voxels whose residual water came back "
@@ -173,16 +186,21 @@ def build_parser() -> argparse.ArgumentParser:
                          "was not T1/B1-insensitive; expect its numbers to "
                          "differ from any SAGE comparison.")
     rc.add_argument("--remove-water", dest="remove_water",
-                    action=argparse.BooleanOptionalAction, default=False,
+                    action=argparse.BooleanOptionalAction, default=True,
                     help="Model the residual water by HSVD and subtract its full "
                          "complex lineshape (absorptive base + dispersive wing) "
-                         "before fitting. OFF by default: the pipeline's ECC "
-                         "(per-coil + post-ZF) already removes most of the "
-                         "residual-water dispersion (measured on troy_3t2 -- the "
-                         "left-of-water dip goes from -0.24 to +0.11 xNAA), so HSVD "
-                         "is an opt-in EXTRA that trims the remaining wing but adds "
-                         "noise and can over-subtract. It recovers a few CSF-edge "
-                         "voxels on the higher-residual designs.")
+                         "before fitting. ON by default since 2026-09-24, with the "
+                         "joint amplitude fit (--water-fit), which no longer "
+                         "over-subtracts near the water. --no-remove-water "
+                         "reproduces earlier runs.")
+    rc.add_argument("--water-fit", default=WATER_DEFAULT_FIT,
+                    choices=("joint", "kept"),
+                    help="How HSVD estimates the water amplitudes. 'joint' "
+                         "(default): least squares over every component, then "
+                         "keep those near water -- real signal near the water "
+                         "keeps its own term. 'kept': the pre-2026-09-23 fit over "
+                         "the water components only, which over-subtracts at "
+                         "4.2-4.4 ppm; for reproducing old runs.")
     rc.add_argument("--water-cutoff-hz", type=float,
                     default=WATER_DEFAULT_CUTOFF_HZ, metavar="HZ",
                     help="HSVD keeps components within this of the carrier as "
@@ -304,6 +322,8 @@ def main(argv: list[str] | None = None,
     from ..lcmodel.study import fit_grid, summarize
     from ..pipeline import run_pipeline
     from ..reporting.writer import results_to_string, write_results
+    import dataclasses as _dc
+
     from .ecc import ECCSettings
     from .neff import spatial_noise
     from .recon import reconstruct
@@ -348,6 +368,7 @@ def main(argv: list[str] | None = None,
     out_root.mkdir(parents=True, exist_ok=True)
 
     ecc = ECCSettings(extrapolation=args.ecc_extrapolation,
+                      reference=getattr(args, "ecc_reference", "brick"),
                       lipid_limit=getattr(args, "ecc_lipid_limit", None),
                       spatial_smooth=getattr(args, "ecc_spatial_smooth", 0))
     started = time.time()
@@ -361,7 +382,11 @@ def main(argv: list[str] | None = None,
         # fail loudly rather than quietly pick the opposite of the real default
         # -- the panel E colour-table bug was exactly that, a fake namespace
         # missing a field turning a crash into a silently skipped step.
-        ecc_per_coil=ecc if args.ecc_per_coil else None,
+        # "smooth": the per-coil stage keeps the raw (tapered) phase -- a single
+        # coil's water is too noisy, and in CSF-nulled voxels too beat-ridden,
+        # for the phase model; see ecc.ReferenceKind.
+        ecc_per_coil=(_dc.replace(ecc, reference="taper")
+                      if ecc.reference == "smooth" else ecc) if args.ecc_per_coil else None,
         prewhiten=args.prewhiten,
         **_fermi_kwargs(args, pfile),
     )
@@ -404,10 +429,12 @@ def main(argv: list[str] | None = None,
     # is fitted. The noise band (10-24 ppm) is untouched, so SNR is unchanged.
     if getattr(args, "remove_water", False):
         from .water_removal import remove_water
+        water_fit = getattr(args, "water_fit", WATER_DEFAULT_FIT)
         fids = remove_water(fids, result.layout.spectral_width,
-                            order=args.water_order, cutoff_hz=args.water_cutoff_hz)
+                            order=args.water_order, cutoff_hz=args.water_cutoff_hz,
+                            fit=water_fit)
         print(f"# HSVD water removal: cutoff {args.water_cutoff_hz:g} Hz, "
-              f"order {args.water_order}", file=sys.stderr)
+              f"order {args.water_order}, {water_fit} fit", file=sys.stderr)
 
     # HZPPPM describes THIS acquisition's field, from the P-file header. The
     # basis was collected on a different scanner and carries its own HZPPPM;
@@ -452,6 +479,9 @@ def main(argv: list[str] | None = None,
         report(_STAGE_RECON + _STAGE_FITS, "drawing panel C")
         _render_spectra(args, result, fids, grid, noise, out_root, scan_id,
                         template.hzpppm)
+        report(_STAGE_RECON + _STAGE_FITS, "drawing panel CE")
+        _render_panel_ce(args, pfile, fids, grid, noise, out_root, scan_id,
+                         template.hzpppm, result.layout.spectral_width)
 
     csv_path = write_assembled_csv(fits, out_root / f"{scan_id}_r_subcort.csv")
     print(f"wrote {csv_path}", file=sys.stderr)
@@ -568,6 +598,63 @@ def _render_spectra(args, result, fids, grid, noise, out_root: Path, scan_id: st
         print(f"# panel C skipped: {exc}", file=sys.stderr)
         return
     print(f"wrote {out}", file=sys.stderr)
+
+
+def _find_labels(out_root: Path, scan_id: str) -> Path | None:
+    """The study's cached FastSurfer volume for this run's scan id.
+
+    The segmentation is keyed by the series-less BASE id (``<base>_seg``) while a
+    multi-acquisition fit runs as ``<base>_<ident>``, so match the longest
+    ``*_seg`` whose base is the scan id or a ``_``-prefix of it.
+    """
+    from ..segmentation.fastsurfer import SEG_RELPATH
+
+    best = None
+    for seg in out_root.glob("*_seg"):
+        base = seg.name[: -len("_seg")]
+        if scan_id == base or scan_id.startswith(base + "_"):
+            cand = seg / base / SEG_RELPATH
+            if cand.is_file() and (best is None or len(base) > len(best[0])):
+                best = (base, cand)
+    return best[1] if best else None
+
+
+def _render_panel_ce(args, pfile, fids, grid, noise, out_root: Path, scan_id: str,
+                     hzppm: float, sw: float):
+    """Panel CE -- this run's own (ECC'd, water-removed) spectra over the
+    segmentation -- next to panel C, when the study has been segmented.
+
+    Best-effort, like panel C: no segmentation, no T1 or no imaging extra means
+    no CE, never a failed fit.
+    """
+    labels_path = _find_labels(out_root, scan_id)
+    if labels_path is None:
+        print("# panel CE skipped: no segmentation for this study in the output "
+              "root (run Anatomy / mrsi-segment first)", file=sys.stderr)
+        return
+    try:
+        from ..imaging.dicom import load_dicom_series
+        from ..imaging.discover import detect_exam, discover_exam_inputs
+        from ..imaging.pfile import read_mrsi_geometry
+        from ..imaging.render import figures_dir, render_panel_ce
+        from ..segmentation.project import load_label_volume
+
+        exam = detect_exam(args.data_dir) if args.data_dir else None
+        ex = discover_exam_inputs(args.data_dir, exam) if exam else None
+        if ex is None or ex.t1 is None:
+            print("# panel CE skipped: no T1 found in the study", file=sys.stderr)
+            return
+        fig = render_panel_ce(load_dicom_series(ex.t1), load_label_volume(labels_path),
+                              read_mrsi_geometry(pfile), fids, grid, sw=sw, hzppm=hzppm,
+                              noise_sd=np.sqrt(noise.variance))
+        out = figures_dir(out_root, exam, scan_id) / f"{scan_id}_panelCE.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(out, dpi=150)
+        import matplotlib.pyplot as plt
+        plt.close(fig)
+        print(f"wrote {out}", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001 - best effort, never fail a fitted run
+        print(f"# panel CE skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
 
 
 def _write_gate_report(pipeline, gates, out_root: Path, scan_id: str) -> Path:
@@ -939,11 +1026,15 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
             # the file and nothing else in the output would reveal it.
             "ecc_per_coil": (args.ecc_extrapolation
                              if args.ecc_per_coil else None),
+            # brick = original brick-wall reference (rings: +-40 Hz sidebands);
+            # smooth = taper + phase model. Changes every number in the file.
+            "ecc_reference": getattr(args, "ecc_reference", "brick"),
             # HSVD residual-water removal. Recorded because, like ECC placement,
             # it changes every fitted number near the water-adjacent metabolites.
             "remove_water": (
                 {"method": "hsvd", "cutoff_hz": args.water_cutoff_hz,
-                 "order": args.water_order}
+                 "order": args.water_order,
+                 "fit": getattr(args, "water_fit", WATER_DEFAULT_FIT)}
                 if getattr(args, "remove_water", False) else None),
             "prewhiten": bool(args.prewhiten),
         },

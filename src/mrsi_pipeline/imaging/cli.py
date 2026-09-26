@@ -102,6 +102,10 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+class _KeepExisting(Exception):
+    """Internal: a recon-written panel CE is already in place."""
+
+
 def _resolve_inputs(args):
     """Return (pfile, t1_dir, phase_dir) from explicit paths or exam discovery.
 
@@ -223,31 +227,30 @@ def main(argv: list[str] | None = None) -> int:
     # effort, like panel E: a failure must not lose the panels that succeeded.
     if labels is not None and not args.no_panel_ce:
         from ..io.config import detect_scan_id
+        from .render import find_panel_ce
         scan_id = (args.scan_id or (detect_scan_id(args.data_dir) if args.data_dir else None)
                    or args.exam or "scan")
+        existing = find_panel_ce(args.out_dir, scan_id, args.exam)
         try:
-            import numpy as np
-
-            from ..recon.neff import spatial_noise
+            if existing is not None:
+                # The recon writes CE from the FIDs it actually fitted (ECC, water
+                # removal); a plain re-reconstruction here must not replace it.
+                print(f"# panel C+E: keeping the recon's {existing}", file=sys.stderr)
+                raise _KeepExisting
             from ..recon.recon import reconstruct
-            from ..recon.spectra import _positions, spectral_grid
-            from .figures import render_spectra_on_seg
-            from .render import figures_dir
+            from .render import figures_dir, render_panel_ce
 
             res = reconstruct(pfile)
-            fids = res.fids()
-            noise = spatial_noise(fids, res.layout.spectral_width)
-            ppm, spectra = spectral_grid(
-                fids, sw=res.layout.spectral_width, hzppm=res.hzppm,
-                noise_sd=np.sqrt(noise.variance))
-            fig, _ = render_spectra_on_seg(
-                t1, labels, geom, _positions(res.label_grid()), ppm, spectra)
+            fig = render_panel_ce(t1, labels, geom, res.fids(), res.label_grid(),
+                                  sw=res.layout.spectral_width, hzppm=res.hzppm)
             out_ce = figures_dir(args.out_dir, args.exam, scan_id) / f"{scan_id}_panelCE.png"
             out_ce.parent.mkdir(parents=True, exist_ok=True)
             fig.savefig(out_ce, dpi=150)
             import matplotlib.pyplot as plt
             plt.close(fig)
             print(f"wrote {out_ce}", file=sys.stderr)
+        except _KeepExisting:
+            pass
         except Exception as exc:  # noqa: BLE001 - best effort, never fail the run
             print(f"# panel C+E skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
 

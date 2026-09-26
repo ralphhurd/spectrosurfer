@@ -44,12 +44,21 @@
 
 <section>
   <h2>MRSI fits</h2>
-  {% if s.mrsi_fits %}
-  <ul class="fits">
-    {% for scan in s.mrsi_fits %}
-    <li><a href="/results/{{ scan }}">{{ scan }}</a></li>
-    {% endfor %}
-  </ul>
+  {% if mrsi %}
+  {% for m in mrsi %}
+  <div class="mrsi-fit">
+    <p><a href="/results/{{ m.scan }}"><strong>{{ m.scan }}</strong></a> — sub-voxel results
+      {% if m.regional_csv %} · <a href="/table?path={{ m.regional_csv|urlencode }}&back={{ s.base|urlencode }}">regional results</a>{% endif %}</p>
+    {% if m.regions %}
+    <ul class="fits">
+      {% for name, path in m.regions %}
+      <li><a href="/file?path={{ path|urlencode }}">{{ name }}.pdf</a>
+          <a class="dl" href="/file?path={{ path|urlencode }}&download=true">⬇</a></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="empty">No regional fits for this acquisition.</p>{% endif %}
+  </div>
+  {% endfor %}
   {% else %}<p class="empty">No MRSI fits.</p>{% endif %}
 </section>
 
@@ -66,6 +75,15 @@
     {% endfor %}
   </ul>
   {% elif not has_svs_csv %}<p class="empty">No single-voxel fits.</p>{% endif %}
+  {% if svs_compositions %}
+  <p class="sub">Tissue composition</p>
+  <ul class="fits">
+    {% for name, path in svs_compositions %}
+    <li><a href="/table?path={{ path|urlencode }}&back={{ s.base|urlencode }}">{{ name }}</a>
+        <a class="dl" href="/file?path={{ path|urlencode }}&download=true">⬇</a></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
 </section>
 
 <section>

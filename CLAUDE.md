@@ -10,6 +10,12 @@ re-litigated without new data** — several were expensive to establish and one
 Start in plan mode. Ask about functional requirements; use judgement on
 implementation details.
 
+**Open work (2026-09-24):** `--ecc-reference smooth` and joint-fit HSVD
+(`--remove-water`) are now the recon DEFAULTS, pending the LCModel comparison —
+read
+[`docs/session-notes/2026-09-23-ecc-reference-and-hsvd.md`](docs/session-notes/2026-09-23-ecc-reference-and-hsvd.md)
+before touching `recon/ecc.py` or `recon/water_removal.py`.
+
 ## What this is
 
 Analysis pipeline for the CNI MRSI / AC-DC shim pilot. Joins per-structure

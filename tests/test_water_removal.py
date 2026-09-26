@@ -60,3 +60,29 @@ def test_cutoff_controls_what_counts_as_water():
     eat = remove_water(fid, sw, cutoff_hz=300.0)
     assert _peak(keep, sw, 200.0) > 0.9 * _peak(fid, sw, 200.0)
     assert _peak(eat, sw, 200.0) < 0.5 * _peak(fid, sw, 200.0)
+
+
+def test_joint_fit_does_not_eat_a_line_next_to_the_water():
+    """Real signal near the water (NAA's 4.38 ppm CH sits ~40 Hz upfield) must
+    keep its own term. The old water-only ('kept') fit projected it onto the
+    water basis and subtracted it -- the 4.2-4.4 ppm undershoot."""
+    sw, n = 5000.0, 2048
+    t = np.arange(n) / sw
+    water = 100.0 * np.exp(-t / 0.03)
+    near = 3.0 * np.exp(2j * np.pi * 42.0 * t) * np.exp(-t / 0.08)   # inside the 50 Hz band
+    far = 10.0 * np.exp(2j * np.pi * 345.0 * t) * np.exp(-t / 0.10)
+    fid = water + near + far
+    joint = remove_water(fid, sw, fit="joint", cutoff_hz=30.0)
+    kept = remove_water(fid, sw, fit="kept", cutoff_hz=30.0)
+    # water goes either way, the far metabolite stays either way
+    for clean in (joint, kept):
+        assert _peak(clean, sw, 0.0) < 0.05 * _peak(fid, sw, 0.0)
+        assert _peak(clean, sw, 345.0) > 0.9 * _peak(fid, sw, 345.0)
+    # the near line survives the joint fit
+    assert _peak(joint, sw, 42.0) > 0.8 * _peak(near, sw, 42.0)
+
+
+def test_unknown_fit_is_rejected():
+    fid, *_ = _fid()
+    with pytest.raises(ValueError, match="unknown HSVD fit"):
+        hsvd_water(fid, 5000.0, fit="wishful")

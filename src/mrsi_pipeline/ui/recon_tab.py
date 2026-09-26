@@ -272,6 +272,30 @@ class ReconTab(QWidget):
         )
         form.addRow("  extrapolation", self.ecc_extrapolation)
 
+        # (label shown, value passed as --ecc-reference)
+        self._ecc_reference_items = [
+            ("brick-wall 40 Hz (original)", "brick"),
+            ("smooth (taper + phase model)", "smooth"),
+        ]
+        self.ecc_reference = QComboBox()
+        self.ecc_reference.addItems([label for label, _ in self._ecc_reference_items])
+        self.ecc_reference.setCurrentIndex(1)   # smooth: the default since 2026-09-24
+        self.ecc_reference.setToolTip(
+            "How ECC gets the water phase it removes. Applies to every ECC stage "
+            "that is switched on (per-coil, post-zero-fill, acquired grid).\n\n"
+            "brick-wall 40 Hz (original): the phase of a brick-wall low-passed "
+            "water. Its sharp edge rings, and the ringing is stamped onto every "
+            "signal as ~1.5-2 % sidebands at +-40 Hz -- around water (5.0 and "
+            "4.4 ppm) and around every metabolite. SAGE does not show them.\n\n"
+            "smooth: a raised-cosine low-pass (no ringing, no sidebands). The "
+            "combined-signal stages use a smooth per-voxel model of the phase "
+            "(constant + frequency offset + 1-100 ms eddy-current terms); the "
+            "per-coil stage keeps the raw tapered phase, because a single coil's "
+            "water is too noisy -- and in CSF-nulled voxels too beat-ridden -- for "
+            "the model. Tracks SAGE at least as well; N_eff higher on troy_3t2 "
+            "and testcsi35. Changes every fitted number.")
+        form.addRow("  water reference", self.ecc_reference)
+
         self.ecc_check = QCheckBox("ECC on the acquired grid (before zero-fill)")
         self.ecc_check.setToolTip(
             "The physical correction. Measured inert on both available studies, "
@@ -356,20 +380,25 @@ class ReconTab(QWidget):
         form.addRow(self.prewhiten_check)
 
         self.remove_water_check = QCheckBox("Remove residual water (HSVD)")
-        self.remove_water_check.setChecked(False)
+        self.remove_water_check.setChecked(True)
         self.remove_water_check.setToolTip(
-            "Opt-in HSVD residual-water removal: model the water and subtract its "
-            "full complex lineshape (absorptive base + dispersive wing) before "
-            "fitting. OFF by default — the pipeline's ECC (per-coil + post-ZF) "
-            "already removes most of the residual-water dispersion; HSVD trims the "
-            "remaining wing but adds noise and can over-subtract. It recovers a few "
-            "CSF-edge voxels on higher-residual designs. Applies to the "
-            "single-voxel path too (after PWS)."
+            "HSVD residual-water removal: model the water and subtract its full "
+            "complex lineshape (absorptive base + dispersive wing) before fitting. "
+            "ON by default since 2026-09-24; uncheck to reproduce earlier runs "
+            "(passes --no-remove-water). Applies to the single-voxel path too "
+            "(after PWS).\n\n"
+            "The water amplitudes are fitted jointly with every other HSVD "
+            "component (since 2026-09-23), so real signal near the water -- "
+            "NAA at 4.38 ppm -- is no longer subtracted with it. The older "
+            "water-only fit over-subtracted at 4.2-4.4 ppm; mrsi-recon "
+            "--water-fit kept reproduces it."
         )
         form.addRow(self.remove_water_check)
 
         self.fermi_check.toggled.connect(self._sync_enabled)
         self.ecc_zf_check.toggled.connect(self._sync_enabled)
+        self.ecc_check.toggled.connect(self._sync_enabled)
+        self.ecc_per_coil_check.toggled.connect(self._sync_enabled)
         self._sync_enabled()
         return box
 
@@ -443,6 +472,11 @@ class ReconTab(QWidget):
         for w in (self.fermi_diameter, self.fermi_transition, self.fermi_legacy):
             w.setEnabled(self.fermi_check.isChecked())
         self.ecc_extrapolation.setEnabled(self.ecc_zf_check.isChecked())
+        # The reference applies to whichever ECC stage runs, so it is live
+        # while any of them is on.
+        self.ecc_reference.setEnabled(
+            self.ecc_zf_check.isChecked() or self.ecc_check.isChecked()
+            or self.ecc_per_coil_check.isChecked())
 
     # --- inputs ----------------------------------------------------------
 
@@ -705,6 +739,8 @@ class ReconTab(QWidget):
             "ecc_zf": self.ecc_zf_check.isChecked(),
             "ecc": self.ecc_check.isChecked(),
             "ecc_extrapolation": self.ecc_extrapolation.currentText(),
+            "ecc_reference": self._ecc_reference_items[
+                self.ecc_reference.currentIndex()][1],
             "prewhiten": self.prewhiten_check.isChecked(),
             "ecc_per_coil": self.ecc_per_coil_check.isChecked(),
             "ecc_lipid": self.ecc_lipid_check.isChecked(),
@@ -735,6 +771,10 @@ class ReconTab(QWidget):
             self.workers_spin.setValue(int(values["workers"]))
         if values.get("ecc_extrapolation"):
             self.ecc_extrapolation.setCurrentText(values["ecc_extrapolation"])
+        if values.get("ecc_reference"):
+            for i, (_, value) in enumerate(self._ecc_reference_items):
+                if value == values["ecc_reference"]:
+                    self.ecc_reference.setCurrentIndex(i)
         self._sync_enabled()
 
     # --- run -------------------------------------------------------------
@@ -787,10 +827,12 @@ class ReconTab(QWidget):
             argv.append("--no-ecc-per-coil")
         if settings.get("ecc_lipid"):
             argv += ["--ecc-lipid-limit", str(settings["ecc_lipid_ratio"])]
-        # Opt-in (default OFF), so the box speaks only when checked.
-        if settings.get("remove_water", False):
-            argv.append("--remove-water")
+        # Default ON in the CLI, so the box must speak both ways: unchecked has
+        # to pass the negative flag or it would silently mean "on".
+        argv.append("--remove-water" if settings.get("remove_water", True)
+                    else "--no-remove-water")
         argv += ["--ecc-extrapolation", settings["ecc_extrapolation"],
+                 "--ecc-reference", settings.get("ecc_reference", "brick"),
                  "--workers", str(settings["workers"])]
         if settings["reuse"]:
             argv.append("--reuse")
@@ -833,7 +875,7 @@ class ReconTab(QWidget):
             argv += ["--basis", self.basis_edit.text().strip()]
         if self.svs_ecc_check.isChecked():
             argv.append("--ecc-per-frame")
-        # HSVD water removal box is shared with the grid path; opt-in (default OFF).
+        # HSVD water removal box is shared with the grid path (checked by default).
         if self.remove_water_check.isChecked():
             argv.append("--remove-water")
         return argv

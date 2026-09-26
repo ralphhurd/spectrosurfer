@@ -199,3 +199,60 @@ def test_the_svs_button_can_request_legacy_per_frame_ecc(qtbot, tmp_path):
     # and turning the GRID box off must not disturb it
     tab.ecc_per_coil_check.setChecked(False)
     assert "--ecc-per-frame" in tab.build_svs_argv()
+
+
+def test_ecc_reference_defaults_to_smooth_and_passes_brick_when_chosen(qtbot, tmp_path):
+    """The water-reference choice reaches mrsi-recon and round-trips settings."""
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+    from mrsi_pipeline.recon.cli import build_parser
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.data_dir_edit.setText(str(tmp_path))
+    argv = tab.build_argv()
+    assert argv[argv.index("--ecc-reference") + 1] == "smooth"
+    assert build_parser().parse_args(argv).ecc_reference == "smooth"
+
+    tab.ecc_reference.setCurrentIndex(0)
+    argv = tab.build_argv()
+    assert argv[argv.index("--ecc-reference") + 1] == "brick"
+    assert build_parser().parse_args(argv).ecc_reference == "brick"
+
+    saved = tab.settings()
+    other = ReconTab()
+    qtbot.addWidget(other)
+    other.apply_settings(saved)
+    assert other.settings()["ecc_reference"] == "brick"
+
+
+def test_ecc_reference_is_disabled_only_when_no_ecc_stage_runs(qtbot):
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    assert tab.ecc_reference.isEnabled()
+    for box in (tab.ecc_zf_check, tab.ecc_check, tab.ecc_per_coil_check):
+        box.setChecked(False)
+    assert not tab.ecc_reference.isEnabled()
+    tab.ecc_per_coil_check.setChecked(True)
+    assert tab.ecc_reference.isEnabled()
+
+
+def test_figures_tab_shows_the_recons_panel_ce(qtbot, tmp_path):
+    """Panel CE written by the recon appears as a 'Panel CE' page."""
+    import pytest
+    from mrsi_pipeline.ui.imaging_tab import ImagingTab, _imaging_available
+    if not _imaging_available():
+        pytest.skip("imaging extra not installed")
+    from PySide6.QtGui import QImage
+
+    figs = tmp_path / "20099_figures"; figs.mkdir()
+    img = QImage(8, 8, QImage.Format_RGB32); img.fill(0)
+    img.save(str(figs / "demo_8_1_panelCE.png"))
+    tab = ImagingTab()
+    qtbot.addWidget(tab)
+    tab.output_root_getter = lambda: tmp_path
+    tab.exam_edit.setText("20099")
+    tab._selected_scan_id = "demo_8_1"
+    assert tab._panel_ce_page() is not None
+    assert str(tab._ce_source).endswith("demo_8_1_panelCE.png")

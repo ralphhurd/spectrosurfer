@@ -67,3 +67,7 @@ details.jobs { margin-top: .8rem; font-size: .85rem; }
 details.jobs ul { margin: .4rem 0; padding-left: 1.2rem; }
 .st { font-weight: 600; }
 .st-done { color: #2e7d32; } .st-failed { color: #c62828; } .st-running { color: #b5850b; } .st-queued { color: var(--muted); }
+
+.mrsi-fit { margin: .2rem 0 .8rem; }
+.mrsi-fit p { margin: .2rem 0; }
+p.sub { color: #5a5a5a; font-size: .85rem; margin: .6rem 0 .1rem; }

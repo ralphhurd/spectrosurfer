@@ -88,6 +88,10 @@ class ImagingTab(QWidget):
         self.labels_getter = None
         self._labels_key = None
         self._labels = None
+        #: Live-rendered panel CE, cached by (P-file, labels) — it needs a plain
+        #: reconstruction of the P-file, so it is not redone on display toggles.
+        self._ce_key = None
+        self._ce_fig = None
         self._auto_wl = (300.0, 600.0)
         self._vol_key = None
         self._vols = None  # cached (geom, t1, phase, magnitude)
@@ -457,6 +461,8 @@ class ImagingTab(QWidget):
         # phase map, not segmented yet) and must not read as a silent failure.
         drawn = ["A", "D"] + (["B"] if result.figB is not None else []) \
             + (["E"] if result.figE is not None else [])
+        if self._ce_source is not None:
+            drawn.append("CE")
         text = "Rendered " + ", ".join(sorted(drawn))
         if result.figB is not None:
             text += " + phase stats"
@@ -546,6 +552,12 @@ class ImagingTab(QWidget):
                           if self.fig_tabs.tabText(i) == "Panel D"),
                          self.fig_tabs.count())
             self.fig_tabs.insertTab(index, panel_c, "Panel C")
+        panel_ce = self._panel_ce_page()
+        if panel_ce is not None:
+            index = next((i for i in range(self.fig_tabs.count())
+                          if self.fig_tabs.tabText(i) == "Panel E"), None)
+            index = self.fig_tabs.count() if index is None else index + 1
+            self.fig_tabs.insertTab(index, panel_ce, "Panel CE")
         if result.stats is not None:
             self.fig_tabs.addTab(self._stats_table(result.stats), "Phase stats")
         # Stay on the panel the user was viewing across a re-render.
@@ -615,14 +627,16 @@ class ImagingTab(QWidget):
             self._replace_panel_c()
 
     def _replace_panel_c(self) -> None:
-        """Rebuild just the Panel C sub-tab for the current selection."""
-        for i in range(self.fig_tabs.count()):
-            if self.fig_tabs.tabText(i) == "Panel C":
-                self.fig_tabs.removeTab(i)
-                break
-        page = self._panel_c_page()
-        if page is not None:
-            self.fig_tabs.addTab(page, "Panel C")
+        """Rebuild the Panel C and Panel CE sub-tabs for the current selection."""
+        for name, builder in (("Panel C", self._panel_c_page),
+                              ("Panel CE", self._panel_ce_page)):
+            for i in range(self.fig_tabs.count()):
+                if self.fig_tabs.tabText(i) == name:
+                    self.fig_tabs.removeTab(i)
+                    break
+            page = builder()
+            if page is not None:
+                self.fig_tabs.addTab(page, name)
 
     def _panel_c_page(self):
         """A scrollable view of the recon's panel C, or ``None`` if not drawn.
@@ -634,6 +648,90 @@ class ImagingTab(QWidget):
         if not path or not Path(path).exists():
             return None
 
+        from PySide6.QtGui import QPixmap
+        from PySide6.QtWidgets import QScrollArea
+
+        pixmap = QPixmap(str(path))
+        if pixmap.isNull():
+            return None
+        label = QLabel()
+        label.setPixmap(pixmap)
+        label.setScaledContents(False)
+        area = QScrollArea()
+        area.setWidget(label)
+        area.setWidgetResizable(False)
+        return area
+
+    #: What the Panel CE tab is showing: a recon PNG path, a live figure, or None.
+    _ce_source = None
+
+    def _panel_ce_path(self):
+        """The recon's panel CE for the chosen fit (or this study), if written."""
+        from ..imaging.render import find_panel_ce
+
+        root = self.output_root_getter() if self.output_root_getter else None
+        if not root:
+            return None
+        exam = (self.exam_edit.text().strip()
+                or (self._exam.exam if self._exam else None))
+        if self._selected_scan_id:
+            return find_panel_ce(root, scan_id=self._selected_scan_id, exam=exam)
+        return find_panel_ce(root, exam=exam)
+
+    def _panel_ce_live(self):
+        """Render panel CE from the P-file when the recon has not written one.
+
+        Needs the labels (as panel E does) and a plain reconstruction of the
+        selected acquisition's P-file (a few seconds, no LCModel), cached by
+        (P-file, labels). Best-effort: any failure just means no CE tab.
+        """
+        labels = self._load_labels()
+        ex = self._exam
+        if labels is None or ex is None or not ex.pfile or self._vols is None:
+            return None
+        key = (str(ex.pfile), self._labels_key)
+        if key == self._ce_key:
+            return self._ce_fig
+        try:
+            from ..imaging.render import render_panel_ce
+            from ..recon.recon import reconstruct
+
+            geom, t1, _, _ = self._vols
+            res = reconstruct(ex.pfile)
+            fig = render_panel_ce(t1, labels, geom, res.fids(), res.label_grid(),
+                                  sw=res.layout.spectral_width, hzppm=res.hzppm)
+        except Exception:
+            fig = None
+        self._ce_key, self._ce_fig = key, fig
+        return fig
+
+    def _panel_ce_page(self):
+        """The Panel CE tab: the recon's PNG (the spectra actually fitted) when
+        present, else a live render; ``None`` when the study is not segmented."""
+        path = self._panel_ce_path()
+        if path and Path(path).exists():
+            self._ce_source = Path(path)
+            return self._image_page(path)
+        fig = self._panel_ce_live()
+        self._ce_source = fig
+        if fig is None:
+            return None
+        from matplotlib.backends.backend_qtagg import (
+            FigureCanvasQTAgg,
+            NavigationToolbar2QT,
+        )
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        canvas = FigureCanvasQTAgg(fig)
+        canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        canvas.setMinimumSize(480, 360)
+        lay.addWidget(NavigationToolbar2QT(canvas, page))
+        lay.addWidget(canvas, stretch=1)
+        return page
+
+    @staticmethod
+    def _image_page(path):
+        """A scrollable view of a rendered PNG, or ``None`` if it will not load."""
         from PySide6.QtGui import QPixmap
         from PySide6.QtWidgets import QScrollArea
 
@@ -681,7 +779,7 @@ class ImagingTab(QWidget):
             panel_c = None
         written = save_all(self._result, d, self._geom, export_editable=True,
                            show_subvoxels=self._show_subvoxels, exam=exam,
-                           panel_c=panel_c)
+                           panel_c=panel_c, panel_ce=self._ce_source)
         # Remember the *base* folder chosen (the GUI_out), so the segmentation CSV
         # lands there as a sibling of <exam>_figures/, not inside it.
         self.last_export_dir = d

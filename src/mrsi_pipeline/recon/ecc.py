@@ -45,19 +45,126 @@ DEFAULT_WATER_FLOOR = 0.02
 
 Extrapolation = Literal["hold", "linear", "none"]
 
+#: How the reference phase is obtained.
+#:
+#: * ``"brick"`` -- **the default, for now.** Brick-wall low-pass at
+#:   ``lowpass_hz`` and the raw ``unwrap(arg W)`` up to the hold point. This is
+#:   the original implementation, tuned against SAGE.
+#: * ``"smooth"`` -- raised-cosine low-pass (flat to 0.6x, zero by 1.5x
+#:   ``lowpass_hz``) and a **smooth phase model** fitted to it (see
+#:   :func:`phase_model`).
+#: * ``"taper"`` -- the raised-cosine low-pass with the raw ``unwrap(arg W)``
+#:   and the usual hold/extrapolation: brick-wall's behaviour minus the ringing.
+#:   This is what the ``smooth`` recon uses for the **per-coil** stage.
+#:
+#: ⚠️ Why per-coil is ``taper`` and not ``smooth`` (RH, troy_3t2 8_2 voxels
+#: (17,17) and (23,17), 2026-09-23). A single coil's residual water is noisy,
+#: and in CSF-nulled voxels it beats (two compartments, a null ~55 ms in). The
+#: phase model then misfits differently coil by coil, the coils are combined
+#: carrying different phase trajectories, and the sum shows a high-frequency
+#: ripple across 3.7-4.6 ppm -- the artefact first seen with CSF-null residual
+#: water. Applying the model only to the COMBINED signal (post-zero-fill, or
+#: acquired-grid) and the raw tapered phase per coil removes it: 0 of 315
+#: sub-voxels flagged on either troy series, against 1 with ``smooth``
+#: everywhere and ~50 with brick-wall (its +-40 Hz sidebands).
+#:
+#: ⚠️ Why ``smooth`` exists (RH/2026-09-23, troy_3t2 + testcsi35 + the SAGE
+#: fixtures). The brick-wall edge rings: the reference phase carries a
+#: ~0.05 rad oscillation AT the cutoff frequency, and applying ``exp(-i phi)``
+#: stamps that onto every signal as phase modulation -- symmetric sidebands at
+#: +-``lowpass_hz`` around water AND every metabolite, ~1.5-2 % each. Moving the
+#: cutoff moves them (25/40/60/80 Hz -> 26/42/63/81 Hz); without ECC they are
+#: absent. SAGE's own correction has ~0.003 rad there. They were first taken
+#: for gradient-vibration sidebands and are what HSVD water removal was
+#: over-fitting at 4.4 ppm. ``smooth`` removes them, tracks SAGE at least as
+#: well (<20 ms 0.052 vs 0.056 rad; 20-80 ms 0.22 vs 0.27 on the zf fixture),
+#: and decorrelates noise at least as much (fixture N_eff 80 vs 68 of 81).
+ReferenceKind = Literal["brick", "taper", "smooth"]
+DEFAULT_REFERENCE: ReferenceKind = "brick"
+#: Raised-cosine edges, as fractions of ``lowpass_hz``.
+TAPER_START, TAPER_STOP = 0.6, 1.5
+#: Decay constants (ms) of the exponential terms in the phase model. Eddy
+#: currents on a clinical system span roughly 1-100 ms; a fixed dictionary keeps
+#: the fit linear, so it is fast and cannot fail to converge.
+PHASE_MODEL_TAUS_MS = (1.0, 3.0, 10.0, 30.0, 100.0)
+
 
 def water_reference(
-    fid: np.ndarray, sw: float, lowpass_hz: float = DEFAULT_LOWPASS_HZ
+    fid: np.ndarray, sw: float, lowpass_hz: float = DEFAULT_LOWPASS_HZ,
+    shape: Literal["brick", "taper"] = "brick",
 ) -> np.ndarray:
     """Isolate residual water by low-passing about the carrier.
 
     ``fid`` may be any shape with time last. Residual water sits at the carrier
     in this acquisition (measured: +1.2 Hz), so no demodulation is needed.
+    ``shape="taper"`` uses a raised-cosine edge instead of a brick wall, so the
+    reference does not ring at the cutoff (see :data:`ReferenceKind`).
     """
     n = fid.shape[-1]
-    freqs = np.fft.fftfreq(n, 1.0 / sw)
+    freqs = np.abs(np.fft.fftfreq(n, 1.0 / sw))
     spectrum = np.fft.fft(fid, axis=-1)
-    return np.fft.ifft(np.where(np.abs(freqs) < lowpass_hz, spectrum, 0.0), axis=-1)
+    if shape == "brick":
+        window = (freqs < lowpass_hz).astype(float)
+    elif shape == "taper":
+        lo, hi = TAPER_START * lowpass_hz, TAPER_STOP * lowpass_hz
+        window = np.where(freqs <= lo, 1.0, np.where(
+            freqs >= hi, 0.0, 0.5 * (1.0 + np.cos(np.pi * (freqs - lo) / (hi - lo)))))
+    else:
+        raise ValueError(f"unknown low-pass shape {shape!r}")
+    return np.fft.ifft(spectrum * window, axis=-1)
+
+
+def phase_model(
+    water: np.ndarray,
+    sw: float,
+    *,
+    floor: float = DEFAULT_WATER_FLOOR,
+    taus_ms: tuple[float, ...] = PHASE_MODEL_TAUS_MS,
+    extrapolation: Extrapolation = "linear",
+) -> np.ndarray:
+    """A smooth model of ``unwrap(arg W)``, per voxel, shaped like ``water``.
+
+    ``phi(t) = a0 + a1*t + sum_k b_k exp(-t/tau_k)``, fitted by least squares
+    weighted by ``|W|^2`` over each voxel's own reliable stretch (from its water
+    peak until ``|W|`` falls below ``floor`` of that peak), then evaluated over
+    the whole FID. The exponentials carry the eddy currents, ``a1`` the voxel's
+    frequency offset, so past the data the model *is* a linear continuation.
+
+    The model cannot represent an oscillation, so truncation ringing and noise in
+    the reference do not reach the correction. ``extrapolation="hold"`` freezes
+    the model at the end of the reliable stretch instead of continuing it.
+    """
+    water = np.asarray(water)
+    shape = water.shape
+    flat = water.reshape(-1, shape[-1])
+    n = shape[-1]
+    t = np.arange(n) / sw
+    basis = np.column_stack(
+        [np.ones(n), t] + [np.exp(-t / (tau / 1000.0)) for tau in taus_ms])
+    phase = np.unwrap(np.angle(flat), axis=-1)
+    magnitude = np.abs(flat)
+    out = np.empty_like(phase)
+    min_points = basis.shape[1] + 4
+    for i in range(flat.shape[0]):
+        m = magnitude[i]
+        peak = m.max()
+        if not peak > 0:
+            out[i] = phase[i]
+            continue
+        start = int(np.argmax(m))
+        below = np.flatnonzero(m[start:] < floor * peak)
+        end = start + (int(below[0]) if below.size else n - start)
+        end = int(np.clip(end, min_points, n))
+        weights = m[:end] ** 2
+        a = basis[:end] * weights[:, None]
+        gram = a.T @ basis[:end]
+        gram += 1e-12 * np.trace(gram) * np.eye(gram.shape[0])
+        coef = np.linalg.solve(gram, a.T @ phase[i, :end])
+        model = basis @ coef
+        if extrapolation == "hold" and end < n:
+            model[end:] = model[end - 1]
+        out[i] = model
+    return out.reshape(shape)
 
 
 def water_hold_index(
@@ -86,8 +193,12 @@ def ecc_phase(
     extrapolation: Extrapolation = "linear",
     hold_index: int | None = None,
     floor: float = DEFAULT_WATER_FLOOR,
+    reference: ReferenceKind = DEFAULT_REFERENCE,
 ) -> np.ndarray:
     """The phase to remove, shaped like ``fid``.
+
+    ``reference`` selects the brick-wall + raw-phase original or the smooth
+    taper + phase-model reference; see :data:`ReferenceKind`.
 
     ``extrapolation`` governs behaviour once water has decayed:
 
@@ -103,8 +214,16 @@ def ecc_phase(
       to what SAGE appears to do late in the FID, and is what produces the
       pseudo-random tail phase behind the decorrelation in §2.3.
     """
+    if reference == "smooth":
+        if extrapolation not in ("linear", "hold", "none"):
+            raise ValueError(f"unknown extrapolation {extrapolation!r}")
+        return phase_model(
+            water_reference(fid, sw, lowpass_hz, shape="taper"), sw,
+            floor=floor, extrapolation=extrapolation)
+    if reference not in ("brick", "taper"):
+        raise ValueError(f"unknown ECC reference {reference!r}")
     return phase_from_water(
-        water_reference(fid, sw, lowpass_hz),
+        water_reference(fid, sw, lowpass_hz, shape=reference),
         extrapolation=extrapolation, hold_index=hold_index, floor=floor,
     )
 
@@ -163,6 +282,9 @@ class ECCSettings:
     lowpass_hz: float = DEFAULT_LOWPASS_HZ
     extrapolation: Extrapolation = "linear"
     floor: float = DEFAULT_WATER_FLOOR
+    #: Brick-wall + raw phase, or taper + smooth phase model. See
+    #: :data:`ReferenceKind` for why the second exists.
+    reference: ReferenceKind = DEFAULT_REFERENCE
     #: Remove only the TIME-VARYING part of the water phase, leaving phi(0) in
     #: place. 🔑 The eddy current is what varies with t; phi(0) is the water's
     #: own zeroth-order phase, which before T1/B1-insensitive suppression was
@@ -456,6 +578,7 @@ def apply_ecc(
         lowpass_hz=settings.lowpass_hz,
         extrapolation=settings.extrapolation,
         floor=settings.floor,
+        reference=settings.reference,
     )
     if settings.lipid_limit is not None and settings.hzppm:
         quality, water, metab = reference_quality(fid, sw, settings.hzppm,

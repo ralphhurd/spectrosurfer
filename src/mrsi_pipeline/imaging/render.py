@@ -135,10 +135,51 @@ def find_panel_c(out_dir: str | Path, scan_id: str | None = None,
     return found[0] if len(found) == 1 else None
 
 
+def find_panel_ce(out_dir: str | Path, scan_id: str | None = None,
+                  exam: str | None = None) -> Path | None:
+    """Locate a panel CE (spectra over the segmentation) for this study.
+
+    Written by the recon, next to its panel C and named by scan id, whenever the
+    study has been segmented; ``mrsi-figures`` writes the same name. Matching is
+    by ``scan_id`` when known; otherwise a single unambiguous match is accepted.
+    """
+    figs = figures_dir(out_dir, exam, scan_id)
+    if scan_id:
+        cand = figs / f"{scan_id}_panelCE.png"
+        return cand if cand.is_file() else None
+    found = sorted(figs.glob("*_panelCE.png"))
+    return found[0] if len(found) == 1 else None
+
+
+def render_panel_ce(t1: Volume, labels: Volume, geom: MRSIGeometry, fids, grid, *,
+                    sw: float, hzppm: float, noise_sd=None, fov: float = 90.0,
+                    title: str | None = None):
+    """**Panel CE** from FIDs: each analysed sub-voxel's spectrum in its grid cell,
+    over the subcortical segmentation, on the MRSI plane.
+
+    One implementation for the recon (its own processed FIDs, so CE shows exactly
+    what was fitted), ``mrsi-figures`` and the GUI's Figures tab. ``fids`` are in
+    ``grid`` raster order (columns the inner loop), as ``ReconResult.fids``.
+    """
+    import numpy as np
+
+    from ..recon.spectra import _positions, spectral_grid
+    from .figures import render_spectra_on_seg
+
+    if noise_sd is None:
+        from ..recon.neff import spatial_noise
+        noise_sd = np.sqrt(spatial_noise(fids, sw).variance)
+    ppm, spectra = spectral_grid(fids, sw=sw, hzppm=hzppm, noise_sd=noise_sd)
+    fig, _ = render_spectra_on_seg(t1, labels, geom, _positions(grid), ppm, spectra,
+                                   fov=fov, title=title)
+    return fig
+
+
 def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
              export_editable: bool = False, show_subvoxels: bool = True,
              dpi: int = 150, exam: str | None = None,
-             panel_c: str | Path | None = None) -> list[Path]:
+             panel_c: str | Path | None = None,
+             panel_ce: object | None = None) -> list[Path]:
     """Write the panel PNGs, phase-stats CSV, and (optionally) editable exports.
 
     Everything goes into an output subdirectory of ``out_dir`` (``<exam>_figures``,
@@ -155,6 +196,9 @@ def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
     not moved**: the recon owns that file, runs without this tool, and may be
     re-run on its own. Nothing is rendered here — panel C needs FIDs, which the
     imaging path never loads.
+
+    ``panel_ce`` is panel CE: either a path to the recon's PNG (copied, like
+    panel C) or a matplotlib figure rendered live (saved), as ``<exam>_panelCE.png``.
     """
     from .export import save_plane_tiff, save_polygons_json, save_rois
     from .grid import CellPolygon, macro_polygons, press_polygon, subvoxel_polygons
@@ -182,6 +226,15 @@ def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
         dest = out / f"{pre}panelC.png"
         if src.resolve() != dest.resolve():
             shutil.copyfile(src, dest)
+        written.append(dest)
+    if panel_ce is not None:
+        dest = out / f"{pre}panelCE.png"
+        if isinstance(panel_ce, (str, Path)):
+            import shutil
+            if Path(panel_ce).resolve() != dest.resolve():
+                shutil.copyfile(panel_ce, dest)
+        else:
+            panel_ce.savefig(dest, dpi=dpi)
         written.append(dest)
 
     if export_editable:

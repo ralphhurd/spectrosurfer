@@ -417,3 +417,106 @@ def test_per_coil_ecc_is_the_default_and_no_flag_turns_it_off():
     assert p.parse_args(base).ecc_per_coil is True
     assert p.parse_args(base + ["--ecc-per-coil"]).ecc_per_coil is True
     assert p.parse_args(base + ["--no-ecc-per-coil"]).ecc_per_coil is False
+
+
+# --- smooth reference (taper + phase model) ------------------------------
+
+
+def _ripple(phase, lo=25.0, hi=100.0, t_max_ms=100.0):
+    """rms of the phase content between lo and hi Hz over the first t_max_ms."""
+    n = int(t_max_ms * SW / 1000)
+    x = phase[..., :n]
+    idx = np.arange(n)
+    trend = np.polynomial.polynomial.polyval(
+        idx, np.polynomial.polynomial.polyfit(idx, x.reshape(-1, n).T, 3)
+    ).reshape(x.shape)
+    spec = np.fft.rfft(x - trend, axis=-1)
+    f = np.fft.rfftfreq(n, 1 / SW)
+    spec[..., (f < lo) | (f > hi)] = 0
+    return np.sqrt((np.fft.irfft(spec, n=n, axis=-1) ** 2).mean(axis=-1))
+
+
+def test_smooth_reference_is_phase_only_and_removes_a_known_drift():
+    fid, drift = _synthetic()
+    out = apply_ecc(fid[None, :], SW, reference="smooth")
+    assert np.allclose(np.abs(out), np.abs(fid), rtol=0, atol=1e-9)
+    # the water's own phase -- eddy-like quadratic drift plus its 3 Hz offset --
+    # is what gets removed, while water is measurable
+    applied = np.unwrap(np.angle(out[0] / fid))
+    t = np.arange(fid.size) / SW
+    water_phase = drift + 2 * np.pi * 3.0 * t
+    early = t * 1000 < 60
+    err = (-applied - water_phase)[early]
+    err -= err[0]
+    assert np.sqrt((err ** 2).mean()) < 0.05
+
+
+def test_brick_reference_rings_at_the_cutoff_and_smooth_does_not():
+    """The brick-wall edge puts a lowpass_hz oscillation into the applied phase.
+
+    That oscillation is what made +-40 Hz sidebands on water and every
+    metabolite (troy_3t2, testcsi35). A broad water line has energy past the
+    cutoff, so truncating it rings; the smooth reference cannot.
+    """
+    n = 2048
+    t = np.arange(n) / SW
+    # ~40 Hz wide with a strong eddy-like chirp, so it has energy past 40 Hz
+    water = 50.0 * np.exp(-t / 0.008) * np.exp(1j * 200.0 * t ** 2)
+    brick = np.unwrap(np.angle(apply_ecc(water[None, :], SW) / water[None, :]))
+    smooth = np.unwrap(np.angle(
+        apply_ecc(water[None, :], SW, reference="smooth") / water[None, :]))
+    assert _ripple(brick)[0] > 0.05
+    assert _ripple(brick)[0] > 2.5 * _ripple(smooth)[0]
+
+
+def test_unknown_reference_is_rejected():
+    fid, _ = _synthetic()
+    with pytest.raises(ValueError, match="unknown ECC reference"):
+        ecc_phase(fid[None, :], SW, reference="wishful")
+
+
+@needs_fixtures
+def test_smooth_reference_tracks_sage_without_the_ripple():
+    """SAGE's own correction has ~0.002 rad at 25-100 Hz; brick-wall has ~0.05.
+
+    Measured 2026-09-23 on the acquired-grid pair: brick 0.061 rad rms vs SAGE
+    over t < 20 ms, smooth 0.052-0.060; ripple brick 0.050, smooth < 0.015.
+    """
+    noecc, ecc = read_sdf(NOECC), read_sdf(ECC)
+    sage = np.unwrap(np.angle(ecc / noecc), axis=-1)
+    out = apply_ecc(noecc, SW, reference="smooth")
+    ours = np.unwrap(np.angle(out / noecc), axis=-1)
+    delta = ours - sage
+    delta -= delta[:, :1]
+    t_ms = np.arange(noecc.shape[-1]) / SW * 1000
+    assert np.sqrt((delta[:, t_ms < 20] ** 2).mean()) < 0.07
+    assert np.median(_ripple(ours)) < 0.02
+    assert np.median(_ripple(sage)) < 0.01
+
+
+def test_taper_reference_is_raw_phase_without_the_ringing():
+    """'taper' = brick-wall's raw-phase behaviour on a raised-cosine low-pass.
+    It is the per-coil stage of the smooth recon."""
+    n = 2048
+    t = np.arange(n) / SW
+    water = 50.0 * np.exp(-t / 0.008) * np.exp(1j * 200.0 * t ** 2)
+    brick = np.unwrap(np.angle(apply_ecc(water[None, :], SW) / water[None, :]))
+    taper = apply_ecc(water[None, :], SW, reference="taper")
+    assert np.allclose(np.abs(taper), np.abs(water[None, :]), rtol=0, atol=1e-9)
+    taper_phase = np.unwrap(np.angle(taper / water[None, :]))
+    assert _ripple(brick)[0] > 2.0 * _ripple(taper_phase)[0]
+
+
+def test_recon_finds_the_base_segmentation_for_a_per_acquisition_scan_id(tmp_path):
+    """Panel CE in the recon uses the study's ONE segmentation (<base>_seg) for a
+    per-acquisition scan id <base>_<ident>, and not a shorter unrelated base."""
+    from mrsi_pipeline.recon.cli import _find_labels
+    from mrsi_pipeline.segmentation.fastsurfer import SEG_RELPATH
+
+    for base in ("troy", "troy_9_18"):
+        p = tmp_path / f"{base}_seg" / base / SEG_RELPATH
+        p.parent.mkdir(parents=True)
+        p.write_bytes(b"")
+    assert _find_labels(tmp_path, "troy_9_18_8_2") == \
+        tmp_path / "troy_9_18_seg" / "troy_9_18" / SEG_RELPATH
+    assert _find_labels(tmp_path, "other_8_2") is None

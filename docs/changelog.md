@@ -5,6 +5,77 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-09-24
+
+### Changed (⚠️ re-baselines MRSI numbers)
+
+- **Defaults: `--ecc-reference smooth` and `--remove-water` (joint HSVD fit) are
+  ON** in `mrsi-recon` and the GUI (Recon + fit). `--ecc-reference brick
+  --no-remove-water` reproduces earlier runs. The GUI's HSVD box is also checked
+  by default, so a GUI single-voxel run gets HSVD too; the `mrsi-svs` CLI default
+  is unchanged (off). Recorded in the manifest as before.
+
+### Added
+
+- **Panel CE everywhere.** `mrsi-recon` now draws panel CE — its own processed
+  (ECC'd, water-removed) spectra over the segmentation — next to panel C whenever
+  the study has been segmented (`<exam>_figures/<scan>_panelCE.png`); it was only
+  ever written by `mrsi-figures`, which the GUI does not run, hence "no CE panel".
+  The GUI Figures tab shows it as **Panel CE** (the recon's PNG for the chosen
+  fit, else a live render from the P-file) and Export writes it
+  (`<exam>_panelCE.png`). `mrsi-figures` keeps a recon-written CE rather than
+  overwriting it. One implementation: `imaging.render.render_panel_ce`.
+- **Web GUI.** Under each MRSI fit, the study page lists its **regional LCModel
+  fit PDFs** (one per region, like the single-voxel PDFs) and a link to the
+  regional results table; the single-voxel section lists the **tissue-composition
+  CSVs**. A new `/table?path=` view renders any CSV in the output tree.
+
+## Unreleased — 2026-09-23
+
+### Found: the ±40 Hz "sidebands" in MRSI are made by our ECC, not the gradients
+
+The brick-wall 40 Hz low-pass that isolates residual water for ECC rings at its
+edge. The ringing (~0.05 rad at 40 Hz in the reference phase) is applied to every
+signal by `exp(-iφ)`, i.e. as phase modulation: symmetric sidebands at ±40 Hz,
+~1.5–2 %, around water (5.0 and 4.4 ppm) **and every metabolite**. Evidence
+(troy_3t2 8_2, testcsi35 s4/s6/s8, SAGE fixtures):
+
+- present on both scanners at the same amplitude; absent with ECC off;
+- the sideband frequency follows the cutoff: 25/40/60/80 Hz → 26/42/63/81 Hz;
+- SAGE's own correction has ~0.003 rad at 25–100 Hz against our 0.050.
+
+They are also what HSVD water removal was over-fitting at 4.2–4.4 ppm.
+
+### Added
+
+- **`--ecc-reference {brick,smooth}`** (`mrsi-recon`; GUI: Recon → "water
+  reference"). `smooth` = raised-cosine low-pass (flat to 24 Hz, zero by 60 Hz)
+  everywhere; the combined-signal stages (post-zero-fill, acquired grid) use a
+  per-voxel smooth phase model φ(t) = a₀ + a₁t + Σ bₖe^(−t/τₖ), τ = 1–100 ms,
+  weighted by |W|² over each voxel's reliable stretch, and the **per-coil** stage
+  keeps the raw tapered phase (`reference="taper"`). Applying the model per coil
+  brought back the high-frequency ripple seen with CSF-nulled residual water
+  (troy 8_2 voxel 17,17): a single coil's water is noisy and beats, the model
+  misfits coil by coil, and the combination carries the disagreement. With the
+  per-coil stage raw, 0 of 315 voxels show it on either troy series (edge voxels
+  such as 23,17 also clean). No sidebands; against
+  SAGE (zf fixture) <20 ms 0.052 vs 0.056 rad, 20–80 ms 0.22 vs 0.27; fixture
+  N_eff 80 vs 68 (of 81). On troy 8_2: N_eff 230 vs 169, wm75 NAA SNR 84 vs 81,
+  acc 55 vs 58. On testcsi35 s4: N_eff 81 vs 75, thal 49 vs 47, put 63 vs 63. **Default stays
+  `brick`** until the LCModel comparison is in; `brick` reproduces previous
+  recons bit-for-bit. Recorded in the manifest as `recon.ecc_reference`.
+- **`--water-fit {joint,kept}`** (`mrsi-recon`, `mrsi-svs`). HSVD water
+  amplitudes are now fitted jointly with every component (standard HSVD) and the
+  kept band is centred on the water's own frequency. The old water-only fit
+  (`kept`) projected nearby real signal — NAA 4.38 ppm, the ECC sidebands — onto
+  the water and removed it: 4.2–4.4 ppm undershoot of −0.12 to −0.48 × NAA.
+  With `joint` the 0.2–4.2 ppm minimum is at noise level (−0.1 to −3.8 σ,
+  against −2.2 to −15.5 σ). ⚠️ This changes `--remove-water` output (opt-in, off
+  by default); `--water-fit kept` reproduces it. Recorded as
+  `recon.remove_water.fit`.
+
+---
+
 ## 0.9.3 — 2026-09-16
 
 ### GUI: segment once, fit the set, pick which to view

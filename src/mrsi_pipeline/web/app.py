@@ -85,12 +85,24 @@ def create_app(data_root: str | Path | None, output_root: str | Path) -> FastAPI
             raise HTTPException(status_code=404, detail="study not found")
         figures = discovery.figure_pngs(output_root, view.figures_dir, base)
         pdfs = discovery.svs_pdfs(output_root, base)
+        comps = discovery.svs_composition_csvs(output_root, base)
+        # Per MRSI fit: its regional LCModel fit PDFs (one per anatomical region)
+        # and the regional metabolite table, offered like the single-voxel PDFs.
+        mrsi = []
+        for scan in view.mrsi_fits:
+            reg = discovery.regional_pdfs(output_root, scan)
+            table = output_root / f"{scan}_regional_results.csv"
+            mrsi.append({"scan": scan,
+                         "regions": [(discovery.region_label(p, scan), rel(p)) for p in reg],
+                         "regional_csv": rel(table) if table.is_file() else None})
         from .jobs import labels_path
         return templates.TemplateResponse(
             request, "study.html",
             {"s": view,
              "figures": [rel(p) for p in figures],
+             "mrsi": mrsi,
              "svs_pdfs": [(p.name, rel(p)) for p in pdfs],
+             "svs_compositions": [(p.name, rel(p)) for p in comps],
              "has_svs_csv": (output_root / f"{base}_svs_results.csv").is_file(),
              "can_compute": study_dir(base) is not None,
              "acquisitions": acquisitions(base),
@@ -184,6 +196,20 @@ def create_app(data_root: str | Path | None, output_root: str | Path) -> FastAPI
             request, "table.html",
             {"title": f"Single-voxel results — {base}",
              "header": header, "rows": rows, "csv": rel(csv_path), "back": base},
+        )
+
+    @app.get("/table", response_class=HTMLResponse)
+    def table(request: Request, path: str = Query(...), back: str = ""):
+        """Any CSV under the output root as a table (regional results, SVS
+        tissue composition), with its own download link."""
+        target = _safe(output_root, path)
+        if target.suffix.lower() != ".csv":
+            raise HTTPException(status_code=404, detail="not a table")
+        header, rows = discovery.read_table(target)
+        return templates.TemplateResponse(
+            request, "table.html",
+            {"title": target.stem, "header": header, "rows": rows,
+             "csv": rel(target), "back": back},
         )
 
     @app.get("/file")

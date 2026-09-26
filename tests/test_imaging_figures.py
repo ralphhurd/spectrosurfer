@@ -214,3 +214,33 @@ def test_server_fallback_prefers_home_over_desktop(tmp_path, monkeypatch):
     monkeypatch.setattr(fastsurfer, "DEFAULT_HOMES",
                         (server, tmp_path / "Desktop" / "FastSurfer"))
     assert fastsurfer.default_home() == server
+
+
+def test_render_panel_ce_from_fids_and_save_all_files_it(tmp_path):
+    """render_panel_ce is the one CE path (recon, mrsi-figures, GUI); save_all
+    writes a live figure or copies the recon's PNG as <exam>_panelCE.png."""
+    from mrsi_pipeline.imaging.render import (FigureResult, find_panel_ce,
+                                              render_panel_ce, save_all)
+    from mrsi_pipeline.grid.reconcile import GridSpec
+
+    vol, geom = _synthetic_scene()
+    labels = Volume(data=np.zeros_like(vol.data, dtype=np.int16), affine=vol.affine)
+    cols = sorted({c for c, _ in geom.analyzed_indices()})
+    rows = sorted({r for _, r in geom.analyzed_indices()})
+    grid = GridSpec(col_min=cols[0], col_max=cols[-1], row_min=rows[0], row_max=rows[-1])
+    n = grid.n_cols * grid.n_rows
+    t = np.arange(4096) / 5000.0
+    fids = np.exp(2j * np.pi * 345 * t)[None, :] * np.ones((n, 1)) \
+        + 0.01 * np.random.default_rng(0).standard_normal((n, 4096))
+    fig = render_panel_ce(vol, labels, geom, fids, grid, sw=5000.0, hzppm=127.76, fov=40)
+
+    import matplotlib.pyplot as plt
+    blank = plt.figure()
+    result = FigureResult(figA=blank, infoA={}, figD=blank, infoD={})
+    written = save_all(result, tmp_path, geom, exam="99", panel_ce=fig)
+    assert (tmp_path / "99_figures" / "99_panelCE.png") in written
+    # a recon PNG is copied under the same name, and found by scan id
+    recon_png = tmp_path / "99_figures" / "scan_4_panelCE.png"
+    recon_png.write_bytes((tmp_path / "99_figures" / "99_panelCE.png").read_bytes())
+    assert find_panel_ce(tmp_path, scan_id="scan_4", exam="99") == recon_png
+    plt.close("all")

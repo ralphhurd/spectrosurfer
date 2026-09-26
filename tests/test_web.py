@@ -110,3 +110,31 @@ def test_missing_study_and_fit_are_404(client):
     assert client.get("/study/nope").status_code == 404
     assert client.get("/results/nope_1").status_code == 404
     assert client.get("/svs/nope").status_code == 404
+
+
+def test_study_page_offers_regional_pdfs_under_each_mrsi_fit(client):
+    r = client.get("/study/demo")
+    assert "demo_8_1_regions/demo_8_1_acc.pdf" in r.text   # regional LCModel fit
+    assert ">acc.pdf<" in r.text                            # labelled by region
+    assert "demo_8_1_regional_results.csv" in r.text        # regional table link
+
+
+def test_study_page_offers_svs_composition_csvs(client):
+    r = client.get("/study/demo")
+    assert "demo_svs1_composition.csv" in r.text
+
+
+def test_table_renders_any_csv_in_the_tree_and_only_csv(client):
+    r = client.get("/table", params={"path": "demo_svs1_composition.csv", "back": "demo"})
+    assert r.status_code == 200 and "gm" in r.text
+    assert client.get("/table", params={"path": "demo_svs/demo_svs1.pdf"}).status_code == 404
+    assert client.get("/table", params={"path": "../../etc/passwd"}).status_code == 404
+
+
+def test_exam_named_panel_ce_from_a_gui_export_is_listed(out_tree):
+    from mrsi_pipeline.web.discovery import figure_pngs
+    figs = out_tree / "20099_figures"
+    (figs / "demo_8_1_panelCE.png").unlink()
+    (figs / "20099_panelCE.png").write_bytes(PNG)
+    names = [p.name for p in figure_pngs(out_tree, "20099_figures", "demo")]
+    assert "20099_panelCE.png" in names
