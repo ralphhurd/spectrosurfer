@@ -80,6 +80,59 @@ WantedBy=multi-user.target
 sudo systemctl enable --now mrsi-web
 ```
 
+### Without sudo: a user service (what svid3 runs)
+
+A **user** unit needs no root. Two things differ from the system unit: it lives
+under `~/.config/systemd/user/`, and it only starts at boot and survives logout
+if **lingering** is on for the account.
+
+`~/.config/systemd/user/mrsi-web.service`:
+
+```ini
+[Unit]
+Description=MRSI-LCModel pipeline web GUI
+After=network-online.target
+
+[Service]
+WorkingDirectory=/home/lcmuser/mrsi-lcmodel-pipeline
+Environment=LCMODEL_BINARY=/home/lcmuser/LCModel/LCModel
+Environment=MRSI_BASIS=/home/lcmuser/basis-sets/slaser_30ms_37c_no_mm_pol_Oct_22.basis
+Environment=FASTSURFER_HOME=/home/lcmuser/FastSurfer
+Environment=PATH=/home/lcmuser/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/lcmuser/.local/bin/uv run --extra web --extra imaging mrsi-web \
+    --data-root /home/lcmuser/MRS_data \
+    --output-root /home/lcmuser/GUI_output \
+    --host 0.0.0.0 --port 8888
+Restart=on-failure
+RestartSec=10
+StandardOutput=append:/home/lcmuser/mrsi-web.log
+StandardError=append:/home/lcmuser/mrsi-web.log
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+loginctl enable-linger "$USER"      # once; Ubuntu lets a user set this for themselves
+systemctl --user daemon-reload
+systemctl --user enable --now mrsi-web
+```
+
+- ⚠️ **Without lingering** the service stops when your last SSH session closes
+  and does not come back after a reboot. Check with
+  `loginctl show-user "$USER" -p Linger` → `Linger=yes`.
+- ⚠️ **Set the three tool paths in the unit.** A service does not read
+  `.cshrc`/`.bashrc`, so the `setenv` lines there never reach it, and jobs
+  launched from the browser would not find LCModel, the basis, or FastSurfer.
+  `--extra imaging` is needed for the same reason: the jobs run recon/segment.
+- **Logs go to `~/mrsi-web.log`**, not the journal: user-unit journals are often
+  not persisted (svid3 reports "No journal files were found"), so
+  `journalctl --user` shows nothing.
+- **After a code deploy:** `systemctl --user restart mrsi-web`. Status:
+  `systemctl --user status mrsi-web`.
+- Stop any hand-started `mrsi-web` first (`pkill -f "mrsi-web --data-root"`), or
+  the service will fail to bind the port.
+
 Put a reverse proxy (nginx/caddy) in front only if you want TLS or a hostname;
 it is not required behind the VPN.
 
