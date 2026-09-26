@@ -5,6 +5,23 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-09-25
+
+### Added
+
+- **`mrsi-prescribe`: ACC slab prescription at the scanner.**
+  - What it does: segments the session's T1 (FastSurfer, about 3 min, cached),
+    applies the ACC slab rule, and writes `<scan>_prescription.png` (a midline
+    sagittal T1 with the slab to copy onto the localizer, plus the in-slab grid)
+    and `<scan>_prescription.json`.
+  - The rule: tilt to the ACC long axis +10°, centre 4 mm above the acc
+    centroid, grid 5 mm posterior. It was derived on 18 subjects' own
+    segmentations: acc N_eff 11.9 → 23.7 on average (worst 1.33×), wm75 1.6×.
+  - It is ACC-dedicated: it gives up most superior-frontal coverage.
+  - New modules: `segmentation/prescribe.py` (geometry and QC, using the
+    pipeline's own lattice and region rules) and `imaging/prescribe_figure.py`.
+  - Operator guide: `docs/prescribe.md`.
+
 ## Unreleased — 2026-09-24
 
 ### Changed (⚠️ re-baselines MRSI numbers)
