@@ -416,6 +416,7 @@ class ReconTab(QWidget):
                 f"Cre+PCr %SD < {g.denom_crlb_limit:g}")
         if g.gm_gate_enabled:
             text += f", gm/(gm+wm) > {g.gm_min:g}"
+        text += f"; fitted-spectrum gate {g.quality_gate}"
         return text
 
     def _fit_box(self) -> QGroupBox:
@@ -844,6 +845,17 @@ class ReconTab(QWidget):
             argv += ["--metab-crlb", str(g.metab_crlb_limit)]
         if g.gm_gate_enabled:
             argv += ["--gm-gate", "--gm-min", str(g.gm_min)]
+        argv += self._quality_gate_argv(g)
+        return argv
+
+    @staticmethod
+    def _quality_gate_argv(g) -> list[str]:
+        """The fitted-spectrum gate flags; nothing for the CLI's own default."""
+        argv = [] if g.quality_gate == "auto" else ["--quality-gate", g.quality_gate]
+        if g.max_fwhm_ppm is not None:
+            argv += ["--max-fwhm", str(g.max_fwhm_ppm)]
+        if g.min_snr is not None:
+            argv += ["--min-snr", str(g.min_snr)]
         return argv
 
     def _series_argv(self) -> list[str]:
@@ -878,6 +890,7 @@ class ReconTab(QWidget):
         # HSVD water removal box is shared with the grid path (checked by default).
         if self.remove_water_check.isChecked():
             argv.append("--remove-water")
+        argv += self._quality_gate_argv(self.gates())
         return argv
 
     def has_single_voxels(self) -> bool:

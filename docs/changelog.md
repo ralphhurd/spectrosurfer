@@ -7,6 +7,26 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-09-25
 
+### Changed (⚠️ new fits may carry blanked rows)
+
+- **Spectral-quality gate on fitted spectra, on by default** (`mrsi-recon` regional
+  results, `mrsi-svs` results; the GUI's "fitted-spectrum gate").
+  - A fitted spectrum with FWHM ≥ max or S/N < min has every value blanked. The row
+    stays, with `fwhm_af`/`snr_af` and new `quality_class`, `quality_pass` and
+    `quality_note` columns saying why.
+  - Thresholds by acquisition class, read from the P-file's series description
+    (`rhs_se_desc`, now `MRSIGeometry.series_desc`):
+    - cortical: 0.048 ppm / 25
+    - subcortical: 0.10 ppm / 8
+    - unrecognised descriptions get the subcortical thresholds, with a note.
+  - Evidence: in the ACC SVS-vs-MRSI comparison, the two poorest spectra inflated
+    GABA 2–3× in both methods.
+  - Flags: `--quality-gate {auto,cortical,subcortical,off}`, `--max-fwhm`,
+    `--min-snr`. `off` reproduces an ungated run byte for byte.
+  - Recorded in the recon manifest as `quality_gate`. The estimator-comparison table
+    stays ungated.
+  - Existing outputs change only when re-fitted.
+
 ### Added
 
 - **`mrsi-prescribe`: ACC slab prescription at the scanner.**

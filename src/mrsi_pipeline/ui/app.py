@@ -143,6 +143,22 @@ class MainWindow(QWidget):
         gate_form.addRow("Cre+PCr %SD <", self.denom_crlb_spin)
         gate_form.addRow(self.gm_gate_check)
         gate_form.addRow("gm/(gm+wm) >", self.gm_min_spin)
+        # Judges FITTED spectra (regional sums, single voxels) by FWHM and S/N;
+        # applied by mrsi-recon / mrsi-svs, so it reaches the Recon tab's argv.
+        from ..io.config import QUALITY_PRESETS
+        c, sc = QUALITY_PRESETS["cortical"], QUALITY_PRESETS["subcortical"]
+        self.quality_gate_combo = QComboBox()
+        for text, mode in (("Auto (from acquisition)", "auto"), ("Cortical", "cortical"),
+                           ("Subcortical", "subcortical"), ("Off", "off")):
+            self.quality_gate_combo.addItem(text, mode)
+        self.quality_gate_combo.setToolTip(
+            f"Blank every value of a fitted spectrum (regional sum or single voxel) "
+            f"that is too broad or too noisy. Cortical: FWHM >= {c[0]:g} ppm or "
+            f"S/N < {c[1]:g}. Subcortical: FWHM >= {sc[0]:g} ppm or S/N < {sc[1]:g}. "
+            f"Auto reads the class from each acquisition's series description "
+            f"(unrecognised -> subcortical).")
+        self._quality_overrides: dict = {}   # max_fwhm / min_snr from a config file
+        gate_form.addRow("fitted-spectrum gate", self.quality_gate_combo)
         # Not a gate: a recon property, but it belongs beside the numbers it scales.
         self.interp_spin = self._spin(0.0, 0.0, 16.0, 0.1)
         self.interp_spin.setSpecialValueText("unknown")
@@ -220,6 +236,9 @@ class MainWindow(QWidget):
             denom_crlb_limit=self.denom_crlb_spin.value(),
             gm_gate_enabled=self.gm_gate_check.isChecked(),
             gm_min=self.gm_min_spin.value(),
+            quality_gate=self.quality_gate_combo.currentData(),
+            max_fwhm_ppm=self._quality_overrides.get("max_fwhm"),
+            min_snr=self._quality_overrides.get("min_snr"),
         )
 
     def current_interp_factor(self) -> float | None:
@@ -238,6 +257,8 @@ class MainWindow(QWidget):
             "denom_crlb": self.denom_crlb_spin.value(),
             "gm_gate": self.gm_gate_check.isChecked(),
             "gm_min": self.gm_min_spin.value(),
+            "quality_gate": self.quality_gate_combo.currentData(),
+            **self._quality_overrides,
         }
         alt = [m.strip() for m in self.alt_edit.text().split(",") if m.strip()]
         if alt:
@@ -278,6 +299,13 @@ class MainWindow(QWidget):
                     spin.setValue(float(d[key]))
             if "gm_gate" in d:
                 self.gm_gate_check.setChecked(bool(d["gm_gate"]))
+            if "quality_gate" in d:
+                i = self.quality_gate_combo.findData(str(d["quality_gate"]))
+                if i < 0:
+                    raise ValueError(f"unknown quality_gate {d['quality_gate']!r}")
+                self.quality_gate_combo.setCurrentIndex(i)
+            self._quality_overrides = {k: float(d[k]) for k in ("max_fwhm", "min_snr")
+                                       if k in d}
         finally:
             self._suspend_rerun = False
 

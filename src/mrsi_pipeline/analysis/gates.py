@@ -8,9 +8,12 @@ the CRLB gate automatically.
 
 from __future__ import annotations
 
+import re
+
+import numpy as np
 import pandas as pd
 
-from ..io.config import Gates
+from ..io.config import QUALITY_GATE_MODES, QUALITY_PRESETS, Gates
 
 #: Regions that override the shared ``tissue_threshold`` with a higher purity
 #: floor. ``wm75`` is the white-matter labels (identical fractions to ``wm``)
@@ -54,3 +57,117 @@ def in_structure(tissue: pd.Series, gates: Gates, region: str | None = None) -> 
     ``wm75`` at 0.75 — instead of the shared ``tissue_threshold``.
     """
     return tissue > (region_min(region, gates) if region else gates.tissue_threshold)
+
+
+# --- spectral-quality gate on fitted spectra --------------------------------
+#
+# Unlike the gates above (per SUB-VOXEL, before combining), this judges a
+# FITTED spectrum -- a regional MRSI sum or a single voxel -- by LCModel's own
+# FWHM and S/N, which are concentration-independent (§3.2, Kreis). A failing
+# spectrum has every value blanked: the linewidth and S/N describe the whole
+# fit, not one metabolite.
+
+#: Value columns blanked on a failing fit (whichever are present).
+GATED_VALUE_COLUMNS = ("ratio_af", "crlb_af", "conc_af", "conc_mM_af")
+
+_SUBCORTICAL_WORDS = {"subcort", "bg", "put", "pal", "ins", "thal", "caud", "hc", "hippo",
+                      "amyg", "striatum"}
+_SUBCORTICAL_STEMS = ("subcort", "thalam", "caudat", "putam", "pallid", "insul",
+                      "hippo", "amygd", "basal", "striat")
+_CORTICAL_WORDS = {"acc", "racc", "dacc", "pgacc", "sgacc", "pcc", "dlpfc", "mpfc", "pfc", "occ"}
+_CORTICAL_STEMS = ("cortic", "frontal", "cingul", "occipit", "pariet", "precun")
+
+
+def acquisition_class(series_desc: str) -> str | None:
+    """``"cortical"`` / ``"subcortical"`` from a series description, else None.
+
+    MRSI protocols say so outright ("MRSI Cortical ...", "L_Subcort_..."); single
+    voxels name their target ("SV ACC", "SV L Thalamus", "SV R BG CHESS").
+    "Subcort" is tested first because it contains "cort". Words split on
+    anything but letters, so a size run into a name ("BG18cubed") still reads.
+    Test/phantom acquisitions ("slaser_null_csf", "13x13_in...") stay None.
+    """
+    d = (series_desc or "").lower()
+    words = set(re.split(r"[^a-z]+", d))
+    if "subcort" in d or words & _SUBCORTICAL_WORDS or any(s in d for s in _SUBCORTICAL_STEMS):
+        return "subcortical"
+    if words & _CORTICAL_WORDS or any(s in d for s in _CORTICAL_STEMS):
+        return "cortical"
+    return None
+
+
+def quality_thresholds(gates: Gates, acq_class: str | None
+                       ) -> tuple[float | None, float | None, str] | None:
+    """``(max_fwhm_ppm, min_snr, label)`` for one fit, or None when the gate is off.
+
+    Order: ``off`` -> None; a forced class; else the acquisition's own class; an
+    UNCLASSIFIED acquisition gets the looser subcortical thresholds (and says
+    so in its label). Explicit ``max_fwhm_ppm`` / ``min_snr`` override the preset.
+    """
+    mode = gates.quality_gate
+    if mode not in QUALITY_GATE_MODES:
+        raise ValueError(f"quality_gate must be one of {QUALITY_GATE_MODES}, not {mode!r}")
+    if mode == "off":
+        return None
+    if mode in QUALITY_PRESETS:
+        cls, label = mode, f"{mode} (forced)"
+    else:
+        cls = acq_class or "subcortical"
+        label = acq_class or "unclassified->subcortical"
+    max_fwhm, min_snr = QUALITY_PRESETS[cls]
+    if gates.max_fwhm_ppm is not None:
+        max_fwhm = gates.max_fwhm_ppm
+    if gates.min_snr is not None:
+        min_snr = gates.min_snr
+    return max_fwhm, min_snr, label
+
+
+def spectrum_failures(fwhm: float, snr: float, max_fwhm: float | None,
+                      min_snr: float | None) -> list[str]:
+    """Why a fitted spectrum fails, or ``[]``. A missing FWHM/S/N fails."""
+    why = []
+    if max_fwhm is not None:
+        if not np.isfinite(fwhm):
+            why.append("no FWHM reported")
+        elif fwhm >= max_fwhm:
+            why.append(f"FWHM {fwhm:.3f} >= {max_fwhm:g}")
+    if min_snr is not None:
+        if not np.isfinite(snr):
+            why.append("no S/N reported")
+        elif snr < min_snr:
+            why.append(f"S/N {snr:g} < {min_snr:g}")
+    return why
+
+
+def apply_spectrum_gate(frame: pd.DataFrame, gates: Gates, classes
+                        ) -> tuple[pd.DataFrame, list[tuple[str, str]]]:
+    """Blank the fits whose spectrum fails; return ``(frame, [(structure, why)])``.
+
+    ``frame`` is a results table with ``structure``, ``fwhm_af`` and ``snr_af``
+    (``lcmodel.regional.summary_frame``). ``classes`` is the acquisition class
+    (one for an MRSI scan) or a ``{structure: class}`` mapping (SVS voxels, each
+    its own acquisition). Adds ``quality_class``, ``quality_pass`` and
+    ``quality_note``; with the gate off, returns ``frame`` untouched and adds
+    nothing, so outputs are byte-identical to an ungated run.
+    """
+    if gates.quality_gate == "off" or frame.empty:
+        return frame, []
+    out = frame.copy()
+    labels, passes, notes, blanked = [], [], [], {}
+    for row in out.itertuples(index=False):
+        cls = classes.get(row.structure) if isinstance(classes, dict) else classes
+        max_fwhm, min_snr, label = quality_thresholds(gates, cls)
+        why = spectrum_failures(float(row.fwhm_af), float(row.snr_af), max_fwhm, min_snr)
+        labels.append(label)
+        passes.append(not why)
+        notes.append("; ".join(why))
+        if why:
+            blanked[row.structure] = f"{label}: " + "; ".join(why)
+    out["quality_class"] = labels
+    out["quality_pass"] = passes
+    out["quality_note"] = notes
+    fail = ~out["quality_pass"]
+    for col in GATED_VALUE_COLUMNS:
+        if col in out.columns:
+            out[col] = out[col].astype(float).where(~fail)
+    return out, list(blanked.items())

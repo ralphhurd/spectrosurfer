@@ -505,6 +505,39 @@ class Gates:
     # pipeline; enable to reproduce the workbook's gray-matter restriction.
     gm_gate_enabled: bool = False
     gm_min: float = 0.5
+    #: Spectral-quality gate on FITTED SPECTRA (regional MRSI sums and single
+    #: voxels -- not sub-voxels): a fit with FWHM >= max or S/N < min has every
+    #: value blanked. ``auto`` picks :data:`QUALITY_PRESETS` by the acquisition's
+    #: class (from the P-file's series description); ``cortical`` /
+    #: ``subcortical`` force one; ``off`` disables it. See
+    #: :func:`mrsi_pipeline.analysis.gates.apply_spectrum_gate`.
+    quality_gate: str = "auto"
+    #: Overrides of the preset thresholds (either may be given alone).
+    max_fwhm_ppm: float | None = None
+    min_snr: float | None = None
+
+
+#: ``class -> (max FWHM ppm, min S/N)``: a fitted spectrum FAILS at
+#: ``fwhm >= max`` or ``snr < min``.
+#:
+#: *cortical*: from the 2026-09-25 SVS-vs-MRSI acc comparison
+#: (``cortical22_acc_wm75`` report): the two poorest ACC spectra (FWHM 0.057 /
+#: S/N 19 and 0.048 / 23) inflated GABA 2-3x in both methods; the other 11 sat
+#: at their fitting error. High-order-shimmed cortical acquisitions pass easily
+#: (15x11 grid: acc 4/22 fail, wm75 2/24, rmidfront 0/22).
+#:
+#: *subcortical*: lines run 0.06-0.10 ppm, so the cortical numbers would blank
+#: nearly everything; Glu/NAA/mI are the targets there, not GABA. At these
+#: thresholds 28 % of existing subcortical fits fail, and those have median Glu
+#: %SD 26 vs 13 kept (mI 37 vs 13, NAA 8 vs 4).
+#:
+#: FWHM uses ``>=`` because LCModel quantises it (0.043, 0.048, 0.053 ...) and
+#: 0.048 was a failing value in the evidence.
+QUALITY_PRESETS: dict[str, tuple[float, float]] = {
+    "cortical": (0.048, 25.0),
+    "subcortical": (0.10, 8.0),
+}
+QUALITY_GATE_MODES = ("auto", "cortical", "subcortical", "off")
 
 
 @dataclass

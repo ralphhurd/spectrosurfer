@@ -242,6 +242,9 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--no-water-scale", dest="water_scale", action="store_false",
                    help="Disable water scaling; report tCr ratios only "
                         "(the pre-0.9.2 behaviour).")
+    from ..recon.cli import _add_quality_gate_args
+    _add_quality_gate_args(p.add_argument_group(
+        "quality gate (each voxel judged by its own acquisition's class)"))
     return p
 
 
@@ -494,6 +497,20 @@ def run(args: argparse.Namespace) -> int:
         if not frame.empty:
             frame = _add_absolute_concentrations(
                 frame, combos, fits, voxels, geometries)
+            # After the concentrations, so a failing voxel's conc columns are
+            # blanked too. Each voxel is its own acquisition: "SV ACC" is judged
+            # as cortical, "SV L Thalamus" as subcortical.
+            from ..analysis.gates import acquisition_class, apply_spectrum_gate
+            from ..io.config import Gates
+            from ..recon.cli import _note_unclassified, _report_blanked
+            gates = Gates(quality_gate=args.quality_gate,
+                          max_fwhm_ppm=args.max_fwhm, min_snr=args.min_snr)
+            classes = {f"{kind}{series}": acquisition_class(geometries[series].series_desc)
+                       for series, _pfile, kind in voxels if series in geometries}
+            for series, geom in geometries.items():
+                _note_unclassified(geom.series_desc, gates, f"voxel {series}")
+            frame, blanked = apply_spectrum_gate(frame, gates, classes)
+            _report_blanked(blanked, "voxel")
             path = out_dir / f"{scan_id}_svs_results.csv"
             frame.to_csv(path, index=False)
             print(f"wrote {path}", file=sys.stderr)

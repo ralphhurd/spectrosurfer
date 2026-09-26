@@ -256,7 +256,52 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--denom-crlb", type=float, default=10.0)
     g.add_argument("--gm-gate", action="store_true", help="Enable gm/(gm+wm) gate.")
     g.add_argument("--gm-min", type=float, default=0.5)
+    _add_quality_gate_args(g)
     return p
+
+
+def _add_quality_gate_args(group) -> None:
+    """``--quality-gate`` and its overrides; shared with ``mrsi-svs``."""
+    from ..io.config import QUALITY_GATE_MODES, QUALITY_PRESETS
+
+    c, s = QUALITY_PRESETS["cortical"], QUALITY_PRESETS["subcortical"]
+    group.add_argument(
+        "--quality-gate", choices=QUALITY_GATE_MODES, default="auto",
+        help=f"Blank every value of a FITTED spectrum (regional sum or single voxel) "
+             f"whose FWHM or S/N is poor. auto (default) takes the thresholds from the "
+             f"acquisition's series description: cortical FWHM >= {c[0]:g} ppm or "
+             f"S/N < {c[1]:g}; subcortical FWHM >= {s[0]:g} or S/N < {s[1]:g} "
+             f"(unrecognised descriptions get subcortical). cortical/subcortical force "
+             f"one; off disables it.")
+    group.add_argument("--max-fwhm", type=float, default=None, metavar="PPM",
+                       help="Override the gate's FWHM limit (fails at >= this).")
+    group.add_argument("--min-snr", type=float, default=None, metavar="N",
+                       help="Override the gate's S/N limit (fails below this).")
+
+
+def _quality_record(gates, series_desc: str) -> dict | None:
+    """The gate as applied to this acquisition, for the manifest."""
+    from ..analysis.gates import acquisition_class, quality_thresholds
+
+    cls = acquisition_class(series_desc)
+    t = quality_thresholds(gates, cls)
+    return {"mode": gates.quality_gate, "series_desc": series_desc, "class": cls,
+            "applied_as": t[2] if t else None,
+            "max_fwhm_ppm": t[0] if t else None, "min_snr": t[1] if t else None}
+
+
+def _note_unclassified(series_desc: str, gates, what: str) -> None:
+    """Say so when the gate falls back to subcortical thresholds."""
+    from ..analysis.gates import acquisition_class
+    if gates.quality_gate == "auto" and acquisition_class(series_desc) is None:
+        print(f"# quality gate: {what} series description {series_desc!r} names no "
+              f"cortical/subcortical target; using the subcortical thresholds "
+              f"(override with --quality-gate)", file=sys.stderr)
+
+
+def _report_blanked(blanked, what: str) -> None:
+    for name, why in blanked:
+        print(f"# quality gate: {what} {name} blanked ({why})", file=sys.stderr)
 
 
 def default_output_root(data_dir: Path) -> Path:
@@ -282,6 +327,9 @@ def _gates_from(args):
         denom_crlb_limit=args.denom_crlb,
         gm_gate_enabled=args.gm_gate,
         gm_min=args.gm_min,
+        quality_gate=args.quality_gate,
+        max_fwhm_ppm=args.max_fwhm,
+        min_snr=args.min_snr,
     )
 
 
@@ -522,10 +570,14 @@ def main(argv: list[str] | None = None,
                    f"fitting region {done}/{total} ({region})")
 
         report(joined, "combining regions")
+        from ..analysis.gates import acquisition_class
+        desc = _series_desc(pfile)
+        _note_unclassified(desc, config.gates, "this acquisition's")
         fitted = _fit_regions(args, pipeline, config.gates, fids, template,
                               out_root, scan_id,
                               sw=result.layout.spectral_width,
-                              hzppm=result.hzppm, progress=on_region)
+                              hzppm=result.hzppm, progress=on_region,
+                              acq_class=acquisition_class(desc))
         if fitted is not None:
             # ⚠️ The comparison gets the UNNARROWED frame; see _fit_regions.
             _compare_estimators(pipeline, config, noise, fitted[1], out_root,
@@ -679,7 +731,7 @@ def _write_gate_report(pipeline, gates, out_root: Path, scan_id: str) -> Path:
 
 
 def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id: str,
-                 sw: float, hzppm: float, progress=None):
+                 sw: float, hzppm: float, progress=None, acq_class: str | None = None):
     """Per-anatomy average-then-fit, with plots (§3.1, §3.7).
 
     Returns ``(reported, all_metabolites)`` — the first narrowed to the
@@ -719,8 +771,15 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
         effective_voxels=frame["effective_voxels"].round(
             decimals_for("effective_voxels"))
     )
+    # Spectral-quality gate: a region whose fitted spectrum is too broad or too
+    # noisy for this acquisition class has its values blanked (not dropped, so
+    # the row and its FWHM/S/N stay as the reason). See analysis.gates.
+    from ..analysis.gates import apply_spectrum_gate
+    frame, blanked = apply_spectrum_gate(frame, gates, acq_class)
+    _report_blanked(blanked, "region")
     frame.to_csv(out_root / f"{scan_id}_regional_results.csv", index=False)
-    # 🔑 The SAME fits, unfiltered, for the estimator comparison. RH: default
+    # 🔑 The SAME fits, unfiltered (and UNGATED: the quality gate above applies
+    # to the reported table only), for the estimator comparison. RH: default
     # that table to every metabolite -- it is consulted at study DESIGN time,
     # when the question is which metabolites this acquisition can support, and
     # answering it from the reporting set would beg the question. No refit: the
@@ -1044,6 +1103,7 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
             "n_subvoxels": noise.n_voxels,
             "tail_samples": noise.n_samples,
         },
+        "quality_gate": _quality_record(_gates_from(args), _series_desc(pfile)),
         "water_qc": (
             None if result.water is None
             else {
@@ -1055,6 +1115,14 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
     }
     path.write_text(json.dumps(payload, indent=2) + "\n")
     return path
+
+
+def _series_desc(pfile: Path) -> str:
+    from ..imaging.pfile import read_mrsi_geometry
+    try:
+        return read_mrsi_geometry(pfile).series_desc
+    except Exception:  # noqa: BLE001 - provenance only; never fail a fitted run
+        return ""
 
 
 if __name__ == "__main__":  # pragma: no cover

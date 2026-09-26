@@ -22,7 +22,8 @@ TOP_LEVEL_KEYS = {
     "out",
     "out_dir",
 }
-GATE_KEYS = {"tissue_threshold", "metab_crlb", "denom_crlb", "gm_gate", "gm_min"}
+GATE_KEYS = {"tissue_threshold", "metab_crlb", "denom_crlb", "gm_gate", "gm_min",
+             "quality_gate", "max_fwhm", "min_snr"}
 
 
 def load_config_file(path: str | Path) -> dict:

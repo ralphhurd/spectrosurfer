@@ -468,6 +468,39 @@ prescribed: `svs9` sits 20 mm from the grid centre and is a reference for nothin
 `<scan>_svs_results.csv` carries `ratio_af` (to Cre+PCr) plus, for water-scaled
 voxels, `conc_af` and `conc_mM_af` (see below).
 
+## Spectral-quality gate (on by default)
+
+A fitted spectrum that is too broad or too noisy has **every value blanked**:
+`ratio_af`, `crlb_af`, `conc_af` and `conc_mM_af` are written empty. `fwhm_af` and
+`snr_af` stay as the reason. Three columns say what happened:
+
+- `quality_class`: which thresholds applied
+- `quality_pass`: whether the spectrum passed
+- `quality_note`: why it failed, e.g. `FWHM 0.057 >= 0.048; S/N 19 < 25`
+
+The same gate applies to the MRSI regional results
+(`<scan>_regional_results.csv`).
+
+| class | fails at | where it comes from |
+|---|---|---|
+| cortical | FWHM ≥ 0.048 ppm or S/N < 25 | ACC SVS vs MRSI: the two poorest spectra inflated GABA 2–3× in both methods |
+| subcortical | FWHM ≥ 0.10 ppm or S/N < 8 | Lines run 0.06–0.10 ppm; the targets are Glu, NAA and mI, not GABA |
+
+**Choosing the class.** With `auto`, the default, each voxel's class comes from its own
+P-file's series description:
+- "SV ACC", "PCC", "DLPFC" → cortical
+- "Thalamus", "BG", "Insula", "Hippo" → subcortical
+- A description with neither gets the subcortical thresholds, with a note printed.
+
+**Options:**
+- `--quality-gate cortical|subcortical` forces a class; `off` disables the gate. With
+  `off`, the output is byte-identical to an ungated run.
+- `--max-fwhm` / `--min-snr` override the thresholds.
+- In the GUI, it's the **fitted-spectrum gate** dropdown on the Results page.
+
+Provenance and the measured impact are documented in `io/config.py`
+(`QUALITY_PRESETS`).
+
 ## Absolute quantification (water-scaled concentrations)
 
 A single voxel with an unsuppressed water reference is quantified in millimolar

@@ -54,6 +54,14 @@ def _text(hdr, name: str) -> str:
     return bytes(v).split(b"\x00")[0].decode(errors="ignore")
 
 
+def _text_or_empty(hdr, name: str) -> str:
+    """``_text`` for a field older header revisions may lack."""
+    try:
+        return _text(hdr, name).strip()
+    except (AttributeError, TypeError):
+        return ""
+
+
 @dataclass
 class MRSIGeometry:
     """MRSI prescription geometry in patient RAS+ (mm)."""
@@ -72,6 +80,10 @@ class MRSIGeometry:
     revision: float
     te_ms: float = float("nan")  # echo time, ms (rhi_te, µs in header)
     tr_ms: float = float("nan")  # repetition time, ms (rhi_tr, µs in header)
+    #: The operator's series description (``rhs_se_desc``), e.g. "MRSI Cortical
+    #: sLASER 30 CHESS". Read from the file itself so the acquisition can be
+    #: classed (cortical / subcortical) without trusting folder names.
+    series_desc: str = ""
 
     # --- derived geometry ------------------------------------------------
 
@@ -207,6 +219,7 @@ def read_mrsi_geometry(pfile_path: str | Path) -> MRSIGeometry:
         revision=_read_revision(pfile_path),
         te_ms=_us_to_ms(hdr, "rhi_te"),
         tr_ms=_us_to_ms(hdr, "rhi_tr"),
+        series_desc=_text_or_empty(hdr, "rhs_se_desc"),
     )
 
 
