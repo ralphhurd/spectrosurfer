@@ -28,7 +28,8 @@ import numpy as np
 
 from ..imaging.dicom import Volume
 from ..imaging.pfile import MRSIGeometry
-from ..segmentation.project import CSF_LABELS, default_label_sets, fractions, sample_box
+from ..segmentation.project import (CSF_LABELS, SULCAL_CSF_LABEL, default_label_sets,
+                                   fractions, sample_box)
 
 #: Above this, flag the voxel as **at risk**. ⚠️ Context, not a cause.
 #:
@@ -102,7 +103,9 @@ NAMED_WARN_FRACTION = 0.05
 #: a reader who did not find it could not tell whether it was small or simply
 #: not measured. ``subcort`` at 0.000 likewise says "no basal ganglia here",
 #: which is an answer.
-ALWAYS_REPORTED = ("gm", "wm", "csf", "subcort")
+#: ``csf_ventricular`` (added 2026-09-26) goes AFTER ``subcort`` so the first
+#: four rows keep the positions downstream code may index by.
+ALWAYS_REPORTED = ("gm", "wm", "csf", "subcort", "csf_ventricular")
 
 #: Named structures below this are left out of the file. A 13-row block in which
 #: nine rows read 0.000 buries the two that matter; the box clips a corner of
@@ -149,10 +152,14 @@ def compose(
     five parts to the last digit rather than to rounding.
     """
     label_sets = dict(label_sets or default_label_sets())
-    # CSF is a reserved MRSI token (composition only, never a region); for a
-    # single voxel it is also the number that predicts whether the fit can be
-    # believed -- see CSF_WARN_FRACTION. Kept for callers passing their own sets.
-    label_sets.setdefault("csf", CSF_LABELS)
+    # Two CSF numbers. ``csf`` is ALL of it -- the labelled ventricle/CSF plus
+    # sulcal CSF (unlabelled in FastSurfer, marked by mark_sulcal_csf when the
+    # brain mask is available) -- and is what the water scaling needs: sulcal CSF
+    # carries water too. ``csf_ventricular`` is the labelled part only, which is
+    # what CSF_WARN_FRACTION was calibrated on (caudate against the ventricle);
+    # keyed on total CSF it would fire on every cortical voxel (9-13 % sulcal).
+    label_sets.setdefault("csf", CSF_LABELS | {SULCAL_CSF_LABEL})
+    label_sets.setdefault("csf_ventricular", CSF_LABELS)
     sampled = sample_box(
         labels, geom.press_center, geom.row_dir, geom.col_dir, geom.normal,
         tuple(float(v) for v in geom.press_size), sample_mm,

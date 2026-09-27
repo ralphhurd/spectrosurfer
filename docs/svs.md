@@ -406,9 +406,15 @@ Whether 0.56 mm at a sharp ventricle boundary is enough to do this damage is
 two-compartment simulation can vary CSF fraction and water/metabolite offset
 independently, which the real data cannot.
 
-The raised residual water is the fingerprint. `compose()` reports a `csf` token
-and the CLI warns above `CSF_WARN_FRACTION` (5 %) — a useful flag, but read it as
-"this voxel is at risk", not as the cause.
+The raised residual water is the fingerprint. `compose()` reports two CSF rows:
+- `csf`: the total, used by the water scaling below.
+- `csf_ventricular`: the labelled ventricle/CSF only.
+
+The CLI warns when `csf_ventricular` exceeds `CSF_WARN_FRACTION` (5%). That's a
+useful flag, but read it as "this voxel is at risk", not as the cause. It's keyed
+on the ventricular part because that's what it was calibrated on. Sulcal CSF puts
+9–13% into every cortical voxel, and on total CSF the warning would fire on all of
+them.
 
 ## Sensitive point filter — why focal MRSI is the better acquisition
 
@@ -511,6 +517,14 @@ metabolite-centred frames are chemical-shift-displaced and under-measure the vox
 water, so they are dropped — see `no_csde_water_frames`). No re-reconstruction is
 needed; the water RAW is written as `<stem>.H2O` and LCModel's `DOWS` water
 scaling is turned on.
+
+**Which CSF.** `f_csf` is the **total** CSF: FastSurfer's ventricle/CSF labels plus
+unlabelled voxels inside its brain mask (`mask.mgz`). FastSurfer leaves sulcal CSF as
+label 0, the same as outside the head.
+- Before 2026-09-26 only the labels counted, so **cortical voxels read 0% CSF when they
+  hold 9–13%** (insula 17–23%, Sylvian fissure), and `conc_mM_af` was under-corrected.
+- testcsi35: NAA `conc_mM_af` rose 17–20% for ACC/DLPFC/PCC and 27–40% for insula.
+  Deep voxels (putamen, caudate, thalamus) didn't change. tCr ratios are unaffected.
 
 **Tissue-water model (Gasparovic et al., MRM 2006).** The unsuppressed water in a
 voxel is a mix of GM, WM and CSF, each with its own visible-water content and

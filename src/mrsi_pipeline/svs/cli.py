@@ -381,12 +381,24 @@ def run(args: argparse.Namespace) -> int:
               file=sys.stderr)
         return 1
 
-    labels = None
+    labels = comp_labels = None
     if not args.no_figures or True:  # composition needs them too
         chosen = args.labels or cached_labels(out_dir, scan_id)
         if chosen and Path(chosen).exists():
-            from ..segmentation.project import load_label_volume
+            from ..segmentation.project import load_label_volume, mark_sulcal_csf
             labels = load_label_volume(chosen)
+            # Composition uses the labels with sulcal CSF marked (for the water
+            # scaling's CSF fraction); the figures keep the segmentation as made.
+            comp_labels = labels
+            mask_path = Path(chosen).parent / "mask.mgz"
+            if mask_path.is_file():
+                comp_labels, n_csf = mark_sulcal_csf(labels, load_label_volume(mask_path))
+                print(f"# csf: {n_csf} unlabelled in-mask voxels counted as CSF "
+                      f"({mask_path.name})", file=sys.stderr)
+            else:
+                print(f"# csf: no {mask_path.name} beside the labels; CSF counts "
+                      f"labelled ventricles/CSF only, so the water scaling's CSF "
+                      f"correction misses sulcal CSF", file=sys.stderr)
         else:
             print("# no labelled volume — skipping composition and panel E. "
                   "Run mrsi-segment into the same --out-dir first.", file=sys.stderr)
@@ -411,7 +423,7 @@ def run(args: argparse.Namespace) -> int:
             geometries[series] = geom
             combos.append(_combination(series, result, kind))
             if labels is not None:
-                composition = compose(labels, geom, sample_mm=args.sample_mm)
+                composition = compose(comp_labels, geom, sample_mm=args.sample_mm)
                 path = write_composition(
                     out_dir / f"{scan_id}_spf{series}_composition.csv",
                     composition, geom, sample_mm=args.sample_mm)
@@ -450,7 +462,7 @@ def run(args: argparse.Namespace) -> int:
         # reference plus a tissue-weighted WCONC/ATTH2O from the composition. The
         # metabolite side stays ATTMET=1; the per-metabolite T2 correction is
         # applied to the results frame after the fit.
-        composition = (compose(labels, geom, sample_mm=args.sample_mm)
+        composition = (compose(comp_labels, geom, sample_mm=args.sample_mm)
                        if labels is not None else None)
         if args.water_scale:
             _apply_water_scale(combo, result, geom, composition, series)
@@ -463,10 +475,10 @@ def run(args: argparse.Namespace) -> int:
             top = sorted(composition.items(), key=lambda kv: -kv[1])[:3]
             print(f"wrote {path}  ({', '.join(f'{k} {v:.0%}' for k, v in top)})",
                   file=sys.stderr)
-            csf = composition.get("csf", 0.0)
+            csf = composition.get("csf_ventricular", composition.get("csf", 0.0))
             if csf > CSF_WARN_FRACTION:
                 print(f"# WARNING svs{series}: {csf:.0%} of this voxel is "
-                      f"CSF/ventricle. Single-voxel fits degrade here — the "
+                      f"ventricle/labelled CSF. Single-voxel fits degrade here — the "
                       f"water reference and the metabolites stop coming from "
                       f"the same tissue, which ECC and PWS both assume. Compare "
                       f"against the MRSI sub-voxels before believing it.",

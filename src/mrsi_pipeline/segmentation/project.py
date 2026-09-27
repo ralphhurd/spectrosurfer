@@ -139,13 +139,16 @@ def default_label_sets() -> dict[str, frozenset[int]]:
     sets["wm"] = WHITE
     # Reserved (io.config.RESERVED_TOKENS): a tissue class for the regional
     # composition columns, never a region to fit.
-    sets["csf"] = CSF_LABELS
+    sets["csf"] = CSF_LABELS | {SULCAL_CSF_LABEL}
     return sets
 
 
-#: FreeSurfer's generic "CSF" label, given to unlabelled voxels inside the brain
-#: mask by :func:`mark_sulcal_csf`. No token but ``csf`` contains it.
-SULCAL_CSF_LABEL = 24
+#: Sentinel given to unlabelled voxels INSIDE the brain mask by
+#: :func:`mark_sulcal_csf`. Deliberately not a FreeSurfer label (the LUT stops
+#: near 14175), so sulcal CSF stays distinguishable from the labelled
+#: ventricle/CSF (``CSF_LABELS``) -- the SVS composition reports both. Only the
+#: ``csf`` token contains it.
+SULCAL_CSF_LABEL = 99999
 
 
 def mark_sulcal_csf(labels: Volume, mask: Volume) -> tuple[Volume, int]:

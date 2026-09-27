@@ -60,9 +60,11 @@ def test_summary_frame_adds_columns_only_when_tissue_is_given():
 
 def test_csf_is_a_reserved_projection_token():
     from mrsi_pipeline.io.config import RESERVED_TOKENS
-    from mrsi_pipeline.segmentation.project import CSF_LABELS, default_label_sets
+    from mrsi_pipeline.segmentation.project import (
+        CSF_LABELS, SULCAL_CSF_LABEL, default_label_sets)
     assert "csf" in RESERVED_TOKENS
-    assert default_label_sets()["csf"] == CSF_LABELS
+    assert default_label_sets()["csf"] == CSF_LABELS | {SULCAL_CSF_LABEL}
+    assert SULCAL_CSF_LABEL not in CSF_LABELS            # sulcal stays distinguishable
     assert {4, 43, 24} <= CSF_LABELS
 
 
@@ -101,3 +103,29 @@ def test_unlabelled_voxels_inside_the_brain_mask_count_as_csf():
     assert all(SULCAL_CSF_LABEL not in ids for tok, ids in sets.items() if tok != "csf")
     with pytest.raises(ValueError):
         mark_sulcal_csf(Volume(lab, np.eye(4)), Volume(mask[:2], np.eye(4)))
+
+
+def test_svs_composition_reports_total_and_ventricular_csf():
+    """Total CSF (sulcal included) for the water scaling; ventricular for the warning."""
+    from mrsi_pipeline.imaging.dicom import Volume
+    from mrsi_pipeline.imaging.pfile import MRSIGeometry
+    from mrsi_pipeline.segmentation.project import mark_sulcal_csf
+    from mrsi_pipeline.svs.compose import ALWAYS_REPORTED, compose
+    lab = np.zeros((40, 40, 40), np.int32)
+    lab[:, :, :20] = 3            # cortex
+    lab[:, :, 20:30] = 0          # sulcal CSF (unlabelled, inside the mask)
+    lab[:, :, 30:] = 4            # lateral ventricle
+    mask = np.ones_like(lab)
+    aff = np.eye(4); aff[:3, 3] = -20
+    marked, _ = mark_sulcal_csf(Volume(lab, aff), Volume(mask, aff))
+    g = MRSIGeometry(center=np.zeros(3), row_dir=np.array([1.0, 0, 0]),
+                     col_dir=np.array([0, 1.0, 0]), normal=np.array([0, 0, 1.0]),
+                     fov=(40.0, 40.0), slice_thickness=40.0, matrix=(1, 1), zerofill=1,
+                     press_center=np.zeros(3), press_size=np.array([20.0, 20.0, 40.0]),
+                     psd="t", revision=0.0)
+    c = compose(marked, g)
+    assert c["csf"] == pytest.approx(0.5, abs=0.01)             # sulcal 0.25 + ventricle 0.25
+    assert c["csf_ventricular"] == pytest.approx(0.25, abs=0.01)
+    assert "csf_ventricular" in ALWAYS_REPORTED
+    raw = compose(Volume(lab, aff), g)                          # no mask: sulcal invisible
+    assert raw["csf"] == pytest.approx(0.25, abs=0.01)

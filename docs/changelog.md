@@ -7,6 +7,23 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-09-26
 
+### Fixed (⚠️ changes SVS absolute concentrations)
+
+- **SVS CSF correction now counts sulcal CSF.**
+  - The single-voxel composition took CSF from the ventricle/CSF labels only.
+    FastSurfer leaves sulcal CSF unlabelled, so cortical voxels read 0% CSF when
+    they hold 9–13% (insula 17–23%).
+  - `f_csf` in the Gasparovic water scaling was therefore under-counted.
+  - The CSF fraction now also includes unlabelled voxels inside FastSurfer's
+    `mask.mgz`, the same definition as the MRSI `csf` token.
+  - testcsi35: NAA `conc_mM_af` +17–20% for ACC/DLPFC/PCC, +27–40% for insula.
+    Deep voxels and all tCr ratios are unchanged.
+- **The composition CSV gains a fifth fixed row, `csf_ventricular`** (the labelled
+  part), placed after `subcort` so the first four keep their positions.
+  `CSF_WARN_FRACTION` is now keyed on it, so the warning keeps its calibrated meaning.
+- The sulcal-CSF sentinel is now 99999, not FreeSurfer's label 24, so the two stay
+  distinguishable. MRSI `csf` percentages are byte-identical.
+
 ### Added
 
 - **Regional tissue composition** in `<scan>_regional_results.csv`: `gm_frac`,
