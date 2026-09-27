@@ -18,6 +18,10 @@ class Segmentation:
     structures: dict[str, pd.Series]  # region token -> tissue fraction (0..1)
     gm_fraction: pd.Series | None  # gm/(gm+wm), NaN where gm+wm == 0
     sources: dict[str, Path] = field(default_factory=dict)  # token -> file used
+    #: Tissue classes per mask_value -- ``gm``, ``wm``, ``csf``, each present
+    #: only if its percentages file exists. Not regions: they describe what a
+    #: regional fit's sub-voxels contain (lcmodel.regional.region_tissue).
+    tissue: dict[str, pd.Series] = field(default_factory=dict)
 
     def n_subvoxels(self) -> int:
         return len(next(iter(self.structures.values())))
@@ -74,12 +78,14 @@ def load_segmentation(
         structures[name] = series
 
     gm_fraction = None
-    wm = None
-    if config.wm_path is not None:
-        wm = parse_segmentation_txt(config.wm_path)
-    if config.gm_path is not None and wm is not None:
-        gm = parse_segmentation_txt(config.gm_path)
-        gm_fraction = gm_over_gm_plus_wm(gm, wm)
+    tissue: dict[str, pd.Series] = {}
+    for name, path in (("gm", config.gm_path), ("wm", config.wm_path),
+                       ("csf", getattr(config, "csf_path", None))):
+        if path is not None:
+            tissue[name] = parse_segmentation_txt(path)
+    wm = tissue.get("wm")
+    if "gm" in tissue and wm is not None:
+        gm_fraction = gm_over_gm_plus_wm(tissue["gm"], wm)
 
     # A high-purity white-matter region: the same WM fractions, gated at >75% in
     # aggregation (analysis.gates.REGION_MIN_PURITY) rather than the shared >10%.
@@ -100,4 +106,5 @@ def load_segmentation(
         structures=structures,
         gm_fraction=gm_fraction,
         sources=dict(config.structure_paths),
+        tissue=tissue,
     )

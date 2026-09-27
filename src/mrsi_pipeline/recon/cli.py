@@ -766,7 +766,10 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
         return None
 
     write_manifest(regions_dir / f"{scan_id}_regions.csv", combos, results)
-    frame = summary_frame(combos, results, pipeline.metabolites)
+    # The reported table carries each region's GM/WM/CSF composition; the
+    # estimator-comparison frame below does not (unchanged schema there).
+    frame = summary_frame(combos, results, pipeline.metabolites,
+                          tissue=pipeline.segmentation.tissue)
     frame = frame.assign(
         effective_voxels=frame["effective_voxels"].round(
             decimals_for("effective_voxels"))

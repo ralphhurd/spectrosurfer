@@ -233,6 +233,18 @@ def main(argv: list[str] | None = None, progress=None) -> int:
 
     geom = read_mrsi_geometry(pfile)
     labels = load_label_volume(label_path)
+    figure_labels = labels            # panel E shows the segmentation as FastSurfer made it
+    # Sulcal CSF is unlabelled (0) in FastSurfer; the brain mask beside the
+    # labels tells it apart from outside the head, for the csf token.
+    mask_path = label_path.parent / "mask.mgz"
+    if mask_path.is_file():
+        from ..segmentation.project import mark_sulcal_csf
+        labels, n_csf = mark_sulcal_csf(labels, load_label_volume(mask_path))
+        print(f"# csf: {n_csf} unlabelled in-mask voxels counted as CSF ({mask_path.name})",
+              file=sys.stderr)
+    else:
+        print(f"# csf: no {mask_path.name} beside the labels; csf counts labelled "
+              f"ventricles/CSF only (sulcal CSF is unlabelled)", file=sys.stderr)
     n_cols, n_rows = geom.analyzed_shape()
     vx, vy = geom.voxel_size
     n = int(round(vx / args.sample_mm)) * int(round(vy / args.sample_mm)) \
@@ -254,7 +266,7 @@ def main(argv: list[str] | None = None, progress=None) -> int:
 
     if not args.no_panel_e:
         report(0.99, "drawing panel E")
-        _render_panel_e(args, labels, geom, out_dir, scan_id)
+        _render_panel_e(args, figure_labels, geom, out_dir, scan_id)
     report(1.0, "done")
     return 0
 

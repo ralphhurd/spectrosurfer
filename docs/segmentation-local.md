@@ -93,6 +93,23 @@ was **recovered from the received files rather than guessed**:
   cortex alone. `gm + wm ≤ 1`, maximum exactly 1.000. All four relations hold
   exactly across 81 sub-voxels.
 
+- **`csf`** (reserved, added 2026-09-26; composition only, never fitted as a
+  region) covers the ventricle/CSF labels (4/5/14/15/24/31/43/44/63) **plus
+  unlabelled voxels inside FastSurfer's `mask.mgz`**.
+  - Why the mask: FastSurfer leaves sulcal CSF as label 0, the same as outside the
+    head, so without it a cortical region's CSF is invisible. testcsi35_8's acc
+    reads GM 0.553 + WM 0.269, and the missing 0.177 is sulcal CSF.
+  - With the mask, `gm + wm + csf` ≈ 1 inside the brain. No other token changes.
+  - With no mask beside the labels, it falls back to the labelled CSF only, and says
+    so.
+
+**Regional composition.** `<scan>_regional_results.csv` carries `gm_frac`,
+`wm_frac` and `csf_frac` for each regional fit. They're weight-averaged over the
+sub-voxels the fit used, with the same weights that combined the spectra, so they
+describe the fitted spectrum.
+- Studies projected before 2026-09-26 have no `csf` file, so `csf_frac` stays empty
+  until re-projected with `mrsi-segment --labels …` (seconds per series).
+
 **Still unverified**, because it needs their volume: the exact membership of
 `gm`/`wm`, and the boundary convention (a label edge landing on a sample plane
 counts as inside — an edge sub-voxel could differ by 1/250 with nothing else

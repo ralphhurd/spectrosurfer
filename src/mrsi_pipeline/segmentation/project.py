@@ -111,6 +111,11 @@ OTHER_GREY = frozenset({17, 18, 53, 54, 58, 26, 28, 60})  # hippo, amyg, accumbe
 #: rather than CSF; that specific choice is unverified — see the module note.
 WHITE = frozenset({2, 41, 77, 251, 252, 253, 254, 255})
 
+#: FreeSurfer CSF and ventricle labels: lateral (4/43), inferior lateral (5/44),
+#: third and fourth (14/15), generic CSF (24), choroid plexus (31/63). Shared by
+#: the MRSI ``csf`` token and the single-voxel composition (svs.compose).
+CSF_LABELS = frozenset({4, 5, 14, 15, 24, 31, 43, 44, 63})
+
 #: Reserved tokens, defined as label sets rather than single structures.
 def default_label_sets() -> dict[str, frozenset[int]]:
     """Token -> FreeSurfer label ids, matching the received files' conventions."""
@@ -132,7 +137,34 @@ def default_label_sets() -> dict[str, frozenset[int]]:
     # are contained in it in 81/81 sub-voxels.
     sets["gm"] = CORTEX | OTHER_GREY | subcort
     sets["wm"] = WHITE
+    # Reserved (io.config.RESERVED_TOKENS): a tissue class for the regional
+    # composition columns, never a region to fit.
+    sets["csf"] = CSF_LABELS
     return sets
+
+
+#: FreeSurfer's generic "CSF" label, given to unlabelled voxels inside the brain
+#: mask by :func:`mark_sulcal_csf`. No token but ``csf`` contains it.
+SULCAL_CSF_LABEL = 24
+
+
+def mark_sulcal_csf(labels: Volume, mask: Volume) -> tuple[Volume, int]:
+    """Count unlabelled voxels INSIDE the brain mask as CSF; return (volume, n).
+
+    FastSurfer labels ventricles and a little central CSF, but sulcal CSF is
+    label 0 -- the same as outside the head. Without this a cortical region's
+    CSF partial volume is invisible: testcsi35_8's acc is GM 0.553 + WM 0.269,
+    and the missing 0.177 is sulcal CSF (callosal sulcus, interhemispheric
+    fissure). With it, gm + wm + csf sums to ~1 inside the brain. Only the
+    ``csf`` token contains :data:`SULCAL_CSF_LABEL`, so no other token moves.
+    """
+    lab = np.asarray(labels.data)
+    if lab.shape != np.asarray(mask.data).shape or not np.allclose(labels.affine, mask.affine):
+        raise ValueError("brain mask does not share the label volume's grid")
+    sulcal = (lab == 0) & (np.asarray(mask.data) > 0)
+    out = lab.astype(np.int32, copy=True)
+    out[sulcal] = SULCAL_CSF_LABEL
+    return Volume(data=out, affine=labels.affine), int(sulcal.sum())
 
 
 def load_label_volume(path: str | Path) -> Volume:

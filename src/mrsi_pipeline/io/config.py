@@ -90,11 +90,13 @@ CORE_METABOLITES = ["NAA", "Gln", "Glu", "GPC+Pch", "MYO"]
 #: Tissue-class segmentation files (used for gm/(gm+wm) and QC, not ROIs).
 GM_TOKEN = "gm"
 WM_TOKEN = "wm"
+#: CSF/ventricle fraction (regional composition columns only, not an ROI).
+CSF_TOKEN = "csf"
 #: Union-of-subcortical-structures file (QC only).
 SUBCORT_TOKEN = "subcort"
 
 #: Tokens that are never treated as ROIs during auto-discovery.
-RESERVED_TOKENS = frozenset({GM_TOKEN, WM_TOKEN, SUBCORT_TOKEN})
+RESERVED_TOKENS = frozenset({GM_TOKEN, WM_TOKEN, CSF_TOKEN, SUBCORT_TOKEN})
 
 #: Normal LCModel CSV name: ``<scan>_r_subcort.csv``.
 DEFAULT_CSV_SUFFIX = "_r_subcort.csv"
@@ -548,6 +550,7 @@ class PipelineConfig:
     structure_paths: dict[str, Path]  # canonical structure name -> .txt path
     gm_path: Path | None = None
     wm_path: Path | None = None
+    csf_path: Path | None = None
 
     metabolite_set: str = "core"  # "core" | "alt" | "all"
     alt_metabolites: list[str] = field(default_factory=list)
@@ -574,6 +577,8 @@ class PipelineConfig:
             self.gm_path = Path(self.gm_path).expanduser()
         if self.wm_path is not None:
             self.wm_path = Path(self.wm_path).expanduser()
+        if self.csf_path is not None:
+            self.csf_path = Path(self.csf_path).expanduser()
         if self.pfile_path is not None:
             self.pfile_path = Path(self.pfile_path).expanduser()
         if self.metabolite_set not in ("core", "alt", "all"):
@@ -622,6 +627,7 @@ class PipelineConfig:
         }
         gm_path = seg(GM_TOKEN)
         wm_path = seg(WM_TOKEN)
+        csf_path = seg(CSF_TOKEN)
         # A caller-supplied pfile_path wins; otherwise discover one in the folder.
         kwargs.setdefault("pfile_path", discover_pfile(data_dir))
         return cls(
@@ -629,6 +635,7 @@ class PipelineConfig:
             structure_paths=structure_paths,
             gm_path=gm_path if gm_path.exists() else None,
             wm_path=wm_path if wm_path.exists() else None,
+            csf_path=csf_path if csf_path.exists() else None,
             **kwargs,
         )
 
@@ -682,6 +689,7 @@ class PipelineConfig:
 
         gm_path = seg(GM_TOKEN)
         wm_path = seg(WM_TOKEN)
+        csf_path = seg(CSF_TOKEN)
         kwargs.setdefault("pfile_path", pfile_path or discover_pfile(data_dir))
         return cls(
             csv_path=Path(csv_path).expanduser(),
@@ -691,5 +699,6 @@ class PipelineConfig:
             },
             gm_path=gm_path if gm_path.exists() else None,
             wm_path=wm_path if wm_path.exists() else None,
+            csf_path=csf_path if csf_path.exists() else None,
             **kwargs,
         )

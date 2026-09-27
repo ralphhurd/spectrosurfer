@@ -5,6 +5,26 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-09-26
+
+### Added
+
+- **Regional tissue composition** in `<scan>_regional_results.csv`: `gm_frac`,
+  `wm_frac` and `csf_frac` per regional fit.
+  - Weighted exactly as the spectra were combined (`lcmodel.regional.region_tissue`).
+  - Motivation: the volunteer-grouping analysis found the regional tissue mix is
+    itself volunteer-specific (acc GM ICC 0.70) and explains much of the
+    between-volunteer MM17 difference.
+  - The estimator-comparison table and `svs_results.csv` are unchanged.
+- **Reserved `csf` projection token**: ventricle/CSF labels plus unlabelled voxels
+  inside FastSurfer's brain mask (sulcal CSF is label 0 in FastSurfer).
+  - `mrsi-segment` writes `<scan>_percentages_csf.txt`.
+  - The other tokens are byte-identical.
+  - `PipelineConfig.csf_path` and `Segmentation.tissue` carry it.
+  - Existing studies need re-projection for `csf_frac`.
+  - `CSF_LABELS` now lives in `segmentation.project`, shared with the SVS
+    composition.
+
 ## Unreleased — 2026-09-25
 
 ### Changed (⚠️ new fits may carry blanked rows)

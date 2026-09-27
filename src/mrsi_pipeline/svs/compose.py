@@ -28,11 +28,7 @@ import numpy as np
 
 from ..imaging.dicom import Volume
 from ..imaging.pfile import MRSIGeometry
-from ..segmentation.project import default_label_sets, fractions, sample_box
-
-#: FreeSurfer CSF and ventricle labels: lateral (4/43), inferior lateral (5/44),
-#: third and fourth (14/15), generic CSF (24), choroid plexus (31/63).
-CSF_LABELS = frozenset({4, 5, 14, 15, 24, 31, 43, 44, 63})
+from ..segmentation.project import CSF_LABELS, default_label_sets, fractions, sample_box
 
 #: Above this, flag the voxel as **at risk**. ⚠️ Context, not a cause.
 #:
@@ -153,8 +149,9 @@ def compose(
     five parts to the last digit rather than to rounding.
     """
     label_sets = dict(label_sets or default_label_sets())
-    # CSF is not one of the MRSI tokens, but for a single voxel it is the number
-    # that predicts whether the fit can be believed — see CSF_WARN_FRACTION.
+    # CSF is a reserved MRSI token (composition only, never a region); for a
+    # single voxel it is also the number that predicts whether the fit can be
+    # believed -- see CSF_WARN_FRACTION. Kept for callers passing their own sets.
     label_sets.setdefault("csf", CSF_LABELS)
     sampled = sample_box(
         labels, geom.press_center, geom.row_dir, geom.col_dir, geom.normal,

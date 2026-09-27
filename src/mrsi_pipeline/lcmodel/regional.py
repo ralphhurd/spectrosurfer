@@ -318,21 +318,49 @@ def fit_regions(
     return results
 
 
+#: Composition columns, in output order: ``<class>_frac`` per tissue class.
+TISSUE_CLASSES = ("gm", "wm", "csf")
+
+
+def region_tissue(item: RegionCombination, tissue: dict[str, pd.Series]) -> dict[str, float]:
+    """``{gm_frac, wm_frac, csf_frac}`` of the sub-voxels a regional fit used.
+
+    Weighted exactly as the spectra were combined (``sum w*f / sum w`` over the
+    region's mask_values), so it is the composition of the fitted spectrum, not
+    of the anatomical label. NaN for a class with no percentages file (CSF
+    before re-projection) or a region that used no sub-voxels.
+    """
+    out = {}
+    w = np.asarray(item.weights, float)
+    for cls in TISSUE_CLASSES:
+        series = tissue.get(cls)
+        if series is None or not len(w) or w.sum() <= 0:
+            out[f"{cls}_frac"] = np.nan
+            continue
+        f = series.reindex(item.mask_values).to_numpy(float)
+        out[f"{cls}_frac"] = round(float(np.dot(w, f) / w.sum()), 3)
+    return out
+
+
 def summary_frame(
     combinations: list[RegionCombination],
     results: dict[str, TabResult],
     metabolites: list[str] | None = None,
+    tissue: dict[str, pd.Series] | None = None,
 ) -> pd.DataFrame:
     """Per-region fit results, suffixed ``_af`` per §3.3.
 
     Suffixes rather than a ``method`` column: a method column doubles the row
     count, and any existing consumer doing a groupby without filtering would
-    silently double-count.
+    silently double-count. With ``tissue`` (``Segmentation.tissue``) each row
+    also carries its region's ``gm_frac`` / ``wm_frac`` / ``csf_frac``
+    (:func:`region_tissue`); without it the frame is exactly as before.
     """
     by_region = {c.region: c for c in combinations}
     rows: list[dict] = []
     for region, tab in results.items():
         item = by_region[region]
+        comp = region_tissue(item, tissue) if tissue is not None else {}
         table = tab.by_metabolite()
         names = metabolites or tab.metabolites
         for metabolite in names:
@@ -348,6 +376,7 @@ def summary_frame(
                 "snr_af": tab.snr,
                 "n_voxels": item.n_voxels,
                 "effective_voxels": item.effective_voxels,
+                **comp,
             })
     return pd.DataFrame(rows)
 
