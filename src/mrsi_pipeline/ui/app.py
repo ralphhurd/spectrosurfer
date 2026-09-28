@@ -626,10 +626,10 @@ class AppWindow(QWidget):
             f"the recon manifest as pipeline_version — check it before pooling "
             f"studies, because 0.9.0 re-baselined every fitted number.")
         self.tabs.setCornerWidget(self.version_label)
-        # The brand in the opposite corner, for the same reason: a grab() of the
-        # window should say which software it is, not only which version.
-        self.brand = _brand_widget()
-        self.tabs.setCornerWidget(self.brand, Qt.TopLeftCorner)
+        # The brand heads the window, for the same reason: a grab() should say
+        # which software it is, not only which version.
+        self.brand = BrandHeader()
+        layout.addWidget(self.brand)
         layout.addWidget(self.tabs)
 
         # Segmentation exports default into the folder the imaging tab last wrote
@@ -781,25 +781,34 @@ class AppWindow(QWidget):
         # dir_edit.textChanged handler, for any source layout — nothing to do here.
 
 
-def _brand_widget() -> QWidget:
-    """Icon + 'SpectroSurfer', sized for the tab bar's corner."""
-    from PySide6.QtGui import QPixmap
+class BrandHeader(QWidget):
+    """Icon + 'SpectroSurfer' in a header row above the tabs."""
 
-    from .. import APP_NAME, asset_path
+    #: icon height (px)
+    SIZE = 64
 
-    box = QWidget()
-    row = QHBoxLayout(box)
-    row.setContentsMargins(6, 0, 10, 0)
-    row.setSpacing(6)
-    icon = QLabel()
-    pix = QPixmap(str(asset_path("spectrosurfer_icon_64.png")))
-    if not pix.isNull():
-        icon.setPixmap(pix.scaledToHeight(22, Qt.SmoothTransformation))
-    name = QLabel(APP_NAME)
-    name.setStyleSheet("font-weight: 600; color: #1d2330;")
-    row.addWidget(icon)
-    row.addWidget(name)
-    return box
+    def __init__(self) -> None:
+        super().__init__()
+        from PySide6.QtGui import QPixmap
+
+        from .. import APP_NAME, asset_path
+
+        row = QHBoxLayout(self)
+        row.setContentsMargins(6, 2, 6, 2)
+        row.setSpacing(10)
+        self.icon = QLabel()
+        pix = QPixmap(str(asset_path("spectrosurfer_icon.png")))   # 256 px source
+        if not pix.isNull():
+            dpr = self.devicePixelRatioF()          # sharp on Retina screens
+            pm = pix.scaledToHeight(round(self.SIZE * dpr), Qt.SmoothTransformation)
+            pm.setDevicePixelRatio(dpr)
+            self.icon.setPixmap(pm)
+        self.icon.setFixedSize(self.SIZE, self.SIZE)
+        self.name = QLabel(APP_NAME)
+        self.name.setStyleSheet("font-weight: 700; color: #1d2330; font-size: 24pt;")
+        row.addWidget(self.icon)
+        row.addWidget(self.name)
+        row.addStretch(1)
 
 
 def app_icon():

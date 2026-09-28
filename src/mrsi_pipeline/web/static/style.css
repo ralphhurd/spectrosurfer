@@ -13,7 +13,7 @@ header {
 }
 header .brand { color: #fff; font-weight: 700; text-decoration: none;
                 display: inline-flex; align-items: center; gap: .45rem; }
-header .brand-icon { width: 28px; height: 28px; border-radius: 6px; }
+header .brand-icon { width: 40px; height: 40px; border-radius: 8px; }
 header .sub { color: #cfe0f0; font-size: .9rem; }
 main { max-width: 1200px; margin: 0 auto; padding: 1.2rem; }
 footer { color: var(--muted); text-align: center; padding: 1.5rem; font-size: .85rem; }

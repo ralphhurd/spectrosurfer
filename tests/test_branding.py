@@ -25,15 +25,15 @@ def test_the_logo_source_ships_its_licence():
 
 def test_the_window_is_branded(qtbot):
     pytest.importorskip("PySide6")
-    from PySide6.QtCore import Qt
-    from mrsi_pipeline.ui.app import AppWindow
+    from mrsi_pipeline.ui.app import AppWindow, BrandHeader
 
     win = AppWindow()
     qtbot.addWidget(win)
     assert win.windowTitle() == f"{APP_NAME} {__version__}"
     assert not win.windowIcon().isNull()
-    assert win.tabs.cornerWidget(Qt.TopLeftCorner) is win.brand
     assert win.tabs.cornerWidget() is win.version_label        # version stays top-right
+    assert win.brand.name.text() == APP_NAME                    # header above the tabs
+    assert win.brand.icon.width() == BrandHeader.SIZE
 
 
 def test_the_web_app_is_branded(tmp_path):
