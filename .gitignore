@@ -9,6 +9,15 @@ figures/
 *.tif
 *.tiff
 *.png
+# The SpectroSurfer logo/icon are the only exception: a synthetic spectrum and the
+# public MNI152 template brain (docs/assets/logo/make_logo.py, MNI_LICENSE.txt) --
+# no subject data. Allowlisted by exact name so no other image can ride along.
+!docs/assets/logo/spectrosurfer_logo.png
+!docs/assets/logo/spectrosurfer_icon.png
+!src/mrsi_pipeline/assets/spectrosurfer_icon.png
+!src/mrsi_pipeline/assets/spectrosurfer_icon_64.png
+!src/mrsi_pipeline/web/static/spectrosurfer_icon_64.png
+!src/mrsi_pipeline/web/static/apple-touch-icon.png
 
 # Generated manuals and guides embed those same rendered panels — keep them local.
 *.docx

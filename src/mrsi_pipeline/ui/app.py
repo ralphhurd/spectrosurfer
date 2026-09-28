@@ -20,6 +20,7 @@ except ImportError as exc:  # pragma: no cover - depends on install extras
         "The command-line tools (mrsi-pipeline, mrsi-figures) work without it."
     ) from exc
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -58,7 +59,8 @@ STUDY_CSV_SUFFIX = "_r_subcort.csv"
 class MainWindow(QWidget):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("MRSI Segmentation–LCModel Pipeline")
+        from .. import APP_NAME
+        self.setWindowTitle(f"{APP_NAME} — Results")
         self.result: PipelineResult | None = None
         self._suspend_rerun = False
         #: Set by the Recon tab when a run finishes; until then the page looks
@@ -579,10 +581,10 @@ class AppWindow(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        from .. import __version__
+        from .. import APP_NAME, __version__
 
-        self.setWindowTitle(
-            f"MRSI Segmentation–LCModel Pipeline {__version__}")
+        self.setWindowTitle(f"{APP_NAME} {__version__}")
+        self.setWindowIcon(app_icon())
         from PySide6.QtWidgets import QTabWidget
 
         from .imaging_tab import ImagingTab
@@ -624,6 +626,10 @@ class AppWindow(QWidget):
             f"the recon manifest as pipeline_version — check it before pooling "
             f"studies, because 0.9.0 re-baselined every fitted number.")
         self.tabs.setCornerWidget(self.version_label)
+        # The brand in the opposite corner, for the same reason: a grab() of the
+        # window should say which software it is, not only which version.
+        self.brand = _brand_widget()
+        self.tabs.setCornerWidget(self.brand, Qt.TopLeftCorner)
         layout.addWidget(self.tabs)
 
         # Segmentation exports default into the folder the imaging tab last wrote
@@ -775,8 +781,40 @@ class AppWindow(QWidget):
         # dir_edit.textChanged handler, for any source layout — nothing to do here.
 
 
+def _brand_widget() -> QWidget:
+    """Icon + 'SpectroSurfer', sized for the tab bar's corner."""
+    from PySide6.QtGui import QPixmap
+
+    from .. import APP_NAME, asset_path
+
+    box = QWidget()
+    row = QHBoxLayout(box)
+    row.setContentsMargins(6, 0, 10, 0)
+    row.setSpacing(6)
+    icon = QLabel()
+    pix = QPixmap(str(asset_path("spectrosurfer_icon_64.png")))
+    if not pix.isNull():
+        icon.setPixmap(pix.scaledToHeight(22, Qt.SmoothTransformation))
+    name = QLabel(APP_NAME)
+    name.setStyleSheet("font-weight: 600; color: #1d2330;")
+    row.addWidget(icon)
+    row.addWidget(name)
+    return box
+
+
+def app_icon():
+    """The window/dock icon, or an empty QIcon if the asset is missing."""
+    from PySide6.QtGui import QIcon
+
+    from .. import asset_path
+    return QIcon(str(asset_path("spectrosurfer_icon.png")))
+
+
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover
+    from .. import APP_NAME
     app = QApplication(argv if argv is not None else sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setWindowIcon(app_icon())             # also the macOS dock icon at runtime
     win = AppWindow()
     win.resize(900, 760)
     win.show()

@@ -3,18 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}MRSI–LCModel pipeline{% endblock %}</title>
+  <title>{% block title %}{{ app_name }}{% endblock %}</title>
+  <link rel="icon" href="/static/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" defer></script>
 </head>
 <body>
   <header>
-    <a class="brand" href="/">MRSI–LCModel pipeline</a>
+    <a class="brand" href="/"><img class="brand-icon" src="/static/spectrosurfer_icon_64.png" alt="">{{ app_name }}</a>
     <span class="sub">{% block subtitle %}{% endblock %}</span>
   </header>
   <main>
     {% block content %}{% endblock %}
   </main>
-  <footer>Read-only viewer · outputs served from the pipeline server</footer>
+  <footer>{{ app_name }} {{ version }} · MRSI Segmentation–LCModel pipeline · outputs served from the pipeline server</footer>
 </body>
 </html>

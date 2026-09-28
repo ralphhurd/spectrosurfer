@@ -1,4 +1,9 @@
-# MRSI Segmentation–LCModel Pipeline
+<p align="center"><img src="docs/assets/logo/spectrosurfer_logo.svg" alt="SpectroSurfer" width="480"></p>
+
+# SpectroSurfer — MRSI Segmentation–LCModel Pipeline
+
+*SpectroSurfer* is the display name of this pipeline; the package and its command-line
+tools keep their `mrsi-*` names (`mrsi-recon`, `mrsi-segment`, `mrsi-web`, …).
 
 Joins per-structure tissue segmentation to LCModel metabolite fits and produces
 **per-ROI metabolite summaries** for the CNI MRSI / AC-DC shim pilot.
@@ -6,7 +11,7 @@ Joins per-structure tissue segmentation to LCModel metabolite fits and produces
 Any anatomical region is supported: every `<scan>_percentages_<token>.txt` file
 in the data directory is discovered automatically and reported under its file
 token (`put`, `caud`, `pal`, `thal`, `ins`, `nacc`, or an arbitrary one like
-`newlocation`). The `gm`, `wm`, and `subcort` files are reserved (tissue classes
+`newlocation`). The `gm`, `wm`, `csf` and `subcort` files are reserved (tissue classes
 / union, used for gating and QC, not reported as ROIs).
 
 This replaces a hand-assembled Excel workbook with a tested, reproducible

@@ -41,7 +41,9 @@ def _safe(output_root: Path, rel: str) -> Path:
 def create_app(data_root: str | Path | None, output_root: str | Path) -> FastAPI:
     output_root = Path(output_root).expanduser()
     data_root = Path(data_root).expanduser() if data_root else None
+    from .. import APP_NAME, __version__
     templates = Jinja2Templates(directory=str(_HERE / "templates"))
+    templates.env.globals.update(app_name=APP_NAME, version=__version__)
     jm = JobManager(data_root, output_root)
 
     @asynccontextmanager
@@ -49,7 +51,7 @@ def create_app(data_root: str | Path | None, output_root: str | Path) -> FastAPI
         jm.start()               # spin up the single job worker on the running loop
         yield
 
-    app = FastAPI(title="MRSI–LCModel pipeline", lifespan=lifespan)
+    app = FastAPI(title=APP_NAME, version=__version__, lifespan=lifespan)
     app.state.jobs = jm
     app.mount("/static", StaticFiles(directory=str(_HERE / "static")), name="static")
 
