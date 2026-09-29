@@ -81,7 +81,7 @@ def test_the_decomposition_closes(tmp_path):
     assert c.metabolite_signal() + c.composite() == pytest.approx(c.fit)
     # The composite is the baseline plus MM/Lip, and nothing else.
     assert c.composite() == pytest.approx(want["background"] + want["mm20"])
-    assert c.residual() == pytest.approx(np.ones(NY))
+    assert c.residual == pytest.approx(np.ones(NY))
 
 
 def test_unscaled_truth_reproduces_the_fit(tmp_path):

@@ -12,6 +12,9 @@ requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.24",
     "pandas>=2.0",
+    # Shared recon / LCModel core (ECC, HSVD, PWS, alignment, .RAW/.tab/.coord,
+    # the runner). A sibling checkout: ../mrs-core here and on svid3.
+    "mrs-core",
 ]
 
 [project.optional-dependencies]
@@ -73,3 +76,6 @@ addopts = "-ra"
 markers = [
     "slow: marks tests that run a full optimizer search (deselect with '-m \"not slow\"')",
 ]
+
+[tool.uv.sources]
+mrs-core = { path = "../mrs-core", editable = true }

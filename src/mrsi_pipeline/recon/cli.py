@@ -1034,6 +1034,8 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
     the extrapolation rule), "which settings produced this?" is a question that
     will be asked. Written next to the CSV so the two travel together.
     """
+    import mrs_core
+
     from .. import __version__
 
     payload = {
@@ -1042,6 +1044,9 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
         # default), so "can these two studies be pooled?" is answerable only if
         # each output says what made it. See docs/changelog.md.
         "pipeline_version": __version__,
+        # The shared recon core (ECC, HSVD, PWS, LCModel I/O) is versioned
+        # separately since 2026-09-28; both together say what made the numbers.
+        "mrs_core_version": mrs_core.__version__,
         "pfile": str(pfile),
         "csv": str(csv_path),
         # Sub-voxels LCModel would not fit. They are missing from the CSV, so

@@ -171,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
 
     closure = float(np.abs(coord.metabolite_signal() + coord.composite()
                            - coord.fit).max() / np.abs(coord.fit).max())
-    residual = float(np.sqrt((coord.residual() ** 2).mean())
+    residual = float(np.sqrt((coord.residual ** 2).mean())
                      / np.abs(coord.fit).max())
     print(f"# fit: FWHM {tab.fwhm_ppm:.3f} ppm, S/N {tab.snr:.0f}, "
           f"{tab.n_knots} spline knots, alphaS {tab.alpha_s:.1e}", file=sys.stderr)

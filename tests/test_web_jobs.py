@@ -102,3 +102,23 @@ def test_routes_reject_compute_without_raw_data(tmp_path):
         assert c.post("/jobs/fit", data={"base": "demo", "svs": "true"}).status_code == 400
         assert c.get("/jobs").json() == []
         assert c.get("/jobs/nope").status_code == 404
+
+
+def test_nested_flywheel_studies_can_be_computed(tmp_path):
+    # svid3 keeps the CNI studies two levels down (MRS_data/cni/spectrowips/
+    # <subject>/<exam>) beside top-level ones like troy. Before 2026-09-28 they
+    # were listed but offered no Compute section, because only data_root/<base>
+    # counted as "the raw study is on the server".
+    data = tmp_path / "MRS_data"
+    for subject, exam in (("testcsi98", "25800"), ("testcsi99", "25838")):
+        acq = data / "cni" / "spectrowips" / subject / exam / "MRSI Cortical sLASER 30"
+        acq.mkdir(parents=True)
+        (acq / f"{exam}_8_1_pfile.7.zip").write_bytes(b"")
+    out = tmp_path / "out"; out.mkdir()
+    with TestClient(create_app(data, out)) as c:
+        assert "testcsi99" in c.get("/").text
+        page = c.get("/study/testcsi99").text
+        assert 'class="compute"' in page                 # the Compute section is offered
+    from mrsi_pipeline.web import discovery
+    view = discovery.find_study(data, out, "testcsi99")
+    assert view.source == data / "cni" / "spectrowips" / "testcsi99" / "25838"

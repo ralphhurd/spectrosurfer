@@ -71,27 +71,17 @@ import numpy as np
 
 from ..recon.ecc import (DEFAULT_LOWPASS_HZ, Extrapolation, ecc_phase,
                         phase_from_water, water_reference)
+
+# Per-shot alignment, PWS and the water-line QC moved to mrs-core 0.1.0 (shared
+# with bruker-mrs and cpb-mrs); re-exported so existing imports keep working.
+from mrs_core.align import (  # noqa: F401
+    _FREQ_FIT_POINTS, align_frames, align_frequency, average_frames, coherence,
+    frame_frequencies)
+from mrs_core.qc import WATER_BAND_PPM, lineshape_ratio, water_fwhm_ppm  # noqa: F401
+from mrs_core.water import (  # noqa: F401
+    DEFAULT_TARGET_RESIDUAL, WATER_LSQ_BAND_HZ, pure_water_subtraction,
+    residual_fraction)
 from .pfile import SVSLayout, read_coil_frames, read_svs_layout, split_frames
-
-#: Residual water to leave behind, as a fraction of the unsuppressed reference.
-#:
-#: 🔑 **Zero, because this is the signal handed to LCModel.** "Residual water by
-#: design" (ISMRM 2213) is a statement about the *acquisition* — leave 1-5 % so
-#: the water exists to be measured, since it carries voxel temperature and
-#: deoxy-Hb line shape. It is **not** a statement about what the fit should see,
-#: where residual water only adds work to LCModel's spline. RH, 2026-08-14:
-#: *"PWS should be run just prior to fitting. Residual water does not need to be
-#: retained at this point."*
-#:
-#: The measurement and the fit are served separately: the water reference and the
-#: **pre-subtraction** spectrum are both kept on :class:`SVSResult`, so removing
-#: the residual here costs nothing that the residual was wanted for.
-DEFAULT_TARGET_RESIDUAL = 0.0
-
-#: ppm window the water line is measured in. Tight enough to exclude the 4.0-4.3
-#: metabolite region; the measurement is insensitive to the exact bounds
-#: (3.9-5.5 and 4.3-5.1 agree to the digit on both example voxels).
-WATER_BAND_PPM = (4.3, 5.1)
 
 #: Above this, treat pure water subtraction as unreliable for the voxel.
 #:
@@ -150,52 +140,6 @@ class SVSResult:
     @property
     def points(self) -> int:
         return int(self.fid.shape[-1])
-
-
-def align_frames(frames: np.ndarray) -> np.ndarray:
-    """Rotate each repeat onto the first one's ``t=0`` phase.
-
-    🔑 **The water reference is phase-cycled and cannot be averaged without
-    this.** Measured on both example series: the 8 unsuppressed frames sit in
-    two groups 180 degrees apart (0, -1, 168, 166, 3, 3, 170, 166), so a plain
-    mean cancels them almost completely — coherence 0.149. That does not merely
-    weaken the reference, it randomises it, and since the reference supplies
-    every channel's phase and weight the *metabolite* combination collapses with
-    it: the first working version produced a spectrum with no NAA at all.
-
-    The suppressed averages are **not** cycled (195 of 196 within 60 degrees of
-    the first) but do scatter by tens of degrees, so aligning them too recovers
-    the residual incoherence — 0.942 to 1.000 — and absorbs phase drift across
-    the acquisition.
-
-    ⚠️ Alignment is to **frame 0 of this coil**, not to zero. Rotating every
-    coil onto a common phase would erase the inter-coil phase difference that
-    the combination exists to exploit.
-    """
-    frames = np.asarray(frames)
-    delta = np.angle(frames[:, 0]) - np.angle(frames[0, 0])
-    return frames * np.exp(-1j * delta)[:, None]
-
-
-def average_frames(frames: np.ndarray) -> np.ndarray:
-    """Align repeats, then mean — ``(n_frames, points)`` to ``(points,)``.
-
-    Per-average *frequency* alignment would also go here; only phase is
-    corrected today. See :func:`align_frames`.
-    """
-    return align_frames(frames).mean(axis=0)
-
-
-def coherence(frames: np.ndarray) -> float:
-    """How much of the repeats survives averaging: 1.0 is perfectly in phase.
-
-    A QC number worth recording rather than inferring. Phase cycling shows up
-    here as ~0.15 and nothing else does, so it separates "this acquisition is
-    cycled" from "this acquisition drifted".
-    """
-    frames = np.asarray(frames)
-    scale = np.abs(frames[:, 0]).mean()
-    return float(np.abs(frames.mean(axis=0)[0]) / scale) if scale else 0.0
 
 
 def combine_with_water(pairs: Iterable[tuple[np.ndarray, np.ndarray]],
@@ -277,61 +221,6 @@ def combine_with_water(pairs: Iterable[tuple[np.ndarray, np.ndarray]],
     return total / weight_sum, water_total / weight_sum, n_coils
 
 
-#: Points used to estimate a frame's water frequency. Early FID only, where the
-#: residual water dominates everything else and has not yet decayed into noise.
-_FREQ_FIT_POINTS = 400
-
-
-def frame_frequencies(frames: np.ndarray, sw: float,
-                      lowpass_hz: float = DEFAULT_LOWPASS_HZ,
-                      points: int = _FREQ_FIT_POINTS) -> np.ndarray:
-    """Each frame's water offset in Hz, from its residual water.
-
-    Lag-one autocorrelation: ``arg(sum(conj(w[n]) * w[n+1])) * sw / 2pi``.
-
-    ⚠️ **Not a fit to the unwrapped phase.** That was the first implementation
-    and it was unstable — ``np.unwrap`` over a few hundred noisy points takes
-    different branches before and after a correction, so the estimator was not
-    even idempotent: demodulating by its own estimate and re-measuring made the
-    scatter *worse* (1.76 to 1.94 Hz on the corner voxel). The autocorrelation
-    form needs no unwrapping and weights each point by its own amplitude, so the
-    strong early FID dominates automatically.
-    """
-    frames = np.atleast_2d(np.asarray(frames))
-    n = min(points, frames.shape[-1])
-    water = water_reference(frames, sw, lowpass_hz)[..., :n]
-    lag = np.sum(np.conj(water[..., :-1]) * water[..., 1:], axis=-1)
-    return np.angle(lag) * sw / (2.0 * np.pi)
-
-
-def align_frequency(frames: np.ndarray, sw: float,
-                    lowpass_hz: float = DEFAULT_LOWPASS_HZ) -> np.ndarray:
-    """Demodulate each frame onto a common water frequency.
-
-    Frequency alignment is not a by-product of ECC: ECC removes each frame's
-    water *phase function*, but its per-frame estimate is too noisy for the
-    linear term to come out reliably, so the offset is corrected explicitly and
-    first — the residual-water phase/frequency correction of Webb et al. 1994.
-
-    ⚠️ **Measured on the example study, the effect is small.** Frame-to-frame
-    scatter is ~1.3-1.6 Hz on *both* voxels and alignment reduces the total
-    spread only slightly (0.051 to 0.046 ppm on one, and it is within noise on
-    the other). An earlier version of this docstring claimed a two-fold
-    difference between the two acquisitions and a 0.15 ppm spread; that came
-    from an unwrap-based estimator that was itself unstable, and it is **not
-    true**. Frequency drift does not explain a broad voxel in this data.
-
-    Frames are aligned to their **median** frequency rather than to zero, so the
-    voxel keeps its true offset — that shift against NAA is the temperature
-    measurement, and zeroing it here would silently discard it.
-    """
-    frames = np.atleast_2d(np.asarray(frames))
-    offsets = frame_frequencies(frames, sw, lowpass_hz)
-    delta = offsets - np.median(offsets)
-    t = np.arange(frames.shape[-1]) / sw
-    return frames * np.exp(-2j * np.pi * delta[:, None] * t[None, :])
-
-
 def ecc_each_frame(frames: np.ndarray, sw: float, *,
                    extrapolation: Extrapolation = "linear",
                    lowpass_hz: float = DEFAULT_LOWPASS_HZ) -> np.ndarray:
@@ -350,128 +239,6 @@ def ecc_each_frame(frames: np.ndarray, sw: float, *,
     frames = np.atleast_2d(np.asarray(frames))
     phase = ecc_phase(frames, sw, extrapolation=extrapolation, lowpass_hz=lowpass_hz)
     return frames * np.exp(-1j * phase)
-
-
-def water_fwhm_ppm(fid: np.ndarray, sw: float, hzppm: float,
-                   band: tuple[float, float] = WATER_BAND_PPM) -> float:
-    """FWHM of the water resonance, in ppm, from the magnitude spectrum."""
-    from ..recon.prewhiten import ppm_axis
-
-    fid = np.asarray(fid)
-    spectrum = np.abs(np.fft.fftshift(np.fft.fft(fid)))
-    ppm = ppm_axis(fid.shape[-1], sw, hzppm)
-    mask = (ppm > min(band)) & (ppm < max(band))
-    if not mask.any():
-        return float("nan")
-    segment, axis = spectrum[mask], ppm[mask]
-    above = axis[segment >= segment.max() / 2.0]
-    return float(abs(above.max() - above.min())) if above.size > 1 else float("nan")
-
-
-def lineshape_ratio(residual: np.ndarray, water: np.ndarray, sw: float,
-                    hzppm: float,
-                    band: tuple[float, float] = WATER_BAND_PPM) -> float:
-    """Residual water linewidth ÷ unsuppressed water linewidth.
-
-    **1.0 means the residual is a scaled copy of the full water**, which is what
-    :func:`pure_water_subtraction` assumes. Departure means suppression took one
-    compartment preferentially, so the residual and the reference are different
-    signals and subtracting one from the other removes the wrong lineshape.
-
-    ⚠️ Measure on the **pre-subtraction** spectrum
-    (:attr:`SVSResult.fid_before_pws`). Measuring after PWS would ask whether the
-    subtraction worked on its own output.
-    """
-    reference = water_fwhm_ppm(water, sw, hzppm, band)
-    got = water_fwhm_ppm(residual, sw, hzppm, band)
-    return float(got / reference) if reference else float("nan")
-
-
-def residual_fraction(metab: np.ndarray, water: np.ndarray, sw: float,
-                      lowpass_hz: float = DEFAULT_LOWPASS_HZ) -> float:
-    """Residual water in ``metab`` as a fraction of the unsuppressed ``water``.
-
-    Measured on the low-passed signal at ``t=0``, i.e. the water integral, which
-    is what "1-5 % residual" refers to — not a peak-height ratio, which would
-    also be reading line width.
-    """
-    ref = np.abs(water_reference(np.asarray(water), sw, lowpass_hz)[..., 0])
-    got = np.abs(water_reference(np.asarray(metab), sw, lowpass_hz)[..., 0])
-    return float(got / ref) if ref else float("nan")
-
-
-#: Half-width (Hz) of the water band the PWS scale is fitted over. ~0.43 ppm at
-#: 3T, matching :data:`WATER_BAND_PPM`: wide enough for the water line and its
-#: near wings, narrow enough to exclude every metabolite (the nearest, mI at
-#: ~3.5 ppm, is >140 Hz from water).
-WATER_LSQ_BAND_HZ = 55.0
-
-
-def pure_water_subtraction(
-    metab: np.ndarray,
-    water: np.ndarray,
-    sw: float,
-    *,
-    target_residual: float = DEFAULT_TARGET_RESIDUAL,
-    lowpass_hz: float = DEFAULT_LOWPASS_HZ,
-    band_hz: float = WATER_LSQ_BAND_HZ,
-) -> tuple[np.ndarray, float, float]:
-    """Figure 1's PWS. Returns ``(corrected, residual_before, residual_after)``.
-
-    🔑 ``pure = water - metab`` is **water only**, because both carry the same
-    metabolite signal and it cancels in the difference. That is what lets this
-    remove the baseline artifacts which scale with the water resonance —
-    information a metabolite-blind filter does not have.
-
-    ⚠️ **The scale is complex, fitted by least squares over the water band, not
-    the real ``(a - r) / (1 - a)`` from the t=0 magnitude ratio.** A real scale
-    removes the water's *amplitude* but not a *phase* offset between the residual
-    and the reference: where the two disagree (e.g. a CSF-null train, whose
-    residual is a different water compartment than the unsuppressed reference —
-    ``lineshape_ratio`` far from 1), a real subtraction leaves a **dispersive,
-    non-decaying** residual whose truncation ringing LCModel then fits into the
-    water-adjacent basis components (NAA, MYO look "corrupted"). SAGE's PWS
-    leaves a small, well-behaved residual; ours did not until this fix. A complex
-    ``c = <P, M> / <P, P>`` over the water band corrects amplitude and phase at
-    once and, when the phases already match, is exactly the old ``beta``.
-
-    ``pure`` scales with the water everywhere, so one ``c`` fitted at the main
-    line also removes the gradient sidebands that ride on it. ``target_residual``
-    leaves that fraction of the original residual behind, via ``(a - r) / a``.
-
-    Requires ECC to have been applied to both first, so their water is close to a
-    common phase; the complex fit absorbs the small offset ECC leaves.
-    """
-    metab = np.asarray(metab)
-    water = np.asarray(water)
-    before = residual_fraction(metab, water, sw, lowpass_hz)
-    if not np.isfinite(before) or before <= target_residual:
-        # Already at or below target — subtracting would over-rotate, which is
-        # exactly the baseline damage the method exists to avoid.
-        return metab, before, before
-    if before >= 1.0:
-        raise ValueError(
-            f"residual water is {before:.1%} of the reference, i.e. the "
-            f"'suppressed' spectrum is not suppressed. Check that the water and "
-            f"metabolite frames were not swapped."
-        )
-    pure = water - metab  # water only: the metabolites are common and cancel
-    n = metab.shape[-1]
-    freq = np.fft.fftfreq(n, d=1.0 / sw)
-    M = np.fft.fft(metab)
-    P = np.fft.fft(pure)
-    w0 = freq[int(np.argmax(np.abs(np.fft.fft(water))))]  # actual water line
-    band = np.abs(freq - w0) <= band_hz
-    denom = float(np.vdot(P[band], P[band]).real)
-    # Complex LS scale that best removes the residual water over the band; falls
-    # back to the real ratio if the band is degenerate (no water to fit).
-    if denom > 0:
-        c_full = np.vdot(P[band], M[band]) / denom
-    else:
-        c_full = complex(before / (1.0 - before))
-    c = c_full * ((before - target_residual) / before)
-    corrected = metab - c * pure
-    return corrected, before, residual_fraction(corrected, water, sw, lowpass_hz)
 
 
 def no_csde_water_frames(water_frames: np.ndarray, *, min_ratio: float = 1.04) -> np.ndarray:

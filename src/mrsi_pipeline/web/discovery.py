@@ -25,6 +25,10 @@ class StudyView:
     mrsi_fits: list[str] = field(default_factory=list)  # scan ids with a *_r_subcort.csv
     has_svs: bool = False
     figures_dir: str | None = None   # name of the <exam>_figures dir, if found
+    #: Where the raw study was found under the data root -- a top-level study dir,
+    #: or a Flywheel ``<subject>/<exam>`` dir nested deeper (``cni/spectrowips/
+    #: testcsi35/25838``). What segment/fit jobs are pointed at.
+    source: Path | None = None
 
     @property
     def n_mrsi(self) -> int:
@@ -80,8 +84,11 @@ def list_studies(data_root: str | Path | None, output_root: str | Path) -> list[
     if data_root_p is not None and data_root_p.is_dir():
         for s in enumerate_studies(data_root_p):
             base = s.label  # scanner-export/standard: the dir name is the scan id
-            views[base] = StudyView(base=base, label=s.label, exam=s.exam,
-                                    layout=s.layout, n_sources=s.n_pfiles)
+            # First found wins: the same subject can sit in two trees (e.g. a
+            # compacted copy beside the original); either holds the same data.
+            views.setdefault(base, StudyView(base=base, label=s.label, exam=s.exam,
+                                             layout=s.layout, n_sources=s.n_pfiles,
+                                             source=s.path))
         # enumerate_studies is Flywheel-first and skips a top-level scanner-export
         # or standard study dir (like troy) when a Flywheel tree sits beside it.
         # Scan the immediate subdirectories to pick those up too, so an unfitted
@@ -92,7 +99,8 @@ def list_studies(data_root: str | Path | None, output_root: str | Path) -> list[
             s = detect_study(sub)
             if s.layout in ("scanner_export", "standard"):
                 views[sub.name] = StudyView(base=sub.name, label=sub.name, exam=s.exam,
-                                           layout=s.layout, n_sources=s.n_pfiles)
+                                           layout=s.layout, n_sources=s.n_pfiles,
+                                           source=sub)
 
     if output_root.is_dir():
         for base in _bases_in_output(output_root):
@@ -106,7 +114,8 @@ def list_studies(data_root: str | Path | None, output_root: str | Path) -> list[
             if sub is not None and sub.is_dir():
                 s = detect_study(sub)
                 views[base] = StudyView(base=base, label=base, exam=s.exam,
-                                        layout=s.layout, n_sources=s.n_pfiles)
+                                        layout=s.layout, n_sources=s.n_pfiles,
+                                        source=sub)
             else:
                 views[base] = StudyView(base=base, label=base, exam=None,
                                         layout="output-only", n_sources=0)

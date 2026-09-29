@@ -5,6 +5,24 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-09-28: shared `mrs-core`
+
+- **The recon and LCModel core moved to `mrs-core`** (a sibling repo,
+  `../mrs-core`, v0.1.0), shared with bruker-mrs and cpb-mrs so a fix lands once.
+  Moved: array ECC (`water_reference`, `phase_model`, `phase_from_water`,
+  `ecc_phase`), HSVD water removal, per-shot alignment, PWS, water-line QC,
+  `.RAW`/`.tab`/`.coord` I/O, the runner, PostScript plots, the `.BASIS` reader
+  and lineshape helpers. The old import paths are aliases, so nothing else changed.
+- **No numbers change**: testcsi35 (12 SVS voxels + the 165-sub-voxel R subcortical
+  grid) reproduces every `.RAW`, `.H2O`, CONTROL and result CSV byte for byte, and
+  every LCModel fit result.
+- `Coord.residual` is now a property (was a method).
+- The recon manifest records `mrs_core_version` next to `pipeline_version`.
+- **Deploy**: rsync `mrs-core` to `~/mrs-core` beside the pipeline on svid3
+  (`docs/server_install.md`).
+
+---
+
 ## 0.10.0 — 2026-09-28
 
 ⚠️ **Re-baselines MRSI numbers.** The smooth-ECC + joint-HSVD recon defaults

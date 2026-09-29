@@ -87,6 +87,20 @@ rsync -av \
       ~/Desktop/mrsi-lcmodel-pipeline/ user@server:~/mrsi-lcmodel-pipeline/
 ```
 
+**Also copy `mrs-core`, next to it.** Since 0.10.x the recon and LCModel core
+(ECC, HSVD, PWS, alignment, `.RAW`/`.tab`/`.coord`, the runner) lives in the
+shared `mrs-core` package, which `pyproject.toml` finds at `../mrs-core`. It must
+sit beside `mrsi-lcmodel-pipeline` on the server too, or `uv sync` fails:
+
+```bash
+rsync -av \
+      --exclude '.git' --exclude '.venv' --exclude '__pycache__' \
+      --exclude '.pytest_cache' --exclude '.DS_Store' \
+      ~/Desktop/mrs-core/ user@server:~/mrs-core/
+```
+
+Copy both on every update: a change to either one changes the recon.
+
 > **Never copy `.venv`.** It holds platform-specific binaries and absolute paths;
 > a macOS venv on Linux fails with `Exec format error (os error 8)`. Only
 > `pyproject.toml` + `uv.lock` matter — `uv sync` rebuilds the environment on the
@@ -692,6 +706,8 @@ rsync -av \
       --exclude '*.docx' --exclude '*.pdf' \
       --exclude '*.png' --exclude '*.tif' --exclude '*.tiff' \
       ~/Desktop/mrsi-lcmodel-pipeline/ user@server:~/mrsi-lcmodel-pipeline/
+rsync -av --exclude '.git' --exclude '.venv' --exclude '__pycache__' \
+      ~/Desktop/mrs-core/ user@server:~/mrs-core/
 ```
 
 (Same image/manual exclusions as the first copy — `rsync` ignores `.gitignore`,

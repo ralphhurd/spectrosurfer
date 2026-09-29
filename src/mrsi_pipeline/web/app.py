@@ -59,11 +59,22 @@ def create_app(data_root: str | Path | None, output_root: str | Path) -> FastAPI
         return str(Path(path).resolve().relative_to(output_root.resolve()))
 
     def study_dir(base: str) -> Path | None:
-        """The raw study on the server for ``base``, if present (needed to compute)."""
+        """The raw study on the server for ``base``, if present (needed to compute).
+
+        A top-level ``data_root/<base>`` is checked first (cheap). Otherwise the
+        study may be a Flywheel tree nested deeper -- svid3 keeps the CNI studies
+        under ``MRS_data/cni/spectrowips/<subject>/<exam>`` -- so fall back to
+        where discovery found it. (Before 2026-09-28 only the top level counted,
+        so nested studies listed but could not be segmented or fitted.)
+        """
         if data_root is None:
             return None
         d = data_root / base
-        return d if d.is_dir() else None
+        if d.is_dir():
+            return d
+        view = discovery.find_study(data_root, output_root, base)
+        src = view.source if view is not None else None
+        return src if src is not None and src.is_dir() else None
 
     def acquisitions(base: str) -> list[tuple[str, int]]:
         from ..io.sources import mrsi_acquisitions
