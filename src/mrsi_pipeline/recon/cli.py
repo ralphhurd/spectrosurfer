@@ -598,6 +598,10 @@ def main(argv: list[str] | None = None,
             # ⚠️ The comparison gets the UNNARROWED frame; see _fit_regions.
             _compare_estimators(pipeline, config, noise, fitted[1], out_root,
                                 scan_id)
+            # Estimated mM from a same-session SVS tCr (cortical only; blank
+            # until that study's single voxels have been run).
+            from ..quant.anchor import anchor_scan
+            print(f"# {anchor_scan(out_root, scan_id)}", file=sys.stderr)
 
     if args.plot_voxels:
         _plot_voxels(args, fids, grid, template, out_root, scan_id)
@@ -1097,6 +1101,9 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
             "points": result.layout.points,
             "zerofill": result.zerofill,
             "spectral_width_hz": result.layout.spectral_width,
+            # For the SVS tCr anchor (quant.anchor): an SVS voxel only anchors
+            # this scan at the same TE.
+            "te_ms": _te_ms(pfile),
             # Both fields, because ppm is the link between them: the data's
             # own frequency (used as HZPPPM) and the basis', which was
             # collected on a different scanner.
@@ -1145,6 +1152,15 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
     }
     path.write_text(json.dumps(payload, indent=2) + "\n")
     return path
+
+
+def _te_ms(pfile: Path) -> float | None:
+    from ..imaging.pfile import read_mrsi_geometry
+    try:
+        te = read_mrsi_geometry(pfile).te_ms
+        return round(te, 3) if te == te else None
+    except Exception:  # noqa: BLE001 - provenance only; never fail a fitted run
+        return None
 
 
 def _series_desc(pfile: Path) -> str:

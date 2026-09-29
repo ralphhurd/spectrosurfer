@@ -30,6 +30,7 @@ to find and to override. They are *assumptions*, not measurements from the scan.
 from __future__ import annotations
 
 import math
+import statistics
 from dataclasses import dataclass
 
 #: Pure water molar concentration, mmol/L (of water *molecules*, ~55.5 M at body
@@ -89,6 +90,40 @@ METAB_RELAX_3T: dict[str, tuple[float, float]] = {
     "Glx": (1270.0, 180.0),
     "Lac": (1500.0, 250.0),
 }
+
+#: T2 (ms) assumed for a metabolite the table does not list (GABA, GSH, Tau, Gly,
+#: Glc, ...), so every metabolite gets a conc_mM estimate (collaborator request,
+#: 2026-09-29). The median of the table's DISTINCT metabolite T2s (aliases not
+#: double-counted) -- about 200 ms. At TE 30 ms the whole correction is ~15 %, so a
+#: T2 wrong by half moves the estimate by ~7 %. Every value it produces is marked
+#: "assumed T2" in the results, never silent.
+ASSUMED_T2_MS: float = float(statistics.median(
+    {t2 for _t1, t2 in METAB_RELAX_3T.values()}))
+
+
+def is_macromolecule_or_lipid(name: str) -> bool:
+    """MM / lipid components and their sums, and LCModel's -CrCH2 correction term.
+
+    These are LCModel's own simulated baseline components, not metabolites with a
+    concentration in mM, so they never get conc_mM.
+    """
+    parts = name.split("+")
+    return name.startswith("-") or any(p.startswith(("MM", "Lip")) for p in parts)
+
+
+def metabolite_factor_or_assumed(name: str, te_ms: float) -> tuple[float | None, str]:
+    """``(factor, source)``: the literature T2 factor, else the assumed-T2 one.
+
+    ``source`` is ``"literature"`` or ``"assumed T2"``; MM/lipid names give
+    ``(None, "")``. Sums are not handled here -- they are summed from their parts.
+    """
+    if is_macromolecule_or_lipid(name):
+        return None, ""
+    relax = METAB_RELAX_3T.get(name)
+    if relax is not None:
+        return math.exp(-te_ms / relax[1]), "literature"
+    return math.exp(-te_ms / ASSUMED_T2_MS), "assumed T2"
+
 
 #: Tissue classes the water model knows relaxation and density for. ``gm`` from
 #: the segmentation already folds in subcortical grey (see

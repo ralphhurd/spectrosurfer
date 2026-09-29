@@ -1,0 +1,132 @@
+"""SVS tCr anchor -> conc_mM_est on cortical MRSI regional tables."""
+
+import json
+import math
+
+import pandas as pd
+import pytest
+
+from mrsi_pipeline.quant.anchor import anchor_scan, anchor_study, study_of
+from mrsi_pipeline.quant.relaxation import metabolite_factor_or_assumed
+
+TE = 30.0
+
+
+def _svs(tmp_path, acc_pass=True, te=TE):
+    # tCr_af: ACC 8.0, PCC 10.0, DLPFC 12.0 (fails), L Thalamus 20.0 (subcortical)
+    voxels = [("svs3", "SV ACC sLASER 30", "cortical", 8.0, acc_pass),
+              ("svs4", "SV PCC sLASER 30", "cortical", 10.0, True),
+              ("svs5", "SV R DLPFC sLASER 30", "cortical", 12.0, False),
+              ("svs6", "SV L Thalamus sLASER 30", "subcortical", 20.0, True)]
+    rows = [{"structure": s, "metabolite": "Cre+PCr", "ratio_af": 1.0, "conc_af": af,
+             "conc_mM_af": round(af * 1.2, 2), "quality_pass": ok}
+            for s, _d, _c, af, ok in voxels]
+    pd.DataFrame(rows).to_csv(tmp_path / "t_svs_results.csv", index=False)
+    for s, d, _c, _af, _ok in voxels:     # the ACC box is 35 % acc; the others ~0
+        acc = 0.35 if "ACC" in d else 0.01
+        (tmp_path / f"t_{s}_composition.csv").write_text(
+            f"region,fraction\ngm,0.5\nwm,0.4\ncsf,0.1\nacc,{acc}\n\nbox_mm,15x20x15\n")
+    pd.DataFrame([{"structure": s, "series_desc": d, "te_ms": te, "acquisition_class": c}
+                  for s, d, c, _af, _ok in voxels]).to_csv(tmp_path / "t_svs_voxels.csv",
+                                                           index=False)
+
+
+def _mrsi(tmp_path, cls="cortical", scan="t_8", te=TE):
+    rows = []
+    for region in ("acc", "pcc"):
+        for m, r in (("NAA", 1.5), ("NAAG", 0.2), ("NAA+NAAG", 1.7), ("Tau", 0.1),
+                     ("MM09", 0.5), ("Cre+PCr", 1.0)):
+            rows.append({"structure": region, "metabolite": m, "ratio_af": r,
+                         "quality_class": cls, "quality_pass": region == "acc"})
+    frame = pd.DataFrame(rows)
+    frame.to_csv(tmp_path / f"{scan}_regional_results_all.csv", index=False)
+    frame[frame.metabolite.isin(["NAA+NAAG", "Cre+PCr"])].to_csv(
+        tmp_path / f"{scan}_regional_results.csv", index=False)
+    (tmp_path / f"{scan}_recon_manifest.json").write_text(
+        json.dumps({"acquisition": {"te_ms": te}}))
+
+
+def _get(path, region, metab):
+    f = pd.read_csv(path).set_index(["structure", "metabolite"])
+    return f.loc[(region, metab)]
+
+
+def test_acc_uses_its_matched_voxel_and_others_the_cortical_mean(tmp_path):
+    _svs(tmp_path)
+    _mrsi(tmp_path)
+    note = anchor_scan(tmp_path, "t_8")
+    assert "acc <- svs3" in note and "session mean of 2 cortical SVS" in note
+    all_path = tmp_path / "t_8_regional_results_all.csv"
+    f_naa = metabolite_factor_or_assumed("NAA", TE)[0]
+    acc = _get(all_path, "acc", "NAA")
+    assert acc.conc_mM_est == pytest.approx(round(1.5 * 8.0 / f_naa, 2))
+    assert acc.anchor.startswith("svs3 SV ACC") and acc.anchor_tCr_mM == 9.6
+    # PCC: mean of the passing cortical voxels (ACC 8, PCC 10); not the failing
+    # DLPFC, not the subcortical thalamus.
+    pcc = _get(all_path, "pcc", "NAA")
+    assert pcc.conc_mM_est == pytest.approx(round(1.5 * 9.0 / f_naa, 2))
+    assert pcc.anchor == "session mean of 2 cortical SVS"
+
+
+def test_sums_are_parts_assumed_t2_is_marked_and_mm_is_blank(tmp_path):
+    _svs(tmp_path)
+    _mrsi(tmp_path)
+    anchor_scan(tmp_path, "t_8")
+    all_path = tmp_path / "t_8_regional_results_all.csv"
+    parts = _get(all_path, "acc", "NAA").conc_mM_est + _get(all_path, "acc", "NAAG").conc_mM_est
+    total = _get(all_path, "acc", "NAA+NAAG")
+    assert total.conc_mM_est == pytest.approx(parts, abs=0.011)
+    assert total.conc_mM_source == "sum"
+    assert _get(all_path, "acc", "Tau").conc_mM_source == "assumed T2"
+    assert math.isnan(_get(all_path, "acc", "MM09").conc_mM_est)
+    # The Core table gets the same numbers, sums included, though it lacks the parts.
+    core = _get(tmp_path / "t_8_regional_results.csv", "acc", "NAA+NAAG")
+    assert core.conc_mM_est == total.conc_mM_est
+
+
+def test_the_matched_voxel_is_found_by_composition_not_name(tmp_path):
+    _svs(tmp_path)
+    _mrsi(tmp_path)
+    (tmp_path / "t_svs3_composition.csv").write_text("region,fraction\nacc,0.10\n")
+    (tmp_path / "t_svs4_composition.csv").write_text("region,fraction\nacc,0.30\n")
+    note = anchor_scan(tmp_path, "t_8")
+    assert "acc <- svs4 SV PCC sLASER 30 (30% acc, matched)" in note
+
+
+def test_no_acc_voxel_falls_back_to_the_mean(tmp_path):
+    _svs(tmp_path, acc_pass=False)
+    _mrsi(tmp_path)
+    anchor_scan(tmp_path, "t_8")
+    acc = _get(tmp_path / "t_8_regional_results_all.csv", "acc", "NAA")
+    assert acc.anchor == "session mean of 1 cortical SVS"
+
+
+@pytest.mark.parametrize("kw, why", [({"cls": "subcortical"}, "cortical only"),
+                                     ({"te": 144.0}, "at this TE")])
+def test_subcortical_or_te_mismatch_stays_blank(tmp_path, kw, why):
+    _svs(tmp_path)
+    _mrsi(tmp_path, **kw)
+    assert why in anchor_scan(tmp_path, "t_8")
+    f = pd.read_csv(tmp_path / "t_8_regional_results_all.csv")
+    assert f.conc_mM_est.isna().all()
+
+
+def test_idempotent_and_anchor_study_finds_the_scans(tmp_path):
+    _svs(tmp_path)
+    _mrsi(tmp_path)
+    anchor_study(tmp_path, "t")
+    once = pd.read_csv(tmp_path / "t_8_regional_results_all.csv")
+    notes = anchor_study(tmp_path, "t")
+    pd.testing.assert_frame_equal(once, pd.read_csv(tmp_path / "t_8_regional_results_all.csv"))
+    assert len(notes) == 1 and study_of("testcsi25_14") == "testcsi25"
+
+
+def test_study_names_with_repeats_and_single_scans(tmp_path):
+    (tmp_path / "troy_9_14_26_svs_results.csv").write_text("")
+    assert study_of("troy_9_14_26_4_1", tmp_path) == "troy_9_14_26"
+    assert study_of("troy_9_14_26", tmp_path) == "troy_9_14_26"
+    _svs(tmp_path)
+    _mrsi(tmp_path, scan="t")            # a study with one MRSI, named by the study
+    _mrsi(tmp_path, scan="t_3_1")        # a repeat acquisition
+    notes = anchor_study(tmp_path, "t")
+    assert len(notes) == 2 and all("conc_mM_est from" in n for n in notes)

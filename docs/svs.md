@@ -550,8 +550,32 @@ scaled as white matter and flagged.
 Cho have quite different 3T T2, so one value would bias their ratios. `ATTMET` is
 left at 1 and each metabolite is divided by its own relaxation factor
 `R^m = (1 − e^{−TR/T1^m})·e^{−TE/T2^m}` on the output, giving the fully-relaxed,
-CSF-corrected `conc_mM_af`. Metabolites with no literature T2 (macromolecules,
-lipids, the LCModel sum rows) are left blank rather than divided by 1.
+CSF-corrected `conc_mM_af`, written to 2 decimals. (The code applies the T2 term
+only; see `metabolite_factor` for why the T1 term would double-count against the
+water taken at `ATTH2O = 1`.)
+
+**Every metabolite gets a value (since 2026-09-29).** `conc_mM_source` says how:
+- `literature`: its own 3T T2 from the table;
+- `assumed T2`: no literature T2 (GABA, GSH, Tau, Gly, Glc, ...), so the median of
+  the table's T2s (`ASSUMED_T2_MS`, 202 ms) is used. At TE 30 ms the whole
+  correction is about 15 %, so a T2 wrong by half moves the value by about 7 %;
+- `sum` / `sum (assumed T2)`: an LCModel sum row (`NAA+NAAG`, `Cre+PCr`, ...) is the
+  sum of its parts;
+- blank: macromolecule and lipid components (LCModel's simulated baseline terms, not
+  metabolites in mM), and anything not water-scaled.
+
+**Anchoring cortical MRSI on the SVS tCr (since 2026-09-29).** MRSI has no water
+reference, so its regional values are ratios to tCr. `quant/anchor.py` turns them
+into `conc_mM_est` = ratio × a same-session, same-TE SVS voxel's apparent tCr,
+divided by the metabolite's T2 factor (same rules as above). The MRSI `acc` region
+uses the ACC voxel, found by composition (≥ 25 % `acc`); every other region, and
+`acc` without a quality-passing ACC voxel, uses the mean of the session's
+quality-passing cortical voxels. `anchor` / `anchor_tCr_mM` record which. Subcortical
+scans stay blank: the subcortical single voxels are why focal MRSI exists. The SVS
+boxes need not sit inside the MRSI PRESS box (most are thicker than the slab). A
+GM/WM tissue model was tried and did not beat the plain mean. Held-out error: robust
+SD 3–9 % matched (tNAA/tCho about 8 % low), 8–21 % with the session mean. See
+`GUI_output/tcr_anchor_check/report.md` (local, not in git).
 
 Constants and citations live in `src/mrsi_pipeline/quant/relaxation.py`
 (water T1/T2: Stanisz 2005 / Wansapura 1999; metabolite T1/T2: Mlynárik 2001 /

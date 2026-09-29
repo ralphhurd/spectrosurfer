@@ -21,6 +21,20 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
   when present; `--port 0` for any free port) and a **Browse results** button in the
   desktop app's header that starts a local server on the output root.
 - testcsi23 and testcsi38 moved to `GUI_output/_excluded/` (not deleted).
+- **SVS `conc_mM_af` to 2 decimals, for every metabolite.** Metabolites with no
+  literature 3T T2 use an assumed T2 (`ASSUMED_T2_MS` = 202 ms, the table's median),
+  LCModel sum rows are the sum of their parts, and macromolecules/lipids stay blank.
+  A new `conc_mM_source` column says which (literature / assumed T2 / sum). The 10
+  literature metabolites are unchanged apart from rounding.
+- **Estimated mM for cortical MRSI from the session's SVS tCr** (`quant/anchor.py`).
+  `conc_mM_est` = MRSI ratio × the water-scaled SVS apparent tCr, divided by the
+  metabolite's T2 factor (same rules as SVS `conc_mM_af`). The MRSI `acc` region is
+  anchored on the ACC voxel (the SVS voxel whose composition is >= 25 % `acc`); every other region, and `acc` without a usable ACC
+  voxel, on the mean of the session's quality-passing cortical SVS. The TE must
+  match. The `anchor` and `anchor_tCr_mM` columns say which. Subcortical scans stay
+  blank. Written by `mrsi-recon`, `mrsi-svs` (which also writes
+  `<study>_svs_voxels.csv`) and `mrsi-refresh`; the recon manifest records `te_ms`.
+  Checked against the matched SVS voxels in `GUI_output/tcr_anchor_check/`.
 
 ---
 

@@ -64,7 +64,7 @@ def test_passing_rows_are_unchanged(tmp_path):
     _scan(tmp_path, blanked=False)
     before = pd.read_csv(tmp_path / "t_8_regional_results.csv")
     refresh_scan(tmp_path, "t_8")
-    after = pd.read_csv(tmp_path / "t_8_regional_results.csv")
+    after = pd.read_csv(tmp_path / "t_8_regional_results.csv")[before.columns]
     pd.testing.assert_frame_equal(before[before.quality_pass], after[after.quality_pass])
 
 

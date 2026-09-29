@@ -34,7 +34,7 @@ from ..recon.water_removal import (
     DEFAULT_ORDER as WATER_DEFAULT_ORDER,
 )
 from ..quant.relaxation import (
-    WaterScale, fallback_scaling, metabolite_factor, water_scaling,
+    WaterScale, fallback_scaling, water_scaling,
 )
 from .compose import (CSF_WARN_FRACTION, compose, coverage_note, volume_ml,
                       write_composition)
@@ -305,23 +305,31 @@ def _apply_water_scale(combo: RegionCombination, result: SVSResult,
 def _add_absolute_concentrations(frame, combos, fits, voxels, geometries):
     """Add absolute-concentration columns to the SVS results frame.
 
-    Two columns, and only for water-scaled regions (SPF and ``--no-water-scale``
+    Three columns, and only for water-scaled regions (SPF and ``--no-water-scale``
     stay ``NaN``, never a ratio masquerading as a concentration):
 
     * ``conc_af`` — LCModel's water-scaled *apparent* concentration (``ATTMET=1``,
       i.e. metabolite relaxation uncorrected), read straight from the fit.
-    * ``conc_mM_af`` — the fully-relaxed value, ``conc_af`` divided by the
-      metabolite's own 3T relaxation factor. A metabolite with no literature
-      entry (MM, lipids, the LCModel sum rows) is left ``NaN``, never silently
-      divided by 1.
+    * ``conc_mM_af`` — the relaxation-corrected value, ``conc_af`` divided by the
+      metabolite's 3T T2 factor, to 2 decimals (``reporting.writer.decimals_for``).
+      Every metabolite gets one (collaborator request, 2026-09-29): a metabolite
+      with no literature T2 uses :data:`~mrsi_pipeline.quant.relaxation.ASSUMED_T2_MS`,
+      and an LCModel sum row (``NAA+NAAG``, ``Cre+PCr``, ...) is the sum of its
+      parts. Macromolecule and lipid components stay ``NaN`` -- they are LCModel's
+      simulated baseline terms, not metabolites in mM.
+    * ``conc_mM_source`` — ``literature``, ``assumed T2``, ``sum`` or
+      ``sum (assumed T2)``, so no assumed value is silent.
 
     ``conc_af`` is deliberately kept beside ``conc_mM_af`` so the correction is
     auditable. This is SVS-only: the shared ``summary_frame`` is untouched, so
     MRSI regional output is unchanged.
     """
+    from ..quant.relaxation import is_macromolecule_or_lipid, metabolite_factor_or_assumed
+    from ..reporting.writer import decimals_for
+
     scaled = {c.region for c in combos if c.water is not None}
-    region_tetr = {
-        f"{kind}{series}": (g.te_ms, g.tr_ms)
+    region_te = {
+        f"{kind}{series}": g.te_ms
         for series, _pfile, kind in voxels
         if (g := geometries.get(series)) is not None
     }
@@ -331,21 +339,40 @@ def _add_absolute_concentrations(frame, combos, fits, voxels, geometries):
         entry = tables.get(region, {}).get(metabolite)
         return float("nan") if entry is None else entry.concentration
 
+    def _single(region: str, metab: str) -> tuple[float, str]:
+        conc = _apparent(region, metab)
+        te = region_te.get(region, float("nan"))
+        if not (math.isfinite(te) and math.isfinite(conc)):
+            return float("nan"), ""
+        factor, source = metabolite_factor_or_assumed(metab, te)
+        if factor is None or factor <= 0:
+            return float("nan"), ""
+        return conc / factor, source
+
     def _cols(row) -> pd.Series:
         region, metab = row["structure"], row["metabolite"]
+        nan = pd.Series({"conc_af": float("nan"), "conc_mM_af": float("nan"),
+                         "conc_mM_source": ""})
         if region not in scaled:
-            return pd.Series({"conc_af": float("nan"), "conc_mM_af": float("nan")})
+            return nan
         conc = _apparent(region, metab)
-        te, tr = region_tetr.get(region, (float("nan"), float("nan")))
-        mM = float("nan")
-        if math.isfinite(te) and math.isfinite(tr) and math.isfinite(conc):
-            factor = metabolite_factor(metab, te, tr)
-            if factor is not None and factor > 0:
-                mM = conc / factor
-        return pd.Series({"conc_af": conc, "conc_mM_af": mM})
+        parts = metab.split("+")
+        if len(parts) > 1 and not is_macromolecule_or_lipid(metab) \
+                and all(p in tables.get(region, {}) for p in parts):
+            values = [_single(region, p) for p in parts]
+            if all(math.isfinite(v) for v, _ in values):
+                assumed = any(src == "assumed T2" for _, src in values)
+                mM = sum(v for v, _ in values)
+                return pd.Series({"conc_af": conc, "conc_mM_af": mM,
+                                  "conc_mM_source": "sum (assumed T2)" if assumed else "sum"})
+            return pd.Series({"conc_af": conc, "conc_mM_af": float("nan"),
+                              "conc_mM_source": ""})
+        mM, source = _single(region, metab)
+        return pd.Series({"conc_af": conc, "conc_mM_af": mM, "conc_mM_source": source})
 
     frame = frame.copy()
-    frame[["conc_af", "conc_mM_af"]] = frame.apply(_cols, axis=1)
+    frame[["conc_af", "conc_mM_af", "conc_mM_source"]] = frame.apply(_cols, axis=1)
+    frame["conc_mM_af"] = frame["conc_mM_af"].astype(float).round(decimals_for("conc_mM_af"))
     return frame
 
 
@@ -527,6 +554,14 @@ def run(args: argparse.Namespace) -> int:
             frame.to_csv(path, index=False)
             print(f"wrote {path}", file=sys.stderr)
             print(frame.to_string(index=False))
+            # Which voxel is which, for the MRSI tCr anchor -- then re-anchor this
+            # study's MRSI tables, which may have been fitted before these voxels.
+            from ..quant.anchor import anchor_study, write_svs_voxels
+            svs_geoms = {series: geometries[series] for series, _p, kind in voxels
+                         if kind == "svs" and series in geometries}
+            write_svs_voxels(out_dir, scan_id, svs_geoms, classes)
+            for note in anchor_study(out_dir, scan_id):
+                print(f"# {note}", file=sys.stderr)
 
     if not args.no_figures:
         _render(args, data_dir, out_dir, scan_id, geometries, labels)

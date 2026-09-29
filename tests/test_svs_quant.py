@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from mrsi_pipeline.imaging.pfile import MRSIGeometry
 from mrsi_pipeline.lcmodel.regional import RegionCombination
@@ -94,7 +95,34 @@ def test_add_absolute_concentrations_post_corrects_only_scaled_regions():
     assert conc[("svs3", "NAA")] == 10.0
     # And the fully-relaxed value is boosted (divided by its factor < 1).
     assert mM[("svs3", "NAA")] > 10.0
-    # Untabulated metabolite: apparent known, mM left NaN (never silently 1x).
-    assert conc[("svs3", "Tau")] == 3.0 and math.isnan(mM[("svs3", "Tau")])
+    # Untabulated metabolite: filled with the assumed T2 and marked so (2026-09-29).
+    from mrsi_pipeline.quant.relaxation import ASSUMED_T2_MS
+    src = {(r.structure, r.metabolite): r.conc_mM_source for r in out.itertuples()}
+    assert conc[("svs3", "Tau")] == 3.0
+    assert mM[("svs3", "Tau")] == round(3.0 / math.exp(-30.0 / ASSUMED_T2_MS), 2)
+    assert src[("svs3", "Tau")] == "assumed T2" and src[("svs3", "NAA")] == "literature"
     # Unscaled region: both NaN, never a ratio masquerading as a concentration.
     assert math.isnan(conc[("spf4", "NAA")]) and math.isnan(mM[("spf4", "NAA")])
+
+
+def test_sums_are_their_parts_lipids_stay_blank_and_mM_has_two_decimals():
+    from mrsi_pipeline.lcmodel.tab import Concentration, TabResult
+
+    scaled = _combo("svs3")
+    scaled.water = np.ones(8, dtype=complex)
+    pairs = [("NAA", 10.0), ("NAAG", 1.0), ("NAA+NAAG", 11.0), ("GABA", 1.5),
+             ("Cre", 6.0), ("GABA+Cre", 7.5), ("Lip13a", 4.0), ("MM09+Lip09", 9.0)]
+    fits = {"svs3": TabResult(
+        concentrations=[Concentration(metabolite=m, concentration=c, pct_sd=5.0, ratio=0.0)
+                        for m, c in pairs], fwhm_ppm=0.05, snr=20.0)}
+    frame = pd.DataFrame([{"structure": "svs3", "metabolite": m} for m, _ in pairs])
+    out = _add_absolute_concentrations(frame, [scaled], fits, [("3", "P.7", "svs")],
+                                       {"3": _geom()}).set_index("metabolite")
+    naa, naag = out.loc["NAA", "conc_mM_af"], out.loc["NAAG", "conc_mM_af"]
+    assert out.loc["NAA+NAAG", "conc_mM_af"] == pytest.approx(naa + naag, abs=0.011)
+    assert out.loc["NAA+NAAG", "conc_mM_source"] == "sum"
+    assert out.loc["GABA+Cre", "conc_mM_source"] == "sum (assumed T2)"
+    for lip in ("Lip13a", "MM09+Lip09"):
+        assert math.isnan(out.loc[lip, "conc_mM_af"]) and out.loc[lip, "conc_mM_source"] == ""
+    for v in out["conc_mM_af"].dropna():
+        assert round(v, 2) == v
