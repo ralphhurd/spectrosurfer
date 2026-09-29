@@ -476,16 +476,18 @@ voxels, `conc_af` and `conc_mM_af` (see below).
 
 ## Spectral-quality gate (on by default)
 
-A fitted spectrum that is too broad or too noisy has **every value blanked**:
-`ratio_af`, `crlb_af`, `conc_af` and `conc_mM_af` are written empty. `fwhm_af` and
-`snr_af` stay as the reason. Three columns say what happened:
+A fitted spectrum that is too broad or too noisy is **flagged, never blanked**: every
+value (`ratio_af`, `crlb_af`, `conc_af`, `conc_mM_af`) is kept, and three columns say
+what the gate found. (Until 2026-09-29 a failing fit's values were written empty;
+`mrsi-refresh` and a re-run restore them.)
 
 - `quality_class`: which thresholds applied
 - `quality_pass`: whether the spectrum passed
 - `quality_note`: why it failed, e.g. `FWHM 0.057 >= 0.048; S/N 19 < 25`
 
 The same gate applies to the MRSI regional results
-(`<scan>_regional_results.csv`).
+(`<scan>_regional_results.csv` and `<scan>_regional_results_all.csv`). The browser
+marks flagged rows with ⚑ and a pale amber background.
 
 | class | fails at | where it comes from |
 |---|---|---|

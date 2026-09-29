@@ -73,3 +73,14 @@ details.jobs ul { margin: .4rem 0; padding-left: 1.2rem; }
 .mrsi-fit { margin: .2rem 0 .8rem; }
 .mrsi-fit p { margin: .2rem 0; }
 p.sub { color: #5a5a5a; font-size: .85rem; margin: .6rem 0 .1rem; }
+
+/* spectral-quality flags: shown, never hidden */
+tr.flagged td { background: #fff4e0; }
+tbody tr.flagged:hover td { background: #ffe9c2; }
+.flagmark { color: #9a5b00; font-weight: 600; }
+.hint { color: #5c6773; font-size: .88rem; }
+.error { color: #b83227; }
+form.mset { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem;
+            margin: .4rem 0 .9rem; }
+form.mset .label { font-weight: 600; }
+form.mset input[type=text] { min-width: 20rem; padding: .3rem .5rem; }

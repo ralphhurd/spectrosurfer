@@ -16,7 +16,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Form, HTTPException, Query, Request
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
-                               StreamingResponse)
+                               Response, StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -210,6 +210,43 @@ def create_app(data_root: str | Path | None, output_root: str | Path) -> FastAPI
             {"title": f"Single-voxel results — {base}",
              "header": header, "rows": rows, "csv": rel(csv_path), "back": base},
         )
+
+    @app.get("/regional/{scan_id}", response_class=HTMLResponse)
+    def regional(request: Request, scan_id: str, set: str = "core", alt: str = "",
+                 back: str = ""):
+        """Regional results with a Core / Alternate / All metabolite selector."""
+        mset = set if set in ("core", "alt", "all") else "core"
+        got = discovery.regional_table(output_root, scan_id, mset, alt)
+        if got is None:
+            raise HTTPException(status_code=404, detail="no regional results")
+        header, rows, source, error, note = got
+        return templates.TemplateResponse(
+            request, "regional.html",
+            {"title": f"Regional results — {scan_id}", "scan": scan_id,
+             "header": header, "rows": rows, "mset": mset, "alt": alt,
+             "error": error, "note": note, "csv": rel(source),
+             "back": back or scan_id,
+             "flag_col": header.index("quality_pass") if "quality_pass" in header else None,
+             "note_col": header.index("quality_note") if "quality_note" in header else None},
+        )
+
+    @app.get("/regional/{scan_id}/csv")
+    def regional_csv(scan_id: str, set: str = "core", alt: str = ""):
+        """The rows the regional page is showing, as a CSV download."""
+        import csv as _csv
+        import io as _io
+        mset = set if set in ("core", "alt", "all") else "core"
+        got = discovery.regional_table(output_root, scan_id, mset, alt)
+        if got is None:
+            raise HTTPException(status_code=404, detail="no regional results")
+        header, rows, _src, _err, _note = got
+        buf = _io.StringIO()
+        writer = _csv.writer(buf)
+        writer.writerow(header)
+        writer.writerows(rows)
+        name = f"{scan_id}_regional_results_{mset}.csv"
+        return Response(buf.getvalue(), media_type="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     @app.get("/table", response_class=HTMLResponse)
     def table(request: Request, path: str = Query(...), back: str = ""):

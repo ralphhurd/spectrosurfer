@@ -48,7 +48,7 @@
   {% for m in mrsi %}
   <div class="mrsi-fit">
     <p><a href="/results/{{ m.scan }}"><strong>{{ m.scan }}</strong></a> — sub-voxel results
-      {% if m.regional_csv %} · <a href="/table?path={{ m.regional_csv|urlencode }}&back={{ s.base|urlencode }}">regional results</a>{% endif %}</p>
+      {% if m.regional_csv %} · <a href="/regional/{{ m.scan|urlencode }}?back={{ s.base|urlencode }}">regional results</a>{% endif %}</p>
     {% if m.regions %}
     <ul class="fits">
       {% for name, path in m.regions %}

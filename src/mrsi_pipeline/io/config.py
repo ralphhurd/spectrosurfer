@@ -508,8 +508,8 @@ class Gates:
     gm_gate_enabled: bool = False
     gm_min: float = 0.5
     #: Spectral-quality gate on FITTED SPECTRA (regional MRSI sums and single
-    #: voxels -- not sub-voxels): a fit with FWHM >= max or S/N < min has every
-    #: value blanked. ``auto`` picks :data:`QUALITY_PRESETS` by the acquisition's
+    #: voxels -- not sub-voxels): a fit with FWHM >= max or S/N < min is flagged
+    #: (quality_pass / quality_note); its values are kept. ``auto`` picks :data:`QUALITY_PRESETS` by the acquisition's
     #: class (from the P-file's series description); ``cortical`` /
     #: ``subcortical`` force one; ``off`` disables it. See
     #: :func:`mrsi_pipeline.analysis.gates.apply_spectrum_gate`.
@@ -528,7 +528,7 @@ class Gates:
 #: at their fitting error. High-order-shimmed cortical acquisitions pass easily
 #: (15x11 grid: acc 4/22 fail, wm75 2/24, rmidfront 0/22).
 #:
-#: *subcortical*: lines run 0.06-0.10 ppm, so the cortical numbers would blank
+#: *subcortical*: lines run 0.06-0.10 ppm, so the cortical numbers would flag
 #: nearly everything; Glu/NAA/mI are the targets there, not GABA. At these
 #: thresholds 28 % of existing subcortical fits fail, and those have median Glu
 #: %SD 26 vs 13 kept (mI 37 vs 13, NAA 8 vs 4).

@@ -116,7 +116,7 @@ def test_study_page_offers_regional_pdfs_under_each_mrsi_fit(client):
     r = client.get("/study/demo")
     assert "demo_8_1_regions/demo_8_1_acc.pdf" in r.text   # regional LCModel fit
     assert ">acc.pdf<" in r.text                            # labelled by region
-    assert "demo_8_1_regional_results.csv" in r.text        # regional table link
+    assert "/regional/demo_8_1?back=demo" in r.text        # regional table page
 
 
 def test_study_page_offers_svs_composition_csvs(client):

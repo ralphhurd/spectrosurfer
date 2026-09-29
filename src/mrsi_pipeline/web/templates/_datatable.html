@@ -1,0 +1,18 @@
+{# A results table; rows whose quality_pass is False are flagged, not hidden. #}
+{% set fc = flag_col if flag_col is defined else (header.index("quality_pass") if "quality_pass" in header else None) %}
+{% set nc = note_col if note_col is defined else (header.index("quality_note") if "quality_note" in header else None) %}
+{% if fc is not none %}<p class="hint"><span class="flagmark">⚑ flagged</span> rows failed the spectral-quality
+gate (FWHM / S/N for this acquisition class); their values are shown, not blanked.</p>{% endif %}
+<div class="tablewrap">
+  <table class="data">
+    <thead><tr>{% for h in header %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for row in rows %}
+      {% set flagged = fc is not none and row[fc] == "False" %}
+      <tr{% if flagged %} class="flagged" title="{{ row[nc] if nc is not none else 'flagged' }}"{% endif %}>
+        {% for cell in row %}<td>{% if flagged and loop.index0 == nc %}<span class="flagmark">⚑</span> {% endif %}{{ cell }}</td>{% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

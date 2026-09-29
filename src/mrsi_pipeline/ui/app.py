@@ -154,8 +154,9 @@ class MainWindow(QWidget):
                            ("Subcortical", "subcortical"), ("Off", "off")):
             self.quality_gate_combo.addItem(text, mode)
         self.quality_gate_combo.setToolTip(
-            f"Blank every value of a fitted spectrum (regional sum or single voxel) "
-            f"that is too broad or too noisy. Cortical: FWHM >= {c[0]:g} ppm or "
+            f"Flag (never blank) a fitted spectrum (regional sum or single voxel) "
+            f"that is too broad or too noisy: its values are kept and marked in the "
+            f"quality_pass / quality_note columns. Cortical: FWHM >= {c[0]:g} ppm or "
             f"S/N < {c[1]:g}. Subcortical: FWHM >= {sc[0]:g} ppm or S/N < {sc[1]:g}. "
             f"Auto reads the class from each acquisition's series description "
             f"(unrecognised -> subcortical).")
@@ -579,6 +580,29 @@ class MainWindow(QWidget):
 class AppWindow(QWidget):
     """Top-level window: recon, anatomy, results and the Figure-2 panels."""
 
+    def _browse_results(self) -> None:
+        """Open the local web view of the output root (starting it if needed)."""
+        try:
+            import fastapi  # noqa: F401
+            import uvicorn  # noqa: F401
+        except ModuleNotFoundError:
+            QMessageBox.information(
+                self, "Browse results",
+                "The browser view needs the 'web' extra. Start the app with\n"
+                "  uv run --extra gui --extra imaging --extra web python -m mrsi_pipeline.ui.app\n"
+                "or run in a terminal:\n  uv run --extra web mrsi-web --open")
+            return
+        text = self.recon.out_dir_edit.text().strip()
+        out_root = Path(text).expanduser() if text else Path.home() / "Desktop" / "GUI_output"
+        try:
+            self.web.open(out_root)
+        except (FileNotFoundError, OSError) as exc:
+            QMessageBox.warning(self, "Browse results", f"Could not start the web view:\n{exc}")
+
+    def closeEvent(self, event) -> None:          # stop the local web server with the app
+        self.web.stop()
+        super().closeEvent(event)
+
     def __init__(self) -> None:
         super().__init__()
         from .. import APP_NAME, __version__
@@ -629,6 +653,16 @@ class AppWindow(QWidget):
         # The brand heads the window, for the same reason: a grab() should say
         # which software it is, not only which version.
         self.brand = BrandHeader()
+        # Browse results: the same organised view as the server's web GUI, on
+        # this machine's output root (collaborator feedback, 2026-09-29).
+        self.web = WebLauncher(self)
+        self.browse_button = QPushButton("Browse results")
+        self.browse_button.setToolTip(
+            "Open the output folder in your web browser: every study, its results "
+            "tables (Core / Alternate / All metabolites), fit PDFs and figures. "
+            "Starts a local SpectroSurfer web server; nothing leaves this machine.")
+        self.browse_button.clicked.connect(self._browse_results)
+        self.brand.layout().addWidget(self.browse_button)
         layout.addWidget(self.brand)
         layout.addWidget(self.tabs)
 
@@ -779,6 +813,57 @@ class AppWindow(QWidget):
                     tab._auto_scan_id = scan_id
         # The imaging tab resolves its own exam (and clears stale state) from its
         # dir_edit.textChanged handler, for any source layout — nothing to do here.
+
+
+class WebLauncher:
+    """Starts (once) and opens a local ``mrsi-web`` for this machine's outputs.
+
+    A child process rather than a thread: uvicorn blocks and installs its own
+    signal handlers. Loopback only, a free port, stopped with the app.
+    """
+
+    def __init__(self, parent=None) -> None:
+        self.proc = None
+        self.url: str | None = None
+        self._parent = parent
+
+    def running(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def open(self, output_root: Path) -> str:
+        import subprocess
+        import webbrowser
+
+        from ..web.cli import free_port
+        from ..web.jobs import _resolve
+
+        if not self.running():
+            port = free_port()
+            self.proc = subprocess.Popen(
+                [_resolve("mrsi-web"), "--output-root", str(output_root),
+                 "--port", str(port)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.url = f"http://127.0.0.1:{port}/"
+            self._wait_until_up(port)
+        webbrowser.open(self.url)
+        return self.url
+
+    @staticmethod
+    def _wait_until_up(port: int, timeout_s: float = 15.0) -> None:
+        import socket
+        import time
+        end = time.monotonic() + timeout_s
+        while time.monotonic() < end:
+            with socket.socket() as s:
+                s.settimeout(0.3)
+                if s.connect_ex(("127.0.0.1", port)) == 0:
+                    return
+            time.sleep(0.2)
+
+    def stop(self) -> None:
+        if self.running():
+            self.proc.terminate()
+        self.proc = None
 
 
 class BrandHeader(QWidget):

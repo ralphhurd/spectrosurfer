@@ -59,6 +59,7 @@ mrsi-sim-pfile = "mrsi_pipeline.sim.sim_pfile:main"
 mrsi-wsupp = "mrsi_pipeline.wsupp.cli:main"
 mrsi-residual-water = "mrsi_pipeline.residual_water:main"
 mrsi-web = "mrsi_pipeline.web.cli:main"
+mrsi-refresh = "mrsi_pipeline.refresh:main"
 
 [tool.hatch.version]
 path = "src/mrsi_pipeline/__init__.py"

@@ -267,8 +267,8 @@ def _add_quality_gate_args(group) -> None:
     c, s = QUALITY_PRESETS["cortical"], QUALITY_PRESETS["subcortical"]
     group.add_argument(
         "--quality-gate", choices=QUALITY_GATE_MODES, default="auto",
-        help=f"Blank every value of a FITTED spectrum (regional sum or single voxel) "
-             f"whose FWHM or S/N is poor. auto (default) takes the thresholds from the "
+        help=f"Flag (quality_pass/quality_note columns; values are kept) every FITTED "
+             f"spectrum (regional sum or single voxel) whose FWHM or S/N is poor. auto (default) takes the thresholds from the "
              f"acquisition's series description: cortical FWHM >= {c[0]:g} ppm or "
              f"S/N < {c[1]:g}; subcortical FWHM >= {s[0]:g} or S/N < {s[1]:g} "
              f"(unrecognised descriptions get subcortical). cortical/subcortical force "
@@ -299,9 +299,25 @@ def _note_unclassified(series_desc: str, gates, what: str) -> None:
               f"(override with --quality-gate)", file=sys.stderr)
 
 
-def _report_blanked(blanked, what: str) -> None:
-    for name, why in blanked:
-        print(f"# quality gate: {what} {name} blanked ({why})", file=sys.stderr)
+def write_regional_all(out_root, scan_id, combos, results, tissue, gates, acq_class):
+    """``<scan>_regional_results_all.csv``: every metabolite, tissue, flags."""
+    from ..analysis.gates import apply_spectrum_gate
+    from ..lcmodel.regional import summary_frame
+    from ..reporting.writer import decimals_for
+    frame = summary_frame(combos, results, None, tissue=tissue)
+    if frame.empty:
+        return None
+    frame = frame.assign(effective_voxels=frame["effective_voxels"].round(
+        decimals_for("effective_voxels")))
+    frame, _ = apply_spectrum_gate(frame, gates, acq_class)
+    path = Path(out_root) / f"{scan_id}_regional_results_all.csv"
+    frame.to_csv(path, index=False)
+    return path
+
+
+def _report_flagged(flagged, what: str) -> None:
+    for name, why in flagged:
+        print(f"# quality gate: {what} {name} flagged ({why})", file=sys.stderr)
 
 
 def default_output_root(data_dir: Path) -> Path:
@@ -775,12 +791,18 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
             decimals_for("effective_voxels"))
     )
     # Spectral-quality gate: a region whose fitted spectrum is too broad or too
-    # noisy for this acquisition class has its values blanked (not dropped, so
+    # noisy for this acquisition class is FLAGGED (quality_pass/quality_note);
+    # its values are kept, not blanked or dropped (so
     # the row and its FWHM/S/N stay as the reason). See analysis.gates.
     from ..analysis.gates import apply_spectrum_gate
-    frame, blanked = apply_spectrum_gate(frame, gates, acq_class)
-    _report_blanked(blanked, "region")
+    frame, flagged = apply_spectrum_gate(frame, gates, acq_class)
+    _report_flagged(flagged, "region")
     frame.to_csv(out_root / f"{scan_id}_regional_results.csv", index=False)
+    # Every metabolite LCModel returned, same schema, tissue and flags -- what the
+    # browser's Core / Alternate / All selector reads. The Core file above stays
+    # as it is so existing consumers see no new rows.
+    write_regional_all(out_root, scan_id, combos, results,
+                       pipeline.segmentation.tissue, gates, acq_class)
     # 🔑 The SAME fits, unfiltered (and UNGATED: the quality gate above applies
     # to the reported table only), for the estimator comparison. RH: default
     # that table to every metabolite -- it is consulted at study DESIGN time,

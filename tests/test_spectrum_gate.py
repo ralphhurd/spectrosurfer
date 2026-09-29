@@ -77,14 +77,13 @@ def _frame():
     return pd.DataFrame(rows)
 
 
-def test_a_failing_spectrum_is_blanked_in_full_and_passing_ones_untouched():
+def test_a_failing_spectrum_is_flagged_and_every_value_kept():
+    # Flag, never blank (collaborator feedback 2026-09-29): the values stay.
     f = _frame()
     out, blanked = apply_spectrum_gate(f, Gates(), "cortical")
     fail = out.structure != "rmidfront"
-    for col in ("ratio_af", "crlb_af", "conc_af", "conc_mM_af"):
-        assert out.loc[fail, col].isna().all()
-        pd.testing.assert_series_equal(out.loc[~fail, col], f.loc[~fail, col].astype(float))
-    assert (out.fwhm_af == f.fwhm_af).all() and (out.snr_af == f.snr_af).all()
+    for col in ("ratio_af", "crlb_af", "conc_af", "conc_mM_af", "fwhm_af", "snr_af"):
+        pd.testing.assert_series_equal(out[col], f[col])
     assert list(out.quality_pass) == list(~fail)
     assert set(dict(blanked)) == {"acc", "thal", "nacc"}
     assert out.loc[out.structure == "acc", "quality_note"].iloc[0] == \

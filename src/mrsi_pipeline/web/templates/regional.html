@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block subtitle %}regional results{% endblock %}
+{% block content %}
+<p><a href="/study/{{ back }}">← {{ back }}</a>
+   · <a class="dl" href="/regional/{{ scan }}/csv?set={{ mset }}&alt={{ alt|urlencode }}">⬇ CSV (as shown)</a>
+   · <a class="dl" href="/file?path={{ csv|urlencode }}&download=true">⬇ full table</a></p>
+<h2>{{ title }}</h2>
+<form class="mset" method="get" action="/regional/{{ scan }}">
+  <input type="hidden" name="back" value="{{ back }}">
+  <span class="label">Metabolites:</span>
+  <label><input type="radio" name="set" value="core" {% if mset == "core" %}checked{% endif %} onchange="this.form.submit()"> Core</label>
+  <label><input type="radio" name="set" value="alt" {% if mset == "alt" %}checked{% endif %}> Alternate</label>
+  <input type="text" name="alt" value="{{ alt }}" placeholder="comma-separated, e.g. Lac, NAA+NAAG, GSH"
+         onfocus="this.form.set.value='alt'">
+  <label><input type="radio" name="set" value="all" {% if mset == "all" %}checked{% endif %} onchange="this.form.submit()"> All</label>
+  <button type="submit">Show</button>
+</form>
+{% if note %}<p class="hint">{{ note }}</p>{% endif %}
+{% if error %}<p class="error">{{ error }}</p>{% else %}
+{% include "_datatable.html" %}
+{% endif %}
+{% endblock %}

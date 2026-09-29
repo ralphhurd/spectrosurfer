@@ -27,7 +27,25 @@ uv sync --extra web        # or: uv run --extra web mrsi-web ...
 
 It pulls `fastapi`, `uvicorn`, and `jinja2` — pure Python, no system packages.
 
-## Run
+## Run it on your own machine
+
+The same interface works locally, on your own `GUI_output`:
+
+```bash
+uv run --extra web mrsi-web --open
+```
+
+It serves `~/Desktop/GUI_output` on loopback (`http://127.0.0.1:8000/`), takes raw
+studies from `~/Desktop/MRS_data` when that folder exists (so Compute works too), and
+opens your browser. `--port 0` picks any free port. In the desktop app, the
+**Browse results** button in the header does the same for the output root set on the
+Recon tab; the app needs the `web` extra for it:
+
+```bash
+uv run --extra gui --extra imaging --extra web python -m mrsi_pipeline.ui.app
+```
+
+## Run on a server
 
 Replace `VPN_IP` below with the server's actual VPN address — **do not type angle
 brackets or `<...>`**; in a shell `<` means input redirection, so a literal

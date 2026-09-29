@@ -5,6 +5,25 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-09-29: collaborator feedback
+
+- **The spectral-quality gate flags, never blanks.** A regional or single-voxel fit
+  whose FWHM or S/N fails keeps every value; `quality_pass` / `quality_note` mark it
+  and the browser shows ⚑ on the row. `--quality-gate off` is unchanged.
+- **`<scan>_regional_results_all.csv`**: the regional table with every metabolite
+  (the Core table is unchanged). Written by `mrsi-recon`; existing studies get it
+  from **`mrsi-refresh`**, which rebuilds both regional tables from the fits on disk
+  (no refit, no raw data) and restores values the old gate had blanked. Single-voxel
+  tables are restored by re-running `mrsi-svs`.
+- **Browser regional page** (`/regional/<scan>`): Core / Alternate (typed,
+  case-insensitive) / All metabolites, and a CSV of what is shown.
+- **Local browser**: `mrsi-web --open` (data root defaults to `~/Desktop/MRS_data`
+  when present; `--port 0` for any free port) and a **Browse results** button in the
+  desktop app's header that starts a local server on the output root.
+- testcsi23 and testcsi38 moved to `GUI_output/_excluded/` (not deleted).
+
+---
+
 ## Unreleased — 2026-09-28: shared `mrs-core`
 
 - **The recon and LCModel core moved to `mrs-core`** (a sibling repo,

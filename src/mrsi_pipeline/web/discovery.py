@@ -205,3 +205,59 @@ def figure_pngs(output_root: Path, figures_dir: str | None, base: str) -> list[P
     out += c or [p for p in [d / f"{exam}_panelC.png"] if p.is_file()]
     out += sorted(d.glob(f"{exam}_svs*_box.png")) + sorted(d.glob(f"{exam}_svs*_seg.png"))
     return out
+
+
+# --- regional results: Core / Alternate / All -----------------------------------
+
+def select_metabolites(available: list[str], mset: str, alt: str = ""
+                       ) -> tuple[list[str], str | None]:
+    """The metabolites to show, by the desktop Results tab's rules, and an error.
+
+    ``core``: :data:`~mrsi_pipeline.io.config.CORE_METABOLITES` that are present.
+    ``alt``: a comma-separated list, matched case-insensitively and returned in
+    the table's own spelling; an unknown name is an error (nothing is guessed).
+    ``all``: every metabolite except the denominator.
+    """
+    from ..io.config import CORE_METABOLITES, DENOMINATOR
+
+    if mset == "all":
+        return [m for m in available if m != DENOMINATOR], None
+    if mset == "alt":
+        wanted = [w.strip() for w in alt.split(",") if w.strip()]
+        if not wanted:
+            return [], "type one or more metabolites, e.g. Lac, NAA+NAAG, GSH"
+        lookup = {m.lower(): m for m in available}
+        unknown = [w for w in wanted if w.lower() not in lookup]
+        if unknown:
+            return [], (f"not in this table: {', '.join(unknown)}. "
+                        f"Available: {', '.join(available)}")
+        return list(dict.fromkeys(lookup[w.lower()] for w in wanted)), None
+    return [m for m in CORE_METABOLITES if m in available], None
+
+
+def regional_table(output_root: Path, scan_id: str, mset: str = "core", alt: str = ""):
+    """``(header, rows, source, error, note)`` for a scan's regional results.
+
+    Reads ``<scan>_regional_results_all.csv`` (every metabolite) when present,
+    else the Core-only ``<scan>_regional_results.csv`` with a note saying so.
+    """
+    output_root = Path(output_root)
+    full = output_root / f"{scan_id}_regional_results_all.csv"
+    core = output_root / f"{scan_id}_regional_results.csv"
+    source = full if full.is_file() else core
+    if not source.is_file():
+        return None
+    note = None if source == full else (
+        "This study has only the Core table on disk; run mrsi-refresh to add "
+        "every metabolite.")
+    with source.open(newline="") as fh:
+        data = list(csv.reader(fh))
+    header, body = data[0], data[1:]
+    if "metabolite" not in header:       # an old wide table: show it as it is
+        return header, body, source, None, "Metabolite selection needs the long table format."
+    i = header.index("metabolite")
+    available = list(dict.fromkeys(r[i] for r in body))
+    names, error = select_metabolites(available, mset, alt)
+    order = {m: k for k, m in enumerate(names)}
+    rows = [r for r in body if r[i] in order]
+    return header, rows, source, error, note

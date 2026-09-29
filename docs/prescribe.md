@@ -51,7 +51,7 @@ provides. Don't use it for a study that needs those regions.
 **Height is the one to get right.**
 
 **Shim quality.** When the data are fitted, the pipeline's spectral-quality gate
-(on by default; see `docs/svs.md`) blanks any cortical fit with FWHM ≥ 0.048 ppm or
+(on by default; see `docs/svs.md`) flags any cortical fit with FWHM ≥ 0.048 ppm or
 S/N < 25. For the ACC this matters most for GABA: the two poorest spectra in the
 derivation set inflated GABA 2–3×. With high-order shimming, cortical acquisitions stay
 under it easily. If a pilot's ACC linewidth comes out at 0.048 ppm or more, re-shim

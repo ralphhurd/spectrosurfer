@@ -64,11 +64,10 @@ def in_structure(tissue: pd.Series, gates: Gates, region: str | None = None) -> 
 # Unlike the gates above (per SUB-VOXEL, before combining), this judges a
 # FITTED spectrum -- a regional MRSI sum or a single voxel -- by LCModel's own
 # FWHM and S/N, which are concentration-independent (§3.2, Kreis). A failing
-# spectrum has every value blanked: the linewidth and S/N describe the whole
-# fit, not one metabolite.
-
-#: Value columns blanked on a failing fit (whichever are present).
-GATED_VALUE_COLUMNS = ("ratio_af", "crlb_af", "conc_af", "conc_mM_af")
+# spectrum is FLAGGED on every row (quality_pass / quality_note), never blanked:
+# the linewidth and S/N describe the whole fit, not one metabolite, and the
+# values stay for the reader to judge (collaborator feedback, 2026-09-29; until
+# then a failing fit's values were blanked).
 
 _SUBCORTICAL_WORDS = {"subcort", "bg", "put", "pal", "ins", "thal", "caud", "hc", "hippo",
                       "amyg", "striatum"}
@@ -141,19 +140,20 @@ def spectrum_failures(fwhm: float, snr: float, max_fwhm: float | None,
 
 def apply_spectrum_gate(frame: pd.DataFrame, gates: Gates, classes
                         ) -> tuple[pd.DataFrame, list[tuple[str, str]]]:
-    """Blank the fits whose spectrum fails; return ``(frame, [(structure, why)])``.
+    """Flag the fits whose spectrum fails; return ``(frame, [(structure, why)])``.
 
     ``frame`` is a results table with ``structure``, ``fwhm_af`` and ``snr_af``
     (``lcmodel.regional.summary_frame``). ``classes`` is the acquisition class
     (one for an MRSI scan) or a ``{structure: class}`` mapping (SVS voxels, each
     its own acquisition). Adds ``quality_class``, ``quality_pass`` and
-    ``quality_note``; with the gate off, returns ``frame`` untouched and adds
-    nothing, so outputs are byte-identical to an ungated run.
+    ``quality_note``; values are never changed. With the gate off, returns
+    ``frame`` untouched and adds nothing, so outputs are byte-identical to an
+    ungated run.
     """
     if gates.quality_gate == "off" or frame.empty:
         return frame, []
     out = frame.copy()
-    labels, passes, notes, blanked = [], [], [], {}
+    labels, passes, notes, flagged = [], [], [], {}
     for row in out.itertuples(index=False):
         cls = classes.get(row.structure) if isinstance(classes, dict) else classes
         max_fwhm, min_snr, label = quality_thresholds(gates, cls)
@@ -162,12 +162,8 @@ def apply_spectrum_gate(frame: pd.DataFrame, gates: Gates, classes
         passes.append(not why)
         notes.append("; ".join(why))
         if why:
-            blanked[row.structure] = f"{label}: " + "; ".join(why)
+            flagged[row.structure] = f"{label}: " + "; ".join(why)
     out["quality_class"] = labels
     out["quality_pass"] = passes
     out["quality_note"] = notes
-    fail = ~out["quality_pass"]
-    for col in GATED_VALUE_COLUMNS:
-        if col in out.columns:
-            out[col] = out[col].astype(float).where(~fail)
-    return out, list(blanked.items())
+    return out, list(flagged.items())
