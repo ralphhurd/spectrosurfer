@@ -82,3 +82,10 @@ def test_select_metabolites_rules():
     assert select_metabolites(avail, "all")[0] == ["NAA", "Glu", "Lac"]
     assert select_metabolites(avail, "alt", "LAC")[0] == ["Lac"]
     assert select_metabolites(avail, "alt", "")[1]
+
+
+def test_the_page_has_a_download_button_for_what_is_shown(client):
+    page = client.get("/regional/s_8?set=alt&alt=Lac,GSH").text
+    assert 'class="button download"' in page
+    assert "/regional/s_8/csv?set=alt&alt=Lac%2CGSH" in page
+    assert 'class="button download"' not in client.get("/regional/s_8?set=alt&alt=Xyz").text

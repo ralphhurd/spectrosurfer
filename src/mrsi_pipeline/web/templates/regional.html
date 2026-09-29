@@ -3,7 +3,6 @@
 {% block subtitle %}regional results{% endblock %}
 {% block content %}
 <p><a href="/study/{{ back }}">← {{ back }}</a>
-   · <a class="dl" href="/regional/{{ scan }}/csv?set={{ mset }}&alt={{ alt|urlencode }}">⬇ CSV (as shown)</a>
    · <a class="dl" href="/file?path={{ csv|urlencode }}&download=true">⬇ full table</a></p>
 <h2>{{ title }}</h2>
 <form class="mset" method="get" action="/regional/{{ scan }}">
@@ -15,6 +14,10 @@
          onfocus="this.form.set.value='alt'">
   <label><input type="radio" name="set" value="all" {% if mset == "all" %}checked{% endif %} onchange="this.form.submit()"> All</label>
   <button type="submit">Show</button>
+  {% if not error %}
+  <a class="button download" href="/regional/{{ scan }}/csv?set={{ mset }}&alt={{ alt|urlencode }}"
+     title="The rows shown ({{ mset }}{% if mset == 'alt' %}: {{ alt }}{% endif %}), flags included">⬇ Download CSV</a>
+  {% endif %}
 </form>
 {% if note %}<p class="hint">{{ note }}</p>{% endif %}
 {% if error %}<p class="error">{{ error }}</p>{% else %}

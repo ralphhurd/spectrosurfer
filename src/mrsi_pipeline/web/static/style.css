@@ -84,3 +84,9 @@ form.mset { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem;
             margin: .4rem 0 .9rem; }
 form.mset .label { font-weight: 600; }
 form.mset input[type=text] { min-width: 20rem; padding: .3rem .5rem; }
+
+/* a link styled as the app's primary button (regional page download) */
+a.button { display: inline-block; background: #1f4e79; color: #fff; border-radius: 5px;
+           padding: .35rem .8rem; font-size: .9rem; text-decoration: none; }
+a.button:hover { background: #17385a; color: #fff; }
+form.mset a.button.download { margin-left: auto; }
