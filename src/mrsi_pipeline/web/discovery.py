@@ -70,6 +70,11 @@ def _figures_dir_for(output_root: Path, base: str, exam: str | None) -> Path | N
     return None
 
 
+def find_siemens_sessions(folder: Path) -> list[Path]:
+    from ..svs.siemens import find_siemens_sessions as _find
+    return _find(folder)
+
+
 def list_studies(data_root: str | Path | None, output_root: str | Path) -> list[StudyView]:
     """Every study that has something to show, newest label last (sorted).
 
@@ -98,9 +103,17 @@ def list_studies(data_root: str | Path | None, output_root: str | Path) -> list[
                 continue
             s = detect_study(sub)
             if s.layout in ("scanner_export", "standard"):
-                views[sub.name] = StudyView(base=sub.name, label=sub.name, exam=s.exam,
-                                           layout=s.layout, n_sources=s.n_pfiles,
-                                           source=sub)
+                views.setdefault(s.label, StudyView(
+                    base=s.label, label=s.label, exam=s.exam, layout=s.layout,
+                    n_sources=s.n_pfiles, source=sub))
+            elif s.layout in ("siemens", "unknown"):
+                # Siemens sessions: the folder itself, or sessions a few levels
+                # down (``Siemens piglet PRESS/No-Surgery``), one entry each.
+                for child in find_siemens_sessions(sub):
+                    cs = detect_study(child)
+                    views.setdefault(cs.label, StudyView(
+                        base=cs.label, label=cs.label, exam=None, layout="siemens",
+                        n_sources=cs.n_pfiles, source=child))
 
     if output_root.is_dir():
         for base in _bases_in_output(output_root):

@@ -57,7 +57,7 @@ class StagedStudy:
     data_dir: Path          # canonical study dir to pass as --data-dir
     exam: str               # 5-digit exam number (header-first)
     label: str              # parent/subject dir name -> scan id
-    layout: str             # "standard" | "flywheel" | "scanner_export"
+    layout: str             # "standard" | "flywheel" | "scanner_export" | "siemens"
     staged: bool            # whether anything was extracted/symlinked
     notes: list[str] = field(default_factory=list)
 
@@ -122,6 +122,23 @@ def _dicom_series(dicom_dir: Path) -> tuple[int, str, str] | None:
 
 
 # --- detection -------------------------------------------------------------
+def slug(name: str) -> str:
+    """A folder name made safe as a scan id (``No Surgery`` -> ``No_Surgery``)."""
+    return re.sub(r"[^\w.-]+", "_", name).strip("_")
+
+
+def _siemens_acquisitions(root: Path) -> int:
+    """How many immediate subfolders hold a Siemens MR Spectroscopy DICOM."""
+    from ..svs.siemens import siemens_acquisitions
+    return siemens_acquisitions(root)
+
+
+def _siemens_sessions_below(root: Path) -> list[Path]:
+    """Siemens sessions under ``root`` (a study folder holding sessions)."""
+    from ..svs.siemens import find_siemens_sessions
+    return [p for p in find_siemens_sessions(root) if p != root]
+
+
 def _is_standard(root: Path) -> bool:
     return any(_CANON_PFILE_DIR.match(d.name) or _CANON_DICOM_DIR.match(d.name)
                for d in root.iterdir() if d.is_dir())
@@ -245,16 +262,36 @@ def resolve_study(root: str | Path, *, cache: Path = DEFAULT_CACHE,
         return StagedStudy(source=root, data_dir=out, exam=exam, label=label,
                            layout="scanner_export", staged=True, notes=notes)
 
+    # 4) a Siemens session: one folder per acquisition, single-voxel MRS as DICOM
+    # (svs_se_30/svs_se_30.dcm ...). Read in place -- nothing to stage.
+    if _siemens_acquisitions(root):
+        return StagedStudy(source=root, data_dir=root, exam="", label=slug(root.name),
+                           layout="siemens", staged=False)
+
+    # 5) a folder that holds Siemens sessions further down (the study folder, not
+    # the session): one session is used as if it had been chosen; several must be
+    # picked (the GUI offers them; the CLI says which).
+    below = _siemens_sessions_below(root)
+    if len(below) == 1:
+        return StagedStudy(source=root, data_dir=below[0], exam="",
+                           label=slug(below[0].name), layout="siemens", staged=False,
+                           notes=[f"Siemens session found below: {below[0]}"])
+    if below:
+        listing = "\n  ".join(str(b) for b in below)
+        raise ValueError(f"{root} holds {len(below)} Siemens sessions; point "
+                         f"--data-dir at one of:\n  {listing}")
+
     raise ValueError(
         f"{root}: no P-files found in any recognised layout (standard "
-        f"<exam>_<series>_*pfile.7/, Flywheel *_pfile.7.zip, or raw P*.7)")
+        f"<exam>_<series>_*pfile.7/, Flywheel *_pfile.7.zip, or raw P*.7), and no "
+        f"Siemens MR Spectroscopy DICOM in its subfolders")
 
 
 @dataclass
 class StudyInfo:
     """A cheap description of a source, without extracting anything."""
 
-    layout: str            # "standard" | "flywheel" | "scanner_export" | "unknown"
+    layout: str            # "standard" | "flywheel" | "scanner_export" | "siemens" | "unknown"
     exam: str | None
     label: str
     n_pfiles: int
@@ -262,18 +299,21 @@ class StudyInfo:
     #: root, or, for one exam picked out of a multi-subject dump, its exam dir.
     path: Path | None = None
 
+    def _count(self) -> str:
+        what = "Siemens SVS DICOM" if self.layout == "siemens" else "P-file"
+        return f"{self.n_pfiles} {what}{'s' if self.n_pfiles != 1 else ''}"
+
     def choice_label(self) -> str:
         """One line for a picker: ``testcsi53 · exam 32599 · 7 P-files``."""
         exam = f" · exam {self.exam}" if self.exam else ""
-        return f"{self.label}{exam} · {self.n_pfiles} P-file{'s' if self.n_pfiles != 1 else ''}"
+        return f"{self.label}{exam} · {self._count()}"
 
     def summary(self) -> str:
         if self.layout == "unknown":
             return ""
-        stage = " (staged on run)" if self.layout != "standard" else ""
+        stage = " (staged on run)" if self.layout not in ("standard", "siemens") else ""
         exam = f" · exam {self.exam}" if self.exam else ""
-        return (f"{self.layout} · {self.label}{exam} · "
-                f"{self.n_pfiles} P-file{'s' if self.n_pfiles != 1 else ''}{stage}")
+        return f"{self.layout} · {self.label}{exam} · {self._count()}{stage}"
 
 
 def detect_study(root: str | Path) -> StudyInfo:
@@ -307,6 +347,14 @@ def detect_study(root: str | Path) -> StudyInfo:
         except Exception:
             exam = None
         return StudyInfo("scanner_export", exam, root.name, len(raw))
+
+    n_siemens = _siemens_acquisitions(root)
+    if n_siemens:
+        return StudyInfo("siemens", None, slug(root.name), n_siemens, path=root)
+    below = _siemens_sessions_below(root)
+    if len(below) == 1:          # a study folder with one session: that session
+        return StudyInfo("siemens", None, slug(below[0].name),
+                         _siemens_acquisitions(below[0]), path=below[0])
 
     return StudyInfo("unknown", None, root.name, 0)
 
@@ -352,7 +400,7 @@ def base_scan_id(root: str | Path) -> str | None:
     stages); a standard directory uses :func:`detect_scan_id`.
     """
     info = detect_study(root)
-    if info.layout in ("flywheel", "scanner_export") and info.label:
+    if info.layout in ("flywheel", "scanner_export", "siemens") and info.label:
         return info.label
     from .config import detect_scan_id
     return detect_scan_id(root)
@@ -467,8 +515,10 @@ def enumerate_studies(root: str | Path) -> list[StudyInfo]:
 
     info = detect_study(root)
     if info.layout == "unknown":
-        return []
-    info.path = root
+        # A folder of several Siemens sessions: one entry each, for the picker.
+        return [StudyInfo("siemens", None, slug(p.name), _siemens_acquisitions(p), path=p)
+                for p in _siemens_sessions_below(root)]
+    info.path = info.path or root
     return [info]
 
 
@@ -484,6 +534,6 @@ def resolve_data_dir(data_dir: str | Path, scan_id: str | None = None, *,
     """
     study = resolve_study(data_dir, cache=cache)
     sid = scan_id
-    if study.staged and scan_id is None:
+    if (study.staged or study.layout == "siemens") and scan_id is None:
         sid = study.label
     return study, study.data_dir, sid

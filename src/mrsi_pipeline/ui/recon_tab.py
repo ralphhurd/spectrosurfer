@@ -512,7 +512,7 @@ class ReconTab(QWidget):
             self.svs_btn.setToolTip("Choose a study directory first.")
         else:
             self.svs_btn.setToolTip(
-                f"No single-voxel (1x1) P-file in {data_dir}.\n\nThe MRSI "
+                f"No single-voxel (1x1) P-file or Siemens SVS DICOM in {data_dir}.\n\nThe MRSI "
                 f"acquisition alone does not enable this: a study needs its own "
                 f"SVS series, delivered as extra <exam>_<series>_*pfile.7 "
                 f"directories beside the MRSI's.")
@@ -909,7 +909,9 @@ class ReconTab(QWidget):
             # A Flywheel download / scanner export is not canonical until staged,
             # so its SVS series are invisible to discover_svs here. Enable the
             # button for a recognised source and let the run stage and find them.
-            return detect_study(data_dir).layout in ("flywheel", "scanner_export")
+            # A Siemens session holds its single voxels as MR Spectroscopy DICOM.
+            return detect_study(data_dir).layout in ("flywheel", "scanner_export",
+                                                     "siemens")
         except Exception as exc:
             # ⚠️ Do not let a real failure look like "this study has none".
             # Reading P-file headers can fail for its own reasons, and silently

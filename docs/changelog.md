@@ -7,6 +7,16 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-09-29: collaborator feedback
 
+- **Siemens single-voxel MRS DICOM** (`svs/siemens.py`, moved from cpb-mrs, which now
+  imports it). `mrsi-svs`, the desktop "Single voxels" button and mrsi-web accept a
+  Siemens session. Each repeat is fitted, plus a registered average of each group.
+  The data are conjugated, with HZPPPM = the transmitter frequency and the GE sLASER
+  basis. There is no water reference, so results are tCr ratios, and a new
+  `sequence` column flags "Siemens PRESS (sLASER basis)". The box-on-T1 figure uses
+  the session's T1 NIfTI. Repeats are grouped by SeriesDescription: folder-suffix
+  grouping split `svs_se_30` from `svs_se_30_1…`, a bug also present in cpb-mrs.
+  A study folder above the session works too: sessions are found up to three levels
+  down, with a picker in the desktop app when there are several.
 - **The spectral-quality gate flags, never blanks.** A regional or single-voxel fit
   whose FWHM or S/N fails keeps every value; `quality_pass` / `quality_note` mark it
   and the browser shows ⚑ on the row. `--quality-gate off` is unchanged.

@@ -72,6 +72,14 @@ def _base_series(ident: str) -> int:
     return int(head) if head.isdigit() else 0
 
 
+def _sort_series(ident: str) -> float:
+    """Sort key: a repeat by its series, a Siemens average (``avg34``) after them."""
+    ident = str(ident)
+    if ident.startswith("avg") and ident[3:].isdigit():
+        return 1e6 + int(ident[3:])          # after every repeat
+    return _base_series(ident)
+
+
 def _remove_water(result: SVSResult, args) -> SVSResult:
     """HSVD-clean the leftover residual water from the combined FID, if enabled.
 
@@ -302,6 +310,33 @@ def _apply_water_scale(combo: RegionCombination, result: SVSResult,
     return scale
 
 
+def _read_siemens(series: str, files: list[Path]) -> tuple[SVSResult, MRSIGeometry]:
+    """One Siemens voxel: a repeat, or the registered average of several."""
+    from .siemens import read_siemens_svs, register_average, to_svs_result
+
+    reads = [read_siemens_svs(f) for f in files]
+    first = reads[0]
+    geom = first.geometry
+    n_average = sum(r.n_average for r in reads)
+    if len(reads) > 1:
+        fid, drifts, coherence = register_average([r.fid for r in reads],
+                                                  first.spectral_width)
+        numbers = ", ".join(str(r.series_number) for r in reads)
+        print(f"# svs{series}: registered average of {len(reads)} Siemens repeats "
+              f"(series {numbers}), drift {min(drifts):+.2f} to {max(drifts):+.2f} Hz, "
+              f"coherence {coherence:.3f}", file=sys.stderr)
+    else:
+        fid = first.fid
+        print(f"# svs{series}: Siemens {geom.series_desc or 'SVS'}, {n_average} averages "
+              f"(coil-combined on the scanner), {volume_ml(geom):.2f} mL, "
+              f"TE {geom.te_ms:g} ms", file=sys.stderr)
+    # Said once per voxel: the numbers mean something different from a GE voxel.
+    print(f"# svs{series}: no water reference exported, so no ECC, PWS or water "
+          f"scaling (ratios to tCr only); PRESS fitted with the sLASER basis, so "
+          f"coupled metabolites are biased", file=sys.stderr)
+    return to_svs_result(fid, first.spectral_width, first.hzppm, n_average), geom
+
+
 def _add_absolute_concentrations(frame, combos, fits, voxels, geometries):
     """Add absolute-concentration columns to the SVS results frame.
 
@@ -396,7 +431,16 @@ def run(args: argparse.Namespace) -> int:
     # PRESS box: MRSI-shaped, but with nothing to resolve spatially.
     voxels = [(s, p, "svs") for s, p in discover_svs(data_dir)]
     voxels += [(s, p, "spf") for s, p in discover_spf(data_dir)]
-    voxels.sort(key=lambda v: (_base_series(v[0]), str(v[0]), v[2]))
+    # Siemens sessions: single-voxel MRS as DICOM, one file per repeat (svs34 ...),
+    # plus a registered average of each group of repeats (svsavg34). They are
+    # "svs" voxels downstream; their files are kept here.
+    siemens_files: dict[str, list[Path]] = {}
+    if _study.layout == "siemens":
+        from .siemens import discover_siemens
+        for ident, files in discover_siemens(data_dir):
+            siemens_files[ident] = files
+            voxels.append((ident, files[0], "svs"))
+    voxels.sort(key=lambda v: (_sort_series(v[0]), str(v[0]), v[2]))
     if args.series:
         # A base series number selects every acquisition of it (3 -> 3_1, 3_2);
         # a full id (3_1) selects just that one.
@@ -404,7 +448,7 @@ def run(args: argparse.Namespace) -> int:
         voxels = [v for v in voxels
                   if v[0] in wanted or str(_base_series(v[0])) in wanted]
     if not voxels:
-        print(f"error: no single-voxel or SPF P-files under {data_dir}",
+        print(f"error: no single-voxel or SPF P-files (or Siemens SVS DICOM) under {data_dir}",
               file=sys.stderr)
         return 1
 
@@ -435,6 +479,13 @@ def run(args: argparse.Namespace) -> int:
     geometries: dict[str, MRSIGeometry] = {}
 
     for series, pfile, kind in voxels:
+        if series in siemens_files:
+            result, geom = _read_siemens(series, siemens_files[series])
+            result = _remove_water(result, args)
+            results[series] = result
+            geometries[series] = geom
+            combos.append(_combination(series, result, kind))
+            continue
         geom = read_mrsi_geometry(pfile)
         if kind == "spf":
             # No water reference in these files, so no PWS and no lineshape
@@ -536,6 +587,16 @@ def run(args: argparse.Namespace) -> int:
         if not frame.empty:
             frame = _add_absolute_concentrations(
                 frame, combos, fits, voxels, geometries)
+            # Which acquisition made each row: a Siemens PRESS voxel fitted with the
+            # sLASER basis is not comparable, metabolite for metabolite, with a GE one.
+            from .siemens import SIEMENS_SEQUENCE
+            sequence = {}
+            for series, _pfile, kind in voxels:
+                g = geometries.get(series)
+                sequence[f"{kind}{series}"] = (
+                    SIEMENS_SEQUENCE if series in siemens_files
+                    else f"GE {g.psd}" if g is not None and g.psd else "GE")
+
             # Flags only -- a failing voxel keeps its values (ratio, %SD, conc)
             # and is marked in quality_pass/quality_note. Each voxel is its own acquisition: "SV ACC" is judged
             # as cortical, "SV L Thalamus" as subcortical.
@@ -550,6 +611,7 @@ def run(args: argparse.Namespace) -> int:
                 _note_unclassified(geom.series_desc, gates, f"voxel {series}")
             frame, flagged = apply_spectrum_gate(frame, gates, classes)
             _report_flagged(flagged, "voxel")
+            frame["sequence"] = frame["structure"].map(sequence).fillna("")
             path = out_dir / f"{scan_id}_svs_results.csv"
             frame.to_csv(path, index=False)
             print(f"wrote {path}", file=sys.stderr)
@@ -583,10 +645,18 @@ def _render(args, data_dir: Path, out_dir: Path, scan_id: str,
 
         exam = detect_exam(data_dir)
         found = discover_exam_inputs(data_dir, exam) if exam else None
-        if found is None or found.t1 is None:
-            print("# no T1 series found — skipping SVS figures", file=sys.stderr)
-            return
-        t1 = load_dicom_series(found.t1)
+        if found is not None and found.t1 is not None:
+            t1 = load_dicom_series(found.t1)
+        else:
+            # A Siemens session: the T1 is read from the NIfTI beside its DICOM.
+            from ..segmentation.project import load_label_volume
+            from .siemens import siemens_t1_nifti
+            nii = siemens_t1_nifti(data_dir)
+            if nii is None:
+                print("# no T1 series found — skipping SVS figures", file=sys.stderr)
+                return
+            t1 = load_label_volume(nii)
+            print(f"# T1 for figures: {nii.parent.name}/{nii.name}", file=sys.stderr)
         figs = figures_dir(out_dir, exam, scan_id)
         figs.mkdir(parents=True, exist_ok=True)
         prefix = exam or scan_id

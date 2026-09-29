@@ -462,6 +462,45 @@ PSF is wider than nominal (Fermi FWHM 1.47 acquired voxels) — so a co-located
 reference is not a co-extensive one. And it only applies where a voxel was
 prescribed: `svs9` sits 20 mm from the grid centre and is a reference for nothing.
 
+## Siemens single-voxel DICOM (since 2026-09-29)
+
+`mrsi-svs --data-dir <session>` also reads a **Siemens session**: one folder per
+acquisition, single-voxel MRS stored as an MR Spectroscopy Storage DICOM
+(`svs_se_30/svs_se_30.dcm`, SOP 1.2.840.10008.5.1.4.1.1.4.2). The reader,
+`svs/siemens.py`, is shared with cpb-mrs, which imports it from here.
+
+- **Voxels:** each repeat is its own voxel (`svs<SeriesNumber>`, e.g. svs34–svs38),
+  and each group of repeats also gets a frequency/phase-registered average
+  (`svsavg<first series>`). Repeats are grouped by the header's SeriesDescription.
+  (Grouping by folder name failed: `svs_se_30` minus its `_<n>` suffix is `svs_se`.)
+- **FID:** already coil-combined and averaged on the scanner, and **conjugated** for
+  LCModel (the Siemens sign convention; unconjugated data doesn't fit).
+  HZPPPM = the transmitter frequency (123.25 MHz on the Cima.X), so the 3 T GE basis
+  fits with only a field correction. The residual-water HSVD applies as for GE.
+- **No water reference is exported,** so there is no ECC, no PWS and no water
+  scaling: `conc_mM_af` stays blank and results are ratios to tCr.
+- **PRESS fitted with the sLASER basis:** coupled metabolites are biased (cpb-mrs saw
+  tCr-referenced values about 20 % low). The `sequence` column says
+  `Siemens PRESS (sLASER basis)`, against `GE <psd>` for GE rows.
+- **Geometry:** from the VolumeLocalizationSequence, LPS→RAS. TE, TR and averages
+  are read from the shared functional groups, where enhanced MRS objects keep them.
+- **Figures:** the box-on-T1 panel uses the `.nii.gz` beside the session's T1. The
+  T1 itself is a single Enhanced-MR DICOM that the classic series loader can't stack.
+  There's no segmentation or composition (FastSurfer doesn't apply to piglets).
+- **Front ends:** the desktop "Single voxels" button enables for a Siemens session.
+  mrsi-web lists Siemens sessions below the data root (e.g.
+  `Siemens piglet PRESS/No-Surgery`) and offers "Fit single-voxel", but not
+  segmentation.
+- You can point at the **session** (`No-Surgery/`) or at a **study folder above it**
+  (`Siemens piglet PRESS/`); sessions are searched for up to three levels down.
+  - One session found: it is used.
+  - Several: the desktop app offers them in its study picker, and the CLI lists them
+    and asks for one.
+  - The MRS `.dcm` must sit directly in its acquisition folder. One level deeper
+    would make a study folder indistinguishable from a session.
+- The scan id is the session folder name, made safe (`No Surgery` → `No_Surgery`).
+  `--scan-id` overrides it.
+
 ## Outputs
 
 ```

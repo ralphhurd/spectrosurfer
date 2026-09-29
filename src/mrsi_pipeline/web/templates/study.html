@@ -7,12 +7,18 @@
 {% if can_compute %}
 <section class="compute" data-base="{{ s.base }}">
   <h2>Compute</h2>
+  {% if s.layout == "siemens" %}
+  <p class="hint">Siemens session: single-voxel MRS DICOM, fitted as tCr ratios (no water
+    reference is exported). PRESS fitted with the sLASER basis, so coupled metabolites
+    are biased. No FastSurfer segmentation for this layout.</p>
+  {% else %}
   <div class="controls">
     <button class="run" data-action="segment" data-resegment="{{ 'true' if segmented else 'false' }}"{% if segmented %} title="Re-runs FastSurfer from scratch (~minutes)"{% endif %}>
       {% if segmented %}Re-segment{% else %}Segment (FastSurfer){% endif %}
     </button>
     {% if not segmented %}<span class="hint">segment first so fits get tissue ROIs</span>{% endif %}
   </div>
+  {% endif %}
   {% if acquisitions %}
   <div class="controls">
     <span class="lbl">MRSI:</span>
