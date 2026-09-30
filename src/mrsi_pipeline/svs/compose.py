@@ -168,6 +168,30 @@ def compose(
     return {token: float(fractions(row, ids)[0]) for token, ids in label_sets.items()}
 
 
+def scaling_fractions(composition: dict[str, float]) -> dict[str, float]:
+    """The gm/wm/csf the WATER SCALING uses: labelled CSF only; sulcal counts as GM.
+
+    ``csf`` in the composition is all CSF -- FastSurfer's labelled ventricle/CSF plus
+    the unlabelled voxels inside its brain mask (``mark_sulcal_csf``). Tested against
+    the single voxels on 2026-09-30 (``GUI_output/svs_tcr_review/csf_rule_test.md``):
+    the sulcal part does NOT dilute the metabolite signal as metabolite-free CSF must
+    (within a target: +0.2 +/- 1.6 mM per unit fraction vs about -8 expected), even the
+    part that is dark on T1, so correcting for it inflated tCr in CSF-rich voxels
+    (reported tCr tracked CSF, Spearman +0.56). Counting only the labelled CSF cut the
+    cohort's tCr spread from 17 % to 11 % and removed the CSF dependence (RH chose this,
+    "option 2"). The sulcal fraction stays in the composition file as information.
+
+    A composition without ``csf_ventricular`` (written before 0.10.0, when ``csf`` was
+    labelled-only) is used as it is.
+    """
+    out = {t: float(composition.get(t, 0.0)) for t in ("gm", "wm", "csf")}
+    if "csf_ventricular" in composition:
+        labelled = float(composition["csf_ventricular"])
+        out["gm"] += max(0.0, out["csf"] - labelled)
+        out["csf"] = labelled
+    return out
+
+
 def volume_ml(geom: MRSIGeometry) -> float:
     """PRESS box volume in mL, from its own prescribed dimensions."""
     return float(np.prod(np.asarray(geom.press_size, dtype=float)) / 1000.0)

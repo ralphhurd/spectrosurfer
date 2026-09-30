@@ -7,6 +7,13 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-09-29: collaborator feedback
 
+- **SVS water scaling counts labelled CSF only; the sulcal remainder counts as grey
+  matter** (`compose.scaling_fractions`). This reverses 0.10.0's sulcal-CSF correction
+  for the water scaling: tested on the single voxels, the in-mask unlabelled voxels did
+  not dilute the metabolites as CSF must, and correcting for them inflated tCr in
+  CSF-rich voxels. The cohort tCr spread fell from 17 % to 11 %. All local SVS studies
+  were re-run and the MRSI re-anchored (backup
+  `GUI_output/_backup_2026-09-30_pre_labelled_csf/`).
 - **Creatine T2 from Deelchand 2018 (LASER, matching our sLASER):** CH3 195 ms and
   CH2 161 ms, proton-weighted (`METAB_T2_GROUPS`), replacing a pooled 152 ms. Every
   Cre/PCr/Cre+PCr `conc_mM_af` and `conc_mM_est` is ×0.970. Other metabolites and the

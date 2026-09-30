@@ -303,7 +303,10 @@ def _apply_water_scale(combo: RegionCombination, result: SVSResult,
         return None
     if composition is not None and sum(composition.get(t, 0.0)
                                        for t in ("gm", "wm", "csf")) > 0:
-        scale = water_scaling(composition, te, tr)
+        # Labelled CSF only; the sulcal remainder counts as grey matter (see
+        # compose.scaling_fractions for the 2026-09-30 test behind this).
+        from .compose import scaling_fractions
+        scale = water_scaling(scaling_fractions(composition), te, tr)
         if scale.low_coverage:
             print(f"# NOTE svs{series}: the segmentation covers little of the "
                   f"box; water scaling used a partial composition.",

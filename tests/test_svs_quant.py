@@ -126,3 +126,18 @@ def test_sums_are_their_parts_lipids_stay_blank_and_mM_has_two_decimals():
         assert math.isnan(out.loc[lip, "conc_mM_af"]) and out.loc[lip, "conc_mM_source"] == ""
     for v in out["conc_mM_af"].dropna():
         assert round(v, 2) == v
+
+
+def test_water_scaling_counts_labelled_csf_only_sulcal_as_grey_matter():
+    """RH 2026-09-30 (option 2): the in-mask unlabelled ('sulcal') voxels did not
+    dilute the metabolites as CSF must, so the water scaling ignores them as CSF."""
+    from mrsi_pipeline.quant.relaxation import water_scaling
+    from mrsi_pipeline.svs.compose import scaling_fractions
+    comp = {"gm": 0.40, "wm": 0.30, "csf": 0.30, "csf_ventricular": 0.05, "acc": 0.2}
+    f = scaling_fractions(comp)
+    assert f == pytest.approx({"gm": 0.65, "wm": 0.30, "csf": 0.05})
+    # lower WCONC than treating all 30 % as CSF -> lower (less inflated) concentrations
+    assert water_scaling(f, 30, 2000).wconc < water_scaling(comp, 30, 2000).wconc
+    # a pre-0.10.0 composition (no csf_ventricular) is used as it is
+    old = {"gm": 0.5, "wm": 0.4, "csf": 0.1}
+    assert scaling_fractions(old) == pytest.approx(old)

@@ -559,13 +559,24 @@ water, so they are dropped — see `no_csde_water_frames`). No re-reconstruction
 needed; the water RAW is written as `<stem>.H2O` and LCModel's `DOWS` water
 scaling is turned on.
 
-**Which CSF.** `f_csf` is the **total** CSF: FastSurfer's ventricle/CSF labels plus
-unlabelled voxels inside its brain mask (`mask.mgz`). FastSurfer leaves sulcal CSF as
-label 0, the same as outside the head.
-- Before 2026-09-26 only the labels counted, so **cortical voxels read 0% CSF when they
-  hold 9–13%** (insula 17–23%, Sylvian fissure), and `conc_mM_af` was under-corrected.
-- testcsi35: NAA `conc_mM_af` rose 17–20% for ACC/DLPFC/PCC and 27–40% for insula.
-  Deep voxels (putamen, caudate, thalamus) didn't change. tCr ratios are unaffected.
+**Which CSF (since 2026-09-30: labelled only).** The water scaling's `f_csf` is
+FastSurfer's **labelled** ventricle/CSF (`csf_ventricular`). The unlabelled voxels inside
+its brain mask ("sulcal", 0.10.0's `mark_sulcal_csf`) count as grey matter
+(`compose.scaling_fractions`). The composition file still reports `csf` (all) and
+`csf_ventricular`.
+- 0.10.0 had counted the sulcal part as CSF, raising cortical `conc_mM_af` 17–20 % and
+  insula 27–40 %.
+- The single voxels showed that was wrong (`GUI_output/svs_tcr_review/csf_rule_test.md`).
+  Reported tCr tracked CSF (Spearman +0.56). Within a target, the sulcal fraction did
+  not dilute the metabolite signal as metabolite-free CSF must: +0.2 ± 1.6 mM per unit
+  fraction, against about −8.
+- A T1-intensity gate (count only CSF-dark voxels) didn't fix it, nor did weighting
+  CSF water for its T1 saturation.
+- Counting labelled CSF only cut the cohort's tCr spread from 17 % to 11 % and removed
+  the CSF dependence. The in-mask unlabelled voxels are not the metabolite-free CSF the
+  correction assumes (meninges and vessels are dark on T1 too).
+- MRSI regional `csf_frac` still reports total CSF, as information; nothing is
+  corrected with it.
 
 **Tissue-water model (Gasparovic et al., MRM 2006).** The unsuppressed water in a
 voxel is a mix of GM, WM and CSF, each with its own visible-water content and
