@@ -5,7 +5,10 @@
 Single-voxel series are discovered the same way everything else in this package
 is: by looking at the study directory. Every ``<exam>_<series>_*pfile.7`` whose
 acquisition matrix is 1x1 is an SVS voxel; the MRSI file in the same folder is
-skipped by that test, not by a naming convention.
+skipped by that test, not by a naming convention. A Siemens session (single-voxel
+MR Spectroscopy DICOM, one folder per acquisition) is read too: each repeat is a
+voxel (svs<series>) plus a registered average (svsavg<first series>), as tCr
+ratios -- no water reference is exported.
 
 Everything downstream of the combined FID is the MRSI code unchanged — the same
 LCModel control and basis, the same ``fit_regions``, the same figure panels and
@@ -163,13 +166,16 @@ def build_parser() -> argparse.ArgumentParser:
                    version=f"mrsi-svs {__version__}",
                    help="Print the pipeline version and exit. Output trees record\nit too, in the recon manifest.")
     p.add_argument("--data-dir", type=Path, required=True,
-                   help="Study directory holding the T1, phase map and P-files.")
+                   help="Study directory holding the T1, phase map and P-files, "
+                        "or a Siemens session (or a folder above one) with "
+                        "single-voxel MR Spectroscopy DICOMs.")
     p.add_argument("--out-dir", type=Path, required=True,
                    help="Where everything derived is written. Use the same "
                         "directory as mrsi-recon and mrsi-segment.")
     p.add_argument("--scan-id", help="Defaults to the study's detected scan id.")
     p.add_argument("--series", action="append",
-                   help="Restrict to these series numbers; repeatable.")
+                   help="Restrict to these series numbers; repeatable. A "
+                        "Siemens average is avg<first series>, e.g. avg34.")
 
     r = p.add_argument_group("reconstruction")
     r.add_argument("--no-ecc", action="store_true",
@@ -245,8 +251,11 @@ def build_parser() -> argparse.ArgumentParser:
                         "Uses the CSDE-free acquired water plus a tissue-weighted "
                         "WCONC/ATTH2O and 3T literature T2/T1 (Gasparovic 2006; "
                         "Wansapura 1999; Stanisz 2005; Mlynarik 2001), adding "
-                        "conc_af (apparent) and conc_mM_af (fully relaxed, "
-                        "CSF-corrected) to the results CSV.")
+                        "conc_af (apparent), conc_mM_af (T2-corrected, "
+                        "CSF-corrected, 2 decimals, every metabolite but "
+                        "MM/lipids) and conc_mM_source to the results CSV. The "
+                        "study's cortical MRSI tables are then re-anchored "
+                        "(conc_mM_est).")
     q.add_argument("--no-water-scale", dest="water_scale", action="store_false",
                    help="Disable water scaling; report tCr ratios only "
                         "(the pre-0.9.2 behaviour).")
