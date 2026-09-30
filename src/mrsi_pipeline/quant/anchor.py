@@ -37,15 +37,28 @@ NOT usable as an anchor: coil receive sensitivity dominates it (lateral regions 
 1.3-1.8x acc; ``amp_test.md``).
 
 Columns added to ``<scan>_regional_results.csv`` and ``_all.csv``:
-``conc_mM_est``, ``conc_mM_source`` (T2 source), ``anchor`` (which voxel or mean,
-and the GM/WM ratio) and ``anchor_tCr_mM`` (the anchor's tCr, in mM, carried to
-this region's tissue mix -- the tCr the region's estimates use).
+``conc_af_est`` (apparent, T2-uncorrected -- what the regional PDF shows),
+``conc_mM_est`` (T2-corrected), ``conc_mM_source`` (T2 source), ``anchor`` (which
+voxel or mean, and the GM/WM ratio) and ``anchor_tCr_mM`` (the anchor's tCr, in mM,
+carried to this region's tissue mix -- the tCr the region's estimates use).
+
+**The regional PDFs on the same scale** (RH, 2026-09-30): each anchored region is
+refitted with LCModel's ``FCALIB`` = conc_af_est(tCr) / the raw tCr amplitude, so its
+Conc. column reads the estimated apparent mM (one factor per fit, so apparent, like
+the single-voxel PDFs; conc_mM_est = that / the metabolite's T2 factor). The title
+says so. Unanchored regions stay at FCALIB 1, arbitrary units. FCALIB only scales the
+output: core metabolites, FWHM and S/N are unchanged, while near-degenerate lipid/MM
+terms can move in the third decimal.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import re
+import shutil
+import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -61,7 +74,7 @@ TCR = "Cre+PCr"
 #: other voxel is under 3 %.
 MATCHED_REGIONS = ("acc",)
 MATCH_MIN_FRACTION = 0.25
-ANCHOR_COLUMNS = ("conc_mM_est", "conc_mM_source", "anchor", "anchor_tCr_mM")
+ANCHOR_COLUMNS = ("conc_af_est", "conc_mM_est", "conc_mM_source", "anchor", "anchor_tCr_mM")
 #: TE (ms) within which an SVS voxel counts as matching the MRSI acquisition.
 TE_TOLERANCE_MS = 1.0
 #: GM/WM tCr concentration ratio for the tissue correction (fixed; see above).
@@ -208,11 +221,16 @@ def estimate(frame_all: pd.DataFrame, te_ms: float, matched: dict[str, Anchor],
             return math.nan, ""
         return r * tcr_af / factor, source
 
+    def apparent(region, metab, tcr_af):
+        r = ratio.get((region, metab), math.nan)
+        return r * tcr_af if math.isfinite(r) else math.nan
+
     for region, metab in ratio:
         anchor = matched.get(region, mean)
         f_region = tissue.get(region, math.nan)
-        row = {"structure": region, "metabolite": metab, "conc_mM_est": math.nan,
-               "conc_mM_source": "", "anchor": "", "anchor_tCr_mM": math.nan}
+        row = {"structure": region, "metabolite": metab, "conc_af_est": math.nan,
+               "conc_mM_est": math.nan, "conc_mM_source": "", "anchor": "",
+               "anchor_tCr_mM": math.nan}
         if anchor is not None and math.isfinite(f_region) \
                 and not is_macromolecule_or_lipid(metab):
             tcr_af = anchor.tcr_af * f_region
@@ -221,16 +239,19 @@ def estimate(frame_all: pd.DataFrame, te_ms: float, matched: dict[str, Anchor],
                 vals = [single(region, p, tcr_af) for p in parts]
                 if all(math.isfinite(v) for v, _ in vals):
                     row["conc_mM_est"] = sum(v for v, _ in vals)
+                    row["conc_af_est"] = sum(apparent(region, p, tcr_af) for p in parts)
                     row["conc_mM_source"] = ("sum (assumed T2)" if any(
                         s == "assumed T2" for _, s in vals) else "sum")
             elif len(parts) == 1:
                 row["conc_mM_est"], row["conc_mM_source"] = single(region, metab, tcr_af)
+                row["conc_af_est"] = apparent(region, metab, tcr_af)
             if math.isfinite(row["conc_mM_est"]):
                 row["anchor"] = anchor.label
                 row["anchor_tCr_mM"] = round(anchor.tcr_mM * f_region, 2)
         out.append(row)
     est = pd.DataFrame(out, columns=["structure", "metabolite", *ANCHOR_COLUMNS])
     est["conc_mM_est"] = est["conc_mM_est"].astype(float).round(2)
+    est["conc_af_est"] = est["conc_af_est"].astype(float).round(2)
     return est
 
 
@@ -267,6 +288,15 @@ def anchor_scan(out_root: Path, scan_id: str) -> str:
     for path, frame in frames.items():
         frame = frame.drop(columns=[c for c in ANCHOR_COLUMNS if c in frame])
         frame.merge(est, on=["structure", "metabolite"], how="left").to_csv(path, index=False)
+    # The regional LCModel PDFs show the same scale: each anchored region is refitted
+    # with FCALIB so its Conc. column reads conc_af_est; any other region is put back
+    # to FCALIB 1 (arbitrary units). Refits only where the factor changes.
+    targets = {}
+    for region in dict.fromkeys(source["structure"]):
+        rows = est[(est["structure"] == region) & (est["metabolite"] == TCR)]
+        v = float(rows["conc_af_est"].iloc[0]) if len(rows) else math.nan
+        targets[region] = v if math.isfinite(v) else None
+    recalibrate_region_pdfs(out_root, scan_id, targets)
     if not cls.startswith("cortical"):
         return f"{scan_id}: no SVS anchor ({cls or 'unclassified'} scan; cortical only)"
     if mean is None:
@@ -291,3 +321,115 @@ def anchor_study(out_root: Path, study: str) -> list[str]:
         if study_of(scan_id, out_root) == study:
             notes.append(anchor_scan(out_root, scan_id))
     return notes
+
+
+# --- regional PDFs on the estimated-mM scale (FCALIB) -----------------------------
+
+#: What the refitted PDFs' title says, so a reader knows the Conc. column's scale.
+FCALIB_TITLE_NOTE = " | Conc: est. mM (SVS tCr anchor, apparent)"
+_REL_TOL = 1e-4
+
+
+def _control_fcalib(text: str) -> float:
+    m = re.search(r"^\s*FCALIB\s*=\s*([0-9.eE+-]+)", text, re.M)
+    return float(m.group(1)) if m else 1.0
+
+
+def edit_control(text: str, fcalib: float, regions_dir: Path, stem: str,
+                 basis: Path | None = None) -> str:
+    """The ``.CONTROL`` text with ``FCALIB`` set, the title noted, and file paths
+    pointed at ``regions_dir`` (outputs synced between machines keep the other
+    machine's absolute paths). ``fcalib == 1`` removes both FCALIB and the note."""
+    lines = [ln for ln in text.splitlines() if not re.match(r"^\s*FCALIB\s*=", ln)]
+    out = []
+    for ln in lines:
+        m = re.match(r"^(\s*)(FILRAW|FILPS|FILTAB|FILCSV|FILCOO)\s*=", ln)
+        if m:
+            ext = {"FILRAW": ".RAW", "FILPS": ".PS", "FILTAB": ".tab", "FILCSV": ".csv",
+                   "FILCOO": ".COORD"}[m.group(2)]
+            ln = f"{m.group(1)}{m.group(2)}='{regions_dir / (stem + ext)}'"
+        elif re.match(r"^\s*FILBAS\s*=", ln) and basis is not None:
+            ln = f" FILBAS='{basis}'"
+        elif re.match(r"^\s*TITLE\s*=", ln):
+            title = re.search(r"'(.*)'", ln).group(1).replace(FCALIB_TITLE_NOTE, "")
+            if abs(fcalib - 1.0) > _REL_TOL:
+                title += FCALIB_TITLE_NOTE
+            ln = f" TITLE='{title}'"
+        elif ln.strip() == "$END" and abs(fcalib - 1.0) > _REL_TOL:
+            out.append(f" FCALIB= {fcalib:.8g}")
+        out.append(ln)
+    return "\n".join(out) + "\n"
+
+
+def _run_lcmodel(control_text: str, binary: Path) -> None:
+    scratch = Path(tempfile.mkdtemp(prefix="lcmodel-fcalib-"))
+    try:
+        (scratch / "CONTROL").write_text(control_text)
+        with open(scratch / "CONTROL") as stdin:
+            proc = subprocess.run([str(binary)], stdin=stdin, capture_output=True,
+                                  text=True, cwd=scratch, timeout=600)
+        if proc.returncode != 0:
+            raise RuntimeError(f"LCModel exited {proc.returncode}: {proc.stdout[-500:]}")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def recalibrate_region_pdfs(out_root: Path, scan_id: str, targets: dict[str, float | None],
+                            *, binary: Path | None = None) -> list[str]:
+    """Refit each region so LCModel's Conc. column reads the estimated apparent mM.
+
+    ``targets``: region -> the apparent tCr it should show (``conc_af_est`` of
+    Cre+PCr), or ``None`` to go back to arbitrary units. FCALIB = target / the raw
+    tCr amplitude, where the raw amplitude is the ``.tab``'s Cre+PCr Conc. divided by
+    the FCALIB already in the control. The fit itself does not change -- FCALIB only
+    scales LCModel's concentration output -- so ratios and %SD are identical.
+    Returns the regions refitted.
+    """
+    from ..lcmodel.tab import parse_tab
+
+    regions_dir = Path(out_root) / f"{scan_id}_regions"
+    if not regions_dir.is_dir():
+        return []
+    try:
+        from mrs_core.lcmodel.runner import default_binary
+        binary = Path(binary) if binary else default_binary()
+    except Exception:  # noqa: BLE001
+        return []
+    if not binary.exists():
+        return []
+    done = []
+    for region, target in targets.items():
+        stem = f"{scan_id}_{region}"
+        ctl, tab = regions_dir / f"{stem}.CONTROL", regions_dir / f"{stem}.tab"
+        if not (ctl.is_file() and tab.is_file() and (regions_dir / f"{stem}.RAW").is_file()):
+            continue
+        text = ctl.read_text()
+        old = _control_fcalib(text)
+        if target is None:
+            new = 1.0
+        else:
+            entry = parse_tab(tab).by_metabolite().get(TCR)
+            raw = entry.concentration / old if entry is not None and old > 0 else math.nan
+            if not (math.isfinite(raw) and raw > 0):
+                continue
+            new = target / raw
+        if abs(new / old - 1.0) <= _REL_TOL:
+            continue
+        m = re.search(r"FILBAS\s*=\s*'([^']+)'", text)
+        basis = None
+        if m and not Path(m.group(1)).exists():
+            from ..recon.cli import _default_basis
+            basis = _default_basis()
+        new_text = edit_control(text, new, regions_dir, stem, basis)
+        _run_lcmodel(new_text, binary)
+        ctl.write_text(new_text)
+        ps = regions_dir / f"{stem}.PS"
+        if ps.is_file():
+            try:
+                from ..lcmodel.plots import ps_to_pdf, ps_to_png
+                ps_to_png(ps, regions_dir / f"{stem}.png")
+                ps_to_pdf(ps, regions_dir / f"{stem}.pdf")
+            except Exception:  # noqa: BLE001 -- the fit is the deliverable
+                pass
+        done.append(region)
+    return done

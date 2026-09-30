@@ -160,3 +160,59 @@ def test_study_names_with_repeats_and_single_scans(tmp_path):
     _mrsi(tmp_path, scan="t_3_1")        # a repeat acquisition
     notes = anchor_study(tmp_path, "t")
     assert len(notes) == 2 and all("conc_mM_est from" in n for n in notes)
+
+
+CONTROL = """ $LCMODL
+ TITLE='t_8 acc n=32'
+ FILBAS='/elsewhere/basis.basis'
+ FILRAW='/other/machine/t_8_acc.RAW'
+ FILPS='/other/machine/t_8_acc.PS'
+ FILTAB='/other/machine/t_8_acc.tab'
+ LTABLE=7
+ $END
+"""
+
+
+def test_edit_control_sets_fcalib_notes_title_and_repoints_files(tmp_path):
+    from mrsi_pipeline.quant.anchor import FCALIB_TITLE_NOTE, edit_control
+    txt = edit_control(CONTROL, 0.72, tmp_path, "t_8_acc", basis=tmp_path / "b.basis")
+    assert " FCALIB= 0.72\n $END" in txt
+    assert FCALIB_TITLE_NOTE in txt
+    assert f"FILRAW='{tmp_path / 't_8_acc.RAW'}'" in txt and "/other/machine" not in txt
+    assert f"FILBAS='{tmp_path / 'b.basis'}'" in txt
+    back = edit_control(txt, 1.0, tmp_path, "t_8_acc")
+    assert "FCALIB" not in back and FCALIB_TITLE_NOTE not in back
+
+
+def test_recalibration_targets_the_raw_amplitude_and_is_idempotent(tmp_path, monkeypatch):
+    """FCALIB = target / (tab Conc / FCALIB already applied); a second call does nothing."""
+    import mrsi_pipeline.quant.anchor as A
+    reg = tmp_path / "t_8_regions"
+    reg.mkdir()
+    (reg / "t_8_acc.RAW").write_text("")
+    (reg / "t_8_acc.CONTROL").write_text(CONTROL)
+    raw_tcr = 12.0
+
+    def tab_text(fcalib):
+        return (" LCModel (Version 6.3-1N)\n title\n\n$$CONC 2 lines\n"
+                "    Conc.  %SD /Cre+PC  Metabolite\n"
+                f" {raw_tcr * fcalib:.4E}   2%   1.000 Cre+PCr\n"
+                "$$MISC  1 lines\n  FWHM = 0.030 ppm    S/N =  40\n")
+
+    (reg / "t_8_acc.tab").write_text(tab_text(1.0))
+    runs = []
+
+    def fake_run(text, binary):
+        f = A._control_fcalib(text)
+        runs.append(f)
+        (reg / "t_8_acc.tab").write_text(tab_text(f))
+
+    binary = tmp_path / "LCModel"
+    binary.write_text("")
+    monkeypatch.setattr(A, "_run_lcmodel", fake_run)
+    assert A.recalibrate_region_pdfs(tmp_path, "t_8", {"acc": 9.0}, binary=binary) == ["acc"]
+    assert runs == [pytest.approx(0.75)]
+    assert A.recalibrate_region_pdfs(tmp_path, "t_8", {"acc": 9.0}, binary=binary) == []
+    # no anchor any more -> back to arbitrary units
+    assert A.recalibrate_region_pdfs(tmp_path, "t_8", {"acc": None}, binary=binary) == ["acc"]
+    assert "FCALIB" not in (reg / "t_8_acc.CONTROL").read_text()

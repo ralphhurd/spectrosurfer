@@ -633,7 +633,14 @@ tissue mix** with a fixed GM/WM tCr ratio of 1.3: f(gm′) = 1 + 0.3·gm′, whe
 gm′ = gm/(gm+wm), and tCr(region) = tCr(voxel) × f(region)/f(voxel). The MRSI
 sub-voxels give 1.29 once the receive profile is fitted out.
 `anchor` / `anchor_tCr_mM` record which anchor, the ratio, and the tCr the region
-used. Subcortical
+used.
+
+**The PDFs match (since 2026-09-30).** Each anchored region's LCModel fit is re-run
+with `FCALIB` so its PDF's Conc. column reads the estimated **apparent** mM. That's
+`conc_af_est`, the same scale as the single-voxel PDFs; `conc_mM_est` is it ÷ the
+metabolite's T2 factor. The title says "Conc: est. mM (SVS tCr anchor, apparent)".
+Unanchored regions stay at FCALIB 1 (arbitrary units). The re-run happens only when
+the factor changes. Subcortical
 scans stay blank: the subcortical single voxels are why focal MRSI exists. The SVS
 boxes need not sit inside the MRSI PRESS box (most are thicker than the slab). A
 GM/WM model fitted from the single voxels alone failed: their water-scaling scatter

@@ -7,6 +7,12 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-09-29: collaborator feedback
 
+- **Anchored MRSI PDFs now show estimated mM.** Each anchored region is re-run with
+  LCModel `FCALIB` so its Conc. column reads the apparent estimate: the new
+  `conc_af_est` column, whose T2-corrected form is `conc_mM_est`. The title notes the
+  scale; unanchored regions stay in arbitrary units. It runs wherever the anchor runs,
+  only when the factor changes. The 76 regional fits of the 14 anchored scans were
+  refitted (backup `GUI_output/_backup_2026-09-30_pre_fcalib/`).
 - **SVS water scaling counts labelled CSF only; the sulcal remainder counts as grey
   matter** (`compose.scaling_fractions`). This reverses 0.10.0's sulcal-CSF correction
   for the water scaling: tested on the single voxels, the in-mask unlabelled voxels did
