@@ -57,6 +57,14 @@
     }
   }
 
+  // A job for this study is still queued or running (the page was left and
+  // re-opened, or reloaded): re-attach to its log and keep the buttons disabled
+  // until it ends, instead of showing an idle page over a live job.
+  if (section.dataset.active) {
+    setBusy(true);
+    stream(section.dataset.active);
+  }
+
   section.addEventListener('click', (e) => {
     const btn = e.target.closest('button.run');
     if (btn) {

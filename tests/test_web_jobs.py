@@ -122,3 +122,38 @@ def test_nested_flywheel_studies_can_be_computed(tmp_path):
     from mrsi_pipeline.web import discovery
     view = discovery.find_study(data, out, "testcsi99")
     assert view.source == data / "cni" / "spectrowips" / "testcsi99" / "25838"
+
+
+def test_queue_order_and_what_a_queued_job_waits_for():
+    jm = jobs.JobManager(None, ".")
+    a = jobs.Job(id="job1", kind="fit", base="s1", title="Fit s1", state="running")
+    b = jobs.Job(id="job2", kind="segment", base="s2", title="Re-segment s2")
+    c = jobs.Job(id="job3", kind="fit", base="s2", title="Fit s2", state="done")
+    for j in (a, b, c):
+        jm.jobs[j.id] = j
+        jm._order.append(j.id)
+    assert [j.id for j in jm.active()] == ["job1", "job2"]
+    assert [j.title for j in jm.ahead_of(b)] == ["Fit s1"]
+    assert jm.ahead_of(a) == []                       # running: nothing ahead
+
+
+def test_study_page_reattaches_to_its_live_job_and_warns_when_busy(tmp_path):
+    """Leaving the page and coming back used to show idle buttons over a live job, and
+    a second click queued silently behind it -- 'Re-segment didn't run'."""
+    data = tmp_path / "MRS_data"
+    for subject, exam in (("testcsi98", "25800"), ("testcsi99", "25838")):
+        acq = data / "cni" / "spectrowips" / subject / exam / "MRSI Cortical sLASER 30"
+        acq.mkdir(parents=True)
+        (acq / f"{exam}_8_1_pfile.7.zip").write_bytes(b"")
+    out = tmp_path / "out"; out.mkdir()
+    app = create_app(data, out)
+    with TestClient(app) as c:
+        jm = app.state.jobs
+        running = jobs.Job(id="job7", kind="fit", base="testcsi98", title="Fit testcsi98",
+                           state="running")
+        jm.jobs[running.id] = running
+        jm._order.append(running.id)
+        own = c.get("/study/testcsi98").text
+        assert 'data-active="job7"' in own
+        other = c.get("/study/testcsi99").text
+        assert "data-active" not in other and "Fit testcsi98" in other   # busy note

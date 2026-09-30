@@ -43,7 +43,13 @@ def create_app(data_root: str | Path | None, output_root: str | Path) -> FastAPI
     data_root = Path(data_root).expanduser() if data_root else None
     from .. import APP_NAME, __version__
     templates = Jinja2Templates(directory=str(_HERE / "templates"))
-    templates.env.globals.update(app_name=APP_NAME, version=__version__)
+    # Cache-buster for /static: the newest static file's mtime, so a browser that
+    # cached app.js/style.css picks up a deploy instead of running the old script
+    # (the version string does not change between deploys).
+    static_dir = Path(__file__).with_name("static")
+    asset_v = max((int(f.stat().st_mtime) for f in static_dir.iterdir() if f.is_file()),
+                  default=0)
+    templates.env.globals.update(app_name=APP_NAME, version=__version__, asset_v=asset_v)
     jm = JobManager(data_root, output_root)
 
     @asynccontextmanager
@@ -120,7 +126,14 @@ def create_app(data_root: str | Path | None, output_root: str | Path) -> FastAPI
              "can_compute": study_dir(base) is not None,
              "acquisitions": acquisitions(base),
              "segmented": labels_path(output_root, base) is not None,
-             "jobs": [j.snapshot() for j in jm.recent() if j.base == base]},
+             "jobs": [j.snapshot() for j in jm.recent() if j.base == base],
+             # A job for this study still queued/running: the page re-attaches to it
+             # (so leaving and coming back doesn't lose it), and one for another
+             # study means a new click will queue.
+             "active_job": next((j.snapshot() for j in reversed(jm.active())
+                                 if j.base == base), None),
+             "busy_with": next((j.title for j in jm.active()
+                                if j.base != base and j.state == "running"), None)},
         )
 
     # --- compute (Phase 2) -------------------------------------------------
@@ -173,6 +186,19 @@ def create_app(data_root: str | Path | None, output_root: str | Path) -> FastAPI
         async def gen():
             i = 0
             yield f"event: status\ndata: {job.state}\n\n"
+            # One job runs at a time: say what a queued job is waiting for, or the
+            # page just sits at "queued" and the job looks like it never ran.
+            last = None
+            while job.state == "queued":
+                ahead = jm.ahead_of(job)
+                msg = ("queued — waiting for: " + "; ".join(j.title for j in ahead)
+                       if ahead else "queued")
+                if msg != last:
+                    yield f"event: status\ndata: {msg}\n\n"
+                    last = msg
+                await asyncio.sleep(0.5)
+            if last is not None:
+                yield f"event: status\ndata: {job.state}\n\n"
             while True:
                 while i < len(job.log):
                     yield f"data: {job.log[i]}\n\n"

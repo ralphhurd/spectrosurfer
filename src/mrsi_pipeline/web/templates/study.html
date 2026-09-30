@@ -5,7 +5,7 @@
 <p><a href="/">← all studies</a> · <a class="dl" href="/study/{{ s.base }}/bundle.zip">⬇ download everything (zip)</a></p>
 
 {% if can_compute %}
-<section class="compute" data-base="{{ s.base }}">
+<section class="compute" data-base="{{ s.base }}"{% if active_job %} data-active="{{ active_job.id }}"{% endif %}>
   <h2>Compute</h2>
   {% if s.layout == "siemens" %}
   <p class="hint">Siemens session: single-voxel MRS DICOM, fitted as tCr ratios (no water
@@ -32,6 +32,10 @@
     <button class="run" data-action="fit-svs">Fit single-voxel</button>
     <span class="hint">reconstructs + fits every 1×1 voxel in the study</span>
   </div>
+  {% if busy_with and not active_job %}
+  <p class="hint">The server is running another job (<em>{{ busy_with }}</em>); a new job
+    here will wait for it. One job runs at a time.</p>
+  {% endif %}
   <div id="joblog-wrap" hidden>
     <div class="jobstatus" id="jobstatus"></div>
     <pre id="joblog"></pre>

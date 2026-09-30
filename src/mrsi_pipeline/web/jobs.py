@@ -150,6 +150,22 @@ class JobManager:
     def recent(self, limit: int = 25) -> list[Job]:
         return [self.jobs[i] for i in reversed(self._order[-limit:])]
 
+    def active(self) -> list[Job]:
+        """Queued and running jobs, in the order they will run (running first)."""
+        return [self.jobs[i] for i in self._order
+                if self.jobs[i].state in ("queued", "running")]
+
+    def ahead_of(self, job: Job) -> list[Job]:
+        """The jobs that must finish before ``job`` starts (empty once it runs)."""
+        if job.state != "queued":
+            return []
+        out = []
+        for j in self.active():
+            if j.id == job.id:
+                break
+            out.append(j)
+        return out
+
     async def _worker(self) -> None:
         assert self._queue is not None
         while True:
