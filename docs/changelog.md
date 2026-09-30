@@ -7,6 +7,12 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-09-29: collaborator feedback
 
+- **Creatine T2 from Deelchand 2018 (LASER, matching our sLASER):** CH3 195 ms and
+  CH2 161 ms, proton-weighted (`METAB_T2_GROUPS`), replacing a pooled 152 ms. Every
+  Cre/PCr/Cre+PCr `conc_mM_af` and `conc_mM_est` is ×0.970. Other metabolites and the
+  assumed T2 (202 ms) are unchanged. Existing SVS tables were recomputed in place
+  from `conc_af`, and the MRSI tables re-anchored (backup
+  `GUI_output/_backup_2026-09-30_pre_deelchand_t2/`).
 - **Siemens single-voxel MRS DICOM** (`svs/siemens.py`, moved from cpb-mrs, which now
   imports it). `mrsi-svs`, the desktop "Single voxels" button and mrsi-web accept a
   Siemens session. Each repeat is fitted, plus a registered average of each group.

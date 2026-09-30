@@ -593,6 +593,14 @@ CSF-corrected `conc_mM_af`, written to 2 decimals. (The code applies the T2 term
 only; see `metabolite_factor` for why the T1 term would double-count against the
 water taken at `ATTH2O = 1`.)
 
+**Creatine T2 (since 2026-09-30).** Cre and PCr use Deelchand et al. 2018 (MRM
+79:1260), measured with LASER at 3 T, chosen because it matches our sLASER: CH3
+(3.0 ppm) 195 ms and CH2 (3.9 ppm) 161 ms, combined proton-weighted:
+(3·e^(−TE/195) + 2·e^(−TE/161))/5. At TE 30 that divides by 0.846 (was 0.821 with a
+pooled 152 ms), so tCr mM is 3 % lower. PRESS in the same subjects gave 175/128 ms.
+Other metabolites keep their pooled 3 T values. The compiled literature table is in
+`GUI_output/svs_tcr_review/creatine_T2_literature.md` (local, not in git).
+
 **Every metabolite gets a value (since 2026-09-29).** `conc_mM_source` says how:
 - `literature`: its own 3T T2 from the table;
 - `assumed T2`: no literature T2 (GABA, GSH, Tau, Gly, Glc, ...), so the median of

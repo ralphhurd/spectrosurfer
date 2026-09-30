@@ -58,7 +58,8 @@ WATER_RELAX_3T: dict[str, tuple[float, float]] = {
 }
 
 #: Metabolite (T1, T2) in ms at 3 T, keyed by LCModel output name. Values are
-#: pooled point estimates from Mlynarik 2001, Traber 2004 and Wyss 2018; the
+#: pooled point estimates from Mlynarik 2001, Traber 2004 and Wyss 2018 (all 3 T),
+#: except creatine (Deelchand 2018 LASER; see METAB_T2_GROUPS); the
 #: singlets (NAA, creatine, choline) are well determined, the coupled spins
 #: (Glu/Gln, myo-inositol) less so. A metabolite absent from this table is left
 #: uncorrected (its factor is reported as NaN so the omission is visible, never a
@@ -72,10 +73,11 @@ WATER_RELAX_3T: dict[str, tuple[float, float]] = {
 METAB_RELAX_3T: dict[str, tuple[float, float]] = {
     "NAA": (1470.0, 295.0),
     "NAAG": (1470.0, 295.0),
-    # creatine (methyl 3.0 ppm)
-    "Cre": (1460.0, 152.0),
-    "Cr": (1460.0, 152.0),
-    "PCr": (1460.0, 152.0),
+    # creatine: CH3 (3.0 ppm) T2 from Deelchand 2018 (LASER, 3 T) -- the factor
+    # itself combines CH3 and CH2, see METAB_T2_GROUPS
+    "Cre": (1460.0, 195.0),
+    "Cr": (1460.0, 195.0),
+    "PCr": (1460.0, 195.0),
     # choline
     "GPC": (1300.0, 207.0),
     "Pch": (1300.0, 207.0),
@@ -90,6 +92,33 @@ METAB_RELAX_3T: dict[str, tuple[float, float]] = {
     "Glx": (1270.0, 180.0),
     "Lac": (1500.0, 250.0),
 }
+
+#: Metabolites whose groups relax differently: ``((protons, T2 ms), ...)``. The T2
+#: factor is then the proton-weighted signal remaining,
+#: ``sum(n_i e^{-TE/T2_i}) / sum(n_i)`` -- the whole molecule's signal loss, since
+#: LCModel fits one amplitude to both groups of the basis spectrum.
+#:
+#: Creatine (RH, 2026-09-30): Deelchand et al. 2018 (MRM 79:1260, Table 1), LASER at
+#: 3 T in prefrontal cortex, n = 5 -- chosen because LASER's adiabatic refocusing
+#: matches our sLASER: CH3 (3.0 ppm) 195 +/- 6 ms, CH2 (3.9 ppm) 161 +/- 6 ms. PRESS
+#: in the same subjects gave 175 / 128 ms; the previous pooled value was 152 ms.
+#: At TE 30 the factor is 0.846 (effective T2 ~180 ms): tCr mM x1.181 (was x1.218).
+#: Other metabolites keep their pooled values (tCr only, RH's choice).
+METAB_T2_GROUPS: dict[str, tuple[tuple[int, float], ...]] = {
+    "Cre": ((3, 195.0), (2, 161.0)),
+    "Cr": ((3, 195.0), (2, 161.0)),
+    "PCr": ((3, 195.0), (2, 161.0)),
+}
+
+
+def _t2_factor(name: str, t2_ms: float, te_ms: float) -> float:
+    """``e^{-TE/T2}``, or the proton-weighted sum for a multi-group metabolite."""
+    groups = METAB_T2_GROUPS.get(name)
+    if groups:
+        total = sum(n for n, _ in groups)
+        return sum(n * math.exp(-te_ms / t2) for n, t2 in groups) / total
+    return math.exp(-te_ms / t2_ms)
+
 
 #: T2 (ms) assumed for a metabolite the table does not list (GABA, GSH, Tau, Gly,
 #: Glc, ...), so every metabolite gets a conc_mM estimate (collaborator request,
@@ -121,7 +150,7 @@ def metabolite_factor_or_assumed(name: str, te_ms: float) -> tuple[float | None,
         return None, ""
     relax = METAB_RELAX_3T.get(name)
     if relax is not None:
-        return math.exp(-te_ms / relax[1]), "literature"
+        return _t2_factor(name, relax[1], te_ms), "literature"
     return math.exp(-te_ms / ASSUMED_T2_MS), "assumed T2"
 
 
@@ -237,4 +266,4 @@ def metabolite_factor(name: str, te_ms: float, tr_ms: float) -> float | None:
     relax = METAB_RELAX_3T.get(name)
     if relax is None:
         return None
-    return math.exp(-te_ms / relax[1])
+    return _t2_factor(name, relax[1], te_ms)

@@ -75,3 +75,15 @@ def test_metabolite_factor_known_and_unknown():
 def test_all_tissue_voxel_does_not_divide_by_zero():
     ws = water_scaling({"csf": 1.0}, TE, TR)
     assert math.isfinite(ws.wconc) and ws.wconc > 0
+
+
+def test_creatine_uses_deelchand_laser_ch3_ch2_proton_weighted():
+    """RH 2026-09-30: CH3 195 / CH2 161 ms (Deelchand 2018, LASER), proton-weighted."""
+    import math
+    from mrsi_pipeline.quant.relaxation import ASSUMED_T2_MS, metabolite_factor_or_assumed
+    f, src = metabolite_factor_or_assumed("Cre", 30.0)
+    expected = (3 * math.exp(-30 / 195) + 2 * math.exp(-30 / 161)) / 5
+    assert f == pytest.approx(expected) and src == "literature"
+    assert 1 / f == pytest.approx(1.181, abs=0.001)          # was 1.218 at 152 ms
+    assert metabolite_factor("PCr", 30.0, 2000.0) == pytest.approx(expected)
+    assert ASSUMED_T2_MS == 202.0                            # untabulated ones unchanged
