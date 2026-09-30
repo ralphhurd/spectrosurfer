@@ -37,6 +37,7 @@ def _mrsi(tmp_path, cls="cortical", scan="t_8", te=TE):
         for m, r in (("NAA", 1.5), ("NAAG", 0.2), ("NAA+NAAG", 1.7), ("Tau", 0.1),
                      ("MM09", 0.5), ("Cre+PCr", 1.0)):
             rows.append({"structure": region, "metabolite": m, "ratio_af": r,
+                         "gm_frac": 0.5, "wm_frac": 0.4, "csf_frac": 0.1,
                          "quality_class": cls, "quality_pass": region == "acc"})
     frame = pd.DataFrame(rows)
     frame.to_csv(tmp_path / f"{scan}_regional_results_all.csv", index=False)
@@ -65,7 +66,7 @@ def test_acc_uses_its_matched_voxel_and_others_the_cortical_mean(tmp_path):
     # DLPFC, not the subcortical thalamus.
     pcc = _get(all_path, "pcc", "NAA")
     assert pcc.conc_mM_est == pytest.approx(round(1.5 * 9.0 / f_naa, 2))
-    assert pcc.anchor == "session mean of 2 cortical SVS"
+    assert pcc.anchor == "session mean of 2 cortical SVS (GM/WM 1.3)"
 
 
 def test_sums_are_parts_assumed_t2_is_marked_and_mm_is_blank(tmp_path):
@@ -87,10 +88,39 @@ def test_sums_are_parts_assumed_t2_is_marked_and_mm_is_blank(tmp_path):
 def test_the_matched_voxel_is_found_by_composition_not_name(tmp_path):
     _svs(tmp_path)
     _mrsi(tmp_path)
-    (tmp_path / "t_svs3_composition.csv").write_text("region,fraction\nacc,0.10\n")
-    (tmp_path / "t_svs4_composition.csv").write_text("region,fraction\nacc,0.30\n")
+    (tmp_path / "t_svs3_composition.csv").write_text(
+        "region,fraction\ngm,0.5\nwm,0.4\nacc,0.10\n")
+    (tmp_path / "t_svs4_composition.csv").write_text(
+        "region,fraction\ngm,0.5\nwm,0.4\nacc,0.30\n")
     note = anchor_scan(tmp_path, "t_8")
-    assert "acc <- svs4 SV PCC sLASER 30 (30% acc, matched)" in note
+    assert "acc <- svs4 SV PCC sLASER 30 (30% acc, matched; GM/WM 1.3)" in note
+
+
+def test_tcr_is_carried_to_the_region_tissue_mix(tmp_path):
+    """GM/WM 1.3: a pure-GM region gets 1.3x the tCr of a pure-WM one."""
+    from mrsi_pipeline.quant.anchor import GM_WM_TCR_RATIO, tissue_factor
+    _svs(tmp_path)
+    _mrsi(tmp_path)
+    path = tmp_path / "t_8_regional_results_all.csv"
+    f = pd.read_csv(path)
+    f.loc[f.structure == "pcc", ["gm_frac", "wm_frac"]] = [0.9, 0.0]   # pure GM
+    f.to_csv(path, index=False)
+    anchor_scan(tmp_path, "t_8")
+    pcc = _get(path, "pcc", "NAA")
+    voxel = tissue_factor(0.5, 0.4)                      # the SVS voxels' mix
+    # session mean tCr_mM (ACC 9.6, PCC 12.0) carried from the voxels' mix to pure GM
+    assert pcc.anchor_tCr_mM == pytest.approx(10.8 * GM_WM_TCR_RATIO / voxel, abs=0.01)
+    assert "GM/WM 1.3" in pcc.anchor
+    assert tissue_factor(0.0, 0.8) == 1.0 and tissue_factor(0.6, 0.0) == pytest.approx(1.3)
+
+
+def test_a_region_without_tissue_fractions_gets_no_estimate(tmp_path):
+    _svs(tmp_path)
+    _mrsi(tmp_path)
+    path = tmp_path / "t_8_regional_results_all.csv"
+    pd.read_csv(path).drop(columns=["gm_frac", "wm_frac"]).to_csv(path, index=False)
+    anchor_scan(tmp_path, "t_8")
+    assert pd.read_csv(path).conc_mM_est.isna().all()
 
 
 def test_no_acc_voxel_falls_back_to_the_mean(tmp_path):
@@ -98,7 +128,7 @@ def test_no_acc_voxel_falls_back_to_the_mean(tmp_path):
     _mrsi(tmp_path)
     anchor_scan(tmp_path, "t_8")
     acc = _get(tmp_path / "t_8_regional_results_all.csv", "acc", "NAA")
-    assert acc.anchor == "session mean of 1 cortical SVS"
+    assert acc.anchor == "session mean of 1 cortical SVS (GM/WM 1.3)"
 
 
 @pytest.mark.parametrize("kw, why", [({"cls": "subcortical"}, "cortical only"),

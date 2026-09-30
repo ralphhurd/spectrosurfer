@@ -45,6 +45,10 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
   blank. Written by `mrsi-recon`, `mrsi-svs` (which also writes
   `<study>_svs_voxels.csv`) and `mrsi-refresh`; the recon manifest records `te_ms`.
   Checked against the matched SVS voxels in `GUI_output/tcr_anchor_check/`.
+  **Tissue-corrected** with a fixed GM/WM tCr ratio of 1.3 (the MRSI sub-voxels give
+  1.29 once the receive profile is fitted out). The anchor tCr is carried from the
+  SVS voxel's GM fraction to each region's, which cut the held-out tCr RMS error
+  from 12.5 % to 9.0 %. The shift is wm75 about −12 % and GM regions +2 to +5 %.
 
 ---
 

@@ -609,11 +609,18 @@ into `conc_mM_est` = ratio × a same-session, same-TE SVS voxel's apparent tCr,
 divided by the metabolite's T2 factor (same rules as above). The MRSI `acc` region
 uses the ACC voxel, found by composition (≥ 25 % `acc`); every other region, and
 `acc` without a quality-passing ACC voxel, uses the mean of the session's
-quality-passing cortical voxels. `anchor` / `anchor_tCr_mM` record which. Subcortical
+quality-passing cortical voxels. The anchor tCr is then **carried to each region's
+tissue mix** with a fixed GM/WM tCr ratio of 1.3: f(gm′) = 1 + 0.3·gm′, where
+gm′ = gm/(gm+wm), and tCr(region) = tCr(voxel) × f(region)/f(voxel). The MRSI
+sub-voxels give 1.29 once the receive profile is fitted out.
+`anchor` / `anchor_tCr_mM` record which anchor, the ratio, and the tCr the region
+used. Subcortical
 scans stay blank: the subcortical single voxels are why focal MRSI exists. The SVS
 boxes need not sit inside the MRSI PRESS box (most are thicker than the slab). A
-GM/WM tissue model was tried and did not beat the plain mean. Held-out error: robust
-SD 3–9 % matched (tNAA/tCho about 8 % low), 8–21 % with the session mean. See
+GM/WM model fitted from the single voxels alone failed: their water-scaling scatter
+hid the difference. Held-out tCr error with the session mean is 12.5 % RMS
+untissue-corrected and 9.0 % with the 1.3 correction. The raw MRSI tCr amplitude
+can't serve as an anchor, because coil receive sensitivity dominates it. See
 `GUI_output/tcr_anchor_check/report.md` (local, not in git).
 
 Constants and citations live in `src/mrsi_pipeline/quant/relaxation.py`

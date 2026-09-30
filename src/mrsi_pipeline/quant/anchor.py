@@ -17,16 +17,29 @@ assumed T2; sums are the sum of their parts; MM/lipids blank).
 * every other region, and ``acc`` when there is no usable ACC voxel, uses the
   **session mean** of the quality-passing cortical SVS voxels.
 
+**Tissue correction** (RH, 2026-09-29): tCr is higher in GM than WM, so the anchor
+tCr is carried from the SVS voxel's tissue mix to the region's with
+
+    f(gm') = 1 + (GM_WM_TCR_RATIO - 1) * gm',   gm' = gm / (gm + wm)
+    tCr(region) = tCr(voxel) * f(region gm') / f(voxel gm')
+
+(the session mean averages each voxel's WM-equivalent ``tCr / f``). The ratio is
+fixed at :data:`GM_WM_TCR_RATIO` = 1.3: the MRSI sub-voxels themselves give 1.29
+(IQR 1.21-1.38 over 24 cortical scans) once the smooth receive profile is fitted
+out, matching the literature 1.2-1.3; a per-scan estimate was judged too noisy.
+Fitting it from the SVS voxels alone had failed (their water-scaling scatter, ~18 %,
+hid it). On held-out SVS voxels the tissue-corrected session mean cut the tCr RMS
+error from 12.5 % to 9.0 % (``GUI_output/tcr_anchor_check/tissue_anchor_test.md``).
+
 Cortical MRSI only for now: the subcortical single voxels are the problem the
-focal subcortical MRSI was acquired to get around. A GM/WM tissue model was tried
-and did not beat the plain mean (voxel-to-voxel scatter in water-scaled tCr, ~18 %,
-swamps any GM/WM difference). Against held-out SVS voxels (13 sessions,
-``GUI_output/tcr_anchor_check/validate_built.py``): robust SD 3-9 % with the matched
-ACC voxel (tNAA and tCho read ~8 % low), 8-21 % with the session mean.
+focal subcortical MRSI was acquired to get around. The raw MRSI tCr amplitude is
+NOT usable as an anchor: coil receive sensitivity dominates it (lateral regions read
+1.3-1.8x acc; ``amp_test.md``).
 
 Columns added to ``<scan>_regional_results.csv`` and ``_all.csv``:
-``conc_mM_est``, ``conc_mM_source`` (T2 source), ``anchor`` (which voxel or mean)
-and ``anchor_tCr_mM`` (that anchor's SVS ``Cre+PCr`` ``conc_mM_af``).
+``conc_mM_est``, ``conc_mM_source`` (T2 source), ``anchor`` (which voxel or mean,
+and the GM/WM ratio) and ``anchor_tCr_mM`` (the anchor's tCr, in mM, carried to
+this region's tissue mix -- the tCr the region's estimates use).
 """
 
 from __future__ import annotations
@@ -51,13 +64,25 @@ MATCH_MIN_FRACTION = 0.25
 ANCHOR_COLUMNS = ("conc_mM_est", "conc_mM_source", "anchor", "anchor_tCr_mM")
 #: TE (ms) within which an SVS voxel counts as matching the MRSI acquisition.
 TE_TOLERANCE_MS = 1.0
+#: GM/WM tCr concentration ratio for the tissue correction (fixed; see above).
+GM_WM_TCR_RATIO = 1.3
+
+
+def tissue_factor(gm: float, wm: float, ratio: float = GM_WM_TCR_RATIO) -> float:
+    """tCr relative to pure WM for a GM/WM mix (CSF is irrelevant: per tissue)."""
+    tot = gm + wm
+    if not (math.isfinite(gm) and math.isfinite(wm)) or tot <= 0:
+        return math.nan
+    return 1.0 + (ratio - 1.0) * gm / tot
 
 
 @dataclass(frozen=True)
 class Anchor:
-    label: str          # e.g. "svs15 SV ACC sLASER 30 (matched)"
-    tcr_af: float       # apparent (water-scaled, T2-uncorrected) tCr
-    tcr_mM: float       # the same voxel(s)' Cre+PCr conc_mM_af
+    """An anchor's tCr as the WM-equivalent (``tCr / f(gm')``) of its voxel(s)."""
+
+    label: str          # e.g. "svs15 SV ACC sLASER 30 (35% acc, matched)"
+    tcr_af: float       # apparent (water-scaled, T2-uncorrected) tCr, WM-equivalent
+    tcr_mM: float       # the same voxel(s)' Cre+PCr conc_mM_af, WM-equivalent
 
 
 def study_of(scan_id: str, out_root: Path | None = None) -> str:
@@ -121,7 +146,13 @@ def session_anchors(out_root: Path, study: str, te_ms: float
         if not (math.isfinite(row.get("conc_af", math.nan))
                 and math.isfinite(row.get("conc_mM_af", math.nan))):
             continue
-        usable.append((s, str(v["series_desc"]), float(row["conc_af"]), float(row["conc_mM_af"])))
+        f = tissue_factor(region_fraction(out_root, study, s, "gm"),
+                          region_fraction(out_root, study, s, "wm")
+                          + region_fraction(out_root, study, s, "subcort"))
+        if not math.isfinite(f):         # no composition: its tissue mix is unknown
+            continue
+        usable.append((s, str(v["series_desc"]), float(row["conc_af"]) / f,
+                       float(row["conc_mM_af"]) / f))
     if not usable:
         return {}, None
     matched = {}
@@ -130,10 +161,10 @@ def session_anchors(out_root: Path, study: str, te_ms: float
         fracs = [(f, u) for f, u in fracs if f >= MATCH_MIN_FRACTION]
         if fracs:
             f, hit = max(fracs, key=lambda fu: fu[0])
-            matched[region] = Anchor(f"{hit[0]} {hit[1]} ({f:.0%} {region}, matched)",
-                                     hit[2], hit[3])
+            matched[region] = Anchor(f"{hit[0]} {hit[1]} ({f:.0%} {region}, matched; "
+                                     f"GM/WM {GM_WM_TCR_RATIO:g})", hit[2], hit[3])
     n = len(usable)
-    mean = Anchor(f"session mean of {n} cortical SVS",
+    mean = Anchor(f"session mean of {n} cortical SVS (GM/WM {GM_WM_TCR_RATIO:g})",
                   sum(u[2] for u in usable) / n, sum(u[3] for u in usable) / n)
     return matched, mean
 
@@ -158,33 +189,45 @@ def _passes(value) -> bool:
 
 def estimate(frame_all: pd.DataFrame, te_ms: float, matched: dict[str, Anchor],
              mean: Anchor | None) -> pd.DataFrame:
-    """The anchor columns for every (structure, metabolite) row of ``frame_all``."""
+    """The anchor columns for every (structure, metabolite) row of ``frame_all``.
+
+    Each region's tCr is the anchor's WM-equivalent times ``f`` of the region's own
+    ``gm_frac``/``wm_frac``; a region without them gets no estimate.
+    """
     out = []
     ratio = {(r.structure, r.metabolite): r.ratio_af for r in frame_all.itertuples()}
+    tissue = {}
+    if {"gm_frac", "wm_frac"} <= set(frame_all.columns):
+        first = frame_all.groupby("structure")[["gm_frac", "wm_frac"]].first()
+        tissue = {reg: tissue_factor(float(g), float(w)) for reg, (g, w) in first.iterrows()}
 
-    def single(region, metab, anchor):
+    def single(region, metab, tcr_af):
         r = ratio.get((region, metab), math.nan)
         factor, source = metabolite_factor_or_assumed(metab, te_ms)
         if factor is None or not math.isfinite(r):
             return math.nan, ""
-        return r * anchor.tcr_af / factor, source
+        return r * tcr_af / factor, source
 
     for region, metab in ratio:
         anchor = matched.get(region, mean)
+        f_region = tissue.get(region, math.nan)
         row = {"structure": region, "metabolite": metab, "conc_mM_est": math.nan,
                "conc_mM_source": "", "anchor": "", "anchor_tCr_mM": math.nan}
-        if anchor is not None and not is_macromolecule_or_lipid(metab):
+        if anchor is not None and math.isfinite(f_region) \
+                and not is_macromolecule_or_lipid(metab):
+            tcr_af = anchor.tcr_af * f_region
             parts = metab.split("+")
             if len(parts) > 1 and all((region, p) in ratio for p in parts):
-                vals = [single(region, p, anchor) for p in parts]
+                vals = [single(region, p, tcr_af) for p in parts]
                 if all(math.isfinite(v) for v, _ in vals):
                     row["conc_mM_est"] = sum(v for v, _ in vals)
                     row["conc_mM_source"] = ("sum (assumed T2)" if any(
                         s == "assumed T2" for _, s in vals) else "sum")
             elif len(parts) == 1:
-                row["conc_mM_est"], row["conc_mM_source"] = single(region, metab, anchor)
+                row["conc_mM_est"], row["conc_mM_source"] = single(region, metab, tcr_af)
             if math.isfinite(row["conc_mM_est"]):
-                row["anchor"], row["anchor_tCr_mM"] = anchor.label, round(anchor.tcr_mM, 2)
+                row["anchor"] = anchor.label
+                row["anchor_tCr_mM"] = round(anchor.tcr_mM * f_region, 2)
         out.append(row)
     est = pd.DataFrame(out, columns=["structure", "metabolite", *ANCHOR_COLUMNS])
     est["conc_mM_est"] = est["conc_mM_est"].astype(float).round(2)
