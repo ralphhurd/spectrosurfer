@@ -7,6 +7,12 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-09-29: collaborator feedback
 
+- **`mrsi-web --socket PATH`** serves on a unix socket instead of a TCP port, for a
+  server shared by several logins. The app has no login, and a localhost port is
+  reachable by every local user. The socket's folder must be private (created 0700,
+  refused otherwise), the socket file is owner-only (0600), and a stale socket is
+  replaced. It prints the `ssh -L 8888:PATH` tunnel command. See
+  `docs/multiuser_server.md` (draft).
 - **Anchored MRSI PDFs now show estimated mM.** Each anchored region is re-run with
   LCModel `FCALIB` so its Conc. column reads the apparent estimate: the new
   `conc_af_est` column, whose T2-corrected form is `conc_mM_est`. The title notes the

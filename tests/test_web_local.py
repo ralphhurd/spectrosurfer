@@ -60,3 +60,82 @@ def test_browse_button_starts_one_server_and_reuses_it(qtbot, monkeypatch, tmp_p
     assert len(opened) == 2 and opened[0].startswith("http://127.0.0.1:")
     win.close()
     assert started[-1] == "terminated"                               # stopped with the app
+
+
+def _short_dir():
+    """A short folder: macOS limits a unix socket path to ~104 characters."""
+    import tempfile
+    return Path(tempfile.mkdtemp(prefix="ss", dir="/tmp"))
+
+
+def test_socket_folder_must_be_private_and_is_created_private():
+    import os
+    import stat
+    base = _short_dir()
+    try:
+        made = cli.prepare_socket(base / "new" / "web.sock")
+        assert stat.S_IMODE(made.parent.stat().st_mode) == 0o700
+        open_dir = base / "open"
+        open_dir.mkdir(mode=0o755)
+        os.chmod(open_dir, 0o755)
+        with pytest.raises(SystemExit, match="accessible to other users"):
+            cli.prepare_socket(open_dir / "web.sock")
+    finally:
+        import shutil
+        shutil.rmtree(base)
+
+
+def test_stale_socket_is_replaced_and_a_live_one_refused():
+    import shutil
+    base = _short_dir()
+    try:
+        d = base / "p"
+        d.mkdir(mode=0o700)
+        path = d / "web.sock"
+        live = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        live.bind(str(path))
+        live.listen(1)
+        with pytest.raises(SystemExit, match="already listening"):
+            cli.prepare_socket(path)
+        live.close()                                # now stale: file left, no listener
+        assert cli.prepare_socket(path) == path and not path.exists()
+    finally:
+        shutil.rmtree(base)
+
+
+def test_open_and_socket_are_exclusive(tmp_path):
+    with pytest.raises(SystemExit, match="cannot reach a socket"):
+        cli.main(["--socket", str(tmp_path / "x.sock"), "--open"])
+
+
+def test_the_app_answers_over_the_socket(tmp_path):
+    """End to end: uvicorn on a unix socket, queried through it."""
+    pytest.importorskip("uvicorn")
+    httpx = pytest.importorskip("httpx")
+    import shutil
+    import threading
+    import time
+    import uvicorn
+    from mrsi_pipeline.web.app import create_app
+    base = _short_dir()
+    try:
+        path = cli.prepare_socket(base / "p" / "web.sock")
+        out = tmp_path / "out"
+        out.mkdir()
+        import stat
+        sock = cli.bind_private_socket(path)
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600        # owner only
+        server = uvicorn.Server(uvicorn.Config(create_app(None, out), fd=sock.fileno(),
+                                               log_level="warning"))
+        t = threading.Thread(target=server.run, daemon=True)
+        t.start()
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.05)
+        r = httpx.Client(transport=httpx.HTTPTransport(uds=str(path))).get("http://x/")
+        assert r.status_code == 200 and "SpectroSurfer" in r.text
+        server.should_exit = True
+        t.join(timeout=5)
+    finally:
+        shutil.rmtree(base)

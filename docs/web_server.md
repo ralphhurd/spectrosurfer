@@ -15,6 +15,12 @@ gated by the VPN + login, and members reach the GUI only after authenticating
 onto the server. Bind it to the server's internal/VPN interface, never a public
 one.
 
+> **Shared server with several logins?** Use `--socket ~/.spectrosurfer/web.sock`
+> instead of `--host/--port`. The app has no login, so any local user can reach
+> another's `127.0.0.1` port, while a socket in a private folder only its owner can
+> open. Tunnel with `ssh -N -L 8888:/home/<you>/.spectrosurfer/web.sock you@server`.
+> See `multiuser_server.md`.
+
 ## Install
 
 The web GUI is an optional extra, like `gui` and `imaging`. On the server (see
