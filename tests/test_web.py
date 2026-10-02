@@ -87,6 +87,26 @@ def test_each_mrsi_series_and_voxel_gets_its_own_line_and_gallery_row(out_tree):
     assert {"fit", "composition", "box", "megre"} <= set(v) and "seg" not in v
 
 
+def test_repeated_svs_series_keep_their_own_figures(out_tree):
+    # troy: svs3_1, svs3_2 (one series acquired twice), svs4. Each repeat keeps its
+    # own box; a repeat without one borrows its sibling's (same prescription).
+    from mrsi_pipeline.web.discovery import svs_voxels
+    figs, svs = out_tree / "20099_figures", out_tree / "demo_svs"
+    for ident in ("3_1", "3_2", "4", "10"):
+        (svs / f"demo_svs{ident}.pdf").write_bytes(b"%PDF-1.4")
+    for ident in ("3_1", "4", "10"):
+        (figs / f"20099_svs{ident}_box.png").write_bytes(PNG)
+    (figs / "20099_svs3_1_seg.png").write_bytes(PNG)
+    rows = {v["ident"]: v for v in svs_voxels(out_tree, "20099_figures", "demo")}
+    assert list(rows) == ["1", "3_1", "3_2", "4", "10"]
+    assert rows["3_1"]["box"].name == "20099_svs3_1_box.png"
+    assert rows["3_2"]["box"].name == "20099_svs3_1_box.png"       # borrowed
+    assert rows["3_2"]["seg"].name == "20099_svs3_1_seg.png"
+    assert rows["4"]["box"].name == "20099_svs4_box.png"
+    assert rows["10"]["box"].name == "20099_svs10_box.png"
+    assert "box" not in rows["1"]
+
+
 def test_study_page_has_fits_svs_and_figures(client):
     r = client.get("/study/demo")
     assert r.status_code == 200

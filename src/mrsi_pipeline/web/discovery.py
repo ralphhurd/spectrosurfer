@@ -245,12 +245,18 @@ def scan_figures(output_root: Path, figures_dir: str | None, scan_id: str,
 
 
 def _svs_ident(name: str, prefix: str) -> str | None:
-    m = re.match(rf"^{re.escape(prefix)}_svs([^_.]+)", name)
+    """``<prefix>_svs3_1_box.png`` -> ``3_1``; ``<prefix>_svs10.pdf`` -> ``10``.
+
+    A series acquired twice is ``<series>_<n>`` (troy's svs3_1 / svs3_2), so the
+    id is digits with an optional ``_<digits>`` -- not "up to the first _", which
+    read 3_1's figures as voxel 3's and left 3_1 without any.
+    """
+    m = re.match(rf"^{re.escape(prefix)}_svs(\d+(?:_\d+)?)(?=[_.])", name)
     return m.group(1) if m else None
 
 
 def _ident_key(ident: str):
-    return (0, int(ident), "") if ident.isdigit() else (1, 0, ident)
+    return tuple(int(x) for x in ident.split("_"))
 
 
 def svs_voxels(output_root: Path, figures_dir: str | None, base: str) -> list[dict]:
@@ -276,6 +282,15 @@ def svs_voxels(output_root: Path, figures_dir: str | None, base: str) -> list[di
                     i = _svs_ident(p.name, prefix)
                     if i is not None and p.name == f"{prefix}_svs{i}_{suffix}.png":
                         row(i).setdefault(suffix, p)
+    # Repeats of one series share a prescription: a repeat without its own box /
+    # seg. view borrows its sibling's rather than showing none.
+    for ident, r in rows.items():
+        base = ident.split("_")[0]
+        for sib in sorted((k for k in rows if k.split("_")[0] == base and k != ident),
+                          key=_ident_key):
+            for suffix, _ in SVS_PANELS:
+                if suffix not in r and suffix in rows[sib]:
+                    r[suffix] = rows[sib][suffix]
     return [rows[k] for k in sorted(rows, key=_ident_key)]
 
 
