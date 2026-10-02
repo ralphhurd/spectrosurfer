@@ -43,6 +43,9 @@ imaging = [
     "tifffile>=2024.1",
     "roifile>=2024.1",
     "matplotlib>=3.7",
+    # NIfTI I/O: segmentation volumes and the multi-echo GRE maps. Was used without
+    # being declared (it came in through spec2nii).
+    "nibabel>=5.0",
 ]
 
 [project.scripts]
@@ -58,6 +61,7 @@ mrsi-bias = "mrsi_pipeline.sim.cli:main"
 mrsi-sim-pfile = "mrsi_pipeline.sim.sim_pfile:main"
 mrsi-wsupp = "mrsi_pipeline.wsupp.cli:main"
 mrsi-residual-water = "mrsi_pipeline.residual_water:main"
+mrsi-megre = "mrsi_pipeline.imaging.megre_cli:main"
 mrsi-web = "mrsi_pipeline.web.cli:main"
 mrsi-refresh = "mrsi_pipeline.refresh:main"
 

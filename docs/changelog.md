@@ -7,6 +7,16 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-09-29: collaborator feedback
 
+- **`mrsi-megre`: R2*/T2*, QSM and SWI in the MRS boxes and MRSI regions**, from the
+  multi-echo GRE in testcsi25–40 (`docs/megre.md`).
+  - Maps are written as NIfTI to `<study>_megre/`.
+  - New columns in the SVS and regional tables, measured on the composition lattice,
+    regions pooled with the fit weights. The SWI dark-spot measure follows cpb-mrs.
+  - Figures per single voxel and per MRSI scan.
+  - QSM is in-house (V-SHARP + early-stopped LSQR, lateral-ventricle reference) and
+    reads about 30 % low in absolute ppb: use it for comparisons.
+  - `mrsi-svs`, `mrsi-recon` and `mrsi-refresh` keep the columns current.
+  - nibabel is now declared in the `imaging` extra.
 - **CI:** `.github/workflows/tests.yml` runs the test suite on every push to main
   and every pull request, on Python 3.11 and 3.14. mrs-core is checked out beside
   the repo through a read-only deploy key (secret `MRS_CORE_DEPLOY_KEY`). Tests that

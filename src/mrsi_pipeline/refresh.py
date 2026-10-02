@@ -9,7 +9,8 @@ tissue composition and acquisition class. From those this writes, per scan:
 * ``<scan>_regional_results_all.csv`` — every metabolite (what the browser's
   Core / Alternate / All selector reads);
 * in both, ``conc_mM_est`` from the session's SVS tCr (cortical scans; see
-  :mod:`mrsi_pipeline.quant.anchor`);
+  :mod:`mrsi_pipeline.quant.anchor`), and the R2*/QSM/SWI columns when
+  ``mrsi-megre`` has measured the scan (:mod:`mrsi_pipeline.imaging.inbox`);
 
 both with the spectral-quality gate as flags only. It exists because the gate
 used to BLANK a failing region's values (until 2026-09-29): refreshing restores
@@ -102,6 +103,8 @@ def refresh_scan(out_root: Path, scan_id: str) -> dict:
         allm.to_csv(out_root / f"{scan_id}_regional_results_all.csv", index=False)
     from .quant.anchor import anchor_scan
     anchor_note = anchor_scan(out_root, scan_id)
+    from .imaging.inbox import merge_scan
+    merge_scan(out_root, scan_id)          # R2*/QSM/SWI columns, from the saved sub-voxels
     flagged = int((~core["quality_pass"].astype(bool)).sum()) if "quality_pass" in core else 0
     return {"scan": scan_id, "regions": core["structure"].nunique(),
             "all_metabolites": allm["metabolite"].nunique() if not allm.empty else 0,

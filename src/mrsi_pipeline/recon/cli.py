@@ -602,6 +602,12 @@ def main(argv: list[str] | None = None,
             # until that study's single voxels have been run).
             from ..quant.anchor import anchor_scan
             print(f"# {anchor_scan(out_root, scan_id)}", file=sys.stderr)
+            # R2*/QSM/SWI per region, if mrsi-megre has built the study's maps.
+            from ..imaging.inbox import update_scan
+            from ..imaging.pfile import read_mrsi_geometry
+            note = update_scan(out_root, scan_id, read_mrsi_geometry(pfile))
+            if note:
+                print(f"# {note}", file=sys.stderr)
 
     if args.plot_voxels:
         _plot_voxels(args, fids, grid, template, out_root, scan_id)

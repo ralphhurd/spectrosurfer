@@ -636,6 +636,11 @@ def run(args: argparse.Namespace) -> int:
             write_svs_voxels(out_dir, scan_id, svs_geoms, classes)
             for note in anchor_study(out_dir, scan_id):
                 print(f"# {note}", file=sys.stderr)
+            # R2*/QSM/SWI in these boxes, if mrsi-megre has built the study's maps.
+            from ..imaging.inbox import update_svs
+            note = update_svs(out_dir, scan_id, svs_geoms)
+            if note:
+                print(f"# {note}", file=sys.stderr)
 
     if not args.no_figures:
         _render(args, data_dir, out_dir, scan_id, geometries, labels)
