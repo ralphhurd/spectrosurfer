@@ -96,9 +96,14 @@ class ReconTab(QWidget):
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.addWidget(self._inputs_box())
+        # Inputs and Fitting side by side, Recon in two columns below: the
+        # option boxes used to stack to ~1,100 px and squeeze the log -- the
+        # part of this tab that is actually watched during a run -- to two lines.
+        top = QHBoxLayout()
+        top.addWidget(self._inputs_box(), stretch=3)
+        top.addWidget(self._fit_box(), stretch=2)
+        root.addLayout(top)
         root.addWidget(self._recon_box())
-        root.addWidget(self._fit_box())
 
         actions = QHBoxLayout()
         self.run_btn = QPushButton("Reconstruct && fit")
@@ -171,6 +176,7 @@ class ReconTab(QWidget):
         # staged to the canonical layout on run, so say what was detected.
         self.source_label = QLabel("")
         self.source_label.setStyleSheet("color:#667; font-size:11px;")
+        self.source_label.setWordWrap(True)
         form.addRow("", self.source_label)
         # Multi-subject Flywheel dump: a spectrowips tree holds many subjects.
         # Pick one; choosing it points the data dir at that subject/exam.
@@ -215,7 +221,11 @@ class ReconTab(QWidget):
 
     def _recon_box(self) -> QGroupBox:
         box = QGroupBox("Recon")
-        form = QFormLayout(box)
+        cols = QHBoxLayout(box)
+        form = QFormLayout()    # left: k-space filter, coil combination, water removal
+        ecc = QFormLayout()     # right: eddy-current correction
+        cols.addLayout(form, stretch=1)
+        cols.addLayout(ecc, stretch=1)
 
         self.fermi_check = QCheckBox("Fermi k-space filter")
         self.fermi_check.setChecked(True)
@@ -235,7 +245,6 @@ class ReconTab(QWidget):
             "54.9% transition (at a 16 matrix) — set those to compare against "
             "the legacy recon."
         )
-        form.addRow("  diameter (%)", self.fermi_diameter)
 
         self.fermi_transition = self._spin(DEFAULT_FERMI_TRANSITION, 1.0, 100.0, 5.0)
         self.fermi_transition.setToolTip(
@@ -245,7 +254,14 @@ class ReconTab(QWidget):
             "distant contamination. The range reaches 100% because the MATLAB's "
             "own transition is 54.9% at a 16 matrix (62.8% at 14)."
         )
-        form.addRow("  transition (%)", self.fermi_transition)
+        fermi_row = QWidget()
+        fermi_layout = QHBoxLayout(fermi_row)
+        fermi_layout.setContentsMargins(0, 0, 0, 0)
+        fermi_layout.addWidget(self.fermi_diameter)
+        fermi_layout.addWidget(QLabel("transition (%)"))
+        fermi_layout.addWidget(self.fermi_transition)
+        fermi_layout.addStretch(1)
+        form.addRow("  diameter (%)", fermi_row)
 
         self.fermi_legacy = QCheckBox("legacy (as-written MATLAB) form")
         self.fermi_legacy.setToolTip(
@@ -261,7 +277,7 @@ class ReconTab(QWidget):
             "(N_eff 9x9 21.3 -> 49.8) at no lineshape cost. Uncheck to run the "
             "bias study — it changes ROI averages, not per-voxel fits."
         )
-        form.addRow(self.ecc_zf_check)
+        ecc.addRow(self.ecc_zf_check)
 
         self.ecc_extrapolation = QComboBox()
         self.ecc_extrapolation.addItems(["linear", "hold", "none"])
@@ -270,7 +286,7 @@ class ReconTab(QWidget):
             "at the measured frequency offset and is decisively best against the "
             "SAGE reference; 'hold' freezes it and suppresses the effect."
         )
-        form.addRow("  extrapolation", self.ecc_extrapolation)
+        ecc.addRow("  extrapolation", self.ecc_extrapolation)
 
         # (label shown, value passed as --ecc-reference)
         self._ecc_reference_items = [
@@ -294,14 +310,14 @@ class ReconTab(QWidget):
             "water is too noisy -- and in CSF-nulled voxels too beat-ridden -- for "
             "the model. Tracks SAGE at least as well; N_eff higher on troy_3t2 "
             "and testcsi35. Changes every fitted number.")
-        form.addRow("  water reference", self.ecc_reference)
+        ecc.addRow("  water reference", self.ecc_reference)
 
         self.ecc_check = QCheckBox("ECC on the acquired grid (before zero-fill)")
         self.ecc_check.setToolTip(
             "The physical correction. Measured inert on both available studies, "
             "so off by default — worth enabling where eddy currents are worse."
         )
-        form.addRow(self.ecc_check)
+        ecc.addRow(self.ecc_check)
 
         # ⚠️ These two default ON in the GUI while the CLI leaves them OFF, and
         # the divergence is deliberate: the GUI is the arm being compared
@@ -321,7 +337,7 @@ class ReconTab(QWidget):
             "against SAGE. Uncheck it to reproduce a number published before "
             "that became the default; the run then passes "
             "--no-ecc-per-coil.")
-        form.addRow(self.ecc_per_coil_check)
+        ecc.addRow(self.ecc_per_coil_check)
 
         lipid_row = QWidget()
         lipid_layout = QHBoxLayout(lipid_row)
@@ -370,7 +386,7 @@ class ReconTab(QWidget):
         lipid_layout.addWidget(self.ecc_lipid_check)
         lipid_layout.addWidget(self.ecc_lipid_ratio)
         lipid_layout.addStretch(1)
-        form.addRow(lipid_row)
+        ecc.addRow(lipid_row)
 
         self.prewhiten_check = QCheckBox("Prewhitened coil combination")
         self.prewhiten_check.setToolTip(
@@ -452,11 +468,12 @@ class ReconTab(QWidget):
         form.addRow(self.reuse_check)
 
         self.gates_label = QLabel("—")
+        self.gates_label.setWordWrap(True)
         self.gates_label.setToolTip(
             "Gates come from the Segmentation tab so the two pages cannot "
             "disagree about which sub-voxels count. Change them there."
         )
-        form.addRow("Gates (from Segmentation)", self.gates_label)
+        form.addRow("Gates", self.gates_label)
         return box
 
     @staticmethod
