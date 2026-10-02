@@ -15,6 +15,10 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
   Each single voxel gets one line too: fit, composition, box, seg. and megre. The
   gallery is one row of thumbnails per series (MRSI: A, CE and megre grid; SVS: each
   voxel's seg. view), instead of one flat grid.
+- **Study page lists SPF fits** (web). The SVS path writes an SPF series' fit as
+  `<base>_spf<id>.pdf`, but its box view stays `<exam>_svs<id>_box.png`. Discovery
+  only matched `_svs<id>`, so SPF voxels had a box and no fit. Fits and composition
+  CSVs now match `_svs<id>` or `_spf<id>`, and SPF rows are labelled `<base>_SPF<id>`.
 - **Panels A/B/D/E per MRSI series.** `mrsi-recon` now draws them after each fit, as
   `<scan>_panelA.png` etc. beside panel C/CE. `mrsi-figures` and the imaging tab's
   export also name them by scan id. Before this they were exam-named and existed once
