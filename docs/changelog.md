@@ -7,6 +7,11 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-09-29: collaborator feedback
 
+- **CI:** `.github/workflows/tests.yml` runs the test suite on every push to main
+  and every pull request, on Python 3.11 and 3.14. mrs-core is checked out beside
+  the repo through a read-only deploy key (secret `MRS_CORE_DEPLOY_KEY`). Tests that
+  need LCModel, FastSurfer, the basis set or study data skip on the runner; the five
+  panel-E tests now skip when FreeSurfer's colour table is absent.
 - **`mrsi-web --socket PATH`** serves on a unix socket instead of a TCP port, for a
   server shared by several logins. The app has no login, and a localhost port is
   reachable by every local user. The socket's folder must be private (created 0700,

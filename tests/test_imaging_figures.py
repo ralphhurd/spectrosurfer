@@ -13,6 +13,13 @@ matplotlib.use("Agg")
 from mrsi_pipeline.imaging.dicom import Volume
 from mrsi_pipeline.imaging.figures import auto_window, render_panel_D, resolve_window
 from mrsi_pipeline.imaging.pfile import MRSIGeometry
+from mrsi_pipeline.imaging.figures import lut_path
+
+#: Panel E draws in FreeSurfer's own colours, read from a FastSurfer checkout's
+#: FreeSurferColorLUT.txt. Not vendored (it is FreeSurfer's file); a machine without
+#: FastSurfer -- the CI runner -- skips the tests that render panel E.
+needs_lut = pytest.mark.skipif(not lut_path().is_file(),
+                               reason="FreeSurferColorLUT.txt not found (no FastSurfer checkout)")
 
 
 def test_auto_window_uses_nonzero_percentiles():
@@ -59,6 +66,7 @@ def test_render_panel_D_smoke():
     plt.close(fig)
 
 
+@needs_lut
 def test_panel_e_has_the_same_orientation_as_panel_d():
     """Anterior/superior at the top — the same way up as every other panel.
 
@@ -84,6 +92,7 @@ def test_panel_e_has_the_same_orientation_as_panel_d():
     plt.close(fig_e)
 
 
+@needs_lut
 def test_panel_e_labels_anterior_superior_at_the_top():
     """The marker itself, not just the axis: A/S on top, P/I at the bottom.
 
@@ -115,6 +124,7 @@ def test_panel_e_labels_anterior_superior_at_the_top():
     plt.close(fig)
 
 
+@needs_lut
 def test_panel_e_fov_grows_to_fit_an_oversized_box():
     """A box larger than the default FOV must not be clipped.
 
@@ -150,6 +160,7 @@ def test_panel_e_fov_grows_to_fit_an_oversized_box():
     plt.close(fig)
 
 
+@needs_lut
 def test_render_spectra_on_seg_draws_a_yellow_trace_per_voxel():
     """Panel C+E: one spectrum per analyzed sub-voxel, over the segmentation.
 
@@ -216,6 +227,7 @@ def test_server_fallback_prefers_home_over_desktop(tmp_path, monkeypatch):
     assert fastsurfer.default_home() == server
 
 
+@needs_lut
 def test_render_panel_ce_from_fids_and_save_all_files_it(tmp_path):
     """render_panel_ce is the one CE path (recon, mrsi-figures, GUI); save_all
     writes a live figure or copies the recon's PNG as <exam>_panelCE.png."""

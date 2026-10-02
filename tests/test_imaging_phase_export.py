@@ -122,7 +122,9 @@ EXAM = "32599"
 
 
 @pytest.mark.skipif(
-    not (DATA / f"{EXAM}_2_1.dicom").exists() and (DATA / f"{EXAM}_5_1_pfile.7").exists(),
+    # Both the T1 DICOM and the P-file must be there. (It read ``not A and B``, so
+    # with neither present -- the CI runner -- it ran and failed instead of skipping.)
+    not ((DATA / f"{EXAM}_2_1.dicom").exists() and (DATA / f"{EXAM}_5_1_pfile.7").exists()),
     reason="reference imaging data not present",
 )
 def test_cli_end_to_end(tmp_path):
