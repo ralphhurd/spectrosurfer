@@ -172,7 +172,8 @@ def svs_pdfs(output_root: Path, base: str) -> list[Path]:
 
 def svs_composition_csvs(output_root: Path, base: str) -> list[Path]:
     """Per-voxel tissue-composition CSVs for the single-voxel acquisitions."""
-    return sorted(output_root.glob(f"{base}_svs*_composition.csv"))
+    return sorted(list(output_root.glob(f"{base}_svs*_composition.csv"))
+                  + list(output_root.glob(f"{base}_spf*_composition.csv")))
 
 
 def regional_spectra(output_root: Path, scan_id: str) -> list[Path]:
@@ -251,8 +252,13 @@ def _svs_ident(name: str, prefix: str) -> str | None:
     id is digits with an optional ``_<digits>`` -- not "up to the first _", which
     read 3_1's figures as voxel 3's and left 3_1 without any.
     """
-    m = re.match(rf"^{re.escape(prefix)}_svs(\d+(?:_\d+)?)(?=[_.])", name)
-    return m.group(1) if m else None
+    m = _SVS_NAME.match(name[len(prefix):]) if name.startswith(prefix) else None
+    return m.group(2) if m else None
+
+
+#: ``_svs<id>`` or ``_spf<id>``: the SVS path writes an SPF series' fit as
+#: ``<base>_spf14.pdf`` (its box view is still ``<exam>_svs14_box.png``).
+_SVS_NAME = re.compile(r"^_(svs|spf)(\d+(?:_\d+)?)(?=[_.])")
 
 
 def _ident_key(ident: str):
@@ -271,6 +277,8 @@ def svs_voxels(output_root: Path, figures_dir: str | None, base: str) -> list[di
     for p in svs_pdfs(output_root, base):
         if (i := _svs_ident(p.name, base)) is not None:
             row(i)["fit"] = p
+            if _SVS_NAME.match(p.name[len(base):]).group(1) == "spf":
+                row(i)["label"] = f"{base}_SPF{i}"
     for p in svs_composition_csvs(output_root, base):
         if (i := _svs_ident(p.name, base)) is not None:
             row(i)["composition"] = p

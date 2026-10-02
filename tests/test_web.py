@@ -107,6 +107,17 @@ def test_repeated_svs_series_keep_their_own_figures(out_tree):
     assert "box" not in rows["1"]
 
 
+def test_spf_fits_are_found_beside_svs(out_tree):
+    # The SVS path names an SPF fit <base>_spf14.pdf; its box view stays _svs14_box.
+    from mrsi_pipeline.web.discovery import svs_voxels
+    (out_tree / "demo_svs" / "demo_spf14.pdf").write_bytes(b"%PDF-1.4")
+    (out_tree / "20099_figures" / "20099_svs14_box.png").write_bytes(PNG)
+    rows = {v["ident"]: v for v in svs_voxels(out_tree, "20099_figures", "demo")}
+    assert rows["14"]["fit"].name == "demo_spf14.pdf"
+    assert rows["14"]["box"].name == "20099_svs14_box.png"
+    assert rows["14"]["label"] == "demo_SPF14"
+
+
 def test_study_page_has_fits_svs_and_figures(client):
     r = client.get("/study/demo")
     assert r.status_code == 200
