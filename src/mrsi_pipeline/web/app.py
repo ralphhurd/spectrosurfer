@@ -13,6 +13,7 @@ import io
 import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Query, Request
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
@@ -102,26 +103,49 @@ def create_app(data_root: str | Path | None, output_root: str | Path) -> FastAPI
         view = discovery.find_study(data_root, output_root, base)
         if view is None:
             raise HTTPException(status_code=404, detail="study not found")
-        figures = discovery.figure_pngs(output_root, view.figures_dir, base)
-        pdfs = discovery.svs_pdfs(output_root, base)
-        comps = discovery.svs_composition_csvs(output_root, base)
-        # Per MRSI fit: its regional LCModel fit PDFs (one per anatomical region)
-        # and the regional metabolite table, offered like the single-voxel PDFs.
-        mrsi = []
+        # Per MRSI fit: its regional LCModel fit PDFs (one per anatomical region),
+        # the regional metabolite table and the series' own figures, on one line;
+        # per single voxel the same. The gallery below repeats the figures as one
+        # row of thumbnails per series.
+        only = len(view.mrsi_fits) == 1
+        mrsi, rows = [], []
         for scan in view.mrsi_fits:
             reg = discovery.regional_pdfs(output_root, scan)
             table = output_root / f"{scan}_regional_results.csv"
+            figs = discovery.scan_figures(output_root, view.figures_dir, scan, only)
             mrsi.append({"scan": scan,
                          "regions": [(discovery.region_label(p, scan), rel(p)) for p in reg],
-                         "regional_csv": rel(table) if table.is_file() else None})
+                         "regional_csv": rel(table) if table.is_file() else None,
+                         "figures": [(label, rel(figs[k])) for k, label in discovery.MRSI_PANELS
+                                     if k in figs]})
+            thumbs = [(label, rel(figs[k])) for k, label in discovery.MRSI_PANELS
+                      if k in discovery.MRSI_THUMBS and k in figs]
+            if thumbs:
+                tag = scan[len(base) + 1:] if scan.startswith(base + "_") else scan
+                rows.append({"label": f"MRSI {tag}", "thumbs": thumbs})
+        voxels = []
+        for v in discovery.svs_voxels(output_root, view.figures_dir, base):
+            links = []
+            if "fit" in v:
+                links.append(("fit", f"/file?path={quote(rel(v['fit']))}"))
+            if "composition" in v:
+                links.append(("composition", f"/table?path={quote(rel(v['composition']))}"
+                                             f"&back={quote(base)}"))
+            links += [(label, f"/file?path={quote(rel(v[k]))}")
+                      for k, label in discovery.SVS_PANELS if k in v]
+            voxels.append({"label": v["label"], "links": links,
+                           "thumb": rel(v.get("seg") or v["box"]) if ("seg" in v or "box" in v)
+                           else None, "ident": v["ident"]})
+        svs_thumbs = [(f"svs{v['ident']}", v["thumb"]) for v in voxels if v["thumb"]]
+        if svs_thumbs:
+            rows.append({"label": "SVS", "thumbs": svs_thumbs})
         from .jobs import labels_path
         return templates.TemplateResponse(
             request, "study.html",
             {"s": view,
-             "figures": [rel(p) for p in figures],
+             "gallery": rows,
              "mrsi": mrsi,
-             "svs_pdfs": [(p.name, rel(p)) for p in pdfs],
-             "svs_compositions": [(p.name, rel(p)) for p in comps],
+             "svs_voxels": voxels,
              "has_svs_csv": (output_root / f"{base}_svs_results.csv").is_file(),
              "can_compute": study_dir(base) is not None,
              "acquisitions": acquisitions(base),

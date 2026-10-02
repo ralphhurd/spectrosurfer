@@ -140,13 +140,16 @@ def test_region_pooling_and_idempotent_merge(tmp_path):
     assert r.r2s_sd == pytest.approx(np.sqrt((1 * (4 + 7.5 ** 2) + 3 * (4 + 2.5 ** 2)) / 4))
     sub.to_csv(tmp_path / f"{scan}_megre_subvoxels.csv", index=False)
     table = pd.DataFrame({"structure": ["acc", "acc"], "metabolite": ["NAA", "Cre+PCr"],
-                          "ratio_af": [1.5, 1.0]})
+                          "ratio_af": [1.5, 1.0], "quality_class": ["c", "c"],
+                          "quality_pass": [True, True], "quality_note": ["", ""]})
     table.to_csv(tmp_path / f"{scan}_regional_results.csv", index=False)
     assert merge_scan(tmp_path, scan)
     once = pd.read_csv(tmp_path / f"{scan}_regional_results.csv")
     merge_scan(tmp_path, scan)
     pd.testing.assert_frame_equal(once, pd.read_csv(tmp_path / f"{scan}_regional_results.csv"))
     assert once.r2s_median.tolist() == [27.5, 27.5]
+    # the gate's verdict stays the last columns, after the appended measures
+    assert list(once.columns[-3:]) == ["quality_class", "quality_pass", "quality_note"]
     # no maps for a study -> no columns
     pd.DataFrame({"structure": ["svs3"], "metabolite": ["NAA"]}).to_csv(
         tmp_path / "s_svs_results.csv", index=False)

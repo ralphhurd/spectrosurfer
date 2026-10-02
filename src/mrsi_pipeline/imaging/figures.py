@@ -27,13 +27,59 @@ class Window:
     vmax: float
 
 
-def auto_window(data: np.ndarray, plo: float = 1.0, phi: float = 99.0) -> Window:
-    """Robust display window from in-brain (nonzero) percentiles."""
+#: Top of the default T1 window as a multiple of the estimated white-matter level.
+#: The estimate (below) errs LOW by 0-19 % against the FastSurfer WM median (six
+#: studies), so the WM median lands at ~65-80 % grey; scalp fat saturates.
+WM_HEADROOM = 1.55
+
+
+def _otsu(vals: np.ndarray, bins: int = 512) -> float:
+    h, e = np.histogram(vals, bins)
+    c = (e[:-1] + e[1:]) / 2
+    w0 = np.cumsum(h)
+    w1 = w0[-1] - w0
+    s0 = np.cumsum(h * c)
+    m0 = s0 / np.maximum(w0, 1)
+    m1 = (s0[-1] - s0) / np.maximum(w1, 1)
+    return float(c[np.argmax(w0 * w1 * (m0 - m1) ** 2)])
+
+
+def white_matter_level(data: np.ndarray) -> float | None:
+    """Estimated white-matter intensity of a T1: the median above an Otsu
+    threshold (head vs background), computed below the 99.5th percentile.
+
+    ⚠️ The window used to be the 1st–99th percentile of every nonzero voxel. A GE
+    T1 is ~98 % nonzero (background noise included), so the 99th percentile
+    landed on scalp fat: 5315 on testcsi30 against a WM median of 1880, and the
+    brain rendered at a third of the grey scale. Against the FastSurfer WM median
+    this estimate was 1863 vs 1880 (testcsi30), 1867 vs 2015 (45), 1949 vs 2005
+    (25), 684 vs 793 (52), 1545 vs 1882 (41), 1813 vs 2238 (36) — label-free, so
+    it serves studies not yet segmented. (A second Otsu split inside the head
+    separates scalp fat, not WM: worse.)
+    """
+    vals = data[np.isfinite(data)]
+    vals = vals[vals > 0]
+    if vals.size == 0:
+        return None
+    vals = vals[vals <= np.percentile(vals, 99.5)]
+    fg = vals[vals > _otsu(vals)]
+    return float(np.median(fg)) if fg.size else None
+
+
+def auto_window(data: np.ndarray, plo: float | None = None,
+                phi: float | None = None) -> Window:
+    """The default T1 window: black at 0, white at WM_HEADROOM × the white-matter
+    level. With ``plo``/``phi``, the nonzero percentiles instead."""
+    if plo is None and phi is None:
+        wm = white_matter_level(data)
+        if wm:
+            return Window(0.0, WM_HEADROOM * wm)
+        plo, phi = 1.0, 99.0
     vals = data[np.isfinite(data)]
     vals = vals[vals > 0]
     if vals.size == 0:
         return Window(0.0, 1.0)
-    lo, hi = np.percentile(vals, [plo, phi])
+    lo, hi = np.percentile(vals, [plo or 0.0, 100.0 if phi is None else phi])
     if hi <= lo:
         hi = lo + 1.0
     return Window(float(lo), float(hi))
@@ -272,9 +318,8 @@ def render_panel_E(t1: Volume, labels: Volume, geom: MRSIGeometry, *,
             rgb[ids == lab] = lut.get(lab, (1.0, 0.0, 1.0))
     a = np.where(ids > 0, alpha, 0.0)[..., None]
 
-    good = t1.data[np.isfinite(t1.data) & (t1.data > 0)]
-    lo, hi = np.percentile(good, [1, 99])
-    grey = np.clip((plane.image - lo) / (hi - lo), 0, 1)[..., None]
+    win = auto_window(t1.data)
+    grey = np.clip((plane.image - win.vmin) / (win.vmax - win.vmin), 0, 1)[..., None]
 
     fig, ax = plt.subplots(figsize=(6.5, 6.5), layout="constrained")
     ax.imshow(grey * (1 - a) + rgb * a, origin="lower", extent=plane.extent)
@@ -316,9 +361,8 @@ def render_spectra_on_seg(t1: Volume, labels: Volume, geom: MRSIGeometry,
         if lab > 0:
             rgb[ids == lab] = lut.get(lab, (1.0, 0.0, 1.0))
     a = np.where(ids > 0, alpha, 0.0)[..., None]
-    good = t1.data[np.isfinite(t1.data) & (t1.data > 0)]
-    lo, hi = np.percentile(good, [1, 99])
-    grey = np.clip((plane.image - lo) / (hi - lo), 0, 1)[..., None]
+    win = auto_window(t1.data)
+    grey = np.clip((plane.image - win.vmin) / (win.vmax - win.vmin), 0, 1)[..., None]
 
     fig, ax = plt.subplots(figsize=(6.5, 6.5), layout="constrained")
     ax.imshow(grey * (1 - a) + rgb * a, origin="lower", extent=plane.extent)

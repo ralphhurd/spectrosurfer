@@ -7,6 +7,28 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-09-29: collaborator feedback
 
+- **Study page laid out per series** (web). Each MRSI scan gets one line:
+  - sub-voxel results, regional results and the region PDFs;
+  - its own figures: Rx (A), phase (B), spectral grid (C), grid (D), grid seg (E),
+    spectra on seg (CE), megre grid.
+
+  Each single voxel gets one line too: fit, composition, box, seg. and megre. The
+  gallery is one row of thumbnails per series (MRSI: A, CE and megre grid; SVS: each
+  voxel's seg. view), instead of one flat grid.
+- **Panels A/B/D/E per MRSI series.** `mrsi-recon` now draws them after each fit, as
+  `<scan>_panelA.png` etc. beside panel C/CE. `mrsi-figures` and the imaging tab's
+  export also name them by scan id. Before this they were exam-named and existed once
+  per study, so a second series overwrote the first.
+- **Default T1 window/level:** black at 0, white at 1.55 × the white-matter
+  intensity, estimated as the median above an Otsu threshold. The old window ran
+  from the 1st to the 99th percentile of all nonzero voxels. On a GE T1 that put
+  white at scalp fat, so the brain rendered dark (WM at about a third of the grey
+  scale). Panel E, CE, the SVS box and seg. views and the megre T1 row now share it.
+  `--t1-clip` and window/level still override.
+- **Regional tables:** `quality_class` / `quality_pass` / `quality_note` are kept
+  as the last columns. The tCr anchor and the R2*/QSM/SWI merge used to append after
+  them.
+
 - **`mrsi-megre`: R2*/T2*, QSM and SWI in the MRS boxes and MRSI regions**, from the
   multi-echo GRE in testcsi25–40 (`docs/megre.md`).
   - Maps are written as NIfTI to `<study>_megre/`.

@@ -70,6 +70,23 @@ def test_figure_pngs_include_panel_ce(out_tree):
     assert "20099_panelA.png" in names
 
 
+def test_each_mrsi_series_and_voxel_gets_its_own_line_and_gallery_row(out_tree):
+    from mrsi_pipeline.web.discovery import scan_figures, svs_voxels
+    figs = out_tree / "20099_figures"
+    (out_tree / "demo_6_1_r_subcort.csv").write_text("Col ,Row ,NAA\n9,6,4.2\n")
+    (figs / "demo_6_1_panelA.png").write_bytes(PNG)
+    (figs / "20099_svs1_box.png").write_bytes(PNG)
+    (figs / "20099_svs1_megre.png").write_bytes(PNG)
+    # Two series now: the exam-named panel A belongs to neither of them.
+    assert "panelA" not in scan_figures(out_tree, "20099_figures", "demo_8_1")
+    assert scan_figures(out_tree, "20099_figures", "demo_8_1", only_scan=True)["panelA"].name \
+        == "20099_panelA.png"
+    assert scan_figures(out_tree, "20099_figures", "demo_6_1")["panelA"].name == "demo_6_1_panelA.png"
+    (v,) = svs_voxels(out_tree, "20099_figures", "demo")
+    assert v["label"] == "demo_SVS1"
+    assert {"fit", "composition", "box", "megre"} <= set(v) and "seg" not in v
+
+
 def test_study_page_has_fits_svs_and_figures(client):
     r = client.get("/study/demo")
     assert r.status_code == 200
@@ -115,7 +132,7 @@ def test_missing_study_and_fit_are_404(client):
 def test_study_page_offers_regional_pdfs_under_each_mrsi_fit(client):
     r = client.get("/study/demo")
     assert "demo_8_1_regions/demo_8_1_acc.pdf" in r.text   # regional LCModel fit
-    assert ">acc.pdf<" in r.text                            # labelled by region
+    assert ">acc<" in r.text                                # labelled by region
     assert "/regional/demo_8_1?back=demo" in r.text        # regional table page
 
 

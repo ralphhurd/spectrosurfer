@@ -56,18 +56,11 @@
   <h2>MRSI fits</h2>
   {% if mrsi %}
   {% for m in mrsi %}
-  <div class="mrsi-fit">
-    <p><a href="/results/{{ m.scan }}"><strong>{{ m.scan }}</strong></a> — sub-voxel results
-      {% if m.regional_csv %} · <a href="/regional/{{ m.scan|urlencode }}?back={{ s.base|urlencode }}">regional results</a>{% endif %}</p>
-    {% if m.regions %}
-    <ul class="fits">
-      {% for name, path in m.regions %}
-      <li><a href="/file?path={{ path|urlencode }}">{{ name }}.pdf</a>
-          <a class="dl" href="/file?path={{ path|urlencode }}&download=true">⬇</a></li>
-      {% endfor %}
-    </ul>
-    {% else %}<p class="empty">No regional fits for this acquisition.</p>{% endif %}
-  </div>
+  <p class="series-line"><a href="/results/{{ m.scan }}" title="sub-voxel results"><strong>{{ m.scan }}</strong></a>
+    {% if m.regional_csv %}<a href="/regional/{{ m.scan|urlencode }}?back={{ s.base|urlencode }}">regional results</a>{% endif %}
+    {% if m.regions %}<span class="sep">·</span>{% for name, path in m.regions %}<a href="/file?path={{ path|urlencode }}" title="{{ name }}.pdf — regional LCModel fit">{{ name }}</a> {% endfor %}{% endif %}
+    {% if m.figures %}<span class="sep">·</span>{% for label, path in m.figures %}<a href="/file?path={{ path|urlencode }}">{{ label }}</a> {% endfor %}{% endif %}
+  </p>
   {% endfor %}
   {% else %}<p class="empty">No MRSI fits.</p>{% endif %}
 </section>
@@ -77,36 +70,30 @@
   {% if has_svs_csv %}
   <p><a href="/svs/{{ s.base }}">Results table</a></p>
   {% endif %}
-  {% if svs_pdfs %}
-  <ul class="fits">
-    {% for name, path in svs_pdfs %}
-    <li><a href="/file?path={{ path|urlencode }}">{{ name }}</a>
-        <a class="dl" href="/file?path={{ path|urlencode }}&download=true">⬇</a></li>
-    {% endfor %}
-  </ul>
-  {% elif not has_svs_csv %}<p class="empty">No single-voxel fits.</p>{% endif %}
-  {% if svs_compositions %}
-  <p class="sub">Tissue composition</p>
-  <ul class="fits">
-    {% for name, path in svs_compositions %}
-    <li><a href="/table?path={{ path|urlencode }}&back={{ s.base|urlencode }}">{{ name }}</a>
-        <a class="dl" href="/file?path={{ path|urlencode }}&download=true">⬇</a></li>
-    {% endfor %}
-  </ul>
-  {% endif %}
+  {% for v in svs_voxels %}
+  <p class="series-line"><strong>{{ v.label }}</strong>
+    {% for label, href in v.links %}<a href="{{ href }}">{{ label }}</a> {% endfor %}
+  </p>
+  {% endfor %}
+  {% if not svs_voxels and not has_svs_csv %}<p class="empty">No single-voxel fits.</p>{% endif %}
 </section>
 
 <section>
   <h2>Figures</h2>
-  {% if figures %}
-  <div class="gallery">
-    {% for path in figures %}
-    <figure>
-      <a href="/file?path={{ path|urlencode }}"><img src="/file?path={{ path|urlencode }}" loading="lazy" alt=""></a>
-      <figcaption>{{ path.split('/')[-1] }}</figcaption>
-    </figure>
-    {% endfor %}
+  {% if gallery %}
+  {% for row in gallery %}
+  <div class="gallery-row">
+    <div class="row-label">{{ row.label }}</div>
+    <div class="row-items">
+      {% for caption, path in row.thumbs %}
+      <figure>
+        <a href="/file?path={{ path|urlencode }}"><img src="/file?path={{ path|urlencode }}" loading="lazy" alt="{{ path.split('/')[-1] }}"></a>
+        <figcaption>{{ caption }}</figcaption>
+      </figure>
+      {% endfor %}
+    </div>
   </div>
+  {% endfor %}
   {% else %}<p class="empty">No figure panels found.</p>{% endif %}
 </section>
 {% endblock %}

@@ -167,3 +167,18 @@ def apply_spectrum_gate(frame: pd.DataFrame, gates: Gates, classes
     out["quality_pass"] = passes
     out["quality_note"] = notes
     return out, list(flagged.items())
+
+
+#: The spectrum gate's verdict, kept as the LAST columns of a regional table.
+QUALITY_COLUMNS = ("quality_class", "quality_pass", "quality_note")
+
+
+def quality_last(frame):
+    """``frame`` with the quality columns moved to the end.
+
+    Later steps (the tCr anchor, the multi-echo GRE measures) append columns
+    after the gate's, which left the verdict stranded mid-table. Every writer of
+    a regional table calls this, so the verdict always closes the row.
+    """
+    q = [c for c in QUALITY_COLUMNS if c in frame]
+    return frame[[c for c in frame.columns if c not in q] + q]

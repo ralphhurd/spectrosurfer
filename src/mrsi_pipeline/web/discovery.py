@@ -7,6 +7,7 @@ the desktop GUI uses (:mod:`mrsi_pipeline.io.sources`,
 from __future__ import annotations
 
 import csv
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -197,27 +198,97 @@ def region_label(path: Path, scan_id: str) -> str:
     return stem[len(scan_id) + 1:] if stem.startswith(scan_id + "_") else stem
 
 
-def figure_pngs(output_root: Path, figures_dir: str | None, base: str) -> list[Path]:
-    """Figure-2 panels and locator images relevant to a study, in panel order."""
+#: An MRSI series' figures, in the order the study page lists them:
+#: (file suffix, link label). Files are ``<scan>_<suffix>.png``.
+MRSI_PANELS = (
+    ("panelA", "Rx (A)"),
+    ("panelB", "phase (B)"),
+    ("panelC", "spectral grid (C)"),
+    ("panelD", "grid (D)"),
+    ("panelE", "grid seg (E)"),
+    ("panelCE", "spectra on seg (CE)"),
+    ("megre_grid", "megre grid"),
+)
+
+#: The panels shown as thumbnails in an MRSI series' gallery row (the rest are links).
+MRSI_THUMBS = ("panelA", "panelCE", "megre_grid")
+
+#: A single voxel's figures: (file suffix, link label). ``<prefix>_svs<N>_<suffix>.png``.
+SVS_PANELS = (("box", "box"), ("seg", "seg."), ("megre", "megre"))
+
+
+def _exam_of(figures_dir: str | None) -> str:
+    return figures_dir[: -len("_figures")] if figures_dir and figures_dir.endswith("_figures") else ""
+
+
+def scan_figures(output_root: Path, figures_dir: str | None, scan_id: str,
+                 only_scan: bool = False) -> dict[str, Path]:
+    """One MRSI series' figure PNGs, keyed by :data:`MRSI_PANELS` suffix.
+
+    Scan-named files (``testcsi30_8_panelA.png``) are this series' own. An
+    exam-named one (``25741_panelA.png``, an imaging-tab export or mrsi-segment's
+    panel E) is drawn from whichever series was exported last, so it is credited
+    to a series only when the study has just the one (``only_scan``).
+    """
     if not figures_dir:
-        return []
+        return {}
     d = output_root / figures_dir
-    if not d.is_dir():
-        return []
-    exam = figures_dir[: -len("_figures")] if figures_dir.endswith("_figures") else ""
-    out: list[Path] = []
-    for name in ("panelA", "panelB", "panelD", "panelE"):
-        p = d / f"{exam}_{name}.png"
+    exam = _exam_of(figures_dir)
+    out: dict[str, Path] = {}
+    for suffix, _ in MRSI_PANELS:
+        p = d / f"{scan_id}_{suffix}.png"
+        if not p.is_file() and only_scan and exam:
+            p = d / f"{exam}_{suffix}.png"
         if p.is_file():
-            out.append(p)
-    # Spectra over segmentation (recon/mrsi-figures name it by scan id; a GUI
-    # export names it by exam), then panel C the same way.
-    ce = sorted(d.glob(f"{base}_*panelCE.png"))
-    out += ce or [p for p in [d / f"{exam}_panelCE.png"] if p.is_file()]
-    c = sorted(d.glob(f"{base}_*panelC.png"))
-    out += c or [p for p in [d / f"{exam}_panelC.png"] if p.is_file()]
-    out += sorted(d.glob(f"{exam}_svs*_box.png")) + sorted(d.glob(f"{exam}_svs*_seg.png"))
+            out[suffix] = p
     return out
+
+
+def _svs_ident(name: str, prefix: str) -> str | None:
+    m = re.match(rf"^{re.escape(prefix)}_svs([^_.]+)", name)
+    return m.group(1) if m else None
+
+
+def _ident_key(ident: str):
+    return (0, int(ident), "") if ident.isdigit() else (1, 0, ident)
+
+
+def svs_voxels(output_root: Path, figures_dir: str | None, base: str) -> list[dict]:
+    """Every single voxel of a study with what exists for it: the LCModel fit PDF,
+    the tissue-composition CSV and the box / seg. / megre figures. In series order.
+    """
+    rows: dict[str, dict] = {}
+
+    def row(ident):
+        return rows.setdefault(ident, {"ident": ident, "label": f"{base}_SVS{ident}"})
+
+    for p in svs_pdfs(output_root, base):
+        if (i := _svs_ident(p.name, base)) is not None:
+            row(i)["fit"] = p
+    for p in svs_composition_csvs(output_root, base):
+        if (i := _svs_ident(p.name, base)) is not None:
+            row(i)["composition"] = p
+    if figures_dir and (output_root / figures_dir).is_dir():
+        d = output_root / figures_dir
+        for prefix in dict.fromkeys(x for x in (_exam_of(figures_dir), base) if x):
+            for suffix, _ in SVS_PANELS:
+                for p in d.glob(f"{prefix}_svs*_{suffix}.png"):
+                    i = _svs_ident(p.name, prefix)
+                    if i is not None and p.name == f"{prefix}_svs{i}_{suffix}.png":
+                        row(i).setdefault(suffix, p)
+    return [rows[k] for k in sorted(rows, key=_ident_key)]
+
+
+def figure_pngs(output_root: Path, figures_dir: str | None, base: str) -> list[Path]:
+    """Every figure PNG of a study: each MRSI series' panels, then each single
+    voxel's. What the bundle zip carries."""
+    scans = completed_fits(output_root, base)
+    out: list[Path] = []
+    for scan in scans:
+        out += scan_figures(output_root, figures_dir, scan, len(scans) == 1).values()
+    for v in svs_voxels(output_root, figures_dir, base):
+        out += [v[k] for k, _ in SVS_PANELS if k in v]
+    return list(dict.fromkeys(out))
 
 
 # --- regional results: Core / Alternate / All -----------------------------------

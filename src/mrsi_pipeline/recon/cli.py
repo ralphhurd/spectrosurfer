@@ -546,6 +546,8 @@ def main(argv: list[str] | None = None,
         report(_STAGE_RECON + _STAGE_FITS, "drawing panel CE")
         _render_panel_ce(args, pfile, fids, grid, noise, out_root, scan_id,
                          template.hzpppm, result.layout.spectral_width)
+        report(_STAGE_RECON + _STAGE_FITS, "drawing panels A/B/D/E")
+        _render_imaging_panels(args, pfile, out_root, scan_id)
 
     csv_path = write_assembled_csv(fits, out_root / f"{scan_id}_r_subcort.csv")
     print(f"wrote {csv_path}", file=sys.stderr)
@@ -733,6 +735,42 @@ def _render_panel_ce(args, pfile, fids, grid, noise, out_root: Path, scan_id: st
         print(f"wrote {out}", file=sys.stderr)
     except Exception as exc:  # noqa: BLE001 - best effort, never fail a fitted run
         print(f"# panel CE skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
+
+
+def _render_imaging_panels(args, pfile, out_root: Path, scan_id: str):
+    """Panels A (Rx), B (phase), D (grid) and E (segmentation) for THIS series,
+    named by scan id beside its panel C and CE.
+
+    They used to exist only when someone exported them from the imaging tab, once
+    per exam, so a study's second and third MRSI series never had an A of their
+    own. Default window/level and options -- the same render the tab shows.
+    Best-effort, like panel CE.
+    """
+    try:
+        import matplotlib.pyplot as plt
+
+        from ..imaging.dicom import load_b0map, load_dicom_series
+        from ..imaging.discover import detect_exam, discover_exam_inputs
+        from ..imaging.pfile import read_mrsi_geometry
+        from ..imaging.render import generate_figures, save_all
+        from ..segmentation.project import load_label_volume
+
+        exam = detect_exam(args.data_dir) if args.data_dir else None
+        ex = discover_exam_inputs(args.data_dir, exam) if exam else None
+        if ex is None or ex.t1 is None:
+            print("# panels A/B/D/E skipped: no T1 found in the study", file=sys.stderr)
+            return
+        phase, magnitude = load_b0map(ex.phase) if ex.phase else (None, None)
+        labels_path = _find_labels(out_root, scan_id)
+        labels = load_label_volume(labels_path) if labels_path else None
+        result = generate_figures(read_mrsi_geometry(pfile), load_dicom_series(ex.t1),
+                                  phase, magnitude, labels=labels)
+        for path in save_all(result, out_root, read_mrsi_geometry(pfile), exam=exam,
+                             scan_id=scan_id):
+            print(f"wrote {path}", file=sys.stderr)
+        plt.close("all")
+    except Exception as exc:  # noqa: BLE001 - best effort, never fail a fitted run
+        print(f"# panels A/B/D/E skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
 
 
 def _write_gate_report(pipeline, gates, out_root: Path, scan_id: str) -> Path:

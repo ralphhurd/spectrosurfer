@@ -179,7 +179,8 @@ def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
              export_editable: bool = False, show_subvoxels: bool = True,
              dpi: int = 150, exam: str | None = None,
              panel_c: str | Path | None = None,
-             panel_ce: object | None = None) -> list[Path]:
+             panel_ce: object | None = None,
+             scan_id: str | None = None) -> list[Path]:
     """Write the panel PNGs, phase-stats CSV, and (optionally) editable exports.
 
     Everything goes into an output subdirectory of ``out_dir`` (``<exam>_figures``,
@@ -189,7 +190,11 @@ def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
         out_dir/32599_figures/32599_panelA.png
         out_dir/32599_figures/editable/32599_D_mrsi_t1.tif
 
-    ``exam`` also prefixes every written filename.
+    ``exam`` also prefixes every written filename -- unless ``scan_id`` is given,
+    which then does (``testcsi30_8_panelA.png``). A study holds several MRSI
+    series and panels A/B/D/E are drawn from ONE prescription, so exam-named
+    panels from a second series overwrote the first; scan-named ones sit beside
+    the recon's ``<scan>_panelC.png`` / ``_panelCE.png``.
 
     ``panel_c`` is the recon's spectral array, copied in as ``<exam>_panelC.png``
     so that all four of Figure 2's panels sit in one directory. It is **copied,
@@ -203,10 +208,11 @@ def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
     from .export import save_plane_tiff, save_polygons_json, save_rois
     from .grid import CellPolygon, macro_polygons, press_polygon, subvoxel_polygons
 
-    out = figures_dir(out_dir, exam)
+    out = figures_dir(out_dir, exam, scan_id)
     out.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
-    pre = f"{exam}_" if exam else ""  # e.g. "32599_panelA.png"
+    tag = scan_id or exam
+    pre = f"{tag}_" if tag else ""  # e.g. "testcsi30_8_panelA.png", "32599_panelA.png"
 
     result.figA.savefig(out / f"{pre}panelA.png", dpi=dpi)
     result.figD.savefig(out / f"{pre}panelD.png", dpi=dpi)

@@ -47,11 +47,13 @@ def _box_planes(g):
     return out
 
 
-def _show(ax, vol: Volume, center, u, v, fov, key, px=240):
+def _show(ax, vol: Volume, center, u, v, fov, key, px=240, window=None):
     pl = sample_plane(vol, center, u, v, fov, fov, px, px, order=1)
     img = np.asarray(pl.image, float)
     cmap, lo, hi, _ = STYLE[key]
-    if lo is None:
+    if window is not None:
+        lo, hi = window
+    elif lo is None:
         finite = img[np.isfinite(img) & (img != 0)]
         lo, hi = (np.percentile(finite, [1, 99]) if finite.size else (0, 1))
     im = ax.imshow(img, cmap=cmap, vmin=lo, vmax=hi, origin="lower", extent=pl.extent,
@@ -72,6 +74,12 @@ def render_svs_megre(maps: dict[str, Volume], t1: Volume | None, geom, title: st
     fig, axes = plt.subplots(len(rows), 3, figsize=(7.2, 2.3 * len(rows)),
                              layout="constrained", squeeze=False)
     center = np.asarray(geom.press_center, float)
+    # The T1 row uses the same window as every other T1 figure in the study.
+    t1_win = None
+    if t1 is not None:
+        from .figures import auto_window
+        w = auto_window(t1.data)
+        t1_win = (w.vmin, w.vmax)
     for i, key in enumerate(rows):
         for j, (u, v, su, sv, ptitle) in enumerate(_box_planes(geom)):
             ax = axes[i, j]
@@ -79,7 +87,8 @@ def render_svs_megre(maps: dict[str, Volume], t1: Volume | None, geom, title: st
             # the slice-parallel plane; the two through-slice planes show plain SWI.
             k = "swi" if (key == "swi_minip" and j > 0 and "swi" in maps) else key
             vol = t1 if k == "t1" else maps[k]
-            pl, im = _show(ax, vol, center, u, v, fov, k)
+            pl, im = _show(ax, vol, center, u, v, fov, k,
+                           window=t1_win if k == "t1" else None)
             ax.add_patch(Rectangle((-su / 2, -sv / 2), su, sv, fill=False, color="#ffd000", lw=1.4))
             if key == "swi_minip" and swi_threshold is not None and "swi" in maps:
                 sw = sample_plane(maps["swi"], center, u, v, fov, fov, 240, 240, order=1)

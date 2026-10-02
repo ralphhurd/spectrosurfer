@@ -134,6 +134,9 @@ def test_cli_end_to_end(tmp_path):
     rc = main(["--data-dir", str(DATA), "--out-dir", str(tmp_path), "--export-editable"])
     assert rc == 0
     fig = tmp_path / f"{EXAM}_figures"
+    # Named by scan id, so each MRSI series of a study keeps its own A/B/D.
+    from mrsi_pipeline.io.config import detect_scan_id
+    scan = detect_scan_id(DATA)
     for name in ["panelA.png", "panelB.png", "panelD.png", "phase_stats.csv"]:
-        assert (fig / f"{EXAM}_{name}").exists()
-    assert (fig / "editable" / f"{EXAM}_D_grid_RoiSet.zip").exists()
+        assert (fig / f"{scan}_{name}").exists()
+    assert (fig / "editable" / f"{scan}_D_grid_RoiSet.zip").exists()

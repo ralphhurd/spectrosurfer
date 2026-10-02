@@ -779,7 +779,8 @@ class ImagingTab(QWidget):
             panel_c = None
         written = save_all(self._result, d, self._geom, export_editable=True,
                            show_subvoxels=self._show_subvoxels, exam=exam,
-                           panel_c=panel_c, panel_ce=self._ce_source)
+                           panel_c=panel_c, panel_ce=self._ce_source,
+                           scan_id=self._selected_scan_id)
         # Remember the *base* folder chosen (the GUI_out), so the segmentation CSV
         # lands there as a sibling of <exam>_figures/, not inside it.
         self.last_export_dir = d

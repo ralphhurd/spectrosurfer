@@ -659,6 +659,7 @@ def _render(args, data_dir: Path, out_dir: Path, scan_id: str,
         from ..imaging.discover import detect_exam, discover_exam_inputs
         from ..imaging.figures import render_panel_D, render_panel_E
         from ..imaging.render import figures_dir
+        import matplotlib.pyplot as plt
 
         exam = detect_exam(data_dir)
         found = discover_exam_inputs(data_dir, exam) if exam else None
@@ -692,6 +693,7 @@ def _render(args, data_dir: Path, out_dir: Path, scan_id: str,
                                     title=f"SVS {series} — PRESS box on T1")
             path = figs / f"{prefix}_svs{series}_box.png"
             fig.savefig(path, dpi=150)
+            plt.close(fig)
             print(f"wrote {path}", file=sys.stderr)
             if labels is not None:
                 fig, _ = render_panel_E(
@@ -699,6 +701,7 @@ def _render(args, data_dir: Path, out_dir: Path, scan_id: str,
                     title=f"SVS {series} — PRESS box on the segmentation")
                 path = figs / f"{prefix}_svs{series}_seg.png"
                 fig.savefig(path, dpi=150)
+                plt.close(fig)
                 print(f"wrote {path}", file=sys.stderr)
     except Exception as exc:  # pragma: no cover - best effort
         print(f"# SVS figures skipped: {type(exc).__name__}: {exc}", file=sys.stderr)

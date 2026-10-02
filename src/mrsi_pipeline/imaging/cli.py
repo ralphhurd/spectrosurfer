@@ -102,6 +102,21 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _panel_scan_id(args, pfile) -> str | None:
+    """The scan id the panels are named by: ``--scan-id``, else the study's id
+    with this P-file's series appended when the study has several MRSI series
+    (the recon's ``<base>_<series>`` naming), so each series keeps its own A/B/D/E."""
+    if args.scan_id:
+        return args.scan_id
+    if not args.data_dir:
+        return None
+    from ..io.config import detect_scan_id, mrsi_pfiles, series_of
+    base = detect_scan_id(args.data_dir)
+    if base and len(mrsi_pfiles(args.data_dir)) > 1 and pfile is not None:
+        return f"{base}_{series_of(pfile)}"
+    return base
+
+
 class _KeepExisting(Exception):
     """Internal: a recon-written panel CE is already in place."""
 
@@ -217,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
 
     written = save_all(result, args.out_dir, geom, export_editable=args.export_editable,
                        show_subvoxels=not args.no_subvoxels, exam=args.exam,
-                       panel_c=panel_c)
+                       panel_c=panel_c, scan_id=_panel_scan_id(args, pfile))
     for p in written:
         print(f"wrote {p}", file=sys.stderr)
 

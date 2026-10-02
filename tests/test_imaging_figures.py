@@ -29,6 +29,20 @@ def test_auto_window_uses_nonzero_percentiles():
     assert 10 <= w.vmin < w.vmax <= 110
 
 
+def test_auto_window_whitens_white_matter_not_scalp_fat():
+    # A GE-like head: noisy nonzero background, a big WM block, GM, and a thin
+    # very bright fat shell. The old 1/99 percentile window put white at the fat.
+    rng = np.random.default_rng(0)
+    data = rng.uniform(1, 80, (60, 60, 60))                 # background noise, nonzero
+    data[10:50, 10:50, 10:50] = rng.normal(1300, 60, (40, 40, 40))   # GM
+    data[13:47, 13:47, 13:47] = rng.normal(1900, 60, (34, 34, 34))   # WM (the bulk, as in a head)
+    data[8:52, 8:52, 8:10] = 5000                           # scalp fat
+    w = auto_window(data)
+    assert w.vmin == 0.0
+    assert 1.2 * 1900 < w.vmax < 1.7 * 1900                 # WM shows light grey, fat saturates
+    assert auto_window(data, 1, 99).vmax > 4000             # the percentile mode still exists
+
+
 def test_resolve_window_precedence():
     data = np.arange(100, dtype=float).reshape(10, 10)
     # explicit level/window wins

@@ -160,7 +160,8 @@ def _merge(path: Path, values: pd.DataFrame, columns) -> None:
         for c in keep[1:]:
             v[c] = v[c].astype(float).round(3)
         t = t.merge(v, on="structure", how="left")
-    t.to_csv(path, index=False)
+    from ..analysis.gates import quality_last
+    quality_last(t).to_csv(path, index=False)
 
 
 def merge_svs(out_root: Path, study: str) -> bool:

@@ -41,6 +41,19 @@ ul.fits li { padding: .15rem 0; }
 .gallery figure { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: .4rem; }
 .gallery img { width: 100%; height: auto; display: block; background: #fff; }
 .gallery figcaption { color: var(--muted); font-size: .75rem; margin-top: .3rem; word-break: break-all; }
+/* Study page: one line of links per series, one row of thumbnails per series. */
+.series-line { margin: .25rem 0; line-height: 1.7; }
+.series-line strong { margin-right: .6rem; }
+.series-line a { margin-right: .45rem; white-space: nowrap; }
+.series-line .sep { color: var(--muted); margin: 0 .35rem 0 .1rem; }
+.gallery-row { display: flex; align-items: center; gap: .6rem; margin-bottom: .8rem; }
+.gallery-row .row-label { writing-mode: vertical-rl; transform: rotate(180deg); font-weight: 600;
+  color: var(--muted); white-space: nowrap; flex: 0 0 auto; }
+.gallery-row .row-items { display: flex; gap: .6rem; overflow-x: auto; padding-bottom: .3rem; }
+.gallery-row figure { margin: 0; flex: 0 0 auto; background: var(--card); border: 1px solid var(--line);
+  border-radius: 6px; padding: .3rem; }
+.gallery-row img { height: 230px; width: auto; display: block; background: #fff; }
+.gallery-row figcaption { color: var(--muted); font-size: .75rem; margin-top: .2rem; text-align: center; }
 @media (max-width: 640px) { ul.fits { columns: 1; } }
 
 /* --- compute (Phase 2) --- */
