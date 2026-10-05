@@ -7,7 +7,8 @@ every single-voxel box and MRSI region, with figures.
 Computes the maps once (``<study>_megre/``, NIfTI; ``--force`` recomputes), then
 writes ``<study>_megre_svs.csv`` and ``<scan>_megre_subvoxels.csv``, merges the
 columns into ``<study>_svs_results.csv`` and the regional tables, and draws
-``<exam>_figures/<exam>_svs<N>_megre.png`` and ``<scan>_megre_grid.png``.
+``<exam>_figures/<exam>_svs<N>_megre.png``, ``<scan>_megre_grid.png`` and
+``<scan>_swi_grid.png``.
 A study without a multi-echo GRE (testcsi41-53) is reported and skipped.
 """
 
@@ -111,7 +112,7 @@ def _figures(out_root, staged, study, maps, svs_geoms, scans) -> None:
         import matplotlib.pyplot as plt
         from .inbox import SAMPLE_MM, sample_values_at
         from .megre import load_nifti_volume
-        from .megre_fig import render_mrsi_megre, render_svs_megre
+        from .megre_fig import render_mrsi_megre, render_mrsi_swi, render_svs_megre
         from .render import figures_dir
         from ..segmentation.project import box_offsets
 
@@ -145,6 +146,12 @@ def _figures(out_root, staged, study, maps, svs_geoms, scans) -> None:
             fig.savefig(path, dpi=130)
             plt.close(fig)
             print(f"wrote {path}", file=sys.stderr)
+            fig = render_mrsi_swi(maps, g, f"{scan} — {g.series_desc}")
+            if fig is not None:
+                path = figs / f"{scan}_swi_grid.png"
+                fig.savefig(path, dpi=130)
+                plt.close(fig)
+                print(f"wrote {path}", file=sys.stderr)
     except Exception as exc:  # noqa: BLE001 -- the measurements are the deliverable
         print(f"# megre figures skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
 

@@ -155,3 +155,57 @@ def test_region_pooling_and_idempotent_merge(tmp_path):
         tmp_path / "s_svs_results.csv", index=False)
     assert not merge_svs(tmp_path, "s")
     assert "r2s_median" not in pd.read_csv(tmp_path / "s_svs_results.csv")
+
+
+def _mrsi_geom():
+    from mrsi_pipeline.imaging.pfile import MRSIGeometry
+
+    return MRSIGeometry(
+        center=np.zeros(3), row_dir=np.array([1.0, 0, 0]), col_dir=np.array([0, 1.0, 0]),
+        normal=np.array([0, 0, 1.0]), fov=(160.0, 160.0), slice_thickness=10.0,
+        matrix=(16, 16), zerofill=32, press_center=np.zeros(3),
+        press_size=np.array([45.0, 50.0, 10.0]), psd="probe", revision=30.0)
+
+
+def _map(value):
+    from mrsi_pipeline.imaging.dicom import Volume
+
+    aff = np.diag([2.0, 2.0, 2.0, 1.0])
+    aff[:3, 3] = -60.0
+    rng = np.random.default_rng(0)
+    return Volume(data=(value + rng.normal(0, 1, (61, 61, 61))).astype(np.float32), affine=aff)
+
+
+def test_mrsi_megre_grid_gains_swi_when_present():
+    """megre_grid is R2* | QSM, plus SWI minIP when the study has SWI; the SWI grid
+    figure exists only then."""
+    pytest.importorskip("matplotlib")
+    import matplotlib
+    matplotlib.use("Agg")
+    from mrsi_pipeline.imaging.megre_fig import render_mrsi_megre, render_mrsi_swi
+
+    g = _mrsi_geom()
+    base = {"r2star": _map(20.0), "qsm": _map(0.0)}
+    panels = lambda fig: [a.get_title() for a in fig.axes if a.get_title()]
+
+    assert panels(render_mrsi_megre(base, g, "t")) == ["R2* (s$^{-1}$)", "χ (ppb)"]
+    assert render_mrsi_swi(base, g, "t") is None
+
+    with_swi = {**base, "swi": _map(900.0), "swi_minip": _map(800.0)}
+    assert panels(render_mrsi_megre(with_swi, g, "t"))[-1] == "SWI minIP"
+    assert panels(render_mrsi_swi(with_swi, g, "t")) == ["SWI minIP"]
+    # plain SWI stands in when the minIP was not written
+    only_swi = {**base, "swi": _map(900.0)}
+    assert panels(render_mrsi_megre(only_swi, g, "t"))[-1] == "SWI"
+
+
+def test_browser_lists_the_swi_grid_figure(tmp_path):
+    from mrsi_pipeline.web.discovery import MRSI_THUMBS, scan_figures
+
+    figs = tmp_path / "25364_figures"
+    figs.mkdir()
+    for suffix in ("megre_grid", "swi_grid"):
+        (figs / f"testcsi25_4_{suffix}.png").write_bytes(b"png")
+    found = scan_figures(tmp_path, "25364_figures", "testcsi25_4")
+    assert set(found) == {"megre_grid", "swi_grid"}
+    assert "swi_grid" in MRSI_THUMBS

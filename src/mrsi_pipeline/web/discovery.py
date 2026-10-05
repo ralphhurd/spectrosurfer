@@ -209,10 +209,11 @@ MRSI_PANELS = (
     ("panelE", "grid seg (E)"),
     ("panelCE", "spectra on seg (CE)"),
     ("megre_grid", "megre grid"),
+    ("swi_grid", "SWI grid"),
 )
 
 #: The panels shown as thumbnails in an MRSI series' gallery row (the rest are links).
-MRSI_THUMBS = ("panelA", "panelCE", "megre_grid")
+MRSI_THUMBS = ("panelA", "panelCE", "megre_grid", "swi_grid")
 
 #: A single voxel's figures: (file suffix, link label). ``<prefix>_svs<N>_<suffix>.png``.
 SVS_PANELS = (("box", "box"), ("seg", "seg."), ("megre", "megre"))

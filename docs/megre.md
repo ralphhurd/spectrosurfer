@@ -80,8 +80,11 @@ cached maps after each run, and `mrsi-refresh` re-merges from the saved sub-voxe
   slice-parallel plane); columns are the box-frame planes through the box centre,
   oriented like the native axial/coronal/sagittal views. Box in yellow, SWI dark spots
   marked.
-- **`<scan>_megre_grid.png`:** the analysed grid and PRESS box on R2* and QSM in the
-  MRSI plane.
+- **`<scan>_megre_grid.png`:** the analysed grid and PRESS box on R2*, QSM and SWI
+  minIP (plain SWI if no minIP) in the MRSI plane.
+- **`<scan>_swi_grid.png`:** the same grid on SWI minIP alone; the browser's **SWI
+  grid**. The minIP projects along the GRE slice axis, so it is exact only parallel
+  to the GRE slices; the MRSI plane is axial or within ~13° of it.
 
 ## Cohort check (2026-10-02, 14 studies)
 

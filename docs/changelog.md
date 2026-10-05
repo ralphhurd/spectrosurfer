@@ -7,6 +7,14 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-10-05: GUI cleanup
 
+- **SWI for MRSI scans.** `<scan>_megre_grid.png` is now R2* | QSM | SWI minIP
+  (plain SWI when no minIP was written), and `mrsi-megre` also writes
+  `<scan>_swi_grid.png`, the grid and PRESS box on SWI minIP alone, which the
+  browser lists as **SWI grid** and shows in the scan's thumbnail row. The minIP
+  is projected along the GRE slice axis, so it is exact only parallel to the GRE
+  slices; the MRSI plane is axial or within ~13° of it. Figures regenerated for
+  testcsi25–40 (cached maps; the measured tables are unchanged).
+
 - **One acquisition, one name.** testcsi53's one MRSI was fitted as
   `testcsi53_5` while Series to fit still listed its single voxels, then as
   `testcsi53` after the fix: the same acquisition twice, shown twice. Runs now
