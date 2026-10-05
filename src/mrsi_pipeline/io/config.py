@@ -136,7 +136,31 @@ def completed_fits(output_root: str | Path, base: str | None = None) -> list[str
             ids.add(f.name[: -len(suffix)])
     if base:
         ids = {i for i in ids if i == base or i.startswith(f"{base}_")}
-    return sorted(ids)
+    return sorted(_drop_duplicate_fits(root, ids))
+
+
+def _drop_duplicate_fits(root: Path, ids: set[str]) -> set[str]:
+    """One entry per acquisition: drop an older fit of the same P-file.
+
+    ⚠️ A study fitted once as ``testcsi53_5`` and again as ``testcsi53`` (the
+    series list changed in between) listed the same acquisition twice. Only
+    names of ONE study are compared -- ``X`` against ``X_*`` -- because GE
+    P-file numbers repeat across studies, and the newer recon manifest wins.
+    """
+    from .sources import _manifest_acquisition
+
+    drop = set()
+    for short in ids:
+        for long_ in ids:
+            if long_ == short or not long_.startswith(f"{short}_"):
+                continue
+            acq = _manifest_acquisition(root, short)
+            if acq is None or acq != _manifest_acquisition(root, long_):
+                continue
+            ages = {i: (root / f"{i}_recon_manifest.json").stat().st_mtime
+                    for i in (short, long_)}
+            drop.add(min(ages, key=ages.get))
+    return ids - drop
 
 
 class NoRegionFiles(ValueError):

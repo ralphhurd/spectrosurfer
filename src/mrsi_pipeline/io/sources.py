@@ -538,6 +538,45 @@ def staged_mrsi_pfiles(staged_dir: str | Path) -> list[tuple[str, Path]]:
     return list(zip(_idents(pairs), pfiles))
 
 
+def _manifest_acquisition(out_root: Path, scan_id: str) -> tuple[str, str] | None:
+    """``(pfile dir, pfile name)`` a fit's recon manifest records, or ``None``.
+
+    The dir is the canonical ``<exam>_<series>_<n>_pfile.7``, so the pair names
+    one acquisition within a study wherever the source was staged.
+    """
+    import json
+
+    path = Path(out_root) / f"{scan_id}_recon_manifest.json"
+    try:
+        pfile = Path(json.loads(path.read_text()).get("pfile") or "")
+    except (OSError, ValueError):
+        return None
+    return (pfile.parent.name, pfile.name) if pfile.name else None
+
+
+def acquisition_scan_id(base: str, ident: str, pfile: str | Path, *,
+                        single: bool, out_root: str | Path | None) -> str:
+    """The scan id to fit one MRSI acquisition under, stable across runs.
+
+    By default a single-acquisition study keeps the series-less ``base`` and a
+    multi-acquisition one uses ``{base}_{ident}``. ⚠️ But "single" depends on
+    what was listed when the run started, and that has changed under us: while
+    Series to fit wrongly listed testcsi53's single voxels its one MRSI was
+    fitted as ``testcsi53_5``, and after the fix as ``testcsi53`` -- the same
+    acquisition twice. So if the output root already holds a fit of THIS
+    acquisition (its recon manifest names the same P-file) under either name,
+    keep that name; only a study never fitted gets the default.
+    """
+    default = base if single else f"{base}_{ident}"
+    if out_root:
+        here = (Path(pfile).parent.name, Path(pfile).name)
+        on_disk = [sid for sid in dict.fromkeys((default, base, f"{base}_{ident}"))
+                   if _manifest_acquisition(Path(out_root), sid) == here]
+        if on_disk:
+            return on_disk[0]          # the default first when both exist
+    return default
+
+
 def enumerate_studies(root: str | Path) -> list[StudyInfo]:
     """Every study under ``root`` (for a multi-subject Flywheel dump), no extract.
 

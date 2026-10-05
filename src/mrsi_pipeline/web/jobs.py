@@ -76,7 +76,7 @@ def fit_steps(base: str, study_dir: Path, out_root: Path,
     steps: list[Step] = []
     labels = labels_path(out_root, base)
     if idents:
-        from ..io.sources import resolve_data_dir, staged_mrsi_pfiles
+        from ..io.sources import acquisition_scan_id, resolve_data_dir, staged_mrsi_pfiles
 
         _study, staged, _ = resolve_data_dir(study_dir)
         pmap = dict(staged_mrsi_pfiles(staged))
@@ -84,7 +84,11 @@ def fit_steps(base: str, study_dir: Path, out_root: Path,
             pfile = pmap.get(ident)
             if pfile is None:
                 continue
-            sid = f"{base}_{ident}"
+            # The same rule as the desktop: series-less for a one-MRSI study, and
+            # an acquisition already fitted keeps its name. (This always added the
+            # suffix, so a browser fit and a desktop fit of one MRSI differed.)
+            sid = acquisition_scan_id(base, ident, pfile, single=len(pmap) == 1,
+                                      out_root=out_root)
             if labels is not None:
                 steps.append(Step(
                     f"project {ident}", "mrsi-segment",

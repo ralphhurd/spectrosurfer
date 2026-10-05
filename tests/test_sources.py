@@ -218,3 +218,59 @@ def test_mrsi_acquisitions_picks_up_an_UNSTAGED_scanner_export():
     from mrsi_pipeline.io.sources import mrsi_acquisitions
 
     assert mrsi_acquisitions(_TROY) == [("4_1", 4), ("4_2", 4)]
+
+
+def _write_manifest(root: Path, scan_id: str, pfile: str) -> Path:
+    import json
+
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / f"{scan_id}_recon_manifest.json"
+    path.write_text(json.dumps({"pfile": pfile}))
+    return path
+
+
+def test_acquisition_scan_id_defaults_and_reuses_the_name_on_disk(tmp_path):
+    """testcsi53's one MRSI was fitted as testcsi53_5 while its single voxels were
+    mislisted, then as testcsi53 after the fix. An acquisition already fitted keeps
+    the name it has; a study never fitted gets the default."""
+    from mrsi_pipeline.io.sources import acquisition_scan_id
+
+    staged = "/tmp/stage/32599_5_1_pfile.7/P88064.7"
+    out = tmp_path / "out"
+    # defaults: series-less for one MRSI, suffixed for several
+    assert acquisition_scan_id("t53", "5", staged, single=True, out_root=out) == "t53"
+    assert acquisition_scan_id("t53", "5", staged, single=False, out_root=out) == "t53_5"
+    assert acquisition_scan_id("t53", "5", staged, single=True, out_root=None) == "t53"
+
+    # fitted earlier under the suffixed name (staged elsewhere): keep it
+    _write_manifest(out, "t53_5", "/var/other/32599_5_1_pfile.7/P88064.7")
+    assert acquisition_scan_id("t53", "5", staged, single=True, out_root=out) == "t53_5"
+
+    # both names on disk for this acquisition: the default wins
+    _write_manifest(out, "t53", "/var/other/32599_5_1_pfile.7/P88064.7")
+    assert acquisition_scan_id("t53", "5", staged, single=True, out_root=out) == "t53"
+    assert acquisition_scan_id("t53", "5", staged, single=False, out_root=out) == "t53_5"
+
+    # a manifest of a DIFFERENT acquisition under the default name is not reused
+    other = tmp_path / "out2"
+    _write_manifest(other, "t53_5", "/var/other/32599_6_1_pfile.7/P90000.7")
+    assert acquisition_scan_id("t53", "5", staged, single=True, out_root=other) == "t53"
+
+
+def test_completed_fits_lists_one_acquisition_once(tmp_path):
+    """Two fits of one acquisition (same P-file in their manifests) list once,
+    the newer kept; a different acquisition, or another study's recycled P-file
+    number, is not touched."""
+    import os
+
+    from mrsi_pipeline.io.config import completed_fits
+
+    pf = "/s/32599_5_1_pfile.7/P88064.7"
+    for sid, p, age in (("t53_5", pf, 100), ("t53", pf, 200),
+                        ("t53_7", "/s/32599_7_1_pfile.7/P90000.7", 50),
+                        ("t5", pf, 10)):                  # another study, same name
+        (tmp_path / f"{sid}_r_subcort.csv").write_text("x")
+        m = _write_manifest(tmp_path, sid, p)
+        os.utime(m, (age, age))
+    assert completed_fits(tmp_path, base="t53") == ["t53", "t53_7"]
+    assert completed_fits(tmp_path, base="t5") == ["t5"]

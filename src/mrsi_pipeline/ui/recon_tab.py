@@ -970,7 +970,9 @@ class ReconTab(QWidget):
         acquisition's grid (``mrsi-segment --labels …``, reusing the one
         segmentation), then reconstruct + fit (``mrsi-recon --pfile …``). Each is
         keyed to ``{base}_{ident}`` so two passes of one series never collide; a
-        single-acquisition study keeps the series-less ``{base}``, as it always has.
+        single-acquisition study keeps the series-less ``{base}``, as it always has,
+        and an acquisition already fitted keeps the name it was fitted under
+        (:func:`~mrsi_pipeline.io.sources.acquisition_scan_id`).
         """
         checked = self.checked_idents()
         if not checked:
@@ -978,7 +980,8 @@ class ReconTab(QWidget):
             return
         data_dir = self.data_dir_edit.text().strip()
         try:
-            from ..io.sources import resolve_data_dir, staged_mrsi_pfiles
+            from ..io.sources import (acquisition_scan_id, resolve_data_dir,
+                                      staged_mrsi_pfiles)
 
             _study, staged, _ = resolve_data_dir(data_dir)
             pmap = dict(staged_mrsi_pfiles(staged))
@@ -999,7 +1002,8 @@ class ReconTab(QWidget):
             pfile = pmap.get(ident)
             if pfile is None:
                 continue
-            sid = base if single else f"{base}_{ident}"
+            sid = acquisition_scan_id(base, ident, pfile, single=single,
+                                      out_root=out_root)
             if labels is not None:
                 jobs.append(("segment",
                              self._project_argv(staged, pfile, labels, sid, out_root),

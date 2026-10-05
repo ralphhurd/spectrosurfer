@@ -7,6 +7,18 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-10-05: GUI cleanup
 
+- **One acquisition, one name.** testcsi53's one MRSI was fitted as
+  `testcsi53_5` while Series to fit still listed its single voxels, then as
+  `testcsi53` after the fix: the same acquisition twice, shown twice. Runs now
+  keep the name an acquisition was already fitted under (matched by the P-file
+  its recon manifest records; `io.sources.acquisition_scan_id`), and only a
+  study never fitted gets the default. The browser's Fit selected used the same
+  rule: it always added the series suffix, so a browser fit and a desktop fit of
+  a one-MRSI study had different names. The fit pickers and the browser also
+  list an acquisition once: an older fit of the same P-file under the study's
+  other name is hidden. GUI_output's `testcsi53_5` set (identical results) is in
+  `_excluded/`.
+
 - **Series to fit no longer lists single voxels for protocol-named Flywheel
   studies.** The MRSI/SVS split read only the acquisition folder name, which works
   for CNI's cortical labels (`MRSI …` / `SV …`) but not the subcortical ones:
