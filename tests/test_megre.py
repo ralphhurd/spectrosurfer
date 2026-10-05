@@ -176,36 +176,41 @@ def _map(value):
     return Volume(data=(value + rng.normal(0, 1, (61, 61, 61))).astype(np.float32), affine=aff)
 
 
-def test_mrsi_megre_grid_gains_swi_when_present():
-    """megre_grid is R2* | QSM, plus SWI minIP when the study has SWI; the SWI grid
-    figure exists only then."""
+def test_mrsi_megre_matches_the_svs_layout_with_the_grid():
+    """The MRSI figure is the single-voxel layout (rows T1 / R2* / QSM / SWI,
+    columns the box's three planes) with the analysed grid drawn in every panel."""
     pytest.importorskip("matplotlib")
     import matplotlib
     matplotlib.use("Agg")
-    from mrsi_pipeline.imaging.megre_fig import render_mrsi_megre, render_mrsi_swi
+    from mrsi_pipeline.imaging.megre_fig import render_mrsi_megre, render_svs_megre
 
     g = _mrsi_geom()
-    base = {"r2star": _map(20.0), "qsm": _map(0.0)}
-    panels = lambda fig: [a.get_title() for a in fig.axes if a.get_title()]
+    maps = {"r2star": _map(20.0), "qsm": _map(0.0), "swi": _map(900.0),
+            "swi_minip": _map(800.0)}
+    t1 = _map(500.0)
+    images = lambda fig: [a for a in fig.axes if a.get_images()]
 
-    assert panels(render_mrsi_megre(base, g, "t")) == ["R2* (s$^{-1}$)", "χ (ppb)"]
-    assert render_mrsi_swi(base, g, "t") is None
+    mrsi = render_mrsi_megre(maps, t1, g, "t", swi_threshold=890.0)
+    svs = render_svs_megre(maps, t1, g, "t", swi_threshold=890.0)
+    assert len(images(mrsi)) == len(images(svs)) == 12          # 4 rows x 3 planes
+    assert [a.get_title() for a in images(mrsi)[:3]] == ["row × col", "row × normal",
+                                                          "col × normal"]
+    cyan = lambda ax: sum(1 for ln in ax.get_lines() if ln.get_color() == "cyan")
+    n_cols, n_rows = g.analyzed_shape()
+    first = images(mrsi)
+    assert cyan(first[0]) == n_cols * n_rows                     # every cell, in-plane
+    assert cyan(first[1]) == (n_cols + 1) + 2                    # boundaries + slab faces
+    assert cyan(first[2]) == (n_rows + 1) + 2
+    assert all(cyan(ax) == 0 for ax in images(svs))              # no grid for a voxel
 
-    with_swi = {**base, "swi": _map(900.0), "swi_minip": _map(800.0)}
-    assert panels(render_mrsi_megre(with_swi, g, "t"))[-1] == "SWI minIP"
-    assert panels(render_mrsi_swi(with_swi, g, "t")) == ["SWI minIP"]
-    # plain SWI stands in when the minIP was not written
-    only_swi = {**base, "swi": _map(900.0)}
-    assert panels(render_mrsi_megre(only_swi, g, "t"))[-1] == "SWI"
 
-
-def test_browser_lists_the_swi_grid_figure(tmp_path):
+def test_browser_lists_the_mrsi_megre_figure(tmp_path):
     from mrsi_pipeline.web.discovery import MRSI_THUMBS, scan_figures
 
     figs = tmp_path / "25364_figures"
     figs.mkdir()
-    for suffix in ("megre_grid", "swi_grid"):
-        (figs / f"testcsi25_4_{suffix}.png").write_bytes(b"png")
+    (figs / "testcsi25_4_megre.png").write_bytes(b"png")
+    (figs / "25364_svs15_megre.png").write_bytes(b"png")        # a voxel's, not the scan's
     found = scan_figures(tmp_path, "25364_figures", "testcsi25_4")
-    assert set(found) == {"megre_grid", "swi_grid"}
-    assert "swi_grid" in MRSI_THUMBS
+    assert set(found) == {"megre"} and found["megre"].name == "testcsi25_4_megre.png"
+    assert "megre" in MRSI_THUMBS

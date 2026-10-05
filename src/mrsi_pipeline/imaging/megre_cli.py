@@ -7,8 +7,8 @@ every single-voxel box and MRSI region, with figures.
 Computes the maps once (``<study>_megre/``, NIfTI; ``--force`` recomputes), then
 writes ``<study>_megre_svs.csv`` and ``<scan>_megre_subvoxels.csv``, merges the
 columns into ``<study>_svs_results.csv`` and the regional tables, and draws
-``<exam>_figures/<exam>_svs<N>_megre.png``, ``<scan>_megre_grid.png`` and
-``<scan>_swi_grid.png``.
+``<exam>_figures/<exam>_svs<N>_megre.png`` and ``<scan>_megre.png`` (the same
+layout, with the MRSI grid).
 A study without a multi-echo GRE (testcsi41-53) is reported and skipped.
 """
 
@@ -112,7 +112,7 @@ def _figures(out_root, staged, study, maps, svs_geoms, scans) -> None:
         import matplotlib.pyplot as plt
         from .inbox import SAMPLE_MM, sample_values_at
         from .megre import load_nifti_volume
-        from .megre_fig import render_mrsi_megre, render_mrsi_swi, render_svs_megre
+        from .megre_fig import render_mrsi_megre, render_svs_megre
         from .render import figures_dir
         from ..segmentation.project import box_offsets
 
@@ -124,34 +124,35 @@ def _figures(out_root, staged, study, maps, svs_geoms, scans) -> None:
         if (d / "swi_minip.nii.gz").is_file():
             maps = {**maps, "swi_minip": load_nifti_volume(d / "swi_minip.nii.gz")}
         fov = 3.0 * max(float(max(g.press_size)) for g in svs_geoms.values()) if svs_geoms else None
+        def dark_threshold(g):
+            """cpb-mrs SWI dark-spot threshold from the box's own SWI values."""
+            if "swi" not in maps:
+                return None
+            v = sample_values_at(maps["swi"], g.press_center, box_offsets(
+                np.asarray(g.row_dir), np.asarray(g.col_dir), np.asarray(g.normal),
+                tuple(float(s) for s in g.press_size), SAMPLE_MM))
+            v = v[np.isfinite(v)]
+            if not v.size:
+                return None
+            med = np.median(v)
+            return med - 2.5 * 1.4826 * np.median(np.abs(v - med))
+
         for ident, g in svs_geoms.items():
-            thr = None
-            if "swi" in maps:
-                v = sample_values_at(maps["swi"], g.press_center, box_offsets(
-                    np.asarray(g.row_dir), np.asarray(g.col_dir), np.asarray(g.normal),
-                    tuple(float(s) for s in g.press_size), SAMPLE_MM))
-                v = v[np.isfinite(v)]
-                if v.size:
-                    med = np.median(v)
-                    thr = med - 2.5 * 1.4826 * np.median(np.abs(v - med))
             fig = render_svs_megre(maps, t1, g, f"{study} svs{ident} — {g.series_desc}",
-                                   fov=fov, swi_threshold=thr)
+                                   fov=fov, swi_threshold=dark_threshold(g))
             path = figs / f"{prefix}_svs{ident}_megre.png"
             fig.savefig(path, dpi=130)
             plt.close(fig)
             print(f"wrote {path}", file=sys.stderr)
+        # An MRSI scan in the single-voxel layout, with its grid (RH, 2026-10-05:
+        # replaces <scan>_megre_grid.png and <scan>_swi_grid.png).
         for scan, g in scans.items():
-            fig = render_mrsi_megre(maps, g, f"{scan} — {g.series_desc}")
-            path = figs / f"{scan}_megre_grid.png"
+            fig = render_mrsi_megre(maps, t1, g, f"{scan} — {g.series_desc}",
+                                    swi_threshold=dark_threshold(g))
+            path = figs / f"{scan}_megre.png"
             fig.savefig(path, dpi=130)
             plt.close(fig)
             print(f"wrote {path}", file=sys.stderr)
-            fig = render_mrsi_swi(maps, g, f"{scan} — {g.series_desc}")
-            if fig is not None:
-                path = figs / f"{scan}_swi_grid.png"
-                fig.savefig(path, dpi=130)
-                plt.close(fig)
-                print(f"wrote {path}", file=sys.stderr)
     except Exception as exc:  # noqa: BLE001 -- the measurements are the deliverable
         print(f"# megre figures skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
 

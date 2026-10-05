@@ -3,10 +3,9 @@
 * :func:`render_svs_megre`: one single voxel, cpb-mrs style. Rows T1 / R2* / QSM /
   SWI minIP, columns the three box-frame planes through the box centre, the box in
   yellow, SWI dark spots (cpb-mrs threshold) marked inside the box.
-* :func:`render_mrsi_megre`: an MRSI scan's analysed grid and PRESS box on R2*,
-  QSM and (when present) SWI minIP in the MRSI plane (panel D's geometry with a
-  map underneath).
-* :func:`render_mrsi_swi`: the same grid on SWI minIP alone, for the browser.
+* :func:`render_mrsi_megre`: an MRSI scan in the same layout, through the PRESS
+  box's three planes, with the analysed grid drawn over every map (cells in the
+  MRSI plane, cell boundaries across the slab in the other two).
 """
 
 from __future__ import annotations
@@ -14,7 +13,7 @@ from __future__ import annotations
 import numpy as np
 
 from .dicom import Volume
-from .grid import draw_polygons, press_polygon, subvoxel_polygons
+from .grid import draw_polygons, subvoxel_polygons
 from .reslice import sample_plane
 
 #: Display range per map: (colormap, vmin, vmax, colorbar label).
@@ -64,15 +63,43 @@ def _show(ax, vol: Volume, center, u, v, fov, key, px=240, window=None):
     return pl, im
 
 
-def render_svs_megre(maps: dict[str, Volume], t1: Volume | None, geom, title: str,
-                     fov: float | None = None, swi_threshold: float | None = None):
-    """One single voxel across T1 / R2* / QSM / SWI minIP, three box-frame planes."""
+def _grid_overlay(ax, geom, pl, j) -> None:
+    """The analysed MRSI grid in box-frame plane ``j`` (0 row×col, 1 row×normal,
+    2 col×normal): the sub-voxel cells in-plane, and in the two through-slice
+    planes the cell boundaries spanning the slab."""
+    if j == 0:
+        draw_polygons(ax, subvoxel_polygons(geom, pl), lw=0.4, alpha=0.7)
+        return
+    r, c, n = (np.asarray(v, float) for v in (geom.row_dir, geom.col_dir, geom.normal))
+    centre = np.asarray(geom.center, float)
+    off = np.asarray(geom.press_center, float) - centre   # the plane sits at the box centre
+    vx, vy = geom.voxel_size
+    idx = geom.analyzed_indices()
+    ci = geom.center_index
+    if j == 1:        # row × normal: boundaries along row, at the box centre's column
+        axis, step, cells, across = r, vx, sorted({ix for ix, _ in idx}), c * float(off @ c)
+    else:             # col × normal: boundaries along col, at the box centre's row
+        axis, step, cells, across = c, vy, sorted({iy for _, iy in idx}), r * float(off @ r)
+    edges = [((k - ci) - 0.5) * step for k in cells] + [((cells[-1] - ci) + 0.5) * step]
+    half = float(geom.slice_thickness) / 2.0
+    base = centre + across
+    for e in edges:
+        uv = pl.world_to_pixel(np.array([base + axis * e - n * half, base + axis * e + n * half]))
+        ax.plot(uv[:, 0], uv[:, 1], color="cyan", lw=0.4, alpha=0.7)
+    for z in (-half, half):
+        uv = pl.world_to_pixel(np.array([base + axis * edges[0] + n * z,
+                                         base + axis * edges[-1] + n * z]))
+        ax.plot(uv[:, 0], uv[:, 1], color="cyan", lw=0.4, alpha=0.7)
+
+
+def _render_box_megre(maps, t1, geom, title, fov, swi_threshold, grid: bool):
+    """T1 / R2* / QSM / SWI minIP across the three box-frame planes, box in yellow,
+    SWI dark spots in the box; with ``grid`` the analysed MRSI grid on top."""
     import matplotlib.pyplot as plt
     from matplotlib.patches import Rectangle
 
     rows = [k for k in ("t1", "r2star", "qsm", "swi_minip")
             if (k == "t1" and t1 is not None) or k in maps]
-    fov = fov or 3.0 * float(max(geom.press_size))
     fig, axes = plt.subplots(len(rows), 3, figsize=(7.2, 2.3 * len(rows)),
                              layout="constrained", squeeze=False)
     center = np.asarray(geom.press_center, float)
@@ -91,6 +118,8 @@ def render_svs_megre(maps: dict[str, Volume], t1: Volume | None, geom, title: st
             vol = t1 if k == "t1" else maps[k]
             pl, im = _show(ax, vol, center, u, v, fov, k,
                            window=t1_win if k == "t1" else None)
+            if grid:
+                _grid_overlay(ax, geom, pl, j)
             ax.add_patch(Rectangle((-su / 2, -sv / 2), su, sv, fill=False, color="#ffd000", lw=1.4))
             if key == "swi_minip" and swi_threshold is not None and "swi" in maps:
                 sw = sample_plane(maps["swi"], center, u, v, fov, fov, 240, 240, order=1)
@@ -110,66 +139,17 @@ def render_svs_megre(maps: dict[str, Volume], t1: Volume | None, geom, title: st
     return fig
 
 
-def _mrsi_swi_key(maps) -> str | None:
-    """SWI minIP if present, else plain SWI, else ``None``.
-
-    The minIP projects along the GRE's slice axis, so it is exact only in a plane
-    parallel to the GRE slices; the MRSI plane is axial or near it (ACPC tilts of
-    ~13°), so the minIP is used there and labelled as such.
-    """
-    return next((k for k in ("swi_minip", "swi") if k in maps), None)
+def render_svs_megre(maps: dict[str, Volume], t1: Volume | None, geom, title: str,
+                     fov: float | None = None, swi_threshold: float | None = None):
+    """One single voxel across T1 / R2* / QSM / SWI minIP, three box-frame planes."""
+    fov = fov or 3.0 * float(max(geom.press_size))
+    return _render_box_megre(maps, t1, geom, title, fov, swi_threshold, grid=False)
 
 
-def _mrsi_panel(fig, ax, maps, key, geom, fov, px) -> None:
-    """One map in the MRSI plane with the analysed grid and the PRESS box."""
-    u, v = np.asarray(geom.row_dir, float), -np.asarray(geom.col_dir, float)
-    pl = sample_plane(maps[key], geom.center, u, v, fov, fov, px, px)
-    pp = press_polygon(geom, pl)
-    need = 2.0 * float(np.abs(pp).max()) + 16.0
-    if need > fov:
-        pl = sample_plane(maps[key], geom.center, u, v, need, need, px, px)
-    img = np.asarray(pl.image, float)
-    cmap, lo, hi, label = STYLE[key]
-    if lo is None:                       # SWI: window on the brain's own range
-        finite = img[np.isfinite(img) & (img != 0)]
-        lo, hi = (np.percentile(finite, [1, 99]) if finite.size else (0, 1))
-    im = ax.imshow(img, cmap=cmap, vmin=lo, vmax=hi, origin="lower",
-                   extent=pl.extent, interpolation="nearest")
-    draw_polygons(ax, subvoxel_polygons(geom, pl), lw=0.4, alpha=0.7)
-    press = press_polygon(geom, pl)
-    press = np.vstack([press, press[:1]])
-    ax.plot(press[:, 0], press[:, 1], color="#ffd000", lw=1.8)
-    ax.set_xticks([]), ax.set_yticks([])
-    ax.set_title(label, fontsize=9)
-    fig.colorbar(im, ax=ax, fraction=0.046, pad=0.02)
-
-
-def render_mrsi_megre(maps: dict[str, Volume], geom, title: str, fov: float = 100.0,
-                      px: int = 400):
-    """The analysed grid and PRESS box on R2*, QSM and SWI minIP in the MRSI plane."""
-    import matplotlib.pyplot as plt
-
-    keys = [k for k in ("r2star", "qsm") if k in maps]
-    swi = _mrsi_swi_key(maps)
-    if swi:
-        keys.append(swi)
-    fig, axes = plt.subplots(1, len(keys), figsize=(5.4 * len(keys), 5.2),
-                             layout="constrained", squeeze=False)
-    for ax, key in zip(axes[0], keys):
-        _mrsi_panel(fig, ax, maps, key, geom, fov, px)
-    fig.suptitle(title, fontsize=10)
-    return fig
-
-
-def render_mrsi_swi(maps: dict[str, Volume], geom, title: str, fov: float = 100.0,
-                    px: int = 400):
-    """The analysed grid and PRESS box on SWI minIP alone; ``None`` without SWI."""
-    import matplotlib.pyplot as plt
-
-    key = _mrsi_swi_key(maps)
-    if key is None:
-        return None
-    fig, ax = plt.subplots(figsize=(5.6, 5.2), layout="constrained")
-    _mrsi_panel(fig, ax, maps, key, geom, fov, px)
-    fig.suptitle(title, fontsize=10)
-    return fig
+def render_mrsi_megre(maps: dict[str, Volume], t1: Volume | None, geom, title: str,
+                      fov: float | None = None, swi_threshold: float | None = None):
+    """An MRSI scan in the single-voxel layout, with the analysed grid: T1 / R2* /
+    QSM / SWI minIP across the PRESS box's three planes, box in yellow, grid in
+    cyan. The default field of view is twice the box's larger in-plane side."""
+    fov = fov or 2.0 * float(max(geom.press_size[0], geom.press_size[1]))
+    return _render_box_megre(maps, t1, geom, title, fov, swi_threshold, grid=True)
