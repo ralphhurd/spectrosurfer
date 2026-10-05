@@ -125,8 +125,9 @@ def test_mrsi_acquisitions_lists_duplicate_series_separately(tmp_path):
 
 
 def test_flywheel_acquisitions_list_only_mrsi_by_label(tmp_path):
-    """A Flywheel dump has no header to read without extracting, so MRSI/SVS is
-    split by the CNI acquisition-folder name: 'MRSI ...' kept, 'SV ...' dropped."""
+    """When the zipped P-file header cannot be read (these fakes have none), MRSI/
+    SVS is split by the CNI acquisition-folder name: 'MRSI ...' kept, 'SV ...'
+    dropped."""
     from mrsi_pipeline.io.sources import mrsi_acquisitions
 
     exam = 25838
@@ -142,6 +143,42 @@ def test_flywheel_acquisitions_list_only_mrsi_by_label(tmp_path):
         _write_pfile_zip(ed / label / f"{exam}_{series}_1_pfile.7.zip", exam, series)
 
     assert mrsi_acquisitions(ed) == [("4", 4), ("6", 6), ("8", 8)]  # SV 9/15 dropped
+
+
+def test_flywheel_acquisitions_split_by_the_header_matrix(tmp_path, monkeypatch):
+    """Subcortical CNI studies name acquisitions by protocol and voxel, not
+    'MRSI'/'SV': R_Subcort_sLASER_30 is the grid, _C13/_R13/_SVS are voxels. The
+    label cannot tell them apart, so the matrix read from each zip's header
+    decides; it listed five single voxels under "Series to fit" for testcsi53."""
+    from mrsi_pipeline.io import sources
+    from mrsi_pipeline.io.sources import mrsi_acquisitions
+
+    exam = 32599
+    ed = tmp_path / "spectrowips" / "testcsi53" / str(exam)
+    acqs = {5: "R_Subcort_sLASER_30", 6: "R_Subcort_sLASER_30_SVS",
+            7: "R_Subcort_sLASER_30_C13", 9: "R_Subcort_sLASER_30_R13",
+            11: "R_Subcort_sLASER_30_R13_1", 12: "R_Subcort_sLASER_30_R13_1"}
+    for series, label in acqs.items():
+        _write_pfile_zip(ed / label / f"{exam}_{series}_1_pfile.7.zip", exam, series)
+    monkeypatch.setattr(sources, "_zip_pfile_matrix",
+                        lambda z: (16, 16) if z.name.startswith(f"{exam}_5_") else (1, 1))
+
+    assert mrsi_acquisitions(ed) == [("5", 5)]
+
+
+_TESTCSI53 = Path("/Users/ralphh/Desktop/MRS_data/cni/spectrowips/testcsi53")
+
+
+@pytest.mark.skipif(not _TESTCSI53.is_dir(), reason="testcsi53 Flywheel data absent")
+def test_flywheel_header_is_read_from_the_zip_without_extracting():
+    """The real dump: only series 5 is a 16x16 grid; 6-12 are single voxels."""
+    from mrsi_pipeline.io.sources import _zip_pfile_matrix, mrsi_acquisitions
+
+    zips = sorted((_TESTCSI53 / "32599").rglob("*_pfile.7.zip"))
+    matrices = {z.name.split("_")[1]: _zip_pfile_matrix(z) for z in zips}
+    assert matrices.pop("5") == (16, 16)
+    assert set(matrices.values()) == {(1, 1)}
+    assert mrsi_acquisitions(_TESTCSI53) == [("5", 5)]
 
 
 def test_base_scan_id_is_series_less_for_a_standard_study(tmp_path):

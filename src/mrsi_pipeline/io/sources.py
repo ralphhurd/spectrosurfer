@@ -359,16 +359,68 @@ def detect_study(root: str | Path) -> StudyInfo:
     return StudyInfo("unknown", None, root.name, 0)
 
 
+#: Bytes of a P-file read for its header: GE headers are well under this.
+_PFILE_HEADER_BYTES = 1 << 20
+
+
+def _zip_pfile_matrix(zip_path: Path) -> tuple[int, int] | None:
+    """The acquisition matrix ``(xcsi, ycsi)`` of a Flywheel ``*_pfile.7.zip``.
+
+    Streams only the first megabyte of the (usually gzipped) P-file inside the
+    zip into a temporary file and reads the header from that, so a ~200 MB MRSI
+    costs a fraction of a second and nothing is extracted. ``None`` when the
+    header cannot be read (no ``imaging`` extra, unexpected layout).
+    """
+    import gzip
+    import os
+    import tempfile
+    import zipfile
+
+    try:
+        from ..imaging.pfile import _read_header
+
+        with zipfile.ZipFile(zip_path) as zf:
+            members = [n for n in zf.namelist() if n.endswith((".7", ".7.gz"))]
+            if not members:
+                return None
+            with zf.open(members[0]) as fh:
+                src = gzip.GzipFile(fileobj=fh) if members[0].endswith(".gz") else fh
+                head = src.read(_PFILE_HEADER_BYTES)
+        fd, tmp = tempfile.mkstemp(suffix=".7")
+        try:
+            with os.fdopen(fd, "wb") as out:
+                out.write(head)
+            h = _read_header(tmp)
+            return int(h.rhr_xcsi), int(h.rhr_ycsi)
+        finally:
+            os.unlink(tmp)
+    except Exception:
+        return None
+
+
+def _flywheel_is_single_voxel(zip_path: Path) -> bool:
+    """MRSI/SVS split for a Flywheel P-file: the header's matrix, else the label.
+
+    ⚠️ The label alone is not enough. CNI's cortical studies label acquisitions
+    ``MRSI …`` / ``SV …``, but the subcortical ones are named by protocol and
+    voxel (``R_Subcort_sLASER_30`` is the grid, ``R_Subcort_sLASER_30_C13`` a
+    voxel), so testcsi53 listed five single voxels under "Series to fit".
+    """
+    matrix = _zip_pfile_matrix(zip_path)
+    if matrix is not None:
+        return matrix == (1, 1)
+    return _looks_single_voxel(zip_path.parent.name)
+
+
 def _looks_single_voxel(acq_label: str) -> bool:
     """Best-effort MRSI/SVS split from a Flywheel acquisition folder name.
 
-    A Flywheel dump has no canonical layout to read the P-file header from without
-    extracting, so the "Series to fit" list can't cheaply call ``is_single_voxel``
-    there (as it does for standard/scanner sources). CNI labels its acquisitions —
-    ``MRSI Cortical sLASER 30`` vs ``SV PCC sLASER 30`` — so classify by name.
-    Excludes clear single-voxel labels UNLESS the label also says MRSI/CSI; an
-    uninformative label is kept (better to show a real MRSI than hide it). The run
-    stages and re-checks with the header, so a miss here is only cosmetic.
+    The fallback when the P-file header cannot be read
+    (:func:`_flywheel_is_single_voxel` reads it first). CNI's cortical studies
+    label acquisitions ``MRSI Cortical sLASER 30`` vs ``SV PCC sLASER 30``, so
+    classify by name. Excludes clear single-voxel labels UNLESS the label also
+    says MRSI/CSI; an uninformative label is kept (better to show a real MRSI
+    than hide it). The run stages and re-checks with the header.
     """
     up = acq_label.upper()
     if "MRSI" in up or "CSI" in up:
@@ -419,8 +471,8 @@ def mrsi_acquisitions(root: str | Path) -> list[tuple[str, int]]:
 
     * **standard/staged** → the canonical ``*pfile.7/`` dirs (:func:`mrsi_pfiles`).
     * **scanner_export** → each raw ``P*.7`` header, MRSI only, ``_{n}`` by order.
-    * **flywheel** → the ``<exam>_<series>_<n>_pfile.7.zip`` names (SVS/MRSI split
-      is finalised when the run stages, so every series is listed here).
+    * **flywheel** → the ``<exam>_<series>_<n>_pfile.7.zip`` names, single voxels
+      dropped by the header streamed from each zip (label fallback).
     """
     root = Path(root).expanduser()
     if not root.is_dir():
@@ -442,7 +494,7 @@ def mrsi_acquisitions(root: str | Path) -> list[tuple[str, int]]:
         seen = []
         for z in sorted(exam_dir.rglob("*_pfile.7.zip"), key=lambda p: p.name):
             m = _PFILE_ZIP.match(z.name)
-            if m and not _looks_single_voxel(z.parent.name):
+            if m and not _flywheel_is_single_voxel(z):
                 seen.append((int(m.group(2)), int(m.group(3))))
         return list(zip(_idents(seen), (s for s, _ in seen)))
 

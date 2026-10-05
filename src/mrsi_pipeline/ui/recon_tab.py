@@ -162,6 +162,7 @@ class ReconTab(QWidget):
     def _inputs_box(self) -> QGroupBox:
         box = QGroupBox("Inputs")
         form = QFormLayout(box)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
 
         self.data_dir_edit = QLineEdit()
         browse = QPushButton("Browse…")
@@ -438,6 +439,7 @@ class ReconTab(QWidget):
     def _fit_box(self) -> QGroupBox:
         box = QGroupBox("Fitting")
         form = QFormLayout(box)
+        form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
 
         self.basis_edit = QLineEdit()
         self.basis_edit.setPlaceholderText("default TE30 sLASER basis")

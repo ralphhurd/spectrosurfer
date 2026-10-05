@@ -214,11 +214,11 @@ def save_all(result: FigureResult, out_dir: str | Path, geom: MRSIGeometry, *,
     tag = scan_id or exam
     pre = f"{tag}_" if tag else ""  # e.g. "testcsi30_8_panelA.png", "32599_panelA.png"
 
-    result.figA.savefig(out / f"{pre}panelA.png", dpi=dpi)
+    result.figA.savefig(out / f"{pre}panelA.png", dpi=dpi, bbox_inches="tight", pad_inches=0.05)
     result.figD.savefig(out / f"{pre}panelD.png", dpi=dpi)
     written += [out / f"{pre}panelA.png", out / f"{pre}panelD.png"]
     if result.figB is not None:
-        result.figB.savefig(out / f"{pre}panelB.png", dpi=dpi)
+        result.figB.savefig(out / f"{pre}panelB.png", dpi=dpi, bbox_inches="tight", pad_inches=0.05)
         written.append(out / f"{pre}panelB.png")
     if result.figE is not None:
         result.figE.savefig(out / f"{pre}panelE.png", dpi=dpi)

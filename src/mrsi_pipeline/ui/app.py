@@ -80,6 +80,7 @@ class MainWindow(QWidget):
         # Inputs
         in_box = QGroupBox("Inputs")
         in_form = QFormLayout(in_box)
+        in_form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         self.data_dir_edit = QLineEdit()
         browse = QPushButton("Browse…")
         browse.clicked.connect(self._browse_data_dir)

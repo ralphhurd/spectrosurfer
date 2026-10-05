@@ -161,9 +161,9 @@ odd number — 9×9 for the 5 mm ACPC case, 9×11 for the 4.375 mm 140-FOV case.
 
 | Control | Effect |
 |---|---|
-| **Window / Level** sliders | Live grayscale adjustment on all panels; **Auto** restores the default. |
-| **Show voxel grid outlines in D** | Toggle the native full grid (9×9 or 9×11). |
-| **Show color-coded 3×3 boxes in D** | Toggle the 9 macro boxes + labels independently. Toggling re-renders quickly and stays on the current panel. |
+| **T1 level / T1 window** sliders (in Render options) | Live grayscale adjustment on all panels; **Auto** restores the default. |
+| **Grid outlines in D** | Toggle the native full grid (9×9 or 9×11). On by default. |
+| **3×3 boxes in D** | Toggle the 9 colour-coded macro boxes + labels independently. **Off by default.** Toggling re-renders quickly and stays on the current panel. |
 | **Brain-mask fraction** | Threshold (fraction of the magnitude's 95th percentile) hiding out-of-brain phase in Panel B. `0` disables. |
 | **Phase range ±Hz** | LUT range for Panel B (default 219). |
 | **Oblique / Orthogonal FOV** | Display fields of view (mm) for D and A/B. |

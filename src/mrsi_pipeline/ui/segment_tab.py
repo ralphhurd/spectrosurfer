@@ -112,6 +112,7 @@ class SegmentTab(QWidget):
     def _inputs_box(self) -> QGroupBox:
         box = QGroupBox("Inputs")
         form = QFormLayout(box)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
 
         self.data_dir_edit = QLineEdit()
         browse = QPushButton("Browse…")
@@ -146,6 +147,7 @@ class SegmentTab(QWidget):
     def _segment_box(self) -> QGroupBox:
         box = QGroupBox("Segmentation (skipped when a labelled volume is given)")
         form = QFormLayout(box)
+        form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
 
         self.fastsurfer_edit = QLineEdit()
         self.fastsurfer_edit.setPlaceholderText(

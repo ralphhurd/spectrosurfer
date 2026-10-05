@@ -77,3 +77,40 @@ def test_imaging_tab_render(qtbot):
     assert tab.fig_tabs.tabText(3) == "Phase stats"
     assert tab.export_btn.isEnabled()
     assert tab._result.stats is not None and len(tab._result.stats) > 0
+
+
+def test_figures_defaults_and_compact_controls(qtbot):
+    """The 3x3 boxes default off (RH, 2026-10-05), and window/level lives in the
+    Render options box rather than a group of its own."""
+    pytest.importorskip("matplotlib")
+    from PySide6.QtWidgets import QGroupBox
+
+    from mrsi_pipeline.ui.imaging_tab import ImagingTab
+
+    tab = ImagingTab()
+    qtbot.addWidget(tab)
+    assert tab.macro_check.isChecked() is False
+    assert tab.subvox_check.isChecked() is True
+    titles = [b.title() for b in tab.findChildren(QGroupBox)]
+    assert titles == ["Inputs (data directory + exam number)", "Render options"]
+
+
+def test_a_base_named_fit_finds_its_pfile_from_its_manifest(qtbot, tmp_path):
+    """A fit named by the bare base (testcsi53, no series ident) used to fall back
+    to the Recon tab's first ticked series and draw a single voxel's box in panel
+    A. Its recon manifest names the P-file it was made from."""
+    import json
+
+    from mrsi_pipeline.ui.imaging_tab import ImagingTab
+
+    root = tmp_path / "out"
+    root.mkdir()
+    (root / "testcsi53_recon_manifest.json").write_text(
+        json.dumps({"pfile": "/somewhere/else/32599_5_1_pfile.7/P88064.7"}))
+    staged = [("5", tmp_path / "32599_5_1_pfile.7" / "P88064.7"),
+              ("7", tmp_path / "32599_7_1_pfile.7" / "P90000.7")]
+    tab = ImagingTab()
+    qtbot.addWidget(tab)
+    tab.output_root_getter = lambda: root
+    assert tab._manifest_pfile("testcsi53", staged) == staged[0][1]
+    assert tab._manifest_pfile("testcsi99", staged) is None      # no manifest

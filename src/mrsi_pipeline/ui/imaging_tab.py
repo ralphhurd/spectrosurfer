@@ -111,12 +111,13 @@ class ImagingTab(QWidget):
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
 
+        # Inputs and Render options side by side, window/level folded into the
+        # options: stacked, the controls took ~600 px and the panel page's
+        # minimum then forced the whole window taller after Render panels.
         top = QHBoxLayout()
         top.addWidget(self._inputs_box(), stretch=1)
         top.addWidget(self._options_box(), stretch=1)
         root.addLayout(top)
-
-        root.addWidget(self._window_level_box())
 
         actions = QHBoxLayout()
         self.render_btn = QPushButton("Render panels")
@@ -136,6 +137,7 @@ class ImagingTab(QWidget):
     def _inputs_box(self) -> QGroupBox:
         box = QGroupBox("Inputs (data directory + exam number)")
         form = QFormLayout(box)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         self.dir_edit = QLineEdit()
         browse = QPushButton("Browse…")
         browse.clicked.connect(self._browse_dir)
@@ -166,8 +168,14 @@ class ImagingTab(QWidget):
         form.addRow(discover)
         self.t1_label = QLabel("T1: —")
         self.pfile_label = QLabel("P-file: —")
-        form.addRow(self.t1_label)
-        form.addRow(self.pfile_label)
+        found = QHBoxLayout()
+        found.setContentsMargins(0, 0, 0, 0)
+        found.addWidget(self.t1_label)
+        found.addSpacing(16)
+        found.addWidget(self.pfile_label, stretch=1)
+        found_w = QWidget()
+        found_w.setLayout(found)
+        form.addRow(found_w)
         self.phase_combo = QComboBox()
         form.addRow("Phase series", self.phase_combo)
         return box
@@ -175,6 +183,7 @@ class ImagingTab(QWidget):
     def _options_box(self) -> QGroupBox:
         box = QGroupBox("Render options")
         of = QFormLayout(box)
+        of.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
         self.mask_spin = self._spin(0.08, 0.0, 1.0, 0.01)
         self.phase_range_spin = self._spin(219, 1, 1000, 1)
         self.fov_obl_spin = self._spin(100, 20, 300, 5)
@@ -182,26 +191,48 @@ class ImagingTab(QWidget):
         self.ab_plane_combo = QComboBox()
         self.ab_plane_combo.addItem("MRSI plane", "oblique")  # default
         self.ab_plane_combo.addItem("Axial (native)", "axial")
-        self.subvox_check = QCheckBox("Show voxel grid outlines in D")
+        self.subvox_check = QCheckBox("Grid outlines in D")
+        self.subvox_check.setToolTip("Show the voxel grid outlines in panel D.")
         self.subvox_check.setChecked(True)
-        self.macro_check = QCheckBox("Show color-coded 3×3 boxes in D")
-        self.macro_check.setChecked(True)
-        of.addRow("Brain-mask fraction", self.mask_spin)
-        of.addRow("Phase range ±Hz", self.phase_range_spin)
-        of.addRow("Oblique FOV (mm)", self.fov_obl_spin)
-        of.addRow("Orthogonal FOV (mm)", self.fov_ort_spin)
+        self.macro_check = QCheckBox("3×3 boxes in D")
+        self.macro_check.setToolTip("Show the colour-coded 3×3 macro boxes in panel D.")
+        self.macro_check.setChecked(False)   # off by default (RH, 2026-10-05)
+        of.addRow("Brain-mask fraction", self._pair(self.mask_spin, "Phase range ±Hz",
+                                                    self.phase_range_spin))
+        of.addRow("FOV oblique (mm)", self._pair(self.fov_obl_spin, "orthogonal (mm)",
+                                                 self.fov_ort_spin))
         of.addRow("A/B second view", self.ab_plane_combo)
-        of.addRow(self.subvox_check)
-        of.addRow(self.macro_check)
+        checks = QHBoxLayout()
+        checks.setContentsMargins(0, 0, 0, 0)
+        checks.addWidget(self.subvox_check)
+        checks.addWidget(self.macro_check)
+        checks.addStretch(1)
+        checks_w = QWidget()
+        checks_w.setLayout(checks)
+        of.addRow(checks_w)
+        self._window_level_rows(of)
         # Display toggles re-render fast from cached volumes.
         self.subvox_check.toggled.connect(self._on_display_toggle)
         self.macro_check.toggled.connect(self._on_display_toggle)
         self.ab_plane_combo.currentIndexChanged.connect(self._on_display_toggle)
         return box
 
-    def _window_level_box(self) -> QGroupBox:
-        box = QGroupBox("Display window / level (live)")
-        h = QHBoxLayout(box)
+    @staticmethod
+    def _pair(first, label, second) -> QWidget:
+        """Two fields on one form row: ``first  label second``."""
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(first)
+        row.addSpacing(12)
+        row.addWidget(QLabel(label))
+        row.addWidget(second)
+        row.addStretch(1)
+        w = QWidget()
+        w.setLayout(row)
+        return w
+
+    def _window_level_rows(self, form: QFormLayout) -> None:
+        """Live T1 window/level, as two rows of the Render options form."""
         self.level_slider = QSlider(Qt.Horizontal)
         self.window_slider = QSlider(Qt.Horizontal)
         for s in (self.level_slider, self.window_slider):
@@ -209,17 +240,26 @@ class ImagingTab(QWidget):
             s.valueChanged.connect(self._apply_window)
         self.level_val = QLabel("—")
         self.window_val = QLabel("—")
+        for v in (self.level_val, self.window_val):
+            v.setMinimumWidth(44)
         auto = QPushButton("Auto")
+        auto.setToolTip("Restore the default T1 window (white at 1.55 × white matter).")
         auto.clicked.connect(self._reset_window)
-        h.addWidget(QLabel("Level"))
-        h.addWidget(self.level_slider, stretch=2)
-        h.addWidget(self.level_val)
-        h.addSpacing(12)
-        h.addWidget(QLabel("Window"))
-        h.addWidget(self.window_slider, stretch=2)
-        h.addWidget(self.window_val)
-        h.addWidget(auto)
-        return box
+        # The Window row carries Auto; the Level row an equal blank, so the two
+        # sliders line up.
+        pad = QWidget()
+        pad.setFixedWidth(auto.sizeHint().width())
+        for label, slider, val, extra in (("Level", self.level_slider, self.level_val, pad),
+                                          ("Window", self.window_slider, self.window_val, auto)):
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.addWidget(slider, stretch=1)
+            row.addWidget(val)
+            row.addWidget(extra)
+            w = QWidget()
+            w.setLayout(row)
+            w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+            form.addRow(f"T1 {label.lower()} (live)", w)
 
     @staticmethod
     def _spin(value, lo, hi, step) -> QDoubleSpinBox:
@@ -306,11 +346,30 @@ class ImagingTab(QWidget):
             return None
         from ..io.sources import staged_mrsi_pfiles
 
-        for ident, pfile in staged_mrsi_pfiles(staged):
+        staged_pfiles = staged_mrsi_pfiles(staged)
+        for ident, pfile in staged_pfiles:
             if (self._selected_scan_id == ident
                     or self._selected_scan_id.endswith(f"_{ident}")):
                 return pfile
-        return None
+        # ⚠️ A fit named by the bare base (``testcsi53``, from before scan ids
+        # carried the series) has no ident to match. Falling through to the Recon
+        # tab's first ticked series drew a single voxel's box in panel A, so ask
+        # the fit itself: its recon manifest records the P-file it was made from.
+        return self._manifest_pfile(self._selected_scan_id, staged_pfiles)
+
+    def _manifest_pfile(self, scan_id, staged_pfiles):
+        """The staged MRSI P-file a fit's recon manifest names, matched by file name."""
+        import json
+
+        root = self.output_root_getter() if self.output_root_getter else None
+        manifest = Path(root) / f"{scan_id}_recon_manifest.json" if root else None
+        if manifest is None or not manifest.is_file():
+            return None
+        try:
+            name = Path(json.loads(manifest.read_text()).get("pfile") or "").name
+        except (OSError, ValueError):
+            return None
+        return next((p for _, p in staged_pfiles if name and p.name == name), None)
 
     def discover(self):
         from ..imaging.discover import detect_exam, discover_exam_inputs
@@ -519,10 +578,7 @@ class ImagingTab(QWidget):
     # --- display ----------------------------------------------------------
 
     def _display(self, result):
-        from matplotlib.backends.backend_qtagg import (
-            FigureCanvasQTAgg,
-            NavigationToolbar2QT,
-        )
+        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 
         prev = (self.fig_tabs.tabText(self.fig_tabs.currentIndex())
                 if self.fig_tabs.count() else None)
@@ -538,8 +594,8 @@ class ImagingTab(QWidget):
             lay = QVBoxLayout(page)
             canvas = FigureCanvasQTAgg(fig)
             canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-            canvas.setMinimumSize(480, 360)
-            lay.addWidget(NavigationToolbar2QT(canvas, page))
+            canvas.setMinimumSize(360, 200)
+            lay.setContentsMargins(0, 0, 0, 0)
             lay.addWidget(canvas, stretch=1)
             self._canvases.append(canvas)
             self.fig_tabs.addTab(page, f"Panel {name}")
@@ -716,16 +772,13 @@ class ImagingTab(QWidget):
         self._ce_source = fig
         if fig is None:
             return None
-        from matplotlib.backends.backend_qtagg import (
-            FigureCanvasQTAgg,
-            NavigationToolbar2QT,
-        )
+        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
         page = QWidget()
         lay = QVBoxLayout(page)
         canvas = FigureCanvasQTAgg(fig)
         canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        canvas.setMinimumSize(480, 360)
-        lay.addWidget(NavigationToolbar2QT(canvas, page))
+        canvas.setMinimumSize(360, 200)
+        lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(canvas, stretch=1)
         return page
 

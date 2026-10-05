@@ -164,6 +164,19 @@ def _box_fitted_plane(t1: Volume, geom: MRSIGeometry, fov: float, px: int,
 
 # --- Panel A: prescription on sagittal + (axial | MRSI plane) --------------
 
+def _pair_views(fig, axes) -> None:
+    """Keep a two-view panel's images side by side, whatever the figure width.
+
+    Each image is square (equal aspect), so constrained layout centred it in its
+    own half and every extra inch of width became a gap between the two views --
+    wide in the GUI, and in an export made after viewing (the export saves the
+    figure the canvas has resized). Anchor them toward the middle instead.
+    """
+    axes[0].set_anchor("E")
+    axes[1].set_anchor("W")
+    fig.get_layout_engine().set(wspace=0.0, w_pad=0.02)
+
+
 def second_plane(vol: Volume, geom: MRSIGeometry, kind: str, fov: float, px: int) -> Plane:
     """The second view of panels A and B: the native axial, or the MRSI (prescribed) plane."""
     if kind == "oblique":
@@ -194,6 +207,7 @@ def render_panel_A(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
         _orientation_markers(ax, pl)
     axes[0].set_title("sagittal", fontsize=10)
     axes[1].set_title(_second_title(ab_plane), fontsize=10)
+    _pair_views(fig, axes)
     return fig, {"sagittal": sag, "second": second, "second_kind": ab_plane,
                  "window": win, "gray": grays}
 
@@ -238,7 +252,11 @@ def render_panel_B(t1: Volume, phase: Volume, geom: MRSIGeometry, *,
         _orientation_markers(ax, t1pl[key])
     axes[0].set_title("B  HOS phase map (Hz) — sagittal", fontsize=9)
     axes[1].set_title(_second_title(ab_plane), fontsize=9)
-    fig.colorbar(im, ax=axes, fraction=0.046, pad=0.02, label="Hz")
+    # The colour bar rides on the right-hand image (an inset just outside it), so
+    # it stays beside the pair instead of drifting to the figure edge.
+    cax = axes[1].inset_axes([1.03, 0.0, 0.045, 1.0])
+    fig.colorbar(im, cax=cax, label="Hz")
+    _pair_views(fig, axes)
     return fig, {"sagittal": phpl["sagittal"], "second": phpl["second"],
                  "second_kind": ab_plane, "t1_window": win,
                  "phase_range": phase_range, "gray": grays}

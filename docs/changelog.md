@@ -5,6 +5,32 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-10-05: GUI cleanup
+
+- **Series to fit no longer lists single voxels for protocol-named Flywheel
+  studies.** The MRSI/SVS split read only the acquisition folder name, which works
+  for CNI's cortical labels (`MRSI …` / `SV …`) but not the subcortical ones:
+  testcsi53 names its grid `R_Subcort_sLASER_30` and its voxels `…_SVS`, `…_C13`,
+  `…_R13`, so five single voxels were listed. The matrix is now read from each
+  zipped P-file's header (the first megabyte, streamed; nothing is extracted), with
+  the label as the fallback.
+- **Figures: panel A drew a single voxel's box** for a fit named by the bare base
+  (`testcsi53`), which has no series ident to match: it fell back to the Recon
+  tab's first ticked series, here a single voxel. The tab now asks the fit's recon
+  manifest for the P-file it was made from.
+- **Figures tab no longer stretches the window after Render panels.** The panel
+  pages' matplotlib toolbar is gone, window/level moved into Render options, and
+  paired settings share rows; the window's minimum height after rendering went
+  from 1076 to below the other tabs'. The 3×3 boxes in D are **off by default**.
+- **Panels A and B: the two views sit side by side.** Each square image was
+  centred in its own half of the figure, so the extra width -- large in the GUI,
+  and in an export made after viewing -- became a gap between sagittal and MRSI
+  plane. They are anchored to the middle now, panel B's colour bar rides on the
+  right-hand view, and both export with a tight bounding box.
+- **Form fields fill their rows** (Inputs on every tab). macOS's default kept the
+  Data directory boxes about 22 characters wide and squeezed the Recon tab's
+  source line (`flywheel · testcsi53 · exam 32599 · …`) into an unreadable sliver.
+
 ## Unreleased — 2026-09-29: collaborator feedback
 
 - **Study page laid out per series** (web). Each MRSI scan gets one line:
