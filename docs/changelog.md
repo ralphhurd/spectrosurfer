@@ -14,7 +14,9 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
   cells in the MRSI plane, the cell boundaries across the slab in the two
   through-slice planes. It replaces `<scan>_megre_grid.png` (R2* and QSM only)
   and the short-lived `<scan>_swi_grid.png`; the browser lists it as **megre**
-  and shows it in the scan's thumbnail row. Regenerated for testcsi25–40 from
+  and shows it in the scan's thumbnail row. Its SWI dark spots (red) use each
+  sub-voxel's own threshold, exactly as the regional `swi_dark_fraction` does,
+  rather than one threshold for the whole PRESS box. Regenerated for testcsi25–40 from
   the cached maps (the measured tables are byte-identical); the 80 old images
   are in `GUI_output/_backup_2026-10-05_megre_grid/`.
 - **One acquisition, one name.** testcsi53's one MRSI was fitted as

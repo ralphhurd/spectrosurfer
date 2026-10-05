@@ -82,9 +82,20 @@ cached maps after each run, and `mrsi-refresh` re-merges from the saved sub-voxe
   marked.
 - **`<scan>_megre.png`:** an MRSI scan in the single-voxel layout: rows T1 / R2* /
   QSM / SWI minIP | SWI, columns the PRESS box's three planes, the box in yellow,
-  SWI dark spots in the box, and the analysed grid in cyan (the cells in the MRSI
+  SWI dark spots in red, and the analysed grid in cyan (the cells in the MRSI
   plane, the cell boundaries across the slab in the two through-slice planes).
   It replaced `<scan>_megre_grid.png` and `<scan>_swi_grid.png` (2026-10-05).
+  The red is the regional tables' `swi_dark_fraction`, drawn: in each analysed
+  sub-voxel (voxel size × slab thickness), plain-SWI samples below that cell's
+  own median − 2.5 × 1.4826 × MAD. A structure that fills a cell, like the
+  pallidum, sets the cell's own median and is not marked; a single voxel's
+  figure uses its box's threshold, as its table does.
+- **SWI minIP**: a sliding minimum-intensity projection along the GRE slice axis
+  over 8 mm (5 slices of 1.6 mm), so veins, which run across slices, show as
+  continuous dark lines (Reichenbach et al., Radiology 1997;204:272–277; Haacke
+  et al., MRM 2004;52:612–618). It is exact only in planes parallel to the GRE
+  slices, so the through-slice planes show plain SWI, and the red is marked on
+  plain SWI everywhere.
 
 ## Cohort check (2026-10-02, 14 studies)
 

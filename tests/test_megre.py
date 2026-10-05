@@ -190,7 +190,7 @@ def test_mrsi_megre_matches_the_svs_layout_with_the_grid():
     t1 = _map(500.0)
     images = lambda fig: [a for a in fig.axes if a.get_images()]
 
-    mrsi = render_mrsi_megre(maps, t1, g, "t", swi_threshold=890.0)
+    mrsi = render_mrsi_megre(maps, t1, g, "t")
     svs = render_svs_megre(maps, t1, g, "t", swi_threshold=890.0)
     assert len(images(mrsi)) == len(images(svs)) == 12          # 4 rows x 3 planes
     assert [a.get_title() for a in images(mrsi)[:3]] == ["row × col", "row × normal",
@@ -214,3 +214,30 @@ def test_browser_lists_the_mrsi_megre_figure(tmp_path):
     found = scan_figures(tmp_path, "25364_figures", "testcsi25_4")
     assert set(found) == {"megre"} and found["megre"].name == "testcsi25_4_megre.png"
     assert "megre" in MRSI_THUMBS
+
+
+def test_mrsi_dark_spots_use_each_sub_voxels_threshold():
+    """The figure's per-cell thresholds reproduce the regional table's
+    swi_dark_fraction: counting the cell lattice below its own threshold gives
+    the fraction subvoxel_metrics writes."""
+    from mrsi_pipeline.imaging.dicom import Volume
+    from mrsi_pipeline.imaging.inbox import SAMPLE_MM, sample_values_at, subvoxel_metrics
+    from mrsi_pipeline.imaging.megre_fig import cell_dark_thresholds
+    from mrsi_pipeline.segmentation.project import box_offsets
+
+    g = _mrsi_geom()
+    swi = _map(900.0)
+    data = swi.data.copy()
+    data[28:31, 28:31, 29:32] = 100.0          # a dark blob near the grid centre
+    swi = Volume(data=data, affine=swi.affine)
+
+    thr = cell_dark_thresholds(swi, g)
+    assert len(thr) == len(g.analyzed_indices())
+    table = subvoxel_metrics({"swi": swi}, g).set_index("mask_value")["swi_dark_fraction"]
+    vx, vy = g.voxel_size
+    offs = box_offsets(g.row_dir, g.col_dir, g.normal, (vx, vy, g.slice_thickness), SAMPLE_MM)
+    for mv, cell in enumerate(g.analyzed_indices(), start=1):
+        v = sample_values_at(swi, g.cell_center(*cell), offs)
+        v = v[np.isfinite(v)]
+        assert float((v < thr[cell]).mean()) == pytest.approx(table[mv])
+    assert table.max() > 0                    # the blob is found

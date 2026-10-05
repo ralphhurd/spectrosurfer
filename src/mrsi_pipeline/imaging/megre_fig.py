@@ -92,6 +92,50 @@ def _grid_overlay(ax, geom, pl, j) -> None:
         ax.plot(uv[:, 0], uv[:, 1], color="cyan", lw=0.4, alpha=0.7)
 
 
+def cell_dark_thresholds(swi: Volume, geom, z: float = 2.5) -> dict:
+    """Each analysed sub-voxel's SWI dark threshold, as the regional tables use.
+
+    ``swi_dark_fraction`` is measured per sub-voxel (``inbox.subvoxel_metrics``):
+    the cell's own box -- voxel size x slab thickness, sampled every
+    ``SAMPLE_MM`` -- and dark = below that box's median - z * 1.4826 * MAD. The
+    same per cell here, so the red in the figure is what the table counts.
+    """
+    from ..segmentation.project import box_offsets
+    from .inbox import SAMPLE_MM, sample_values_at
+
+    vx, vy = geom.voxel_size
+    offs = box_offsets(np.asarray(geom.row_dir), np.asarray(geom.col_dir),
+                       np.asarray(geom.normal), (vx, vy, float(geom.slice_thickness)),
+                       SAMPLE_MM)
+    out = {}
+    for ix, iy in geom.analyzed_indices():
+        v = sample_values_at(swi, geom.cell_center(ix, iy), offs)
+        v = v[np.isfinite(v)]
+        if v.size >= 10:                  # dark_spots' own minimum
+            med = np.median(v)
+            out[(ix, iy)] = med - z * 1.4826 * np.median(np.abs(v - med))
+    return out
+
+
+def _cell_threshold_image(geom, thresholds, center, u, v, fov, n=240) -> np.ndarray:
+    """Per pixel of a box-frame plane, the dark threshold of the analysed cell it
+    falls in (within the slab); NaN outside the grid."""
+    a = (np.arange(n) - n / 2 + 0.5) * (fov / n)
+    A, Bm = np.meshgrid(a, a)
+    pts = (np.asarray(center, float)[None, None, :] + A[..., None] * np.asarray(u, float)
+           + Bm[..., None] * np.asarray(v, float))
+    d = pts - np.asarray(geom.center, float)
+    vx, vy = geom.voxel_size
+    ci = geom.center_index
+    ix = np.rint(d @ np.asarray(geom.row_dir, float) / vx).astype(int) + ci
+    iy = np.rint(d @ np.asarray(geom.col_dir, float) / vy).astype(int) + ci
+    in_slab = np.abs(d @ np.asarray(geom.normal, float)) <= float(geom.slice_thickness) / 2
+    out = np.full(A.shape, np.nan)
+    for (cx, cy), thr in thresholds.items():
+        out[(ix == cx) & (iy == cy) & in_slab] = thr
+    return out
+
+
 def _render_box_megre(maps, t1, geom, title, fov, swi_threshold, grid: bool):
     """T1 / R2* / QSM / SWI minIP across the three box-frame planes, box in yellow,
     SWI dark spots in the box; with ``grid`` the analysed MRSI grid on top."""
@@ -109,6 +153,8 @@ def _render_box_megre(maps, t1, geom, title, fov, swi_threshold, grid: bool):
         from .figures import auto_window
         w = auto_window(t1.data)
         t1_win = (w.vmin, w.vmax)
+    # MRSI: the dark threshold per sub-voxel, as the regional tables use it.
+    cell_thr = cell_dark_thresholds(maps["swi"], geom) if grid and "swi" in maps else None
     for i, key in enumerate(rows):
         for j, (u, v, su, sv, ptitle) in enumerate(_box_planes(geom)):
             ax = axes[i, j]
@@ -121,12 +167,19 @@ def _render_box_megre(maps, t1, geom, title, fov, swi_threshold, grid: bool):
             if grid:
                 _grid_overlay(ax, geom, pl, j)
             ax.add_patch(Rectangle((-su / 2, -sv / 2), su, sv, fill=False, color="#ffd000", lw=1.4))
-            if key == "swi_minip" and swi_threshold is not None and "swi" in maps:
+            if key == "swi_minip" and "swi" in maps and (cell_thr or swi_threshold is not None):
                 sw = sample_plane(maps["swi"], center, u, v, fov, fov, 240, 240, order=1)
-                a = (np.arange(240) - 120 + 0.5) * (fov / 240)
-                A, Bm = np.meshgrid(a, a)
-                inbox = (np.abs(A) <= su / 2) & (np.abs(Bm) <= sv / 2)
-                dark = inbox & (np.asarray(sw.image) < swi_threshold) & (np.asarray(sw.image) > 0)
+                img = np.asarray(sw.image, float)
+                if cell_thr:
+                    # exactly the table's rule: finite and below the cell threshold
+                    thr = _cell_threshold_image(geom, cell_thr, center, u, v, fov)
+                    dark = (np.isfinite(thr) & np.isfinite(img)
+                            & (img < np.nan_to_num(thr, nan=-np.inf)))
+                else:
+                    a = (np.arange(240) - 120 + 0.5) * (fov / 240)
+                    A, Bm = np.meshgrid(a, a)
+                    inbox = (np.abs(A) <= su / 2) & (np.abs(Bm) <= sv / 2)
+                    dark = inbox & (img < swi_threshold) & (img > 0)
                 over = np.ma.masked_where(~dark, dark.astype(float))
                 ax.imshow(over, cmap="autumn", alpha=0.8, origin="lower", extent=pl.extent,
                           interpolation="nearest")
@@ -147,9 +200,11 @@ def render_svs_megre(maps: dict[str, Volume], t1: Volume | None, geom, title: st
 
 
 def render_mrsi_megre(maps: dict[str, Volume], t1: Volume | None, geom, title: str,
-                      fov: float | None = None, swi_threshold: float | None = None):
+                      fov: float | None = None):
     """An MRSI scan in the single-voxel layout, with the analysed grid: T1 / R2* /
     QSM / SWI minIP across the PRESS box's three planes, box in yellow, grid in
-    cyan. The default field of view is twice the box's larger in-plane side."""
+    cyan. SWI dark spots use each sub-voxel's own threshold, as the regional
+    ``swi_dark_fraction`` does. The default field of view is twice the box's
+    larger in-plane side."""
     fov = fov or 2.0 * float(max(geom.press_size[0], geom.press_size[1]))
-    return _render_box_megre(maps, t1, geom, title, fov, swi_threshold, grid=True)
+    return _render_box_megre(maps, t1, geom, title, fov, None, grid=True)

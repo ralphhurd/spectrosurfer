@@ -147,8 +147,7 @@ def _figures(out_root, staged, study, maps, svs_geoms, scans) -> None:
         # An MRSI scan in the single-voxel layout, with its grid (RH, 2026-10-05:
         # replaces <scan>_megre_grid.png and <scan>_swi_grid.png).
         for scan, g in scans.items():
-            fig = render_mrsi_megre(maps, t1, g, f"{scan} — {g.series_desc}",
-                                    swi_threshold=dark_threshold(g))
+            fig = render_mrsi_megre(maps, t1, g, f"{scan} — {g.series_desc}")
             path = figs / f"{scan}_megre.png"
             fig.savefig(path, dpi=130)
             plt.close(fig)
