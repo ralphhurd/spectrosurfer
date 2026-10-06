@@ -155,7 +155,7 @@ def render_panel_ce(t1: Volume, labels: Volume, geom: MRSIGeometry, fids, grid, 
                     sw: float, hzppm: float, noise_sd=None, fov: float = 90.0,
                     title: str | None = None):
     """**Panel CE** from FIDs: each analysed sub-voxel's spectrum in its grid cell,
-    over the subcortical segmentation, on the MRSI plane.
+    over the segmentation, on the MRSI plane.
 
     One implementation for the recon (its own processed FIDs, so CE shows exactly
     what was fitted), ``mrsi-figures`` and the GUI's Figures tab. ``fids`` are in

@@ -101,6 +101,8 @@ def test_panel_e_has_the_same_orientation_as_panel_d():
     assert np.allclose(info_e["plane"].u_dir, info_d["oblique"].u_dir)
     # The labels must be sampled on that same plane, or the overlay slides.
     assert np.allclose(info_e["seg"].v_dir, info_e["plane"].v_dir)
+    # Titled for any scan: a cortical grid shows cortical parcels, not "subcortical".
+    assert fig_e.axes[0].get_title() == "E  segmentation, MRSI plane"
 
     import matplotlib.pyplot as plt
     plt.close(fig_e)

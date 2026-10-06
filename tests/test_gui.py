@@ -560,3 +560,36 @@ def test_the_version_is_visible_IN_the_window_not_only_in_its_title(qtbot):
     assert __version__ in win.windowTitle()
     assert win.version_label.text() == __version__
     assert win.tabs.cornerWidget() is win.version_label
+
+
+def test_results_uses_the_shown_fits_own_pfile(qtbot, tmp_path):
+    """Results must take the P-file of the fit it shows, not the Recon tab's first
+    ticked series: the grid check and the interpolation factor (so weighted_se,
+    n_independent, snr_roi_effective) come from it. It used to search only the raw
+    folder (none for a Flywheel download) and take the Recon tab's series."""
+    import json
+
+    from mrsi_pipeline.ui.app import AppWindow
+
+    study = tmp_path / "study"
+    for name, pf in (("20061_4_1_pfile.7", "P1.7"), ("20061_6_1_pfile.7", "P2.7")):
+        (study / name).mkdir(parents=True)
+        (study / name / pf).write_bytes(b"")
+    out = tmp_path / "out"
+    out.mkdir()
+    win = AppWindow()
+    qtbot.addWidget(win)
+    win.recon.out_dir_edit.setText(str(out))
+    res = win.segmentation
+    res.data_dir_edit.setText(str(study))
+
+    res.scan_id_edit.setText("study_6")                  # named by series
+    assert res.fit_pfile().parent.name == "20061_6_1_pfile.7"
+    res.scan_id_edit.setText("study_4")
+    assert res.fit_pfile().parent.name == "20061_4_1_pfile.7"
+
+    # a bare-base fit names its acquisition only in its recon manifest
+    (out / "study_recon_manifest.json").write_text(
+        json.dumps({"pfile": "/tmp/staged/study/20061_6_1_pfile.7/P2.7"}))
+    res.scan_id_edit.setText("study")
+    assert res.fit_pfile().parent.name == "20061_6_1_pfile.7"

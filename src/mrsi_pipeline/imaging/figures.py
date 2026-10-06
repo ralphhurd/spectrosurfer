@@ -306,7 +306,10 @@ def render_panel_E(t1: Volume, labels: Volume, geom: MRSIGeometry, *,
                    fov: float = 90.0, px: int = 500, alpha: float = 0.45,
                    lut=None, show_subvoxels: bool = True, home=None,
                    title: str | None = None):
-    """**Panel E — the subcortical segmentation, zoomed, on the MRSI plane.**
+    """**Panel E — the segmentation, zoomed, on the MRSI plane.**
+
+    Titled for any scan: on a cortical grid the labels are cortical parcels, so the
+    old "subcortical segmentation" title was wrong there.
 
     The check this exists for is not "is the segmentation good" but **does it
     match the anatomy where the spectra are sampled**. So it is drawn on the
@@ -349,7 +352,7 @@ def render_panel_E(t1: Volume, labels: Volume, geom: MRSIGeometry, *,
     _orientation_markers(ax, plane)
     # Titled by the caller when it is not Figure 2's panel E: the same render
     # serves a single-voxel PRESS box, and labelling that "E" would be wrong.
-    ax.set_title(title or "E  subcortical segmentation, MRSI plane", fontsize=9)
+    ax.set_title(title or "E  segmentation, MRSI plane", fontsize=9)
     ax.set_xticks([]); ax.set_yticks([])
     return fig, {"plane": plane, "seg": seg}
 
@@ -359,7 +362,7 @@ def render_spectra_on_seg(t1: Volume, labels: Volume, geom: MRSIGeometry,
                           fov: float = 90.0, px: int = 500, alpha: float = 0.45,
                           lut=None, home=None, title: str | None = None):
     """**Panel C over panel E** — each sub-voxel's spectrum drawn in its grid cell
-    over the subcortical segmentation, on the MRSI plane.
+    over the segmentation, on the MRSI plane.
 
     ``positions[i]`` is the ``(col, row)`` of ``spectra[i]`` (the fids' raster
     order, which equals :meth:`MRSIGeometry.analyzed_indices`), ``ppm`` the shared
@@ -409,7 +412,7 @@ def render_spectra_on_seg(t1: Volume, labels: Volume, geom: MRSIGeometry,
         ax.plot(x, y, color=color, linewidth=0.35)
 
     _orientation_markers(ax, plane)
-    ax.set_title(title or "C+E  spectra over subcortical segmentation, MRSI plane",
+    ax.set_title(title or "C+E  spectra over the segmentation, MRSI plane",
                  fontsize=9)
     ax.set_xticks([]); ax.set_yticks([])
     return fig, {"plane": plane}

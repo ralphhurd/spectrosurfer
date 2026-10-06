@@ -5,6 +5,21 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-10-06
+
+- **Results tab: the shown fit's own P-file.** It took the Recon tab's
+  `current_pfile()`, which searched the raw study folder for an unzipped
+  `*pfile.7` -- a Flywheel download holds only zips, so every Flywheel study had
+  no interpolation factor and blank `weighted_se`, `n_independent` and
+  `snr_roi_effective` in the desktop app (the command line stages first and was
+  fine) -- and which returned the Recon tab's first ticked series rather than the
+  fit on the page. `MainWindow.fit_pfile` now stages the study and takes the P-file
+  the fit's recon manifest records, else the one its scan id names, else the only
+  MRSI. testcsi39: series 8 now reads interp 2, series 6 interp 2.286.
+- **Panels E and CE are titled for any scan** ("E  segmentation, MRSI plane",
+  "C+E  spectra over the segmentation"): a cortical grid shows cortical parcels,
+  and the old "subcortical segmentation" title was wrong there.
+
 ## Unreleased — 2026-10-05: GUI cleanup
 
 - **MRSI megre figure in the single-voxel layout.** `<scan>_megre.png` shows an

@@ -352,10 +352,10 @@ class MainWindow(QWidget):
             self.data_dir_edit.text().strip(),
             self.scan_id_edit.text().strip(),
             csv_path,
-            # ⚠️ The P-file of the SELECTED series. Discovery would return the
+            # ⚠️ The P-file of the SELECTED fit. Discovery would return the
             # lowest-numbered one, and the grid cross-check would then compare
             # this CSV against another series' geometry.
-            pfile_path=self.pfile_getter() if self.pfile_getter else None,
+            pfile_path=self.fit_pfile(),
             # Locally generated regions sit beside the CSV the recon wrote.
             generated_dir=Path(csv_path).parent,
             metabolite_set=self.selected_metabolite_set(),
@@ -363,6 +363,45 @@ class MainWindow(QWidget):
             gates=self.current_gates(),
             interp_factor=self.current_interp_factor(),
         )
+
+    def fit_pfile(self) -> Path | None:
+        """The P-file the shown fit was made from: its interpolation factor and
+        grid shape come from it.
+
+        ⚠️ This used to be the Recon tab's ``current_pfile()``, which (a) searched
+        the RAW study folder for an unzipped ``*pfile.7`` -- a Flywheel download
+        holds only zips, so every Flywheel study got none and showed no
+        weighted_se, n_independent or snr_roi_effective -- and (b) returned the
+        Recon tab's first ticked series, not the fit on this page. Now the study
+        is staged as the recon stages it, and the fit's own P-file is picked: the
+        one its recon manifest records, else the acquisition its scan id names,
+        else the study's only MRSI. The Recon tab's choice is the last resort.
+        """
+        fallback = self.pfile_getter() if self.pfile_getter else None
+        data_dir = self.data_dir_edit.text().strip()
+        scan_id = self.scan_id_edit.text().strip()
+        if not data_dir or not Path(data_dir).expanduser().is_dir():
+            return fallback
+        try:
+            from ..io.sources import (_manifest_acquisition, resolve_data_dir,
+                                      staged_mrsi_pfiles)
+
+            _study, staged, _ = resolve_data_dir(data_dir)
+            pairs = staged_mrsi_pfiles(staged)
+        except Exception:
+            return fallback
+        root = self.output_root_getter() if self.output_root_getter else None
+        recorded = _manifest_acquisition(Path(root), scan_id) if root and scan_id else None
+        if recorded:
+            for _ident, p in pairs:
+                if (p.parent.name, p.name) == recorded:
+                    return p
+        for ident, p in pairs:
+            if scan_id.endswith(f"_{ident}"):
+                return p
+        if len(pairs) == 1:
+            return pairs[0][1]
+        return fallback
 
     # --- actions ----------------------------------------------------------
 
