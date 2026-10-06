@@ -266,6 +266,26 @@ def test_anatomy_shares_the_recon_output_root(qtbot, tmp_path):
     assert argv[argv.index("--out-dir") + 1] == str(out)
 
 
+def test_a_long_output_root_does_not_widen_the_window(qtbot, tmp_path):
+    """The Anatomy tab's path labels elide; they must not set the window width.
+
+    A plain QLabel's minimum width is its whole text, so a deep output root
+    (a temp dir, a server mount) once forced the window to ~1,900 px.
+    """
+    from mrsi_pipeline.ui.app import AppWindow
+
+    deep = tmp_path.joinpath(*["a_rather_long_directory_name"] * 8)
+    win = AppWindow()
+    qtbot.addWidget(win)
+    win.recon.out_dir_edit.setText(str(deep))
+    win.anatomy._sync_enabled()
+    win.anatomy.t1_label.setText(str(deep / "T1"))
+    assert len(str(deep)) > 190
+    assert win.anatomy.out_label.text() == str(deep)
+    assert str(deep) in win.anatomy.out_label.toolTip()
+    assert win.minimumSizeHint().width() < 1000
+
+
 def test_anatomy_is_fastsurfer_only(qtbot, tmp_path):
     """Panel 1 does the overall segmentation only (FastSurfer, --segment-only),
     series-independent. A supplied volume IS that segmentation, so nothing runs

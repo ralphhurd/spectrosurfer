@@ -51,6 +51,10 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
   and in an export made after viewing -- became a gap between sagittal and MRSI
   plane. They are anchored to the middle now, panel B's colour bar rides on the
   right-hand view, and both export with a tight bounding box.
+- **A long output root no longer widens the desktop window.** The Anatomy tab's
+  "Output root" and "T1 series" labels were plain QLabels, whose minimum width is the
+  whole path; a ~190-character root forced the window to ~1,900 px. They now elide
+  the middle of the path, with the full path in the tooltip.
 - **Form fields fill their rows** (Inputs on every tab). macOS's default kept the
   Data directory boxes about 22 characters wide and squeezed the Recon tab's
   source line (`flywheel · testcsi53 · exam 32599 · …`) into an unreadable sliver.

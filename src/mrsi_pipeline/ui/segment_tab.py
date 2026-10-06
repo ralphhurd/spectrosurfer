@@ -29,7 +29,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QThread, Signal
+from PySide6.QtCore import QObject, QSize, Qt, QThread, Signal
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -123,10 +124,10 @@ class SegmentTab(QWidget):
         self.scan_id_edit.setPlaceholderText("auto-detected from the study files")
         form.addRow("Scan id", self.scan_id_edit)
 
-        self.out_label = QLabel("—")
-        self.out_label.setToolTip(
-            "Set on the Recon tab. All three stages share one output root so "
-            "that the Results page finds what this page writes."
+        self.out_label = _PathLabel(
+            "—",
+            note="Set on the Recon tab. All three stages share one output root "
+                 "so that the Results page finds what this page writes.",
         )
         form.addRow("Output root", self.out_label)
 
@@ -138,7 +139,7 @@ class SegmentTab(QWidget):
         pick.clicked.connect(self._browse_labels)
         form.addRow("Labelled volume", _row(self.labels_edit, pick))
 
-        self.t1_label = QLabel("—")
+        self.t1_label = _PathLabel("—")
         form.addRow("T1 series", self.t1_label)
         self.data_dir_edit.textChanged.connect(self._discover)
         self.labels_edit.textChanged.connect(self._sync_enabled)
@@ -388,6 +389,43 @@ def _row(edit: QLineEdit, button: QPushButton) -> QWidget:
     layout.addWidget(edit, stretch=1)
     layout.addWidget(button)
     return row
+
+
+class _PathLabel(QLabel):
+    """A label for a path: elided in the middle, the full text in the tooltip.
+
+    A plain QLabel's minimum width is its whole text, so one deep path would
+    set the width of the entire window. This one asks for a fixed modest width
+    and draws as much of the path as fits, keeping both ends readable.
+    """
+
+    _HINT_CHARS = 40
+
+    def __init__(self, text: str = "", note: str = "") -> None:
+        super().__init__()
+        self._note = note
+        self.setText(text)
+
+    def setText(self, text: str) -> None:  # noqa: N802 - Qt naming
+        super().setText(text)
+        self.setToolTip("\n\n".join(t for t in (text, self._note) if t))
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt naming
+        return QSize(self.fontMetrics().horizontalAdvance("…") * 4,
+                     super().minimumSizeHint().height())
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt naming
+        fm = self.fontMetrics()
+        width = min(fm.horizontalAdvance(self.text()),
+                    fm.averageCharWidth() * self._HINT_CHARS)
+        return QSize(width, super().sizeHint().height())
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        rect = self.contentsRect()
+        elided = self.fontMetrics().elidedText(
+            self.text(), Qt.TextElideMode.ElideMiddle, rect.width())
+        painter = QPainter(self)
+        painter.drawText(rect, int(self.alignment()), elided)
 
 
 class _SegmentWorker(QObject):
