@@ -1,0 +1,81 @@
+# Building the SpectroSurfer manual
+
+These scripts regenerate the user manual (`SpectroSurfer_Manual_<date>.docx`) and
+the SVS anchor schematic from real outputs. Everything they write goes to a work
+folder **outside the repo**, `~/Desktop/manual_build` by default (set
+`MANUAL_WORK` to change it). The screenshots and panels show subject brains, so
+none of it may be committed. `.gitignore` already blocks `*.png`, `*.docx` and
+`*.pdf`.
+
+**Only the seven matched volunteers (V2–V8) may appear.** `_common.PERMITTED`
+lists their sessions. The examples are testcsi35 (V4) and testcsi39 (V5).
+
+## Inputs
+
+- `~/Desktop/MRS_data/cni/spectrowips/<study>`: raw studies, read only.
+- `~/Desktop/GUI_output`: fitted outputs, read only. testcsi35 and testcsi39
+  must have been segmented and fitted, with their SVS and megre outputs.
+- The Word template: RH's draft `~/Desktop/MRSI_Pipeline_Manual_10012026reh.docx`
+  (set `MANUAL_TEMPLATE` to use another). Only its styles, numbering and page
+  setup are used; its text is discarded.
+
+## Steps
+
+Run from the repo root.
+
+```bash
+cd scripts/manual
+```
+
+1. Build the permitted-only roots. The data root is symlinks; the output root is
+   APFS clones (`cp -c`), so no extra space and no write can reach GUI_output.
+   ```bash
+   uv run python make_roots.py
+   ```
+2. Serve those roots in a second terminal, and leave it running for step 3.
+   ```bash
+   uv run --extra web mrsi-web --data-root ~/Desktop/manual_build/data --output-root ~/Desktop/manual_build/out --port 8902
+   ```
+3. Take the browser screenshots. Needs Playwright and an installed Chrome.
+   ```bash
+   uv run --with playwright python shoot_web.py
+   ```
+4. Take the desktop-app screenshots. Its window never takes keyboard focus, so
+   you can keep typing elsewhere.
+   ```bash
+   uv run --extra gui --extra imaging python shoot_gui.py
+   ```
+5. Render the figure panels.
+   ```bash
+   uv run --extra gui --extra imaging python render_panels.py
+   ```
+6. Draw the SVS anchor schematic: the PNG for the manual and an editable PPTX.
+   ```bash
+   uv run --extra imaging python anchor_schematic.py
+   ```
+   ```bash
+   uv run --extra imaging --with python-pptx python anchor_assemble.py
+   ```
+7. Build the manual.
+   ```bash
+   uv run --extra imaging --with python-docx python build_manual.py ~/Desktop/manual_build/SpectroSurfer_Manual_<date>.docx
+   ```
+8. Export the PDF through Microsoft Word, not LibreOffice, which substitutes
+   fonts and repaginates. Open the .docx in Word and use **File → Save As → PDF**.
+
+Copy the result to the Desktop as a **new** file. Never overwrite an earlier
+manual.
+
+## Files
+
+| File | Does |
+|---|---|
+| `_common.py` | Paths, the permitted sessions, Qt helpers |
+| `make_roots.py` | Permitted-only data and output roots |
+| `shoot_web.py` | Browser (mrsi-web) screenshots |
+| `shoot_gui.py` | Desktop-app screenshots |
+| `render_panels.py` | Figure panels A–E, C+E, megre |
+| `anchor_schematic.py` | Anchor panels and numbers (read from the tables) |
+| `anchor_assemble.py` | Anchor schematic PNG and PPTX |
+| `docbuild.py` | Markdown-ish blocks to python-docx |
+| `build_manual.py` | The manual's text and layout |
