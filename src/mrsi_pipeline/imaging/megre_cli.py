@@ -48,13 +48,14 @@ def _svs_geometries(staged: Path) -> dict:
 def _mrsi_scans(staged: Path, out_root: Path, study: str) -> dict:
     """scan id -> geometry, for the MRSI scans that have regional tables."""
     from .pfile import read_mrsi_geometry
-    from ..io.sources import staged_mrsi_pfiles
+    from ..io.sources import manifest_zerofill, staged_mrsi_pfiles
     pairs = staged_mrsi_pfiles(staged)
     out = {}
     for ident, pfile in pairs:
         for scan in (f"{study}_{ident}",) + ((study,) if len(pairs) == 1 else ()):
             if (out_root / f"{scan}_regional_results.csv").is_file():
-                out[scan] = read_mrsi_geometry(pfile)
+                # The fit's own grid: the regions were built on it.
+                out[scan] = read_mrsi_geometry(pfile, manifest_zerofill(out_root, scan))
                 break
     return out
 

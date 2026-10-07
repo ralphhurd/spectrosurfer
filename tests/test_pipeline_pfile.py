@@ -49,7 +49,7 @@ def test_pipeline_auto_derives_interp_from_pfile(monkeypatch, synthetic_scan):
     cfg = PipelineConfig.from_scan_dir(data_dir, scan, pfile_path=data_dir / "fake.7")
     grid_shape = {}
 
-    def fake_load(path):
+    def fake_load(path, zerofill=None):
         return _geom((grid_shape["n_cols"], grid_shape["n_rows"]), interp=2.5)
 
     # Capture the grid the pipeline derives so the fake geometry matches it.
@@ -85,7 +85,8 @@ def test_manual_interp_factor_overrides_pfile(monkeypatch, synthetic_scan):
         return g
 
     monkeypatch.setattr(pipe, "derive_grid", spy_derive)
-    monkeypatch.setattr(pipe, "_load_geometry", lambda p: _geom(grid_shape["s"], interp=2.0))
+    monkeypatch.setattr(pipe, "_load_geometry",
+                        lambda p, zerofill=None: _geom(grid_shape["s"], interp=2.0))
 
     result = pipe.run_pipeline(cfg)
     assert result.interp_factor == pytest.approx(3.0)

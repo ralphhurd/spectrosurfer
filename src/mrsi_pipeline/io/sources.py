@@ -554,6 +554,27 @@ def _manifest_acquisition(out_root: Path, scan_id: str) -> tuple[str, str] | Non
     return (pfile.parent.name, pfile.name) if pfile.name else None
 
 
+def manifest_zerofill(out_root: str | Path | None, scan_id: str | None) -> int | None:
+    """The recon grid size a fit was made on (its manifest's
+    ``acquisition.zerofill``), or ``None`` when there is no such fit.
+
+    🔑 Steps that work on an EXISTING fit -- Results, figures, megre -- must place
+    sub-voxels on the grid the spectra were fitted on, not on today's default:
+    a testcsi23 fit made at 64 before the default became 32 is still a 64 grid
+    until it is refitted.
+    """
+    import json
+
+    if not out_root or not scan_id:
+        return None
+    path = Path(out_root) / f"{scan_id}_recon_manifest.json"
+    try:
+        value = (json.loads(path.read_text()).get("acquisition") or {}).get("zerofill")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return int(value) if value else None
+
+
 def acquisition_scan_id(base: str, ident: str, pfile: str | Path, *,
                         single: bool, out_root: str | Path | None) -> str:
     """The scan id to fit one MRSI acquisition under, stable across runs.

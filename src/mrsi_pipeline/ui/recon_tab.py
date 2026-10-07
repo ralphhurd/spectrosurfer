@@ -54,6 +54,7 @@ from PySide6.QtWidgets import (
 #: filters under the same name.
 from ..recon.fermi import DEFAULT_DIAMETER_PCT as DEFAULT_FERMI_DIAMETER
 from ..recon.fermi import DEFAULT_TRANSITION_PCT as DEFAULT_FERMI_TRANSITION
+from ..imaging.pfile import DEFAULT_ZEROFILL
 
 #: LCModel is single-threaded and CPU-bound, and each sub-voxel is an independent
 #: subprocess, so throughput scales with cores almost linearly and then stops:
@@ -227,6 +228,21 @@ class ReconTab(QWidget):
         ecc = QFormLayout()     # right: eddy-current correction
         cols.addLayout(form, stretch=1)
         cols.addLayout(ecc, stretch=1)
+
+        self.zerofill_spin = QSpinBox()
+        self.zerofill_spin.setRange(8, 128)
+        self.zerofill_spin.setSingleStep(2)
+        self.zerofill_spin.setValue(DEFAULT_ZEROFILL)
+        self.zerofill_spin.setToolTip(
+            f"Recon grid, N x N sub-voxels over the FOV. {DEFAULT_ZEROFILL} for every "
+            "study by default, as the legacy MATLAB used.\n\n"
+            "The P-file's own value (rhr_rh_user4) is recorded but not used: "
+            "testcsi23 asks for 64, a 4x finer and 4x more correlated grid than "
+            "any other study.\n\n"
+            "Used for both the projection and the fit, so the tissue fractions "
+            "and the spectra sit on the same grid. Must be even and at least the "
+            "acquired matrix.")
+        form.addRow("Zero-fill", self.zerofill_spin)
 
         self.fermi_check = QCheckBox("Fermi k-space filter")
         self.fermi_check.setChecked(True)
@@ -752,6 +768,7 @@ class ReconTab(QWidget):
     def settings(self) -> dict:
         """Current recon settings, flat — the form the manifest records."""
         return {
+            "zerofill": self.zerofill_spin.value(),
             "fermi": self.fermi_check.isChecked(),
             "fermi_diameter": self.fermi_diameter.value(),
             "fermi_transition": self.fermi_transition.value(),
@@ -789,6 +806,8 @@ class ReconTab(QWidget):
                 widget.setValue(float(values[key]))
         if "workers" in values:
             self.workers_spin.setValue(int(values["workers"]))
+        if values.get("zerofill"):
+            self.zerofill_spin.setValue(int(values["zerofill"]))
         if values.get("ecc_extrapolation"):
             self.ecc_extrapolation.setCurrentText(values["ecc_extrapolation"])
         if values.get("ecc_reference"):
@@ -828,6 +847,7 @@ class ReconTab(QWidget):
             argv += ["--basis", self.basis_edit.text().strip()]
 
         settings = self.settings()
+        argv += ["--zerofill", str(settings["zerofill"])]
         if not settings["fermi"]:
             argv.append("--no-fermi")
         else:
@@ -1037,7 +1057,9 @@ class ReconTab(QWidget):
         names its region files, all under the shared study output root.
         """
         argv = ["--data-dir", str(staged), "--pfile", str(pfile),
-                "--labels", str(labels), "--scan-id", scan_id]
+                "--labels", str(labels), "--scan-id", scan_id,
+                # The fit's own grid, or the fractions land on other sub-voxels.
+                "--zerofill", str(self.zerofill_spin.value())]
         if out_root:
             argv += ["--out-dir", str(out_root)]
         return argv

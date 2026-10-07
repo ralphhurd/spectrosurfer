@@ -357,6 +357,17 @@ class ImagingTab(QWidget):
         # the fit itself: its recon manifest records the P-file it was made from.
         return self._manifest_pfile(self._selected_scan_id, staged_pfiles)
 
+    def _fit_zerofill(self):
+        """The selected fit's recon grid (its manifest), or ``None`` for the default.
+
+        The panels draw that fit's sub-voxels, so they must use its grid: a
+        testcsi23 fit made at 64 stays a 64 grid until it is refitted.
+        """
+        from ..io.sources import manifest_zerofill
+
+        root = self.output_root_getter() if self.output_root_getter else None
+        return manifest_zerofill(root, self._selected_scan_id)
+
     def _manifest_pfile(self, scan_id, staged_pfiles):
         """The staged MRSI P-file a fit's recon manifest names, matched by file name."""
         import json
@@ -473,7 +484,8 @@ class ImagingTab(QWidget):
             return
         opts = self.current_options()
         phase_path = self.phase_combo.currentData() or ex.phase
-        key = (str(ex.pfile), str(ex.t1), str(phase_path), opts.mask_frac > 0)
+        key = (str(ex.pfile), str(ex.t1), str(phase_path), opts.mask_frac > 0,
+               self._fit_zerofill())
         new_load = key != self._vol_key
 
         self.render_btn.setEnabled(False)
@@ -486,7 +498,7 @@ class ImagingTab(QWidget):
                 from ..imaging.dicom import load_b0map, load_dicom_series
                 from ..imaging.pfile import read_mrsi_geometry
 
-                geom = read_mrsi_geometry(ex.pfile)
+                geom = read_mrsi_geometry(ex.pfile, self._fit_zerofill())
                 t1 = load_dicom_series(ex.t1)
                 phase = magnitude = None
                 if phase_path:
@@ -753,7 +765,7 @@ class ImagingTab(QWidget):
             from ..recon.recon import reconstruct
 
             geom, t1, _, _ = self._vols
-            res = reconstruct(ex.pfile)
+            res = reconstruct(ex.pfile, zerofill=geom.zerofill)
             fig = render_panel_ce(t1, labels, geom, res.fids(), res.label_grid(),
                                   sw=res.layout.spectral_width, hzppm=res.hzppm)
         except Exception:

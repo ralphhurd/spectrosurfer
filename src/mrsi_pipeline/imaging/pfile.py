@@ -10,7 +10,8 @@ Verified against ``P88064.7`` (rev 30.0, psd ``PROBE-sL3``):
 * center ``rhi_ctr_{R,A,S}`` = midpoint of the tlhc–brhc diagonal;
 * PRESS excited box sizes ``rhi_user8/9/10`` (mm, along row/col/normal), center
   ``rhi_user11/12/13``;
-* CSI matrix ``rhr_xcsi/ycsi``; recon (zero-filled) matrix ``rhr_rh_user4``.
+* CSI matrix ``rhr_xcsi/ycsi``; the scanner's own recon (zero-filled) matrix
+  ``rhr_rh_user4``, which is **reported, not used** — see :data:`DEFAULT_ZEROFILL`.
 
 All coordinates are GE ``R/A/S`` = neuroimaging **RAS+**, matching nibabel affines.
 """
@@ -23,6 +24,19 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+
+
+#: The recon grid every study is reconstructed on, unless a caller asks otherwise.
+#:
+#: 🔑 Not ``rhr_rh_user4``. That field is a reconstruction parameter the sequence
+#: writes for the scanner's own CSI recon; it does not change what is acquired.
+#: testcsi23 has 64 there and every later study 32, for byte-identical k-space
+#: layouts (same matrix, FOV and file size). Following it put testcsi23 on a
+#: 4x finer, 4x more correlated grid (interp 4.57 instead of 2.29) that no other
+#: study and not the legacy MATLAB (hard-coded 32) uses. RH's decision
+#: (2026-10-07): 32 always, ``--zerofill N`` to choose otherwise, the header's
+#: value kept as :attr:`MRSIGeometry.header_zerofill` for the record.
+DEFAULT_ZEROFILL = 32
 
 
 def _read_revision(path: str | Path) -> float:
@@ -73,7 +87,7 @@ class MRSIGeometry:
     fov: tuple[float, float]  # (row_fov, col_fov) mm
     slice_thickness: float  # mm (PRESS extent along normal)
     matrix: tuple[int, int]  # acquired CSI matrix (nx, ny)
-    zerofill: int  # recon matrix (e.g. 32)
+    zerofill: int  # the recon matrix in use (DEFAULT_ZEROFILL unless overridden)
     press_center: np.ndarray  # (3,)
     press_size: np.ndarray  # (3,) mm along (row, col, normal)
     psd: str
@@ -84,6 +98,9 @@ class MRSIGeometry:
     #: sLASER 30 CHESS". Read from the file itself so the acquisition can be
     #: classed (cortical / subcortical) without trusting folder names.
     series_desc: str = ""
+    #: What the header's ``rhr_rh_user4`` says, for the record only. ``None``
+    #: for geometries not read from a P-file.
+    header_zerofill: int | None = None
 
     # --- derived geometry ------------------------------------------------
 
@@ -184,9 +201,18 @@ class MRSIGeometry:
         ])
 
 
-def read_mrsi_geometry(pfile_path: str | Path) -> MRSIGeometry:
-    """Parse a GE P-file header into an :class:`MRSIGeometry`."""
+def read_mrsi_geometry(pfile_path: str | Path, zerofill: int | None = None) -> MRSIGeometry:
+    """Parse a GE P-file header into an :class:`MRSIGeometry`.
+
+    ``zerofill`` is the recon grid size; ``None`` means :data:`DEFAULT_ZEROFILL`.
+    Every step that places sub-voxels (segmentation, recon, figures) must use the
+    same value, or spectra are paired with another sub-voxel's anatomy — steps
+    working on an existing fit take it from that fit's manifest
+    (:func:`mrsi_pipeline.io.sources.manifest_zerofill`).
+    """
     hdr = _read_header(pfile_path)
+    matrix = (int(_f(hdr, "rhr_xcsi")), int(_f(hdr, "rhr_ycsi")))
+    size = check_zerofill(DEFAULT_ZEROFILL if zerofill is None else zerofill, matrix)
 
     tlhc = np.array([_f(hdr, "rhi_tlhc_R"), _f(hdr, "rhi_tlhc_A"), _f(hdr, "rhi_tlhc_S")])
     trhc = np.array([_f(hdr, "rhi_trhc_R"), _f(hdr, "rhi_trhc_A"), _f(hdr, "rhi_trhc_S")])
@@ -211,8 +237,8 @@ def read_mrsi_geometry(pfile_path: str | Path) -> MRSIGeometry:
         normal=normal,
         fov=(fov_x, fov_y),
         slice_thickness=float(press_size[2]),
-        matrix=(int(_f(hdr, "rhr_xcsi")), int(_f(hdr, "rhr_ycsi"))),
-        zerofill=int(_f(hdr, "rhr_rh_user4")),
+        matrix=matrix,
+        zerofill=size,
         press_center=press_center,
         press_size=press_size,
         psd=_text(hdr, "rhi_psdname"),
@@ -220,7 +246,24 @@ def read_mrsi_geometry(pfile_path: str | Path) -> MRSIGeometry:
         te_ms=_us_to_ms(hdr, "rhi_te"),
         tr_ms=_us_to_ms(hdr, "rhi_tr"),
         series_desc=_text_or_empty(hdr, "rhs_se_desc"),
+        header_zerofill=int(_f(hdr, "rhr_rh_user4")),
     )
+
+
+def check_zerofill(size: int, matrix: tuple[int, int]) -> int:
+    """``size`` if it is a usable recon grid for ``matrix``, else ``ValueError``.
+
+    It must be even (the grid is centred on cell ``size // 2``) and at least the
+    acquired matrix (zero-filling interpolates; it cannot truncate). A single
+    voxel (1x1) is exempt — SVS P-files share this reader.
+    """
+    size = int(size)
+    if matrix == (1, 1):
+        return size
+    if size % 2 or size < max(matrix):
+        raise ValueError(f"zerofill {size} is not usable for a {matrix[0]}x{matrix[1]} "
+                         "matrix: it must be even and at least the matrix size")
+    return size
 
 
 def _us_to_ms(hdr, name: str) -> float:

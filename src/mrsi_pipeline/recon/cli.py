@@ -71,6 +71,11 @@ def build_parser() -> argparse.ArgumentParser:
                      help="Output root (default: ~/Desktop/GUI_output).")
 
     rc = p.add_argument_group("recon")
+    rc.add_argument("--zerofill", type=int, default=None, metavar="N",
+                    help="Recon grid size, N x N (default 32 for every study). The "
+                         "header's rhr_rh_user4 is recorded but not used: testcsi23 "
+                         "asks for 64. Segment with the same value (mrsi-segment "
+                         "--zerofill), or tissue fractions sit on another grid.")
     rc.add_argument("--no-fermi", dest="fermi", action="store_false",
                     help=f"Disable the k-space Fermi filter (on by default at "
                          f"{DEFAULT_DIAMETER_PCT:.0f}/{DEFAULT_TRANSITION_PCT:.0f}). "
@@ -452,6 +457,7 @@ def main(argv: list[str] | None = None,
         ecc_per_coil=(_dc.replace(ecc, reference="taper")
                       if ecc.reference == "smooth" else ecc) if args.ecc_per_coil else None,
         prewhiten=args.prewhiten,
+        zerofill=args.zerofill,
         **_fermi_kwargs(args, pfile),
     )
     print(f"# recon: {result.layout.n_coils} coils, {result.layout.matrix[0]}x"
@@ -566,7 +572,8 @@ def main(argv: list[str] | None = None,
     # from_scan_dir would also insist on finding an existing CSV — the very thing
     # this path exists to stop needing.
     try:
-        config = _config_for(data_dir, scan_id, csv_path, pfile, _gates_from(args))
+        config = _config_for(data_dir, scan_id, csv_path, pfile, _gates_from(args),
+                             zerofill=args.zerofill)
     except NoRegionFiles as exc:
         # 🔑 No region files yet is the NORMAL state of a freshly downloaded
         # study, not an error. The fits are the expensive deliverable and they
@@ -607,7 +614,7 @@ def main(argv: list[str] | None = None,
             # R2*/QSM/SWI per region, if mrsi-megre has built the study's maps.
             from ..imaging.inbox import update_scan
             from ..imaging.pfile import read_mrsi_geometry
-            note = update_scan(out_root, scan_id, read_mrsi_geometry(pfile))
+            note = update_scan(out_root, scan_id, read_mrsi_geometry(pfile, args.zerofill))
             if note:
                 print(f"# {note}", file=sys.stderr)
 
@@ -725,7 +732,8 @@ def _render_panel_ce(args, pfile, fids, grid, noise, out_root: Path, scan_id: st
             print("# panel CE skipped: no T1 found in the study", file=sys.stderr)
             return
         fig = render_panel_ce(load_dicom_series(ex.t1), load_label_volume(labels_path),
-                              read_mrsi_geometry(pfile), fids, grid, sw=sw, hzppm=hzppm,
+                              read_mrsi_geometry(pfile, args.zerofill), fids, grid,
+                              sw=sw, hzppm=hzppm,
                               noise_sd=np.sqrt(noise.variance))
         out = figures_dir(out_root, exam, scan_id) / f"{scan_id}_panelCE.png"
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -763,9 +771,10 @@ def _render_imaging_panels(args, pfile, out_root: Path, scan_id: str):
         phase, magnitude = load_b0map(ex.phase) if ex.phase else (None, None)
         labels_path = _find_labels(out_root, scan_id)
         labels = load_label_volume(labels_path) if labels_path else None
-        result = generate_figures(read_mrsi_geometry(pfile), load_dicom_series(ex.t1),
+        geom = read_mrsi_geometry(pfile, args.zerofill)
+        result = generate_figures(geom, load_dicom_series(ex.t1),
                                   phase, magnitude, labels=labels)
-        for path in save_all(result, out_root, read_mrsi_geometry(pfile), exam=exam,
+        for path in save_all(result, out_root, geom, exam=exam,
                              scan_id=scan_id):
             print(f"wrote {path}", file=sys.stderr)
         plt.close("all")
@@ -990,7 +999,7 @@ def _plot_voxels(args, fids, grid, template, out_root: Path, scan_id: str) -> No
 
 
 def _config_for(data_dir: Path, scan_id: str, csv_path: Path, pfile: Path,
-                gates=None):
+                gates=None, zerofill: int | None = None):
     """Regions from both trees, CSV from what we just wrote.
 
     A thin wrapper over :meth:`PipelineConfig.from_recon` so the GUI and this
@@ -1006,6 +1015,7 @@ def _config_for(data_dir: Path, scan_id: str, csv_path: Path, pfile: Path,
     from ..io.config import NoRegionFiles
 
     kwargs = {"gates": gates} if gates is not None else {}
+    kwargs["zerofill"] = zerofill
     try:
         return PipelineConfig.from_recon(
             data_dir, scan_id, csv_path, pfile_path=pfile,
@@ -1144,6 +1154,8 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
             "matrix": list(result.layout.matrix),
             "points": result.layout.points,
             "zerofill": result.zerofill,
+            # What rhr_rh_user4 asked for; not used (imaging.pfile.DEFAULT_ZEROFILL).
+            "header_zerofill": result.geometry.header_zerofill,
             "spectral_width_hz": result.layout.spectral_width,
             # For the SVS tCr anchor (quant.anchor): an SVS voxel only anchors
             # this scan at the same TE.

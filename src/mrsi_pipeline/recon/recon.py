@@ -317,8 +317,10 @@ def reconstruct(
 
     ecc, ecc_zf, ecc_per_coil = (_with_scale(ecc), _with_scale(ecc_zf),
                                  _with_scale(ecc_per_coil))
-    geometry = read_mrsi_geometry(pfile)
-    size = zerofill or geometry.zerofill
+    # The geometry carries the grid size, so the volume and every sub-voxel
+    # position derived from ``geometry`` agree (None = DEFAULT_ZEROFILL).
+    geometry = read_mrsi_geometry(pfile, zerofill)
+    size = geometry.zerofill
 
     mask = press_mask(geometry, layout.matrix)
     water_in: list[float] = []

@@ -51,6 +51,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "reconstruct: a 15x11 cortical grid and a 9x11 "
                         "subcortical one share a study but not a lattice.")
     p.add_argument("--pfile", type=Path, help="P-file (geometry). Overrides discovery.")
+    p.add_argument("--zerofill", type=int, default=None, metavar="N",
+                   help="Recon grid size the tissue fractions are projected onto "
+                        "(default 32). Must match mrsi-recon --zerofill.")
     p.add_argument("--scan-id", help="Auto-detected from --data-dir when omitted.")
     p.add_argument("--out-dir", type=Path,
                    help="Where to write. PASS THE SAME DIRECTORY you give "
@@ -231,7 +234,7 @@ def main(argv: list[str] | None = None, progress=None) -> int:
     elif not label_path.is_file():
         raise SystemExit(f"error: label volume not found: {label_path}")
 
-    geom = read_mrsi_geometry(pfile)
+    geom = read_mrsi_geometry(pfile, args.zerofill)
     labels = load_label_volume(label_path)
     figure_labels = labels            # panel E shows the segmentation as FastSurfer made it
     # Sulcal CSF is unlabelled (0) in FastSurfer; the brain mask beside the

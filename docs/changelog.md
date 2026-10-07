@@ -5,6 +5,26 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-10-07
+
+- **The recon grid is 32 x 32 for every study; `--zerofill N` to choose
+  otherwise.** The grid size was read from the P-file's `rhr_rh_user4`, a
+  reconstruction parameter the sequence writes for the scanner's own CSI recon.
+  testcsi23 says 64 there and every later study 32, for byte-identical k-space
+  (same matrix, FOV and file size), so testcsi23 alone was reconstructed on a 4x
+  finer, 4x more correlated grid (interp 4.57 / 4, 483 and 713 sub-voxels) that
+  no other study and not the legacy MATLAB used. `read_mrsi_geometry` now
+  defaults to `DEFAULT_ZEROFILL` = 32 and keeps the header's value as
+  `header_zerofill`, recorded in the recon manifest. Measured signal over the
+  whole FOV confirms the header's FOV and box were always read correctly.
+  - `mrsi-recon`, `mrsi-segment` and `mrsi-figures` take `--zerofill`; the Recon
+    tab has a Zero-fill control that feeds both the projection and the fit.
+  - Steps on an existing fit (Results, the Figures tab, `mrsi-figures`, megre)
+    use that fit's grid from its manifest, so a fit made at 64 stays consistent
+    until it is refitted. Every other study already said 32: unchanged.
+  - testcsi23 s9 at 32: 165 sub-voxels (15 x 11, as testcsi39_8), header 64
+    recorded.
+
 ## Unreleased — 2026-10-06
 
 - **Results tab: the shown fit's own P-file.** It took the Recon tab's

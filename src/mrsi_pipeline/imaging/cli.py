@@ -40,6 +40,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "Panel C is copied from the recon and is unaffected, "
                         "which is exactly why the mismatch is easy to miss.")
     p.add_argument("--pfile", type=Path, help="GE P-file (geometry). Overrides discovery.")
+    p.add_argument("--zerofill", type=int, default=None, metavar="N",
+                   help="Recon grid the panels draw. Default: the fit's own (its "
+                        "recon manifest), else 32.")
     p.add_argument("--t1", type=Path, help="T1 DICOM series directory. Overrides discovery.")
     p.add_argument("--phase", type=Path, help="HOS phase-map DICOM series (for B + "
                         "stats). Several maps are NOT equivalent: a coarse one "
@@ -190,7 +193,9 @@ def main(argv: list[str] | None = None) -> int:
     from .render import RenderOptions, find_panel_c, generate_figures, save_all
 
     pfile, t1_dir, phase_dir = _resolve_inputs(args)
-    geom = read_mrsi_geometry(pfile)
+    from ..io.sources import manifest_zerofill
+    zerofill = args.zerofill or manifest_zerofill(args.out_dir, _panel_scan_id(args, pfile))
+    geom = read_mrsi_geometry(pfile, zerofill)
     t1 = load_dicom_series(t1_dir)
     phase, magnitude = load_b0map(phase_dir) if phase_dir else (None, None)
     if args.mask_frac <= 0:
@@ -255,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
             from ..recon.recon import reconstruct
             from .render import figures_dir, render_panel_ce
 
-            res = reconstruct(pfile)
+            res = reconstruct(pfile, zerofill=geom.zerofill)
             fig = render_panel_ce(t1, labels, geom, res.fids(), res.label_grid(),
                                   sw=res.layout.spectral_width, hzppm=res.hzppm)
             out_ce = figures_dir(args.out_dir, args.exam, scan_id) / f"{scan_id}_panelCE.png"

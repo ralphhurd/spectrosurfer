@@ -348,6 +348,8 @@ class MainWindow(QWidget):
                 "no fits for this study yet — run the Recon tab first"
             )
         alt = [m.strip() for m in self.alt_edit.text().split(",") if m.strip()]
+        from ..io.sources import manifest_zerofill
+
         return PipelineConfig.from_recon(
             self.data_dir_edit.text().strip(),
             self.scan_id_edit.text().strip(),
@@ -356,6 +358,9 @@ class MainWindow(QWidget):
             # lowest-numbered one, and the grid cross-check would then compare
             # this CSV against another series' geometry.
             pfile_path=self.fit_pfile(),
+            # ...on the grid that fit was made on (its manifest), not today's default.
+            zerofill=manifest_zerofill(Path(csv_path).parent,
+                                       self.scan_id_edit.text().strip()),
             # Locally generated regions sit beside the CSV the recon wrote.
             generated_dir=Path(csv_path).parent,
             metabolite_set=self.selected_metabolite_set(),

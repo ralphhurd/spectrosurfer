@@ -32,7 +32,7 @@ class PipelineResult:
     n_independent_measured: bool = False
 
 
-def _load_geometry(pfile_path: Path | None):
+def _load_geometry(pfile_path: Path | None, zerofill: int | None = None):
     """Read the P-file geometry, or ``None`` if unavailable.
 
     Best-effort: the ``imaging`` extra (spec2nii/pydicom) may not be installed,
@@ -45,7 +45,7 @@ def _load_geometry(pfile_path: Path | None):
     try:
         from .imaging.pfile import read_mrsi_geometry
 
-        return read_mrsi_geometry(pfile_path)
+        return read_mrsi_geometry(pfile_path, zerofill)
     except Exception:
         return None
 
@@ -83,7 +83,7 @@ def run_pipeline(config: PipelineConfig, spatial_noise=None) -> PipelineResult:
 
     # The pfile, when present, both validates the grid shape and supplies the
     # interpolation factor — read it once and use it for both.
-    geom = _load_geometry(config.pfile_path)
+    geom = _load_geometry(config.pfile_path, config.zerofill)
     if geom is not None:
         _assert_grid_matches_pfile(grid, geom)
 

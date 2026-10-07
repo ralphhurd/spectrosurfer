@@ -590,6 +590,11 @@ class PipelineConfig:
     #: absent (e.g. a scan delivered without raw data) — both are then skipped.
     pfile_path: Path | None = None
 
+    #: The recon grid the CSV was fitted on (``None`` = the default, 32). Must be
+    #: the fit's own -- from its manifest -- or the grid cross-check and the
+    #: interp factor describe a different grid from the spectra.
+    zerofill: int | None = None
+
     gates: Gates = field(default_factory=Gates)
 
     def __post_init__(self) -> None:
