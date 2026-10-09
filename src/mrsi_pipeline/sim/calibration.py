@@ -145,11 +145,46 @@ def recon_kwargs(kind: str, cutoff: float, kt: float, field=None) -> dict:
         return dict(spatial="kirchner", overdiscrete=OverdiscreteSettings(b0_source=source),
                     field_hz=field if source == "given" else None,
                     ecc_zf=ECCSettings(extrapolation="linear", reference="brick"))
+    if kind in MC_KINDS:
+        return mc_recon_kwargs(kind, cutoff, kt)
     raise ValueError(f"unknown recon kind {kind!r}")
 
 
+#: Multi-coil kinds (``sim/multicoil.py``): the recon CLI's own settings, coil
+#: stage included. Per-coil ECC uses the taper reference, as the CLI does when
+#: the post-ZF reference is smooth; the Kirchner output ECC is always brick.
+MC_KINDS = ("mc_none", "mc_default", "mc_brick", "mc_pcoff", "mc_prewhite",
+            "mc_ecc64", "mc_ecc64_pcoff", "mc_kirchner_water")
+
+
+def mc_recon_kwargs(kind: str, cutoff: float, kt: float) -> dict:
+    """``reconstruct_coils`` keyword arguments for a multi-coil kind."""
+    from ..recon.overdiscrete import OverdiscreteSettings
+
+    smooth = ECCSettings(extrapolation="linear", reference="smooth")
+    brick = ECCSettings(extrapolation="linear", reference="brick")
+    per_coil = ECCSettings(extrapolation="linear", reference="taper")
+    fermi = dict(fermi=True, fermi_cutoff=cutoff, fermi_kt=kt)
+
+    def kirchner(source):
+        return dict(spatial="kirchner", overdiscrete=OverdiscreteSettings(b0_source=source),
+                    ecc_zf=brick)
+    return {
+        "mc_none": fermi,
+        "mc_default": {**fermi, "ecc_zf": smooth, "ecc_per_coil": per_coil},
+        "mc_brick": {**fermi, "ecc_zf": brick, "ecc_per_coil": brick},
+        "mc_pcoff": {**fermi, "ecc_zf": smooth},
+        "mc_prewhite": {**fermi, "ecc_zf": smooth, "ecc_per_coil": per_coil,
+                        "prewhiten": True},
+        "mc_ecc64": {**kirchner("ecc"), "ecc_per_coil": per_coil},
+        "mc_ecc64_pcoff": kirchner("ecc"),
+        "mc_kirchner_water": {**kirchner("water"), "ecc_per_coil": per_coil},
+    }[kind]
+
+
 RECON_KINDS = ("none", "nominal", "zf_brick", "zf_smooth",
-               "kirchner_nob0", "kirchner_water", "kirchner_true", "kirchner_ecc64")
+               "kirchner_nob0", "kirchner_water", "kirchner_true", "kirchner_ecc64",
+               *MC_KINDS)
 
 ARMS: tuple[Arm, ...] = (
     Arm("none", "none", describe="no ECC"),
@@ -171,9 +206,22 @@ ARMS: tuple[Arm, ...] = (
         describe="Kirchner overdiscrete, the phantom's true field (the ceiling)"),
     Arm("kirchner_ecc64", "kirchner_ecc64",
         describe="zero-fill to 64, brick ECC per fine sub-voxel, then the same SRF"),
+    # Multi-coil (--multicoil): the coil stage is part of the arm.
+    Arm("mc_none", "mc_none", describe="multi-coil, no ECC anywhere"),
+    Arm("mc_default", "mc_default",
+        describe="multi-coil default: per-coil ECC (taper) + smooth post-ZF ECC"),
+    Arm("mc_brick", "mc_brick", describe="multi-coil, per-coil + post-ZF ECC, brick"),
+    Arm("mc_pcoff", "mc_pcoff", describe="multi-coil default without per-coil ECC"),
+    Arm("mc_prewhite", "mc_prewhite", describe="multi-coil default + prewhitening"),
+    Arm("mc_ecc64", "mc_ecc64", describe="multi-coil, ECC at 64, per-coil ECC on"),
+    Arm("mc_ecc64_pcoff", "mc_ecc64_pcoff", describe="multi-coil, ECC at 64, per-coil off"),
+    Arm("mc_kirchner_water", "mc_kirchner_water",
+        describe="multi-coil, Kirchner with water B0, per-coil ECC on"),
 )
 #: The original ten arms: what a run without --arms does, unchanged.
-DEFAULT_ARMS = tuple(a for a in ARMS if not a.name.startswith("kirchner_"))
+DEFAULT_ARMS = tuple(a for a in ARMS if not a.name.startswith(("kirchner_", "mc_")))
+#: What a --multicoil run does without --arms.
+MC_ARMS = tuple(a for a in ARMS if a.name.startswith("mc_"))
 
 
 # --- estimators: which FIDs are fitted ------------------------------------------
@@ -197,13 +245,14 @@ def estimators(volume: np.ndarray, centre: int, voxels: int) -> dict[str, np.nda
     return out
 
 
-def hsvd_region(volume: np.ndarray, centre: int, sw: float) -> np.ndarray:
-    """HSVD water removal on the centre 7x7 (all any estimator reads), in place
-    of the recon CLI's call on every analysed sub-voxel, with its defaults."""
+def hsvd_region(volume: np.ndarray, centre: int, sw: float, half: int = 3) -> np.ndarray:
+    """HSVD water removal on the centre 7x7 (``half`` 3: all a default estimator
+    reads; 4 for ``--voxels 9``), in place of the recon CLI's call on every
+    analysed sub-voxel, with its defaults."""
     from ..recon.water_removal import remove_water
 
     out = np.array(volume, copy=True)
-    sl = slice(centre - 3, centre + 4)
+    sl = slice(centre - half, centre + half + 1)
     out[sl, sl] = remove_water(volume[sl, sl], sw)
     return out
 
@@ -274,6 +323,20 @@ class Setup:
     #: The phantom's continuous B0 field on its fine grid (Hz), when built with
     #: intravoxel variation; what kirchner_true aligns with.
     true_field: np.ndarray | None = None
+    #: Multi-coil (``sim/multicoil.py``): the array model, and the template's
+    #: layout and geometry that ``reconstruct_coils`` needs. ``phantom.kspace``
+    #: is then (n_coils, nx, ny, t).
+    coils: object | None = None
+    layout: object | None = None
+    geometry: object | None = None
+    #: A second water pool (n_coils, nx, ny, t) whose encodes are rotated by a
+    #: per-draw random phase of SD ``pool_jitter_rad`` (pulsatile CSF).
+    pool_kspace: np.ndarray | None = None
+    pool_jitter_rad: float = 0.0
+
+    @property
+    def multicoil(self) -> bool:
+        return self.coils is not None
 
 
 def build_setup(truth: GroundTruth, *, basis, points: int, dwell: float, hzppm: float,
@@ -281,9 +344,21 @@ def build_setup(truth: GroundTruth, *, basis, points: int, dwell: float, hzppm: 
                 matrix=(16, 16), fov_mm=(160.0, 160.0), box_mm=(45.0, 50.0),
                 eddy_scale: float = 1.0, b0_sd_hz: float = B0_SD_HZ,
                 taper_ppm: float = DEFAULT_TAPER_PPM,
-                intravoxel_field: bool = False, oversample: int = 4) -> Setup:
+                intravoxel_field: bool = False, oversample: int = 4,
+                coils=None, layout=None, geometry=None,
+                csf_fraction: np.ndarray | None = None, suppression: str = "default",
+                pool_jitter_rad: float = 0.0) -> Setup:
     """One noiseless phantom with a real eddy transient, per-voxel B0 and residual
-    water at :data:`WATER_RATIO`. Built once; every draw and arm reuses it."""
+    water at :data:`WATER_RATIO`. Built once; every draw and arm reuses it.
+
+    ``coils`` (a :class:`~mrsi_pipeline.sim.multicoil.CoilModel`) builds it per
+    channel instead; ``layout``/``geometry`` are then the template's.
+
+    ``csf_fraction`` (on the fine grid; multi-coil only) splits the object into
+    tissue and a CSF water pool (``multicoil.csf_pool_kspace``), with residual
+    water per ``multicoil.SUPPRESSION[suppression]`` and a per-draw encode jitter
+    of SD ``pool_jitter_rad`` on the pool (pulsation).
+    """
     cutoff, kt = sage_parameters(DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT, matrix[0])
     rng = np.random.default_rng(FIELD_SEED)
     if intravoxel_field:
@@ -304,7 +379,28 @@ def build_setup(truth: GroundTruth, *, basis, points: int, dwell: float, hzppm: 
                   oversample=oversample if intravoxel_field else 1)
     # Two passes, as arm 1: water_ratio is measured against the metabolite peak.
     unit = build_phantom(truth, water_amplitude=1e6, **common).meta["water_ratio"]
-    phantom = build_phantom(truth, water_amplitude=WATER_RATIO * 1e6 / unit, **common)
+    sens = None
+    if coils is not None:
+        sens = coils.fine(oversample if intravoxel_field else 1)
+    water_amplitude = WATER_RATIO * 1e6 / unit
+    pool = None
+    if csf_fraction is not None:
+        from .multicoil import SUPPRESSION, csf_pool_kspace
+        from .phantom import shared_gaussian_hz
+        if coils is None or not intravoxel_field:
+            raise ValueError("a CSF pool needs the multi-coil, fine-grid phantom")
+        dose = SUPPRESSION[suppression]
+        pool = csf_pool_kspace(
+            csf_fraction, water_amplitude=water_amplitude * dose["tissue"],
+            share=dose["csf_share"], matrix=matrix, fov_mm=fov_mm, box_mm=box_mm,
+            points=points, dwell=dwell,
+            gaussian_hz=shared_gaussian_hz(truth, target_ppm=linewidth_ppm, hzppm=hzppm,
+                                           points=points, dwell=dwell, basis=basis),
+            eddy_phase=eddy, b0_offsets=offsets, coil_sensitivity=sens, factor=oversample)
+        water_amplitude *= dose["tissue"]
+        common = {**common, "tissue_fraction": 1.0 - csf_fraction}
+    phantom = build_phantom(truth, water_amplitude=water_amplitude,
+                            coil_sensitivity=sens, **common)
     assert phantom.meta["water_ratio"] >= MIN_WATER_RATIO_FOR_ECC
     reference = float(np.abs(build_phantom(truth, water_amplitude=0.0, **common).kspace).max())
     meta = dict(linewidth_ppm=linewidth_ppm, matrix=list(matrix), fov_mm=list(fov_mm),
@@ -315,37 +411,84 @@ def build_setup(truth: GroundTruth, *, basis, points: int, dwell: float, hzppm: 
                 fermi_diameter_pct=DEFAULT_DIAMETER_PCT,
                 fermi_transition_pct=DEFAULT_TRANSITION_PCT, taper_ppm=taper_ppm,
                 intravoxel_field=intravoxel_field,
-                oversample=oversample if intravoxel_field else 1)
+                oversample=oversample if intravoxel_field else 1,
+                multicoil=None if coils is None else dict(
+                    n_coils=coils.n_coils, template=coils.source,
+                    psi_mean_offdiag=float(_offdiag(coils.psi))),
+                csf_pool=None if pool is None else dict(
+                    suppression=suppression, pool_jitter_rad=pool_jitter_rad,
+                    mean_csf=float(csf_fraction.mean())))
     return Setup(phantom, reference, 2 * matrix[0], matrix[0], cutoff, kt, dwell,
                  points, hzppm, meta,
-                 true_field=offsets if intravoxel_field else None)
+                 true_field=offsets if intravoxel_field else None,
+                 coils=coils, layout=layout, geometry=geometry,
+                 pool_kspace=pool, pool_jitter_rad=pool_jitter_rad)
 
 
-def _process(setup: Setup, kind: str, replicate: int, sigma: float) -> np.ndarray:
+def _offdiag(psi: np.ndarray) -> float:
+    d = np.sqrt(np.abs(np.diag(psi)))
+    c = np.abs(psi / np.outer(d, d))
+    return float(c[~np.eye(len(c), dtype=bool)].mean())
+
+
+def draw_volume(setup: Setup, kind: str, replicate: int, sigma: float) -> np.ndarray:
+    """Draw noise ``replicate`` (none for -1) and reconstruct; no water removal.
+
+    The one place a draw is made, single- or multi-coil, so the fits and the
+    noise-structure test see identical data.
+    """
+    kwargs = recon_kwargs(kind, setup.cutoff, setup.kt, setup.true_field)
+    if not setup.multicoil:
+        if kind in MC_KINDS:
+            raise ValueError(f"{kind} needs a multi-coil setup (--multicoil)")
+        ph = setup.phantom
+        if replicate >= 0:
+            ph = replace(ph, kspace=ph.kspace + _phase_encode_noise(
+                ph.kspace.shape, setup.reference * sigma, replicate))
+        return ph.reconstruct(setup.size, **kwargs)
+
+    from ..recon.recon import reconstruct_coils
+    from .multicoil import coil_noise, coil_source, encode_jitter
+
+    k = setup.phantom.kspace
+    noise = (coil_noise(k.shape, setup.coils.chol, setup.reference * sigma, replicate)
+             if replicate >= 0 else None)
+    phase = (encode_jitter(k.shape[1:3], setup.pool_jitter_rad, replicate)
+             if setup.pool_kspace is not None and replicate >= 0 else None)
+    source = coil_source(k, noise=noise, pool=setup.pool_kspace, pool_phase=phase)
+    if kwargs.get("prewhiten") and noise is None:
+        # Noiseless: the data's noise band is empty, so give it the true Ψ.
+        from ..recon.prewhiten import NoiseStats
+        kwargs = {**kwargs, "noise_stats": NoiseStats(setup.coils.psi, 0)}
+    result = reconstruct_coils(source, setup.layout, setup.geometry, name="multicoil phantom",
+                               hzppm=setup.hzppm, **kwargs)
+    return result.volume
+
+
+def _process(setup: Setup, kind: str, replicate: int, sigma: float,
+             half: int = 3) -> np.ndarray:
     """Draw noise ``replicate`` (or none for -1), reconstruct, remove water."""
-    ph = setup.phantom
-    if replicate >= 0:
-        ph = replace(ph, kspace=ph.kspace + _phase_encode_noise(
-            ph.kspace.shape, setup.reference * sigma, replicate))
-    volume = ph.reconstruct(setup.size, **recon_kwargs(kind, setup.cutoff, setup.kt,
-                                                       setup.true_field))
-    return hsvd_region(volume, setup.centre, 1.0 / setup.dwell)
+    return hsvd_region(draw_volume(setup, kind, replicate, sigma), setup.centre,
+                       1.0 / setup.dwell, half=half)
 
 
 def choose_sigma(setup: Setup, *, basis_path: Path, work: Path, lcmodel=None,
                  target_snr: float = DEFAULT_TARGET_SNR, trial: float = 1e-3,
-                 seeds: int = 4, workers: int = 4) -> tuple[float, float]:
+                 seeds: int = 4, workers: int = 4,
+                 kind: str | None = None) -> tuple[float, float]:
     """Relative k-space noise SD giving centre-voxel LCModel S/N ~``target_snr``.
 
     S/N scales roughly as 1/sigma, so each step rescales sigma by the measured
     S/N over the target (median over a few seeds, default arm), until within
-    5 % or three steps. Returns (sigma, the S/N it measured).
+    5 % or three steps. Returns (sigma, the S/N it measured). ``kind`` defaults
+    to the pipeline default: ``zf_smooth``, or ``mc_default`` when multi-coil.
     """
     work.mkdir(parents=True, exist_ok=True)
+    kind = kind or ("mc_default" if setup.multicoil else "zf_smooth")
 
     def snr_at(sigma):
         def one(seed):
-            vol = _process(setup, "zf_smooth", 10_000 + seed, sigma)
+            vol = _process(setup, kind, 10_000 + seed, sigma)
             tab = _fit(vol[setup.centre, setup.centre], f"cal{seed}_{sigma:.3e}", work,
                        basis=basis_path, hzppm=setup.hzppm, dwell=setup.dwell,
                        points=setup.points, lcmodel=lcmodel)
@@ -396,7 +539,7 @@ def run_calibration(setup: Setup, out: Path, *, basis_path: Path, sigma: float,
         replicate, kind = job
         work = work_root / f"r{replicate}_{kind}"
         work.mkdir(parents=True, exist_ok=True)
-        volume = _process(setup, kind, replicate, sigma)
+        volume = _process(setup, kind, replicate, sigma, half=max(3, voxels // 2))
         fids = estimators(volume, setup.centre, voxels)
         futures = [fit_pool.submit(fit_one, arm, est, replicate, fid, work)
                    for arm in by_kind[kind] for est, fid in fids.items()]
@@ -460,7 +603,9 @@ def summarise(fits: list[Fit], truth_ratio: dict[str, float], *,
     ``reported_sd`` / ``empirical_sd`` (concentration units) are the columns to
     compare ACROSS arms. The ``_pct`` columns divide by each arm's own mean, so
     an arm that biases a metabolite low reads as less precise for the same
-    absolute error.
+    absolute error. ``*_sd_tcr`` divide instead by the arm's own NOISELESS tCr,
+    one number per arm and estimator: it removes a difference in global signal
+    scale between arms without dividing by the metabolite's own mean.
     """
     noiseless = {(f.arm, f.estimator): f for f in fits if f.replicate < 0}
     noisy = [f for f in fits if f.replicate >= 0]
@@ -475,6 +620,7 @@ def summarise(fits: list[Fit], truth_ratio: dict[str, float], *,
             ratios, cis, n_kept, n_undef, sd_means = [], [], 0, 0, []
             empirical_cv, reported_cv = [], []
             empirical_abs, reported_abs = [], []
+            empirical_tcr, reported_tcr = [], []
             biases, abs_biases = [], []
             for est in members:
                 fs = [f for f in groups[(arm, est)] if m in f.conc]
@@ -495,6 +641,14 @@ def summarise(fits: list[Fit], truth_ratio: dict[str, float], *,
                 # metabolite low looks less precise with the same absolute error.
                 empirical_abs.append(float(conc.std(ddof=1)))
                 reported_abs.append(float(np.mean(sd / 100.0 * conc)))
+                # The same in units of this arm's own noiseless tCr: arms differ
+                # in global signal scale (Roemer vs magnitude-weighted combine,
+                # Gaussian SRF vs Fermi: up to ~7 %), which absolute units carry.
+                tcr = noiseless.get((arm, est))
+                tcr = tcr.conc.get("Cre+PCr") if tcr is not None else None
+                if tcr:
+                    empirical_tcr.append(empirical_abs[-1] / tcr)
+                    reported_tcr.append(reported_abs[-1] / tcr)
                 empirical_cv.append(100.0 * conc.std(ddof=1) / conc.mean())
                 reported_cv.append(float(np.mean(sd / 100.0 * conc) / conc.mean() * 100.0))
                 if family != "voxel":
@@ -519,6 +673,8 @@ def summarise(fits: list[Fit], truth_ratio: dict[str, float], *,
                 calibration_spread=float(np.std(ratios)) if len(ratios) > 1 else 0.0,
                 reported_sd=float(np.mean(reported_abs)),
                 empirical_sd=float(np.mean(empirical_abs)),
+                reported_sd_tcr=float(np.mean(reported_tcr)) if reported_tcr else float("nan"),
+                empirical_sd_tcr=float(np.mean(empirical_tcr)) if empirical_tcr else float("nan"),
                 mean_conc=float(np.mean([np.mean([f.conc[m] for f in groups[(arm, e)]
                                                   if m in f.conc]) for e in members])),
                 reported_sd_pct=float(np.mean(reported_cv)),
@@ -536,8 +692,10 @@ def summarise(fits: list[Fit], truth_ratio: dict[str, float], *,
     # Relative to the no-ECC arm of the same estimator and metabolite: LCModel
     # is not calibrated at 1 even unprocessed (its regularised fit can scatter
     # less than its own CRLB), so the comparison that isolates an arm is this.
+    # (``mc_none`` for a multi-coil run.)
+    base_arm = "none" if any(r["arm"] == "none" for r in rows) else "mc_none"
     base = {(r["estimator"], r["metabolite"]): r["calibration"] for r in rows
-            if r["arm"] == "none"}
+            if r["arm"] == base_arm}
     for r in rows:
         b = base.get((r["estimator"], r["metabolite"]))
         r["calibration_vs_none"] = r["calibration"] / b if b else float("nan")
@@ -674,15 +832,11 @@ def noise_structure(setup: Setup, *, sigma: float, replicates: int,
 
     def draw(args):
         kind, r = args
-        ph = replace(setup.phantom, kspace=setup.phantom.kspace + _phase_encode_noise(
-            setup.phantom.kspace.shape, setup.reference * sigma, r))
-        return ph.reconstruct(setup.size, **recon_kwargs(kind, setup.cutoff, setup.kt,
-                                                         setup.true_field))[sl, sl]
+        return draw_volume(setup, kind, r, sigma)[sl, sl]
 
     rows = []
     for kind in kinds:
-        clean = setup.phantom.reconstruct(setup.size, **recon_kwargs(
-            kind, setup.cutoff, setup.kt, setup.true_field))[sl, sl]
+        clean = draw_volume(setup, kind, -1, sigma)[sl, sl]
         with ThreadPoolExecutor(max_workers=workers) as pool:
             noise = np.stack(list(pool.map(draw, [(kind, r) for r in range(replicates)])))
         noise -= clean[None]                           # (R, b, b, T)

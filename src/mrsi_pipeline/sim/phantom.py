@@ -895,6 +895,101 @@ def shared_gaussian_hz(truth: GroundTruth, *, target_ppm: float | None,
                                 lorentzian_hz=METABOLITE_T2_HZ)
 
 
+def object_to_kspace(image: np.ndarray, *, matrix: tuple[int, int], factor: int,
+                     points: int, dwell: float,
+                     extra_gaussian_hz: np.ndarray | None = None,
+                     eddy_phase: np.ndarray | None = None,
+                     b0_offsets: np.ndarray | None = None,
+                     coil_sensitivity: np.ndarray | None = None) -> np.ndarray:
+    """The object (fine grid) -> sampled k-space: field effects, then the encodes.
+
+    Factored out of :func:`build_phantom` so a second water pool (the CSF pool
+    of ``sim/multicoil.py``) passes through the identical field and sampling.
+
+    ``coil_sensitivity`` ``(n_coils, *grid)`` multiplies the object per channel
+    BEFORE the encodes are cropped, so each coil sees its own weighting inside
+    an acquired voxel; the result is then ``(n_coils, nx, ny, points)``.
+    """
+    grid = (matrix[0] * factor, matrix[1] * factor)
+
+    def _upsample(a):
+        """An acquired-grid field replicated onto the fine grid."""
+        a = np.asarray(a)
+        return np.repeat(np.repeat(a, factor, axis=0), factor, axis=1)
+
+    if extra_gaussian_hz is not None:
+        widths = np.asarray(extra_gaussian_hz, dtype=float)
+        if widths.shape == tuple(matrix) and factor > 1:
+            widths = _upsample(widths)
+        elif widths.shape != tuple(matrix):
+            raise ValueError(
+                f"extra_gaussian_hz must be shaped {tuple(matrix)}; "
+                f"got {widths.shape}")
+        t = np.arange(points) * dwell
+        image = image * np.exp(
+            -((np.pi * widths[:, :, None] * t[None, None, :]) ** 2)
+            / (4.0 * np.log(2.0)))
+
+    if eddy_phase is not None:
+        # The transient ECC exists to remove. Unlike a B0 offset this is not a
+        # linear ramp, so it distorts the lineshape rather than just shifting it.
+        phase = np.asarray(eddy_phase, dtype=float)
+        if phase.ndim == 1:
+            phase = np.broadcast_to(phase, (*matrix, points))
+        if phase.shape != (*matrix, points):
+            raise ValueError(
+                f"eddy_phase must be shaped {(*matrix, points)} or ({points},); "
+                f"got {phase.shape}")
+        # Given per ACQUIRED voxel; replicate across its sub-voxels. The eddy
+        # field is smooth on this scale, so a constant within a voxel is the
+        # right first approximation.
+        if factor > 1:
+            phase = _upsample(phase)
+        image = image * np.exp(1j * phase)
+
+    if b0_offsets is not None:
+        # A static offset is a phase ramp in time. This is what makes voxels
+        # add incoherently, and what ECC's phase estimate removes.
+        offsets = np.asarray(b0_offsets, dtype=float)
+        # Either per ACQUIRED voxel (replicated, piecewise constant) or already
+        # on the object's fine grid -- a continuous field with real intravoxel
+        # variation, which is what an overdiscrete B0 correction exists for
+        # (see :func:`smooth_field`).
+        if offsets.shape == tuple(grid) and factor > 1:
+            pass
+        elif offsets.shape != tuple(matrix):
+            raise ValueError(
+                f"b0_offsets must be shaped {tuple(matrix)} or {tuple(grid)}; "
+                f"got {offsets.shape}")
+        elif factor > 1:
+            offsets = _upsample(offsets)
+        t = np.arange(points) * dwell
+        image = image * np.exp(2j * np.pi * offsets[:, :, None] * t[None, None, :])
+
+    def _crop(kspace):
+        if factor == 1:
+            return kspace
+        # Keep only the encodes the scanner samples. Everything outside is the
+        # object's real out-of-band content, and discarding it is exactly the
+        # truncation the acquisition performs -- which is where Gibbs ringing
+        # comes from, and what a soft selection edge reduces.
+        # 🔑 `image_to_acquired_kspace` emits DC at n/2 (the scanner's
+        # convention), so k-space is ALREADY centred and the crop is a plain
+        # centre slice. It used to fftshift in and ifftshift out, which since
+        # 2026-08-25 would move DC to the corner and crop the wrong encodes.
+        cx, cy = grid[0] // 2, grid[1] // 2
+        hx, hy = matrix[0] // 2, matrix[1] // 2
+        return kspace[cx - hx:cx - hx + matrix[0], cy - hy:cy - hy + matrix[1]]
+
+    if coil_sensitivity is None:
+        return _crop(image_to_acquired_kspace(image))
+    sens = np.asarray(coil_sensitivity)
+    if sens.shape[1:] != tuple(grid):
+        raise ValueError(f"coil_sensitivity must be shaped (n_coils, {grid[0]}, {grid[1]}); "
+                         f"got {sens.shape}")
+    return np.stack([_crop(image_to_acquired_kspace(image * c[:, :, None])) for c in sens])
+
+
 def build_phantom(
     truth: GroundTruth,
     *,
@@ -919,6 +1014,8 @@ def build_phantom(
     taper_ppm: float = DEFAULT_TAPER_PPM,
     oversample: int = DEFAULT_OVERSAMPLE,
     transition_mm: float = 0.0,
+    coil_sensitivity: np.ndarray | None = None,
+    tissue_fraction: np.ndarray | None = None,
 ) -> Phantom:
     r"""Assemble one simulated acquisition.
 
@@ -980,6 +1077,17 @@ def build_phantom(
         transition_mm=transition_mm)
     from .selection import selection_profile
     flat = selection_profile(grid, fov_mm, box_mm, transition_mm=transition_mm)
+    if tissue_fraction is not None:
+        # The non-CSF share of each point (sim/multicoil.py's CSF pool fills the
+        # rest): scales metabolites, background and tissue water alike.
+        tf = np.asarray(tissue_fraction, dtype=float)
+        if tf.shape == tuple(matrix) and factor > 1:
+            tf = _upsample(tf)
+        elif tf.shape != tuple(grid):
+            raise ValueError(f"tissue_fraction must be shaped {tuple(matrix)} or "
+                             f"{tuple(grid)}; got {tf.shape}")
+        flat = flat * tf
+        profiles = {k: v * tf for k, v in profiles.items()}
 
     image = np.zeros((*grid, points), dtype=np.complex128)
     for name, fid in fids.items():
@@ -1023,70 +1131,14 @@ def build_phantom(
                             / max(metabolite_peak, 1e-30))
         image += flat[:, :, None] * water[None, None, :]
 
-    if extra_gaussian_hz is not None:
-        widths = np.asarray(extra_gaussian_hz, dtype=float)
-        if widths.shape == tuple(matrix) and factor > 1:
-            widths = _upsample(widths)
-        elif widths.shape != tuple(matrix):
-            raise ValueError(
-                f"extra_gaussian_hz must be shaped {tuple(matrix)}; "
-                f"got {widths.shape}")
-        t = np.arange(points) * dwell
-        image = image * np.exp(
-            -((np.pi * widths[:, :, None] * t[None, None, :]) ** 2)
-            / (4.0 * np.log(2.0)))
-
-    if eddy_phase is not None:
-        # The transient ECC exists to remove. Unlike a B0 offset this is not a
-        # linear ramp, so it distorts the lineshape rather than just shifting it.
-        phase = np.asarray(eddy_phase, dtype=float)
-        if phase.ndim == 1:
-            phase = np.broadcast_to(phase, (*matrix, points))
-        if phase.shape != (*matrix, points):
-            raise ValueError(
-                f"eddy_phase must be shaped {(*matrix, points)} or ({points},); "
-                f"got {phase.shape}")
-        # Given per ACQUIRED voxel; replicate across its sub-voxels. The eddy
-        # field is smooth on this scale, so a constant within a voxel is the
-        # right first approximation.
-        if factor > 1:
-            phase = _upsample(phase)
-        image = image * np.exp(1j * phase)
-
-    if b0_offsets is not None:
-        # A static offset is a phase ramp in time. This is what makes voxels
-        # add incoherently, and what ECC's phase estimate removes.
-        offsets = np.asarray(b0_offsets, dtype=float)
-        # Either per ACQUIRED voxel (replicated, piecewise constant) or already
-        # on the object's fine grid -- a continuous field with real intravoxel
-        # variation, which is what an overdiscrete B0 correction exists for
-        # (see :func:`smooth_field`).
-        if offsets.shape == tuple(grid) and factor > 1:
-            pass
-        elif offsets.shape != tuple(matrix):
-            raise ValueError(
-                f"b0_offsets must be shaped {tuple(matrix)} or {tuple(grid)}; "
-                f"got {offsets.shape}")
-        elif factor > 1:
-            offsets = _upsample(offsets)
-        t = np.arange(points) * dwell
-        image = image * np.exp(2j * np.pi * offsets[:, :, None] * t[None, None, :])
-
-    kspace = image_to_acquired_kspace(image)
-    if factor > 1:
-        # Keep only the encodes the scanner samples. Everything outside is the
-        # object's real out-of-band content, and discarding it is exactly the
-        # truncation the acquisition performs -- which is where Gibbs ringing
-        # comes from, and what a soft selection edge reduces.
-        # 🔑 `image_to_acquired_kspace` emits DC at n/2 (the scanner's
-        # convention), so k-space is ALREADY centred and the crop is a plain
-        # centre slice. It used to fftshift in and ifftshift out, which since
-        # 2026-08-25 would move DC to the corner and crop the wrong encodes.
-        cx, cy = grid[0] // 2, grid[1] // 2
-        hx, hy = matrix[0] // 2, matrix[1] // 2
-        kspace = kspace[cx - hx:cx - hx + matrix[0],
-                        cy - hy:cy - hy + matrix[1]]
+    kspace = object_to_kspace(image, matrix=matrix, factor=factor, points=points,
+                              dwell=dwell, extra_gaussian_hz=extra_gaussian_hz,
+                              eddy_phase=eddy_phase, b0_offsets=b0_offsets,
+                              coil_sensitivity=coil_sensitivity)
     if noise_sigma:
+        if kspace.ndim != 3:
+            raise ValueError("noise_sigma is single-coil; sim/multicoil.py draws "
+                             "multi-coil noise itself")
         kspace = kspace + _phase_encode_noise(kspace.shape, noise_sigma, seed)
 
     return Phantom(

@@ -171,12 +171,12 @@ def _centre_spectrum(coil_kspace, layout, sw, sigma, seed):
     def images():
         for c in range(layout.n_coils):
             k = coil_kspace(c, sigma, rng)
-            # The phantom emits DC at (0, 0); fermi_axis returns a window
-            # centred on the origin. Centre before filtering -- getting this
-            # backwards is the 2026-08-09 high-pass bug.
-            centred = np.fft.fftshift(k, axes=(0, 1))
-            centred = apply_fermi(centred)
-            yield kspace_to_image(np.fft.ifftshift(centred, axes=(0, 1)))
+            # 🐛 FIXED 2026-10-09. `image_to_acquired_kspace` emits DC at n/2
+            # since 2026-08-25, where fermi_axis centres its window, so filter
+            # directly (as Phantom.reconstruct). The fftshift/ifftshift pair
+            # left here from the 2026-08-09 workaround made it a HIGH-PASS, so
+            # --target-snr calibrated sigma on a recon that is not the pipeline's.
+            yield kspace_to_image(apply_fermi(k))
 
     volume = apply_spatial_path(combine_coils(images()), sw, 2 * layout.matrix[0],
                                 ecc_zf=ECCSettings(extrapolation="linear"))

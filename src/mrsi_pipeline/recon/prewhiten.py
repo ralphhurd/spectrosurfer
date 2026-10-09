@@ -28,6 +28,19 @@ NAA band sum (1.8-2.2 ppm)       7.0           8.9
 metabolite band sum              6.0           7.6
 ===========================  =======  ============
 
+✅ **Explained 2026-10-09: the sensitivity was never normalised.** ``s`` taken
+from the data is coil x OBJECT, and the unit-gain form above divides by
+``sᴴΨ⁻¹s``, so each voxel came out divided by its own reference amplitude --
+NAA peak exactly 1 in every in-box voxel of testcsi53 with the NAA-peak ``s``,
+and divided by the residual water with the t=0 ``s``. Per-voxel S/N is
+scale-free, so it survived; anything summed across voxels was re-weighted by
+1/reference, which is what the table above measures (its SNRs are regional).
+``recon._combine_prewhitened`` now scales ``s`` to unit root-sum-of-squares per
+voxel, and the output is object x RSS(coil). **Every prewhitened number in this
+docstring, and the 2026-10-09 coil grid's prewhitening cells, predate the fix.**
+After it, per-voxel NAA S/N on testcsi53 (no Fermi) is +12 % over the
+unwhitened combination. The section below is kept as the record of the search.
+
 ⚠️ **WHY t=0 fails is NOT known, and an earlier version of this docstring gave a
 reason that cannot be right.** It said the t=0 point is dominated by residual
 water, "whose phase tracks B0 per voxel and does not match the metabolites'".

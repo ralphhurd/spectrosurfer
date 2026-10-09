@@ -159,7 +159,8 @@ class ReconResult:
 
 
 
-def _combine_prewhitened(coil_images, layout: PfileLayout, hzppm: float):
+def _combine_prewhitened(coil_images, layout: PfileLayout, hzppm: float,
+                         known: NoiseStats | None = None):
     """Roemer combination with the inter-channel noise covariance folded in.
 
     Two passes over the channels. The first collects what is small — the noise
@@ -178,10 +179,23 @@ def _combine_prewhitened(coil_images, layout: PfileLayout, hzppm: float):
     if shape is None:
         raise ValueError("no coil data")
 
-    stats = covariance_from_samples(np.array(samples))
+    # ``known``: a covariance measured elsewhere (the simulation's true Ψ, for
+    # its noiseless reference, whose own noise band holds no noise).
+    stats = known or covariance_from_samples(np.array(samples))
     # From a metabolite peak, NOT the first FID point: that is residual water,
     # whose phase does not match the metabolites' and wrecks the combination.
     sensitivity = sensitivity_map(np.array(images), layout.spectral_width, hzppm)
+    # 🐛 FIXED 2026-10-09: unit root-sum-of-squares per voxel. The NAA-peak
+    # estimate is coil x OBJECT, and the unit-gain Roemer form divides by
+    # sᴴΨ⁻¹s, so without this every voxel came out with its own NAA peak at
+    # exactly 1 (measured on testcsi53: all 49 in-box voxels 1.00; noise-only
+    # voxels outside the box at "S/N" 9-10). Per-voxel S/N is scale-free and
+    # was unaffected; regional sums weighted each voxel by 1/NAA, and absolute
+    # scale was lost. Normalised, the output is object x RSS(coil), the scale
+    # of the unwhitened combination. The 2026-08 "t=0 sensitivity fails"
+    # result (prewhiten.py) is the same defect: it divided by residual water.
+    rss = np.sqrt((np.abs(sensitivity) ** 2).sum(axis=0))
+    sensitivity = sensitivity / np.where(rss > 0, rss, 1.0)[None]
     weights, norm = roemer_weights(sensitivity, stats)
 
     total = np.zeros(shape, dtype=dtype)
@@ -291,21 +305,51 @@ def apply_spatial_path_with_pre_ecc(combined, spectral_width, size, *,
 def reconstruct(
     pfile: str | Path,
     *,
+    zerofill: int | None = None,
+    **kwargs,
+) -> ReconResult:
+    """Reconstruct a P-file into a zero-filled sub-voxel volume.
+
+    Reads the header and geometry, then streams the channels through
+    :func:`reconstruct_coils`; every other keyword is passed through to it, and
+    documented there.
+    """
+    pfile = Path(pfile)
+    layout = read_layout(pfile)
+    # The geometry carries the grid size, so the volume and every sub-voxel
+    # position derived from ``geometry`` agree (None = DEFAULT_ZEROFILL).
+    geometry = read_mrsi_geometry(pfile, zerofill)
+    return reconstruct_coils(lambda: iter_coil_kspace(pfile, layout), layout, geometry,
+                             name=pfile.name, **kwargs)
+
+
+def reconstruct_coils(
+    coil_source,
+    layout: PfileLayout,
+    geometry: MRSIGeometry,
+    *,
+    name: str = "input",
     fermi: bool = True,
     fermi_legacy: bool = False,
     fermi_cutoff: float | None = None,
     fermi_kt: float | None = None,
-    zerofill: int | None = None,
     ecc: ECCSettings | None = None,
     ecc_zf: ECCSettings | None = None,
     ecc_per_coil: ECCSettings | None = None,
     prewhiten: bool = False,
+    noise_stats: NoiseStats | None = None,
     hzppm: float | None = None,
     spatial: str = "fermi",
     overdiscrete=None,
     field_hz: np.ndarray | None = None,
 ) -> ReconResult:
-    """Reconstruct a P-file into a zero-filled sub-voxel volume.
+    """Reconstruct coil k-space into a zero-filled sub-voxel volume.
+
+    ``coil_source`` is a zero-argument callable returning a FRESH iterable of
+    ``(coil_index, kspace)`` each time it is called -- the prewhitened path
+    reads the channels more than once. :func:`reconstruct` passes the P-file's
+    stream; the multi-coil simulation (``sim/multicoil.py``) passes channels
+    built in memory, so it runs exactly this code rather than a copy of it.
 
     ``fermi`` defaults **on**, at the mild 90/10 setting the CLI supplies.
     §3.4 set it off on the strength of a 3.7x cost in effective independent
@@ -331,8 +375,6 @@ def reconstruct(
     diameter/transition percentages. ``fermi_legacy=True`` reproduces the
     as-written MATLAB form for legacy studies.
     """
-    pfile = Path(pfile)
-    layout = read_layout(pfile)
     # None means "ask the scanner": the nominal 3 T constant is 0.026 % off the
     # measured frequency on this system, which shifts every ppm axis derived
     # from the recon. An explicit value still wins, for reproducing an export
@@ -351,9 +393,6 @@ def reconstruct(
 
     ecc, ecc_zf, ecc_per_coil = (_with_scale(ecc), _with_scale(ecc_zf),
                                  _with_scale(ecc_per_coil))
-    # The geometry carries the grid size, so the volume and every sub-voxel
-    # position derived from ``geometry`` agree (None = DEFAULT_ZEROFILL).
-    geometry = read_mrsi_geometry(pfile, zerofill)
     size = geometry.zerofill
 
     mask = press_mask(geometry, layout.matrix)
@@ -367,7 +406,7 @@ def reconstruct(
         fermi = False
 
     def coil_images(record_water: bool = False):
-        for _, kspace in iter_coil_kspace(pfile, layout):
+        for _, kspace in coil_source():
             if fermi:
                 kspace = apply_fermi(kspace, cutoff=fermi_cutoff, legacy=fermi_legacy,
                                      **({} if fermi_kt is None else {'kt': fermi_kt}))
@@ -394,11 +433,12 @@ def reconstruct(
             yield image
 
     if prewhiten:
-        combined, noise_stats = _combine_prewhitened(coil_images, layout, hzppm)
+        combined, noise_stats = _combine_prewhitened(coil_images, layout, hzppm,
+                                                     known=noise_stats)
     else:
         noise_stats = None
         combined = combine_coils(coil_images(record_water=True),
-                                 what=f"{pfile.name}")
+                                 what=name)
 
     od_info = None
     if spatial == "kirchner":

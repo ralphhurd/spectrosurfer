@@ -171,7 +171,7 @@ def build_parser() -> argparse.ArgumentParser:
     cal.add_argument("--sigma", type=float,
                      help="Relative k-space noise SD; skips the S/N calibration. "
                           "Pass the value a previous run reported to repeat it.")
-    cal.add_argument("--voxels", type=int, choices=(3, 5, 7), default=3,
+    cal.add_argument("--voxels", type=int, choices=(3, 5, 7, 9), default=3,
                      help="Per-voxel fits over the centre NxN (default 3). The "
                           "summed 3x3/5x5/7x7 are always fitted. 7 is ~4x the cost.")
     cal.add_argument("--eddy-scale", type=float, default=1.0,
@@ -192,6 +192,22 @@ def build_parser() -> argparse.ArgumentParser:
     cal.add_argument("--kinds", nargs="+",
                      help="Recon kinds for --noise-structure (default none zf_brick "
                           "zf_smooth; add kirchner_nob0 kirchner_water kirchner_true).")
+    cal.add_argument("--multicoil", type=Path, metavar="TEMPLATE",
+                     help="Build the phantom per channel from this study's (or "
+                          "P-file's) array: its sensitivities, from the residual "
+                          "water, and its measured noise covariance. Runs the real "
+                          "coil stage (per-coil ECC, prewhitening); default arms "
+                          "become the mc_* set. Implies --intravoxel-field.")
+    cal.add_argument("--csf-fraction", type=Path, metavar="PERCENTAGES",
+                     help="A study's *_percentages_csf.txt: split the multi-coil "
+                          "object into tissue and a CSF water pool (stage B of "
+                          "docs/multicoil-study.md). Use with --voxels 9.")
+    cal.add_argument("--suppression", choices=("default", "csf_null"), default="default",
+                     help="Residual water per pool: the default VAPOR, or the "
+                          "CSF-null train (troy 9/18 measured doses).")
+    cal.add_argument("--csf-jitter", type=float, default=0.0, metavar="RAD",
+                     help="SD of a per-phase-encode random phase on the CSF pool "
+                          "(pulsation), new each draw.")
     cal.add_argument("--noise-structure", action="store_true",
                      help="Mechanism test instead: measure the noise each recon "
                           "leaves (sub-voxel correlation by FID window, summed "
@@ -375,6 +391,29 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _multicoil_kwargs(args, out) -> dict:
+    """The template's array model (cached beside the output) and its header."""
+    from ..imaging.pfile import read_mrsi_geometry
+    from ..recon.pfile_data import read_layout
+    from .multicoil import coil_model
+
+    template = args.multicoil.expanduser()
+    if template.is_dir():
+        from ..io.config import discover_pfile
+        found = discover_pfile(template)
+        if not found:
+            raise SystemExit(f"error: no P-file found under {template}")
+        template = Path(found)
+    layout = read_layout(template)
+    if (layout.points, layout.spectral_width) != (args.points, args.spectral_width):
+        raise SystemExit(f"error: the template has {layout.points} points at "
+                         f"{layout.spectral_width:g} Hz; pass --points/--spectral-width "
+                         f"to match")
+    coils = coil_model(template, cache=out.parent / f"coil_model_{template.stem}.npz")
+    print(f"# multi-coil: {coils.n_coils} channels from {template.name}", file=sys.stderr)
+    return dict(coils=coils, layout=layout, geometry=read_mrsi_geometry(template))
+
+
 def _calibration(args, truth, basis_path, basis, out) -> int:
     import time
 
@@ -385,7 +424,7 @@ def _calibration(args, truth, basis_path, basis, out) -> int:
     if args.summarise_only:
         fits = cal.read_fits(fits_csv)
     else:
-        arms = cal.DEFAULT_ARMS
+        arms = cal.MC_ARMS if args.multicoil else cal.DEFAULT_ARMS
         if args.arms:
             unknown = set(args.arms) - {a.name for a in cal.ARMS}
             if unknown:
@@ -395,11 +434,20 @@ def _calibration(args, truth, basis_path, basis, out) -> int:
             arms = tuple(a for a in cal.ARMS if a.name in args.arms)
         started = time.time()
         dwell = 1.0 / args.spectral_width
+        mc = _multicoil_kwargs(args, out) if args.multicoil else {}
+        if args.csf_fraction:
+            if not mc:
+                print("error: --csf-fraction needs --multicoil", file=sys.stderr)
+                return 2
+            from .multicoil import csf_map
+            mc.update(csf_fraction=csf_map(args.csf_fraction.expanduser()),
+                      suppression=args.suppression, pool_jitter_rad=args.csf_jitter)
         setup = cal.build_setup(truth, basis=basis, points=args.points, dwell=dwell,
                                 hzppm=args.hzppm, linewidth_ppm=args.linewidth,
                                 eddy_scale=args.eddy_scale, b0_sd_hz=args.b0_sd_hz,
                                 taper_ppm=args.taper_ppm,
-                                intravoxel_field=args.intravoxel_field)
+                                intravoxel_field=args.intravoxel_field or bool(mc),
+                                **mc)
         print(f"# phantom: {args.linewidth:g} ppm, water {setup.meta['water_ratio']:.1f}x, "
               f"eddy x{args.eddy_scale:g}, B0 SD {args.b0_sd_hz:g} Hz", file=sys.stderr)
         if args.noise_structure:
@@ -409,9 +457,10 @@ def _calibration(args, truth, basis_path, basis, out) -> int:
                                             work=out / "sigma_pilot", lcmodel=args.lcmodel,
                                             target_snr=args.target_snr,
                                             workers=min(args.workers, 4))
+            default_kinds = (("mc_none", "mc_default", "mc_pcoff", "mc_ecc64")
+                             if args.multicoil else ("none", "zf_brick", "zf_smooth"))
             rows = cal.noise_structure(setup, sigma=sigma, replicates=args.replicates,
-                                       kinds=tuple(args.kinds or ("none", "zf_brick",
-                                                                  "zf_smooth")),
+                                       kinds=tuple(args.kinds or default_kinds),
                                        workers=min(args.workers, 8))
             path = cal.write_summary(rows, out / "noise_structure.csv")
             for r in rows:
@@ -448,6 +497,10 @@ def _calibration(args, truth, basis_path, basis, out) -> int:
                            fits=fits, version=version)
         print(f"wrote {fits_csv}", file=sys.stderr)
     rows = cal.summarise(fits, truth_ratio, nominal_fwhm_ppm=args.linewidth)
+    if not rows:
+        print("# no summary: every metabolite has fewer than 3 usable draws",
+              file=sys.stderr)
+        return 0
     path = cal.write_summary(rows, out / "calibration_summary.csv")
     fig = cal.plot_summary(rows, out / "calibration_sum5x5.png")
     print(f"wrote {path}\nwrote {fig}", file=sys.stderr)

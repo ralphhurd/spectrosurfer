@@ -5,7 +5,33 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
-## Unreleased — 2026-10-08
+## Unreleased — 2026-10-09
+
+- **🐛 Prewhitened coil combination normalised every voxel to its own NAA.**
+  `recon._combine_prewhitened` took the per-coil sensitivity from the NAA peak
+  (coil × object) and divided by sᴴΨ⁻¹s, so each voxel's NAA came out at
+  exactly 1. Per-voxel S/N was unaffected, but regional sums weighted voxels by
+  1/NAA and absolute scale was lost. The sensitivity is now unit-RSS per voxel,
+  and the output is object × RSS(coil). `--prewhiten` is not a default; any
+  prewhitened result, including the 2026-10-09 coil grid, predates the fix.
+- **`mrsi-sim-pfile --target-snr` calibrated on a high-pass recon.** A
+  leftover fftshift/ifftshift around the Fermi filter (from the 2026-08-09 bug)
+  turned it into a high-pass after the 2026-08-25 DC change. Fixed.
+- **Multi-coil Monte Carlo** (`mrsi-bias calibration --multicoil TEMPLATE`).
+  The phantom is built per channel from a template's water-derived
+  sensitivities, applied on the fine object grid, and its measured noise
+  covariance (Cholesky-coloured, per phase encode). It runs the real coil stage
+  through `recon.reconstruct_coils`, the new in-memory seam that
+  `reconstruct(pfile)` now wraps (bit-identical). There are eight `mc_*` arms.
+  `--csf-fraction` / `--suppression` / `--csf-jitter` add a CSF water pool with
+  troy's measured residual doses and per-encode pulsation. See
+  `docs/multicoil-study.md`.
+- `calibration_summary.csv` gains `reported_sd_tcr` / `empirical_sd_tcr`, the
+  SDs in units of each arm's noiseless tCr. Arms differ in global signal scale
+  (Roemer vs magnitude-weighted combination, Gaussian SRF vs Fermi), which
+  absolute units carry.
+
+## 2026-10-08
 
 - **Each MRSI now gets the field map acquired just before it.** A session's
   HOS maps are shim iterations run before each MRSI, each recording the field
