@@ -45,12 +45,25 @@ SESSIONS = {
 }
 RUNS = ("default", "null")
 ECC = ("on", "off")
+#: Recon variants beyond ECC on/off: name -> extra mrsi-recon arguments.
+VARIANTS = {"on": [], "off": ["--no-ecc-zf", "--no-ecc-per-coil"],
+            "kirchner": ["--spatial", "kirchner", "--b0-source", "water"]}
 
 
 def session_from_argv() -> tuple[str, Session]:
     if len(sys.argv) < 2 or sys.argv[1] not in SESSIONS:
-        raise SystemExit(f"usage: {Path(sys.argv[0]).name} SESSION   ({', '.join(SESSIONS)})")
+        raise SystemExit(f"usage: {Path(sys.argv[0]).name} SESSION [VARIANT ...]   "
+                         f"({', '.join(SESSIONS)}; variants {', '.join(VARIANTS)})")
     return sys.argv[1], SESSIONS[sys.argv[1]]
+
+
+def variants_from_argv(default=ECC) -> tuple[str, ...]:
+    """Variants named after the session on the command line (default: ECC on/off)."""
+    names = tuple(sys.argv[2:]) or tuple(default)
+    unknown = [v for v in names if v not in VARIANTS]
+    if unknown:
+        raise SystemExit(f"unknown variant(s) {unknown}; known: {list(VARIANTS)}")
+    return names
 
 
 def scan_id(name: str, run: str) -> str:

@@ -11,10 +11,11 @@ import csv
 import numpy as np
 from scipy import stats
 
-from _common import ECC, F2, csf_split, fractions_of, out_dir, scan_id, session_from_argv, \
+from _common import variants_from_argv, F2, csf_split, fractions_of, out_dir, scan_id, session_from_argv, \
     subvoxel_fits, usable
 
 name, s = session_from_argv()
+ECC = variants_from_argv()
 fits = {(run, ecc): subvoxel_fits(name, run, ecc) for run in ("default", "null") for ecc in ECC}
 csf, wm, acc = (fractions_of(name, t) for t in ("csf", "wm", "acc"))
 vent, sulc = csf_split(name, s)
@@ -52,12 +53,18 @@ for ecc in ECC:
         print(f"  {label:32s} n={len(d):3d}  {d.mean():+.2f}  SE {se:.2f} naive / {se_eff:.2f} N/f²"
               f"  p(N/f²) {p:.2g}  default {base.mean():.1f} Hz")
 
-print("--- interaction: ECC on minus ECC off, of the CSF-null - default change (Hz, N/f² SE)")
-for label, sel in GROUPS.items():
-    on = dict(zip(*delta("on", sel)[:2])); off = dict(zip(*delta("off", sel)[:2]))
-    dd = np.array([on[k] - off[k] for k in on if k in off])
-    if len(dd) > 2:
-        print(f"  {label:32s} n={len(dd):3d}  {dd.mean():+.2f} ± {dd.std(ddof=1) / np.sqrt(len(dd) / F2):.2f}")
+# Interactions: does a variant change the CSF-null effect? on - off is the ECC
+# mechanism test; kirchner - on asks whether CSF-null water helps Kirchner more.
+for a_, b_ in (("on", "off"), ("kirchner", "on")):
+    if a_ not in ECC or b_ not in ECC:
+        continue
+    print(f"--- interaction: {a_} minus {b_}, of the CSF-null - default change (Hz, N/f² SE)")
+    for label, sel in GROUPS.items():
+        x = dict(zip(*delta(a_, sel)[:2])); y = dict(zip(*delta(b_, sel)[:2]))
+        dd = np.array([x[k] - y[k] for k in x if k in y])
+        if len(dd) > 2:
+            print(f"  {label:32s} n={len(dd):3d}  {dd.mean():+.2f} ± "
+                  f"{dd.std(ddof=1) / np.sqrt(len(dd) / F2):.2f}")
 
 for ecc in ECC:
     ks, d, _ = delta(ecc, GROUPS["all"])

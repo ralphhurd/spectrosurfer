@@ -12,9 +12,10 @@ import re
 import numpy as np
 from scipy import stats
 
-from _common import ECC, fractions_of, manifest, mask_value, out_dir, scan_id, session_from_argv
+from _common import variants_from_argv, fractions_of, manifest, mask_value, out_dir, scan_id, session_from_argv
 
 name, s = session_from_argv()
+ECC = variants_from_argv()
 
 
 def shifts(run, ecc):

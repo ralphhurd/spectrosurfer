@@ -38,6 +38,18 @@ Run from this folder; GUI_output is only read (the session's segmentation).
    ```bash
    uv run --extra imaging python alignment.py troy_9_18
    ```
+   Name recon variants after the session to compare others (steps 1–3):
+   `on` and `off` (the default pair), and `kirchner` (`--spatial kirchner`,
+   water B0). For example, Kirchner beside the default recon:
+   ```bash
+   uv run --extra imaging python refit.py troy_9_18 on kirchner
+   ```
+   ```bash
+   uv run --extra imaging python linewidth.py troy_9_18 on kirchner
+   ```
+   `linewidth.py` prints the `kirchner − on` interaction: how much more the
+   CSF-null train helps Kirchner than the default recon. On troy 9/18 it was
+   −0.56 ± 0.24 Hz in the ACC.
 4. Dose: how much residual water each train left, tissue vs CSF.
    ```bash
    uv run --extra imaging python residual_dose.py troy_9_18
