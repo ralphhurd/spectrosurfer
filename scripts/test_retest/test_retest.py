@@ -6,7 +6,8 @@ sessions measures each setting's REAL precision, with no simulation:
 
     within-subject SD = sqrt(mean(d^2) / 2),   d = session 1 - session 2
 
-and the within-subject CV is that over the grand mean. It includes physiology
+and the within-subject CV is that over the grand mean. **Compare settings on the SD,
+not the CV**: a CV divides by each setting's own mean. It includes physiology
 and repositioning, so it bounds noise from above. That's fine for comparing
 settings, since those terms are shared by every setting. LCModel's reported %SD
 is printed beside it: a setting whose reported %SD falls while its
@@ -90,7 +91,7 @@ def analyse(configs) -> None:
     for cfg in configs:
         for reg in REGIONS:
             for met in METABOLITES:
-                d, means, rep, fwhm, snr = [], [], [], [], []
+                d, means, rep, rep_abs, fwhm, snr = [], [], [], [], [], []
                 for a, b in PAIRS.values():
                     ta, tb = _table(cfg, a), _table(cfg, b)
                     ra, rb = ta.get((reg, met)), tb.get((reg, met))
@@ -99,6 +100,7 @@ def analyse(configs) -> None:
                     xa, xb = float(ra["ratio_af"]), float(rb["ratio_af"])
                     d.append(xa - xb); means.append((xa + xb) / 2)
                     rep += [float(ra["crlb_af"]), float(rb["crlb_af"])]
+                    rep_abs += [float(ra["crlb_af"]) / 100 * xa, float(rb["crlb_af"]) / 100 * xb]
                     naa_a, naa_b = ta.get((reg, "NAA")), tb.get((reg, "NAA"))
                     fwhm += [float(naa_a["fwhm_af"]), float(naa_b["fwhm_af"])]
                     snr += [float(naa_a["snr_af"]), float(naa_b["snr_af"])]
@@ -108,6 +110,7 @@ def analyse(configs) -> None:
                 wsd = float(np.sqrt(np.mean(d ** 2) / 2))
                 rows.append(dict(config=cfg, region=reg, metabolite=met, n_pairs=len(d),
                                  mean=float(means.mean()), within_sd=wsd,
+                                 reported_sd=float(np.mean(rep_abs)),
                                  within_cv_pct=100 * wsd / float(means.mean()),
                                  mean_diff=float(d.mean()),
                                  reported_sd_pct=float(np.mean(rep)),
@@ -116,16 +119,19 @@ def analyse(configs) -> None:
     with open(out, "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)
     print(f"wrote {out}")
+    # 🔑 Absolute units (ratio to Cre+PCr): a CV or %SD divides by each setting's
+    # own mean, so a setting that biases a metabolite low looks less precise for
+    # the same absolute error (RH, 2026-10-09).
     for met in ("NAA", "Glu", "Gln", "MYO", "GPC+Pch"):
-        print(f"--- {met}: within-subject CV % (reported %SD) [NAA FWHM / S/N], 7 pairs")
+        print(f"--- {met}: within-subject SD (reported SD) [mean], ratio units, 7 pairs")
         print(f"  {'config':12s}" + "".join(f"{r:>22s}" for r in REGIONS))
         for cfg in configs:
             cells = []
             for reg in REGIONS:
                 r = next((x for x in rows if x["config"] == cfg and x["region"] == reg
                           and x["metabolite"] == met), None)
-                cells.append(f"{r['within_cv_pct']:.1f} ({r['reported_sd_pct']:.0f}) "
-                             f"[{r['naa_fwhm_ppm']:.3f}/{r['naa_snr']:.0f}]" if r else "-")
+                cells.append(f"{r['within_sd']:.3f} ({r['reported_sd']:.3f}) "
+                             f"[{r['mean']:.2f}]" if r else "-")
             print(f"  {cfg:12s}" + "".join(f"{c:>22s}" for c in cells))
 
 

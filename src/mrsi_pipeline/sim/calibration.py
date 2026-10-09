@@ -456,6 +456,11 @@ def summarise(fits: list[Fit], truth_ratio: dict[str, float], *,
     concentrations differ. Concentration bias is reported on the ratio to
     Cre+PCr (against the truth) and on the absolute concentration (against the
     arm's own noiseless fit).
+    
+    ``reported_sd`` / ``empirical_sd`` (concentration units) are the columns to
+    compare ACROSS arms. The ``_pct`` columns divide by each arm's own mean, so
+    an arm that biases a metabolite low reads as less precise for the same
+    absolute error.
     """
     noiseless = {(f.arm, f.estimator): f for f in fits if f.replicate < 0}
     noisy = [f for f in fits if f.replicate >= 0]
@@ -469,6 +474,7 @@ def summarise(fits: list[Fit], truth_ratio: dict[str, float], *,
         for m in metabolites:
             ratios, cis, n_kept, n_undef, sd_means = [], [], 0, 0, []
             empirical_cv, reported_cv = [], []
+            empirical_abs, reported_abs = [], []
             biases, abs_biases = [], []
             for est in members:
                 fs = [f for f in groups[(arm, est)] if m in f.conc]
@@ -484,6 +490,11 @@ def summarise(fits: list[Fit], truth_ratio: dict[str, float], *,
                     continue
                 ratios.append(calibration_ratio(conc, sd))
                 # The two sides of the ratio, as %: which one an arm moves.
+                # 🔑 ABSOLUTE SDs are the comparison across arms (RH, 2026-10-09).
+                # %SD and CV divide by each arm's own mean, so an arm that biases a
+                # metabolite low looks less precise with the same absolute error.
+                empirical_abs.append(float(conc.std(ddof=1)))
+                reported_abs.append(float(np.mean(sd / 100.0 * conc)))
                 empirical_cv.append(100.0 * conc.std(ddof=1) / conc.mean())
                 reported_cv.append(float(np.mean(sd / 100.0 * conc) / conc.mean() * 100.0))
                 if family != "voxel":
@@ -506,6 +517,10 @@ def summarise(fits: list[Fit], truth_ratio: dict[str, float], *,
                 ci_low=cis[0][0] if cis else float("nan"),
                 ci_high=cis[0][1] if cis else float("nan"),
                 calibration_spread=float(np.std(ratios)) if len(ratios) > 1 else 0.0,
+                reported_sd=float(np.mean(reported_abs)),
+                empirical_sd=float(np.mean(empirical_abs)),
+                mean_conc=float(np.mean([np.mean([f.conc[m] for f in groups[(arm, e)]
+                                                  if m in f.conc]) for e in members])),
                 reported_sd_pct=float(np.mean(reported_cv)),
                 empirical_sd_pct=float(np.mean(empirical_cv)),
                 mean_pct_sd=mean_sd, rounding_limited=mean_sd < ROUNDING_FLOOR_PCT,

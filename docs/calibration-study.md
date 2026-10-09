@@ -18,6 +18,14 @@ Reproduce with:
 uv run --extra imaging mrsi-bias calibration --truth ~/Desktop/truth/testcsi53_sum.COORD --out-dir ~/Desktop/sim_calibration/full200 --replicates 200 --workers 18
 ```
 
+**Compare arms on absolute SDs.** In `calibration_summary.csv`, use
+`reported_sd` / `empirical_sd` (concentration units) and `mean_conc`. The
+`*_pct` columns divide by each arm's own mean, so an arm that biases a
+metabolite low reads as less precise for the same absolute error. The
+calibration ratio itself is computed per draw in concentration units, so it is
+unaffected. (The %-based arm comparisons quoted below predate this switch; the
+arms' means differ by a few % at most, so their conclusions stand.)
+
 Code: `src/mrsi_pipeline/sim/calibration.py`. Outputs: `calibration_fits.csv`
 (every fit), `calibration_summary.csv`, `calibration_manifest.json`,
 `calibration_sum5x5.png`. `--summarise-only` rescores without refitting.

@@ -454,8 +454,11 @@ def _calibration(args, truth, basis_path, basis, out) -> int:
     for r in rows:
         if r["estimator"] == "sum5x5" and r["metabolite"] in ("NAA+NAAG", "Cre+PCr", "Glu",
                                                                 "GPC+Pch", "MYO"):
+            # Absolute SDs (concentration units) are the comparison across arms;
+            # %SD divides by each arm's own, possibly biased, mean.
             print(f"  {r['arm']:13s} {r['metabolite']:9s} calibration {r['calibration']:.3f} "
-                  f"[{r['ci_low']:.3f}, {r['ci_high']:.3f}]  %SD {r['mean_pct_sd']:.1f}  "
+                  f"[{r['ci_low']:.3f}, {r['ci_high']:.3f}]  SD reported {r['reported_sd']:.3g}"
+                  f" / true {r['empirical_sd']:.3g}  (mean {r['mean_conc']:.3g})  "
                   f"bias {r['bias_vs_truth_pct']:+.1f} %", file=sys.stderr)
     return 0
 

@@ -146,13 +146,35 @@ testcsi39_8.
   plus intravoxel field) or test–retest on the seven matched pairs. Per-coil ECC
   stays the default.
 
+## Test-retest on the seven matched volunteers (2026-10-09)
+
+`scripts/test_retest`: 14 cortical sessions (V2–V8), each fitted with Fermi or
+ECC at 64, each with per-coil ECC on or off. Figures are the within-subject CV
+of the regional ratios. Seven pairs resolve differences of roughly ±25–30 % in
+a CV.
+- **No setting clearly beats the default** for NAA, MYO or GPC+Pch (2–7 %
+  everywhere).
+- **ECC at 64 with per-coil ECC off is clearly worse** for Glu and Gln: ACC Glu
+  17.7 % vs 6.3 %, Gln 86 % vs 27 %. Don't use it.
+- **ECC at 64 with per-coil ECC on** matches the default for ACC Glu (6.2 %),
+  but is worse for Gln (37 % vs 27 %) and for Glu in two frontal regions. Its
+  lines are slightly narrower (ACC 0.032 vs 0.034 ppm).
+- **Fermi with per-coil ECC off** is about even; no basis for changing the
+  default.
+- The simulation's 5–15 % precision gain is below what seven pairs can detect.
+  The Glu/Gln degradation points at a multi-coil interaction that the
+  single-coil simulation can't model.
+
 ## Bottom line
 
 - **The real benefit is the coherent summation of aligned signal**, i.e.
   narrower regional lines, at no scan cost.
-- **ECC at 64 (`--b0-source ecc`) is the better alignment.** It gives the same
-  narrowing as water-derived Kirchner, with %SD close to no-ECC and the lowest
-  true scatter in simulation.
+- **ECC at 64 (`--b0-source ecc`) is the better alignment in simulation**: the
+  same narrowing as water-derived Kirchner, %SD close to no-ECC, and the lowest
+  true scatter. **On real test-retest it doesn't beat the default.** Glu/Gln
+  reproducibility is worse in some regions, badly so with per-coil ECC off.
+  Keep the default for study numbers, and use ECC at 64 only with per-coil
+  ECC on.
 - **Most of the S/N gain is noise decorrelation**, so neither regional nor
   per-voxel %SD should be read at face value on this path. Any use in the paper
   must report calibration alongside.

@@ -100,6 +100,11 @@ def test_an_honest_sd_calibrates_to_one_and_a_halved_sd_to_a_half():
     by = {r["arm"]: r for r in rows}
     assert by["honest"]["calibration"] == pytest.approx(1.0, abs=0.08)
     assert by["halved"]["calibration"] == pytest.approx(0.5, abs=0.05)
+    # Absolute SDs, in concentration units: truth 10 with a 10 % spread.
+    assert by["honest"]["empirical_sd"] == pytest.approx(1.0, rel=0.1)
+    assert by["honest"]["reported_sd"] == pytest.approx(1.0, rel=0.05)
+    assert by["halved"]["reported_sd"] == pytest.approx(0.5, rel=0.05)
+    assert by["honest"]["mean_conc"] == pytest.approx(10.0, rel=0.02)
     lo, hi = by["honest"]["ci_low"], by["honest"]["ci_high"]
     assert lo < by["honest"]["calibration"] < hi and hi - lo < 0.3
     # The noiseless reference is excluded from the draws and used for the bias.
