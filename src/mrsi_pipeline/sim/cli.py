@@ -157,6 +157,46 @@ def build_parser() -> argparse.ArgumentParser:
                       help="The study, for its field map.")
     arm3.add_argument("--exam", help="Exam number, e.g. 32599. Auto-detected "
                                      "when omitted. Not the scan id.")
+
+    cal = subs.add_parser("calibration", help="Monte Carlo %%SD calibration: is "
+                          "LCModel's reported SD honest after each processing arm "
+                          "(no ECC, nominal-grid ECC, post-ZF ECC brick/smooth, "
+                          "apodisation, truncation)?")
+    common(cal, replicates=200)
+    cal.add_argument("--linewidth", type=float, default=0.05,
+                     help="Voigt input linewidth, ppm (default 0.05, the in-vivo median).")
+    cal.add_argument("--target-snr", type=float, default=8.0,
+                     help="Centre-voxel LCModel S/N the noise is calibrated to "
+                          "(default 8, the study's typical sub-voxel).")
+    cal.add_argument("--sigma", type=float,
+                     help="Relative k-space noise SD; skips the S/N calibration. "
+                          "Pass the value a previous run reported to repeat it.")
+    cal.add_argument("--voxels", type=int, choices=(3, 5, 7), default=3,
+                     help="Per-voxel fits over the centre NxN (default 3). The "
+                          "summed 3x3/5x5/7x7 are always fitted. 7 is ~4x the cost.")
+    cal.add_argument("--eddy-scale", type=float, default=1.0,
+                     help="Eddy transient, x the measured spread (default 1).")
+    cal.add_argument("--b0-sd-hz", type=float, default=2.21,
+                     help="Between-sub-voxel B0 SD, Hz (default 2.21, testcsi53).")
+    cal.add_argument("--arms", nargs="+",
+                     help="Subset of arms to run (default all).")
+    cal.add_argument("--keep-fits", action="store_true",
+                     help="Keep every LCModel .RAW/.CONTROL/.tab (large).")
+    cal.add_argument("--summarise-only", action="store_true",
+                     help="Rescore an existing calibration_fits.csv in --out-dir.")
+    cal.add_argument("--intravoxel-field", action="store_true",
+                     help="Build the phantom on a 4x grid with a continuous B0 field "
+                          "(same between-voxel SD), so field variation INSIDE a "
+                          "voxel exists. Needed for kirchner_true and for any test "
+                          "of what an overdiscrete correction can do.")
+    cal.add_argument("--kinds", nargs="+",
+                     help="Recon kinds for --noise-structure (default none zf_brick "
+                          "zf_smooth; add kirchner_nob0 kirchner_water kirchner_true).")
+    cal.add_argument("--noise-structure", action="store_true",
+                     help="Mechanism test instead: measure the noise each recon "
+                          "leaves (sub-voxel correlation by FID window, summed "
+                          "variance, spectral-point correlation). No LCModel. "
+                          "Needs --sigma or runs the S/N calibration first.")
     return parser
 
 
@@ -318,6 +358,9 @@ def main(argv: list[str] | None = None) -> int:
         path = write_gate_table(fits, truth_ratios(truth)[args.metabolite],
                                 out / "gate_selection.csv")
 
+    elif args.arm == "calibration":
+        return _calibration(args, truth, basis_path, basis, out)
+
     else:
         from .arm3 import run_arm3, write_blocks
 
@@ -329,6 +372,91 @@ def main(argv: list[str] | None = None) -> int:
         path = write_blocks(results, truth, out / "arm3_results.csv")
 
     print(f"wrote {path}", file=sys.stderr)
+    return 0
+
+
+def _calibration(args, truth, basis_path, basis, out) -> int:
+    import time
+
+    from . import calibration as cal
+
+    truth_ratio = cal.scored_truth(truth)
+    fits_csv = out / "calibration_fits.csv"
+    if args.summarise_only:
+        fits = cal.read_fits(fits_csv)
+    else:
+        arms = cal.DEFAULT_ARMS
+        if args.arms:
+            unknown = set(args.arms) - {a.name for a in cal.ARMS}
+            if unknown:
+                print(f"error: unknown arm(s) {sorted(unknown)}; known: "
+                      f"{[a.name for a in cal.ARMS]}", file=sys.stderr)
+                return 2
+            arms = tuple(a for a in cal.ARMS if a.name in args.arms)
+        started = time.time()
+        dwell = 1.0 / args.spectral_width
+        setup = cal.build_setup(truth, basis=basis, points=args.points, dwell=dwell,
+                                hzppm=args.hzppm, linewidth_ppm=args.linewidth,
+                                eddy_scale=args.eddy_scale, b0_sd_hz=args.b0_sd_hz,
+                                taper_ppm=args.taper_ppm,
+                                intravoxel_field=args.intravoxel_field)
+        print(f"# phantom: {args.linewidth:g} ppm, water {setup.meta['water_ratio']:.1f}x, "
+              f"eddy x{args.eddy_scale:g}, B0 SD {args.b0_sd_hz:g} Hz", file=sys.stderr)
+        if args.noise_structure:
+            sigma = args.sigma
+            if sigma is None:
+                sigma, _ = cal.choose_sigma(setup, basis_path=basis_path,
+                                            work=out / "sigma_pilot", lcmodel=args.lcmodel,
+                                            target_snr=args.target_snr,
+                                            workers=min(args.workers, 4))
+            rows = cal.noise_structure(setup, sigma=sigma, replicates=args.replicates,
+                                       kinds=tuple(args.kinds or ("none", "zf_brick",
+                                                                  "zf_smooth")),
+                                       workers=min(args.workers, 8))
+            path = cal.write_summary(rows, out / "noise_structure.csv")
+            for r in rows:
+                print(f"  {r['kind']:9s} {r['window_ms']:>9s} ms  adjacent r "
+                      f"{r['adjacent_corr']:+.3f}  sum var gain {r['sum_variance_gain']:5.2f}"
+                      f"  sum var rel {r['sum_variance_rel']:.3f}  spectral lag-1 "
+                      f"{r['spectral_lag1']:+.3f}", file=sys.stderr)
+            print(f"wrote {path}", file=sys.stderr)
+            return 0
+        pilot = out / "sigma_pilot"
+        if args.sigma is None:
+            sigma, snr = cal.choose_sigma(setup, basis_path=basis_path, work=pilot,
+                                          lcmodel=args.lcmodel, target_snr=args.target_snr,
+                                          workers=min(args.workers, 4))
+        else:
+            sigma, snr = args.sigma, float("nan")
+        version = cal.lcmodel_version(pilot) if pilot.is_dir() else None
+        print(f"# noise sigma {sigma:.4g} (relative) -> centre-voxel S/N {snr:.1f}",
+              file=sys.stderr)
+
+        def report(done, total):
+            if done == 1 or done % max(total // 20, 1) == 0 or done == total:
+                el = time.time() - started
+                print(f"# [{done}/{total}] {el / 60:.1f} min", file=sys.stderr)
+
+        fits = cal.run_calibration(setup, out, basis_path=basis_path, sigma=sigma,
+                                   replicates=args.replicates, voxels=args.voxels,
+                                   arms=arms, workers=args.workers, lcmodel=args.lcmodel,
+                                   keep_fits=args.keep_fits, progress=report)
+        cal.write_fits(fits, fits_csv)
+        cal.write_manifest(out / "calibration_manifest.json", setup, sigma=sigma, snr=snr,
+                           replicates=args.replicates, voxels=args.voxels, arms=arms,
+                           basis_path=basis_path, lcmodel=args.lcmodel, started=started,
+                           fits=fits, version=version)
+        print(f"wrote {fits_csv}", file=sys.stderr)
+    rows = cal.summarise(fits, truth_ratio, nominal_fwhm_ppm=args.linewidth)
+    path = cal.write_summary(rows, out / "calibration_summary.csv")
+    fig = cal.plot_summary(rows, out / "calibration_sum5x5.png")
+    print(f"wrote {path}\nwrote {fig}", file=sys.stderr)
+    for r in rows:
+        if r["estimator"] == "sum5x5" and r["metabolite"] in ("NAA+NAAG", "Cre+PCr", "Glu",
+                                                                "GPC+Pch", "MYO"):
+            print(f"  {r['arm']:13s} {r['metabolite']:9s} calibration {r['calibration']:.3f} "
+                  f"[{r['ci_low']:.3f}, {r['ci_high']:.3f}]  %SD {r['mean_pct_sd']:.1f}  "
+                  f"bias {r['bias_vs_truth_pct']:+.1f} %", file=sys.stderr)
     return 0
 
 

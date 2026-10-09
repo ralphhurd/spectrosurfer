@@ -140,8 +140,18 @@ def _siemens_sessions_below(root: Path) -> list[Path]:
 
 
 def _is_standard(root: Path) -> bool:
+    """Already a study the readers take as is: a canonical P-file/DICOM directory,
+    or any ``*pfile.7/`` directory holding a ``P*.7``.
+
+    The second form is what ``mrsi-sim-pfile`` writes (``sim_pfile.7/P00000.7``),
+    and ``io.config.mrsi_pfiles`` has always read it. Requiring the canonical
+    ``<exam>_<series>_<n>`` name here, ahead of that reader, made every simulated
+    study fail to resolve.
+    """
+    dirs = [d for d in root.iterdir() if d.is_dir()]
     return any(_CANON_PFILE_DIR.match(d.name) or _CANON_DICOM_DIR.match(d.name)
-               for d in root.iterdir() if d.is_dir())
+               for d in dirs) or any(d.name.endswith("pfile.7") and any(d.glob("P*.7"))
+                                     for d in dirs)
 
 
 def _flywheel_exam_dir(root: Path) -> Path | None:

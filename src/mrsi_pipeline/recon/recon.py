@@ -54,6 +54,10 @@ class ReconResult:
     hzppm: float = 0.0
     noise_stats: NoiseStats | None = None
     water: WaterContainment | None = None
+    #: "fermi" (default) or "kirchner" (recon/overdiscrete.py), and the latter's
+    #: settings and diagnostics (SRF width, PSF, B0 source, field SD).
+    spatial: str = "fermi"
+    overdiscrete: dict | None = None
 
     @property
     def zerofill(self) -> int:
@@ -240,6 +244,33 @@ def apply_spatial_path(
     return volume
 
 
+def apply_spatial_path_overdiscrete(combined, spectral_width, size, *, fov_mm,
+                                    settings=None, field_hz=None, ecc=None, ecc_zf=None):
+    """The Kirchner path (recon/overdiscrete.py) in place of zero-fill + post-ZF ECC.
+
+    Returns ``(volume, volume_pre_ecc, info)``. ``ecc`` still runs on the
+    acquired grid if asked; ``ecc_zf`` runs on the 32 x 32 OUTPUT, after the
+    alignment and the target SRF. Callers pass the brick reference, which the
+    calibration study found leaves %SD honest. The pre-ECC volume is kept for
+    the residual-water sign classification, as on the Fermi path.
+    """
+    from .overdiscrete import OverdiscreteSettings, overdiscrete_volume
+
+    if ecc is not None:
+        combined = apply_ecc(combined, spectral_width, ecc)
+    res = overdiscrete_volume(combined, spectral_width, size, fov_mm=fov_mm,
+                              settings=settings or OverdiscreteSettings(),
+                              field_hz=field_hz)
+    pre = res.volume
+    volume = apply_ecc(pre, spectral_width, ecc_zf) if ecc_zf is not None else pre
+    info = dict(factor=res.factor, b0_source=res.b0_source,
+                srf_fwhm_mm=round(res.srf_fwhm_mm, 3),
+                psf_fwhm_voxels=round(res.psf_fwhm_voxels, 4),
+                df0_sd_hz=round(res.meta["df0_sd_hz"], 3), n_fine=res.meta["n_fine"],
+                **{k: v for k, v in res.meta.items() if k.startswith("map_")})
+    return volume, pre, info
+
+
 def apply_spatial_path_with_pre_ecc(combined, spectral_width, size, *,
                                     ecc=None, ecc_zf=None):
     """As :func:`apply_spatial_path`, but also return the pre-ECC volume.
@@ -270,6 +301,9 @@ def reconstruct(
     ecc_per_coil: ECCSettings | None = None,
     prewhiten: bool = False,
     hzppm: float | None = None,
+    spatial: str = "fermi",
+    overdiscrete=None,
+    field_hz: np.ndarray | None = None,
 ) -> ReconResult:
     """Reconstruct a P-file into a zero-filled sub-voxel volume.
 
@@ -325,6 +359,12 @@ def reconstruct(
     mask = press_mask(geometry, layout.matrix)
     water_in: list[float] = []
     water_out: list[float] = []
+    if spatial not in ("fermi", "kirchner"):
+        raise ValueError(f"unknown spatial path {spatial!r}")
+    if spatial == "kirchner":
+        # The target SRF replaces the Fermi window: both shape the PSF, and
+        # applying both would double the smoothing.
+        fermi = False
 
     def coil_images(record_water: bool = False):
         for _, kspace in iter_coil_kspace(pfile, layout):
@@ -360,8 +400,14 @@ def reconstruct(
         combined = combine_coils(coil_images(record_water=True),
                                  what=f"{pfile.name}")
 
-    volume, volume_pre_ecc = apply_spatial_path_with_pre_ecc(
-        combined, layout.spectral_width, size, ecc=ecc, ecc_zf=ecc_zf)
+    od_info = None
+    if spatial == "kirchner":
+        volume, volume_pre_ecc, od_info = apply_spatial_path_overdiscrete(
+            combined, layout.spectral_width, size, fov_mm=float(geometry.fov[0]),
+            settings=overdiscrete, field_hz=field_hz, ecc=ecc, ecc_zf=ecc_zf)
+    else:
+        volume, volume_pre_ecc = apply_spatial_path_with_pre_ecc(
+            combined, layout.spectral_width, size, ecc=ecc, ecc_zf=ecc_zf)
 
     return ReconResult(
         volume=volume, volume_pre_ecc=volume_pre_ecc,
@@ -371,4 +417,5 @@ def reconstruct(
         hzppm=hzppm,
         noise_stats=noise_stats,
         water=water_containment(water_in, water_out) if water_in else None,
+        spatial=spatial, overdiscrete=od_info,
     )

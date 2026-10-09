@@ -244,6 +244,35 @@ class ReconTab(QWidget):
             "acquired matrix.")
         form.addRow("Zero-fill", self.zerofill_spin)
 
+        self._spatial_items = [
+            ("Fermi filter + zero-fill (default)", "fermi"),
+            ("Kirchner overdiscrete B0 correction", "kirchner"),
+        ]
+        self.spatial_combo = QComboBox()
+        self.spatial_combo.addItems([label for label, _ in self._spatial_items])
+        self.spatial_combo.setToolTip(
+            "The spatial path after coil combination.\n\n"
+            "Fermi: the k-space Fermi filter, zero-fill to the analysis grid, then "
+            "post-zero-fill ECC.\n\n"
+            "Kirchner (MRM 2017): zero-fill to a 4x finer grid, frequency-align "
+            "every fine sub-voxel by its own B0, then combine to the analysis grid "
+            "with a Gaussian target response whose PSF matches Fermi 75/40. "
+            "Brick-reference ECC runs on the output. Narrower lines, but much of "
+            "its SNR gain is noise decorrelation, which LCModel's %SD does not "
+            "account for (docs/overdiscrete.md).")
+        form.addRow("Spatial", self.spatial_combo)
+        self._b0_source_items = [
+            ("residual water (no extra scan)", "water"),
+            ("HOS field map", "map"),
+        ]
+        self.b0_source_combo = QComboBox()
+        self.b0_source_combo.addItems([label for label, _ in self._b0_source_items])
+        self.b0_source_combo.setToolTip(
+            "Where Kirchner takes each fine sub-voxel's B0 from: its own residual "
+            "water, or the study's HOS field map (its sign and offset are fitted "
+            "against the water and recorded in the manifest).")
+        form.addRow("  B0 from", self.b0_source_combo)
+
         self.fermi_check = QCheckBox("Fermi k-space filter")
         self.fermi_check.setChecked(True)
         self.fermi_check.setToolTip(
@@ -429,6 +458,7 @@ class ReconTab(QWidget):
         form.addRow(self.remove_water_check)
 
         self.fermi_check.toggled.connect(self._sync_enabled)
+        self.spatial_combo.currentIndexChanged.connect(self._sync_enabled)
         self.ecc_zf_check.toggled.connect(self._sync_enabled)
         self.ecc_check.toggled.connect(self._sync_enabled)
         self.ecc_per_coil_check.toggled.connect(self._sync_enabled)
@@ -505,8 +535,12 @@ class ReconTab(QWidget):
 
     def _sync_enabled(self) -> None:
         """Grey out settings that belong to an unchecked option."""
+        kirchner = self._spatial_items[self.spatial_combo.currentIndex()][1] == "kirchner"
+        # The Kirchner target SRF replaces the Fermi window.
+        self.fermi_check.setEnabled(not kirchner)
         for w in (self.fermi_diameter, self.fermi_transition, self.fermi_legacy):
-            w.setEnabled(self.fermi_check.isChecked())
+            w.setEnabled(self.fermi_check.isChecked() and not kirchner)
+        self.b0_source_combo.setEnabled(kirchner)
         self.ecc_extrapolation.setEnabled(self.ecc_zf_check.isChecked())
         # The reference applies to whichever ECC stage runs, so it is live
         # while any of them is on.
@@ -778,6 +812,8 @@ class ReconTab(QWidget):
             "ecc_extrapolation": self.ecc_extrapolation.currentText(),
             "ecc_reference": self._ecc_reference_items[
                 self.ecc_reference.currentIndex()][1],
+            "spatial": self._spatial_items[self.spatial_combo.currentIndex()][1],
+            "b0_source": self._b0_source_items[self.b0_source_combo.currentIndex()][1],
             "prewhiten": self.prewhiten_check.isChecked(),
             "ecc_per_coil": self.ecc_per_coil_check.isChecked(),
             "ecc_lipid": self.ecc_lipid_check.isChecked(),
@@ -810,6 +846,12 @@ class ReconTab(QWidget):
             self.zerofill_spin.setValue(int(values["zerofill"]))
         if values.get("ecc_extrapolation"):
             self.ecc_extrapolation.setCurrentText(values["ecc_extrapolation"])
+        for key, combo, items in (("spatial", self.spatial_combo, self._spatial_items),
+                                  ("b0_source", self.b0_source_combo,
+                                   self._b0_source_items)):
+            for i, (_, value) in enumerate(items):
+                if values.get(key) == value:
+                    combo.setCurrentIndex(i)
         if values.get("ecc_reference"):
             for i, (_, value) in enumerate(self._ecc_reference_items):
                 if value == values["ecc_reference"]:
@@ -848,6 +890,8 @@ class ReconTab(QWidget):
 
         settings = self.settings()
         argv += ["--zerofill", str(settings["zerofill"])]
+        if settings["spatial"] == "kirchner":
+            argv += ["--spatial", "kirchner", "--b0-source", settings["b0_source"]]
         if not settings["fermi"]:
             argv.append("--no-fermi")
         else:

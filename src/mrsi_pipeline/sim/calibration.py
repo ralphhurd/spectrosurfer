@@ -1,0 +1,695 @@
+"""``mrsi-bias calibration``: is LCModel's %SD honest after each processing choice?
+
+LCModel derives %SD (its Cramér-Rao bound) assuming the fitted spectral points
+carry independent noise. Anything that correlates the noise across points makes
+the bound too small — the fit *looks* more precise than it is. Spectral
+apodisation does this by construction, which is why the pipeline never
+apodizes (CLAUDE.md; recon-plan §2.4a). Post-zero-fill ECC is the alternative
+this project relies on, and recon-plan §2.4c *estimated* that it too
+understates %SD, by ~1.14x, because the noise variance steps down where the
+residual water dies. Neither was ever measured against a known answer.
+
+This measures it. One noiseless phantom (real eddy transient, per-voxel B0,
+residual water) gets ``replicates`` independent noise draws; every draw goes
+through every **arm** (a processing chain); every arm's fits are scored by the
+**calibration ratio**::
+
+    mean over draws of LCModel's reported SD   (pct_sd / 100 x concentration)
+    ---------------------------------------------------------------------------
+    SD across draws of the concentration itself
+
+1 means %SD is honest; below 1 means it is understated. Concentration and
+lineshape biases are scored alongside, against the truth and against each
+arm's own noiseless fit.
+
+🔑 **Apodisation and truncation exist here and nowhere else.** They are
+experiment arms, the thing being shown to fail; the recon has no option for
+them and must not gain one.
+
+⚠️ **%SD is an integer** in LCModel's output. Averaged over hundreds of draws
+the rounding mostly cancels, but a metabolite whose mean %SD is below
+:data:`ROUNDING_FLOOR_PCT` is flagged as rounding-limited, not reported plain.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import shutil
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+
+from ..recon.ecc import ECCSettings
+from ..recon.fermi import DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT, sage_parameters
+from .arm1 import truth_ratios
+from .phantom import (DEFAULT_TAPER_PPM, EDDY_COMMON_RAD, EDDY_SPREAD_RAD, EDDY_TAU_S,
+                      LOCALISATION_PPM, MIN_WATER_RATIO_FOR_ECC, _phase_encode_noise,
+                      build_phantom, eddy_transient)
+from .truth import GroundTruth
+
+#: The in-vivo median linewidth (Voigt input, ppm) — RH: one condition first.
+DEFAULT_LINEWIDTH_PPM = 0.05
+#: Per-voxel LCModel S/N the noise is calibrated to: the study's typical value.
+DEFAULT_TARGET_SNR = 8.0
+#: Residual water as a multiple of the metabolite peak, as arm 1 and sim_pfile.
+WATER_RATIO = 27.0
+#: Between-sub-voxel B0 SD (Hz), measured on testcsi53 (build_phantom docstring).
+B0_SD_HZ = 2.21
+#: Seeds for the fixed field (B0 offsets, eddy amplitudes). Independent of the
+#: noise seeds, which are the replicate indices.
+FIELD_SEED = 11
+#: Truncation control: zero the FID after this (recon-plan §2.4a used 200 ms).
+TRUNCATE_MS = 200.0
+#: Below this mean %SD, LCModel's integer rounding is a material share of the SD.
+ROUNDING_FLOOR_PCT = 5.0
+#: LCModel's "could not determine" sentinel.
+UNDEFINED_SD = 999.0
+#: Metabolites scored. Combinations as the pipeline reports them.
+SCORED = ("NAA+NAAG", "Cre+PCr", "Glu", "Gln", "GPC+Pch", "MYO", "NAA", "Glu+Gln")
+
+
+def scored_truth(truth: GroundTruth) -> dict[str, float]:
+    """Truth ratios to Cre+PCr under the names LCModel reports, combinations
+    included. PCh is zero in this truth, so GPC+Pch is GPC's (as check_sim_truth)."""
+    r = dict(truth_ratios(truth))
+    a = truth.amplitudes
+    den = a["Cre"] + a["PCr"]
+    r["Cre+PCr"] = 1.0
+    r["NAA+NAAG"] = (a.get("NAA", 0.0) + a.get("NAAG", 0.0)) / den
+    r["GPC+Pch"] = (a.get("GPC", 0.0) + a.get("PCh", a.get("Pch", 0.0))) / den
+    return r
+
+
+# --- the arms ------------------------------------------------------------------
+
+
+def lorentzian(fids: np.ndarray, lb_hz: float, dwell: float) -> np.ndarray:
+    """Exponential line broadening by ``lb_hz`` (adds that Lorentzian FWHM)."""
+    t = np.arange(fids.shape[-1]) * dwell
+    return fids * np.exp(-np.pi * lb_hz * t)
+
+
+def gaussian(fids: np.ndarray, gb_hz: float, dwell: float) -> np.ndarray:
+    """Gaussian broadening by ``gb_hz`` (adds that Gaussian FWHM)."""
+    t = np.arange(fids.shape[-1]) * dwell
+    return fids * np.exp(-(np.pi * gb_hz * t) ** 2 / (4.0 * np.log(2.0)))
+
+
+def truncate(fids: np.ndarray, t_ms: float, dwell: float) -> np.ndarray:
+    """Zero every point after ``t_ms``; the length is kept, as a zero-fill would."""
+    out = np.array(fids, copy=True)
+    out[..., int(round(t_ms * 1e-3 / dwell)):] = 0
+    return out
+
+
+@dataclass(frozen=True)
+class Arm:
+    """One processing chain: a recon kind, then an optional post-step."""
+
+    name: str
+    recon: str                                  # key into RECON_KINDS
+    post: Callable[[np.ndarray, float], np.ndarray] | None = None
+    describe: str = ""
+
+
+def recon_kwargs(kind: str, cutoff: float, kt: float, field=None) -> dict:
+    """``Phantom.reconstruct`` keyword arguments for a recon kind.
+
+    Fermi 75/40 in every kind, so the arms differ only in ECC placement and
+    reference. ``ecc`` is ECC on the acquired (nominal) grid; ``ecc_zf`` is
+    after zero-fill, the pipeline's default.
+    """
+    base = dict(fermi=True, fermi_cutoff=cutoff, fermi_kt=kt)
+    if kind == "none":
+        return base
+    if kind == "nominal":
+        return {**base, "ecc": ECCSettings(extrapolation="linear", reference="brick")}
+    if kind == "zf_brick":
+        return {**base, "ecc_zf": ECCSettings(extrapolation="linear", reference="brick")}
+    if kind == "zf_smooth":
+        return {**base, "ecc_zf": ECCSettings(extrapolation="linear", reference="smooth")}
+    if kind.startswith("kirchner_"):
+        # recon/overdiscrete.py: fine-grid alignment + Gaussian target SRF (PSF
+        # matched to Fermi 75/40), then brick ECC on the output.
+        from ..recon.overdiscrete import OverdiscreteSettings
+        source = {"kirchner_nob0": "none", "kirchner_water": "water",
+                  "kirchner_true": "given"}[kind]
+        if source == "given" and field is None:
+            raise ValueError("kirchner_true needs the phantom's fine-grid field "
+                             "(build_setup(intravoxel_field=True))")
+        return dict(spatial="kirchner", overdiscrete=OverdiscreteSettings(b0_source=source),
+                    field_hz=field if source == "given" else None,
+                    ecc_zf=ECCSettings(extrapolation="linear", reference="brick"))
+    raise ValueError(f"unknown recon kind {kind!r}")
+
+
+RECON_KINDS = ("none", "nominal", "zf_brick", "zf_smooth",
+               "kirchner_nob0", "kirchner_water", "kirchner_true")
+
+ARMS: tuple[Arm, ...] = (
+    Arm("none", "none", describe="no ECC"),
+    Arm("ecc_nominal", "nominal", describe="ECC on the acquired grid"),
+    Arm("zfecc_brick", "zf_brick", describe="post-zero-fill ECC, brick-wall reference"),
+    Arm("zfecc_smooth", "zf_smooth", describe="post-zero-fill ECC, smooth reference (default)"),
+    Arm("lor1", "zf_smooth", lambda f, d: lorentzian(f, 1.0, d), "default + Lorentzian 1 Hz"),
+    Arm("lor2", "zf_smooth", lambda f, d: lorentzian(f, 2.0, d), "default + Lorentzian 2 Hz"),
+    Arm("lor4", "zf_smooth", lambda f, d: lorentzian(f, 4.0, d), "default + Lorentzian 4 Hz"),
+    Arm("gau2", "zf_smooth", lambda f, d: gaussian(f, 2.0, d), "default + Gaussian 2 Hz"),
+    Arm("gau4", "zf_smooth", lambda f, d: gaussian(f, 4.0, d), "default + Gaussian 4 Hz"),
+    Arm("trunc200", "zf_smooth", lambda f, d: truncate(f, TRUNCATE_MS, d),
+        "default + truncation at 200 ms (known-bad control)"),
+    Arm("kirchner_nob0", "kirchner_nob0",
+        describe="Kirchner path, no alignment (= Gaussian k-space filter; the null)"),
+    Arm("kirchner_water", "kirchner_water",
+        describe="Kirchner overdiscrete, B0 from each fine sub-voxel's residual water"),
+    Arm("kirchner_true", "kirchner_true",
+        describe="Kirchner overdiscrete, the phantom's true field (the ceiling)"),
+)
+#: The original ten arms: what a run without --arms does, unchanged.
+DEFAULT_ARMS = tuple(a for a in ARMS if not a.name.startswith("kirchner_"))
+
+
+# --- estimators: which FIDs are fitted ------------------------------------------
+
+
+def estimators(volume: np.ndarray, centre: int, voxels: int) -> dict[str, np.ndarray]:
+    """Per-voxel FIDs (centre ``voxels`` x ``voxels``) and the summed 3x3/5x5/7x7.
+
+    ``volume`` is ``[row, col, t]`` (``recon.voxel``). Sums are sum-then-fit,
+    as arms 1-3 and the regional fits do.
+    """
+    out = {}
+    h = voxels // 2
+    for dr in range(-h, h + 1):
+        for dc in range(-h, h + 1):
+            out[f"voxel_r{dr:+d}c{dc:+d}"] = volume[centre + dr, centre + dc]
+    for n in (3, 5, 7):
+        k = n // 2
+        block = volume[centre - k:centre + k + 1, centre - k:centre + k + 1]
+        out[f"sum{n}x{n}"] = block.reshape(-1, block.shape[-1]).sum(axis=0)
+    return out
+
+
+def hsvd_region(volume: np.ndarray, centre: int, sw: float) -> np.ndarray:
+    """HSVD water removal on the centre 7x7 (all any estimator reads), in place
+    of the recon CLI's call on every analysed sub-voxel, with its defaults."""
+    from ..recon.water_removal import remove_water
+
+    out = np.array(volume, copy=True)
+    sl = slice(centre - 3, centre + 4)
+    out[sl, sl] = remove_water(volume[sl, sl], sw)
+    return out
+
+
+# --- fitting ---------------------------------------------------------------------
+
+
+@dataclass
+class Fit:
+    """One LCModel fit of one estimator, in one arm, for one noise draw."""
+
+    arm: str
+    estimator: str
+    replicate: int                  # -1 = the noiseless reference fit
+    conc: dict[str, float]
+    pct_sd: dict[str, float]
+    ratio: dict[str, float]
+    fwhm_ppm: float
+    snr: float
+    shift_ppm: float
+    phase0_deg: float
+    phase1_deg_per_ppm: float
+
+
+def _fit(fid, tag, work: Path, *, basis: Path, hzppm, dwell, points, lcmodel):
+    from ..lcmodel.control import LCModelControl
+    from ..lcmodel.raw import write_raw
+    from ..lcmodel.runner import run_control
+    from ..lcmodel.tab import parse_tab
+
+    raw = write_raw(work / f"{tag}.RAW", np.asarray(fid, dtype=np.complex128), tag)
+    # The production template's own defaults (recon.cli builds the same).
+    control = LCModelControl(basis=basis, raw=raw, title=tag, tab=work / f"{tag}.tab",
+                             csv=work / f"{tag}.csv", hzpppm=hzppm, deltat=dwell,
+                             nunfil=points)
+    control.write(work / f"{tag}.CONTROL")
+    run_control(control, binary=lcmodel)
+    return parse_tab(control.tab)
+
+
+def _to_fit(arm, estimator, replicate, tab) -> Fit:
+    by = {c.metabolite: c for c in tab.concentrations}
+    return Fit(arm, estimator, replicate,
+               conc={m: c.concentration for m, c in by.items()},
+               pct_sd={m: c.pct_sd for m, c in by.items()},
+               ratio={m: c.ratio for m, c in by.items()},
+               fwhm_ppm=tab.fwhm_ppm, snr=tab.snr, shift_ppm=tab.data_shift_ppm,
+               phase0_deg=tab.phase0_deg, phase1_deg_per_ppm=tab.phase1_deg_per_ppm)
+
+
+# --- the experiment ----------------------------------------------------------------
+
+
+@dataclass
+class Setup:
+    """The noiseless phantom and everything needed to draw and process noise."""
+
+    phantom: object
+    reference: float                 # |k-space| max of the water-free build
+    size: int
+    centre: int
+    cutoff: float
+    kt: float
+    dwell: float
+    points: int
+    hzppm: float
+    meta: dict = field(default_factory=dict)
+    #: The phantom's continuous B0 field on its fine grid (Hz), when built with
+    #: intravoxel variation; what kirchner_true aligns with.
+    true_field: np.ndarray | None = None
+
+
+def build_setup(truth: GroundTruth, *, basis, points: int, dwell: float, hzppm: float,
+                linewidth_ppm: float = DEFAULT_LINEWIDTH_PPM,
+                matrix=(16, 16), fov_mm=(160.0, 160.0), box_mm=(45.0, 50.0),
+                eddy_scale: float = 1.0, b0_sd_hz: float = B0_SD_HZ,
+                taper_ppm: float = DEFAULT_TAPER_PPM,
+                intravoxel_field: bool = False, oversample: int = 4) -> Setup:
+    """One noiseless phantom with a real eddy transient, per-voxel B0 and residual
+    water at :data:`WATER_RATIO`. Built once; every draw and arm reuses it."""
+    cutoff, kt = sage_parameters(DEFAULT_DIAMETER_PCT, DEFAULT_TRANSITION_PCT, matrix[0])
+    rng = np.random.default_rng(FIELD_SEED)
+    if intravoxel_field:
+        # A continuous field on a 4x object grid, with the same between-voxel SD:
+        # the only kind of field an overdiscrete correction can do better on.
+        from .phantom import smooth_field
+        grid = (matrix[0] * oversample, matrix[1] * oversample)
+        offsets = smooth_field(grid, fov_mm, between_voxel_sd_hz=b0_sd_hz,
+                               acquired=matrix, seed=FIELD_SEED)
+    else:
+        offsets = rng.normal(0.0, b0_sd_hz, size=matrix) if b0_sd_hz else None
+    eddy = (eddy_transient(matrix, points, dwell, spread_rad=eddy_scale * EDDY_SPREAD_RAD,
+                           seed=FIELD_SEED) if eddy_scale else None)
+    common = dict(matrix=matrix, fov_mm=fov_mm, box_mm=box_mm, points=points,
+                  dwell=dwell, hzppm=hzppm, metabolite_ppm=LOCALISATION_PPM,
+                  basis=basis, taper_ppm=taper_ppm, target_ppm=linewidth_ppm,
+                  b0_offsets=offsets, eddy_phase=eddy,
+                  oversample=oversample if intravoxel_field else 1)
+    # Two passes, as arm 1: water_ratio is measured against the metabolite peak.
+    unit = build_phantom(truth, water_amplitude=1e6, **common).meta["water_ratio"]
+    phantom = build_phantom(truth, water_amplitude=WATER_RATIO * 1e6 / unit, **common)
+    assert phantom.meta["water_ratio"] >= MIN_WATER_RATIO_FOR_ECC
+    reference = float(np.abs(build_phantom(truth, water_amplitude=0.0, **common).kspace).max())
+    meta = dict(linewidth_ppm=linewidth_ppm, matrix=list(matrix), fov_mm=list(fov_mm),
+                box_mm=list(box_mm), water_ratio=phantom.meta["water_ratio"],
+                b0_sd_hz=b0_sd_hz, eddy_spread_rad=eddy_scale * EDDY_SPREAD_RAD,
+                eddy_common_rad=EDDY_COMMON_RAD if eddy_scale else 0.0,
+                eddy_tau_s=EDDY_TAU_S, field_seed=FIELD_SEED,
+                fermi_diameter_pct=DEFAULT_DIAMETER_PCT,
+                fermi_transition_pct=DEFAULT_TRANSITION_PCT, taper_ppm=taper_ppm,
+                intravoxel_field=intravoxel_field,
+                oversample=oversample if intravoxel_field else 1)
+    return Setup(phantom, reference, 2 * matrix[0], matrix[0], cutoff, kt, dwell,
+                 points, hzppm, meta,
+                 true_field=offsets if intravoxel_field else None)
+
+
+def _process(setup: Setup, kind: str, replicate: int, sigma: float) -> np.ndarray:
+    """Draw noise ``replicate`` (or none for -1), reconstruct, remove water."""
+    ph = setup.phantom
+    if replicate >= 0:
+        ph = replace(ph, kspace=ph.kspace + _phase_encode_noise(
+            ph.kspace.shape, setup.reference * sigma, replicate))
+    volume = ph.reconstruct(setup.size, **recon_kwargs(kind, setup.cutoff, setup.kt,
+                                                       setup.true_field))
+    return hsvd_region(volume, setup.centre, 1.0 / setup.dwell)
+
+
+def choose_sigma(setup: Setup, *, basis_path: Path, work: Path, lcmodel=None,
+                 target_snr: float = DEFAULT_TARGET_SNR, trial: float = 1e-3,
+                 seeds: int = 4, workers: int = 4) -> tuple[float, float]:
+    """Relative k-space noise SD giving centre-voxel LCModel S/N ~``target_snr``.
+
+    S/N scales roughly as 1/sigma, so each step rescales sigma by the measured
+    S/N over the target (median over a few seeds, default arm), until within
+    5 % or three steps. Returns (sigma, the S/N it measured).
+    """
+    work.mkdir(parents=True, exist_ok=True)
+
+    def snr_at(sigma):
+        def one(seed):
+            vol = _process(setup, "zf_smooth", 10_000 + seed, sigma)
+            tab = _fit(vol[setup.centre, setup.centre], f"cal{seed}_{sigma:.3e}", work,
+                       basis=basis_path, hzppm=setup.hzppm, dwell=setup.dwell,
+                       points=setup.points, lcmodel=lcmodel)
+            return tab.snr
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return float(np.median(list(pool.map(one, range(seeds)))))
+
+    sigma, snr = trial, snr_at(trial)
+    for _ in range(3):
+        if abs(snr - target_snr) / target_snr < 0.05:
+            break
+        sigma *= snr / target_snr
+        snr = snr_at(sigma)
+    return sigma, snr
+
+
+def lcmodel_version(work: Path) -> str | None:
+    """The version string of the first .tab left in ``work`` (the sigma pilot's)."""
+    from ..lcmodel.tab import parse_tab
+
+    for tab in sorted(Path(work).glob("*.tab")):
+        return parse_tab(tab).version or None
+    return None
+
+
+def run_calibration(setup: Setup, out: Path, *, basis_path: Path, sigma: float,
+                    replicates: int, voxels: int = 3, arms=DEFAULT_ARMS, workers: int = 10,
+                    lcmodel=None, keep_fits: bool = False, progress=None) -> list[Fit]:
+    """Every arm on every draw (plus a noiseless reference per arm).
+
+    One job = one (draw, recon kind): reconstruct and remove water once, then
+    every arm built on that recon applies its post-step. The fits go to a
+    separate pool, so a job with many arms does not serialise its fits.
+    """
+    work_root = out / "fits"
+    by_kind = {k: [a for a in arms if a.recon == k] for k in RECON_KINDS}
+    jobs = [(r, k) for r in range(-1, replicates) for k in RECON_KINDS if by_kind[k]]
+
+    fit_pool = ThreadPoolExecutor(max_workers=workers)
+
+    def fit_one(arm, est, replicate, fid, work):
+        x = arm.post(fid, setup.dwell) if arm.post else fid
+        tab = _fit(x, f"{arm.name}_{est}", work, basis=basis_path, hzppm=setup.hzppm,
+                   dwell=setup.dwell, points=setup.points, lcmodel=lcmodel)
+        return _to_fit(arm.name, est, replicate, tab)
+
+    def one(job) -> list[Fit]:
+        replicate, kind = job
+        work = work_root / f"r{replicate}_{kind}"
+        work.mkdir(parents=True, exist_ok=True)
+        volume = _process(setup, kind, replicate, sigma)
+        fids = estimators(volume, setup.centre, voxels)
+        futures = [fit_pool.submit(fit_one, arm, est, replicate, fid, work)
+                   for arm in by_kind[kind] for est, fid in fids.items()]
+        fits = [f.result() for f in futures]
+        if not keep_fits:
+            shutil.rmtree(work, ignore_errors=True)
+        return fits
+
+    fits: list[Fit] = []
+    # Few recon threads (each holds one volume) feeding many fit threads.
+    try:
+        with ThreadPoolExecutor(max_workers=max(2, min(6, workers // 3))) as pool:
+            for done, batch in enumerate(pool.map(one, jobs), start=1):
+                fits.extend(batch)
+                if progress:
+                    progress(done, len(jobs))
+    finally:
+        fit_pool.shutdown(wait=True)
+    return fits
+
+
+# --- scoring -------------------------------------------------------------------------
+
+
+def calibration_ratio(conc: np.ndarray, pct_sd: np.ndarray) -> float:
+    """mean(reported SD) / empirical SD, over draws. 999 %SD must be dropped first."""
+    conc, pct_sd = np.asarray(conc, float), np.asarray(pct_sd, float)
+    if len(conc) < 3:
+        return float("nan")
+    empirical = conc.std(ddof=1)
+    return float(np.mean(pct_sd / 100.0 * conc) / empirical) if empirical > 0 else float("nan")
+
+
+def bootstrap_ci(conc, pct_sd, *, n: int = 2000, seed: int = 0) -> tuple[float, float]:
+    """95 % percentile interval of :func:`calibration_ratio`, resampling draws."""
+    conc, pct_sd = np.asarray(conc, float), np.asarray(pct_sd, float)
+    if len(conc) < 3:
+        return float("nan"), float("nan")
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, len(conc), size=(n, len(conc)))
+    vals = np.array([calibration_ratio(conc[i], pct_sd[i]) for i in idx])
+    lo, hi = np.nanpercentile(vals, [2.5, 97.5])
+    return float(lo), float(hi)
+
+
+def _family(estimator: str) -> str:
+    return "voxel" if estimator.startswith("voxel") else estimator
+
+
+def summarise(fits: list[Fit], truth_ratio: dict[str, float], *,
+              metabolites=SCORED, nominal_fwhm_ppm: float = DEFAULT_LINEWIDTH_PPM,
+              ci_draws: int = 2000) -> list[dict]:
+    """One row per arm x estimator family x metabolite.
+
+    Per-voxel estimators are scored voxel by voxel (each against its own draws)
+    and the ratios then averaged, so the pooling never mixes voxels whose true
+    concentrations differ. Concentration bias is reported on the ratio to
+    Cre+PCr (against the truth) and on the absolute concentration (against the
+    arm's own noiseless fit).
+    """
+    noiseless = {(f.arm, f.estimator): f for f in fits if f.replicate < 0}
+    noisy = [f for f in fits if f.replicate >= 0]
+    groups: dict[tuple, list[Fit]] = {}
+    for f in noisy:
+        groups.setdefault((f.arm, f.estimator), []).append(f)
+    rows = []
+    families = sorted({(a, _family(e)) for a, e in groups})
+    for arm, family in families:
+        members = [e for (a, e) in groups if a == arm and _family(e) == family]
+        for m in metabolites:
+            ratios, cis, n_kept, n_undef, sd_means = [], [], 0, 0, []
+            empirical_cv, reported_cv = [], []
+            biases, abs_biases = [], []
+            for est in members:
+                fs = [f for f in groups[(arm, est)] if m in f.conc]
+                if not fs:
+                    continue
+                sd = np.array([f.pct_sd[m] for f in fs])
+                keep = sd < UNDEFINED_SD
+                n_undef += int((~keep).sum())
+                conc = np.array([f.conc[m] for f in fs])[keep]
+                sd = sd[keep]
+                n_kept += len(conc)
+                if len(conc) < 3:
+                    continue
+                ratios.append(calibration_ratio(conc, sd))
+                # The two sides of the ratio, as %: which one an arm moves.
+                empirical_cv.append(100.0 * conc.std(ddof=1) / conc.mean())
+                reported_cv.append(float(np.mean(sd / 100.0 * conc) / conc.mean() * 100.0))
+                if family != "voxel":
+                    cis.append(bootstrap_ci(conc, sd, n=ci_draws))
+                sd_means.append(sd.mean())
+                rat = np.array([f.ratio.get(m, np.nan) for f in fs])[keep]
+                if m in truth_ratio and truth_ratio[m]:
+                    biases.append(100.0 * (np.nanmean(rat) / truth_ratio[m] - 1.0))
+                ref = noiseless.get((arm, est))
+                if ref is not None and ref.conc.get(m):
+                    abs_biases.append(100.0 * (conc.mean() / ref.conc[m] - 1.0))
+            if not ratios:
+                continue
+            fam_fits = [f for e in members for f in groups[(arm, e)]]
+            mean_sd = float(np.mean(sd_means))
+            rows.append(dict(
+                arm=arm, estimator=family, metabolite=m, n_estimators=len(ratios),
+                n_draws=n_kept, n_undefined=n_undef,
+                calibration=float(np.mean(ratios)),
+                ci_low=cis[0][0] if cis else float("nan"),
+                ci_high=cis[0][1] if cis else float("nan"),
+                calibration_spread=float(np.std(ratios)) if len(ratios) > 1 else 0.0,
+                reported_sd_pct=float(np.mean(reported_cv)),
+                empirical_sd_pct=float(np.mean(empirical_cv)),
+                mean_pct_sd=mean_sd, rounding_limited=mean_sd < ROUNDING_FLOOR_PCT,
+                bias_vs_truth_pct=float(np.mean(biases)) if biases else float("nan"),
+                bias_vs_noiseless_pct=float(np.mean(abs_biases)) if abs_biases else float("nan"),
+                fwhm_ppm=float(np.mean([f.fwhm_ppm for f in fam_fits])),
+                fwhm_bias_pct=100.0 * (np.mean([f.fwhm_ppm for f in fam_fits])
+                                       / nominal_fwhm_ppm - 1.0),
+                snr=float(np.mean([f.snr for f in fam_fits])),
+                shift_ppm=float(np.mean([f.shift_ppm for f in fam_fits])),
+                phase0_deg=float(np.mean([f.phase0_deg for f in fam_fits])),
+            ))
+    # Relative to the no-ECC arm of the same estimator and metabolite: LCModel
+    # is not calibrated at 1 even unprocessed (its regularised fit can scatter
+    # less than its own CRLB), so the comparison that isolates an arm is this.
+    base = {(r["estimator"], r["metabolite"]): r["calibration"] for r in rows
+            if r["arm"] == "none"}
+    for r in rows:
+        b = base.get((r["estimator"], r["metabolite"]))
+        r["calibration_vs_none"] = r["calibration"] / b if b else float("nan")
+    return rows
+
+
+# --- output ---------------------------------------------------------------------------
+
+
+def write_fits(fits: list[Fit], path: Path) -> Path:
+    """Long format: one row per fit x metabolite."""
+    with open(path, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["arm", "estimator", "replicate", "metabolite", "conc", "pct_sd",
+                    "ratio", "fwhm_ppm", "snr", "shift_ppm", "phase0_deg",
+                    "phase1_deg_per_ppm"])
+        for f in fits:
+            for m in f.conc:
+                w.writerow([f.arm, f.estimator, f.replicate, m, f.conc[m], f.pct_sd[m],
+                            f.ratio.get(m), f.fwhm_ppm, f.snr, f.shift_ppm, f.phase0_deg,
+                            f.phase1_deg_per_ppm])
+    return path
+
+
+def read_fits(path: Path) -> list[Fit]:
+    """Inverse of :func:`write_fits`, so a summary can be redone without refitting."""
+    fits: dict[tuple, Fit] = {}
+    for r in csv.DictReader(open(path)):
+        key = (r["arm"], r["estimator"], int(r["replicate"]))
+        f = fits.get(key)
+        if f is None:
+            f = fits[key] = Fit(r["arm"], r["estimator"], int(r["replicate"]), {}, {}, {},
+                                float(r["fwhm_ppm"]), float(r["snr"]), float(r["shift_ppm"]),
+                                float(r["phase0_deg"]), float(r["phase1_deg_per_ppm"]))
+        f.conc[r["metabolite"]] = float(r["conc"])
+        f.pct_sd[r["metabolite"]] = float(r["pct_sd"])
+        f.ratio[r["metabolite"]] = float(r["ratio"]) if r["ratio"] not in ("", "None") else np.nan
+    return list(fits.values())
+
+
+def write_summary(rows: list[dict], path: Path) -> Path:
+    with open(path, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    return path
+
+
+def plot_summary(rows: list[dict], path: Path, *, estimator: str = "sum5x5",
+                 metabolites=("NAA+NAAG", "Cre+PCr", "Glu", "GPC+Pch", "MYO")) -> Path:
+    """Calibration ratio per arm (x) and metabolite (series), one estimator."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    arms = [a.name for a in ARMS if any(r["arm"] == a.name for r in rows)]
+    fig, ax = plt.subplots(figsize=(7.5, 3.4), layout="constrained")
+    x = np.arange(len(arms))
+    width = 0.8 / len(metabolites)
+    for i, m in enumerate(metabolites):
+        sel = {r["arm"]: r for r in rows if r["estimator"] == estimator and r["metabolite"] == m}
+        y = np.array([sel[a]["calibration"] if a in sel else np.nan for a in arms])
+        lo = np.array([sel[a]["ci_low"] if a in sel else np.nan for a in arms])
+        hi = np.array([sel[a]["ci_high"] if a in sel else np.nan for a in arms])
+        ax.errorbar(x + (i - (len(metabolites) - 1) / 2) * width, y,
+                    yerr=[y - lo, hi - y], fmt="o", ms=4, capsize=2, label=m)
+    ax.axhline(1.0, color="0.4", lw=0.8, ls="--")
+    ax.set_xticks(x, arms, rotation=30, ha="right", fontsize=8)
+    ax.set_ylabel("reported SD / empirical SD")
+    ax.set_title(f"LCModel %SD calibration, {estimator}", fontsize=9)
+    ax.legend(fontsize=7, ncol=len(metabolites), loc="lower left")
+    fig.savefig(path, dpi=160)
+    plt.close(fig)
+    return path
+
+
+def write_manifest(path: Path, setup: Setup, *, sigma, snr, replicates, voxels, arms,
+                   basis_path, lcmodel, started, fits, version=None) -> Path:
+    from .. import __version__
+
+    path.write_text(json.dumps(dict(
+        pipeline_version=__version__, started=started, finished=time.time(),
+        phantom=setup.meta, sigma_relative=sigma, measured_centre_snr=snr,
+        replicates=replicates, per_voxel_block=voxels,
+        arms=[dict(name=a.name, recon=a.recon, describe=a.describe) for a in arms],
+        recon_kwargs={k: {kk: (vv.__dict__ if hasattr(vv, "__dict__") else vv)
+                          for kk, vv in recon_kwargs(k, setup.cutoff, setup.kt,
+                                                 setup.true_field).items()
+                      if kk != "field_hz"}
+                      for k in sorted({a.recon for a in arms})},
+        basis=str(basis_path), lcmodel=str(lcmodel) if lcmodel else None,
+        truncate_ms=TRUNCATE_MS, rounding_floor_pct=ROUNDING_FLOOR_PCT,
+        n_fits=len(fits), lcmodel_version=version,
+    ), indent=2, default=str))
+    return path
+
+
+# --- mechanism: the structure of the noise each recon leaves ---------------------
+
+#: FID windows (ms) the noise structure is reported in. The residual water is
+#: measured early; past ~200 ms ECC only extrapolates and the signal is gone.
+NOISE_WINDOWS_MS = ((0.0, 100.0), (100.0, 200.0), (200.0, 400.0), (400.0, 819.2))
+#: Spectral band (ppm) for the spectral-point correlation: where LCModel fits.
+FIT_BAND_PPM = (0.2, 4.2)
+
+
+def noise_structure(setup: Setup, *, sigma: float, replicates: int,
+                    kinds=("none", "zf_brick", "zf_smooth"), block: int = 5,
+                    workers: int = 6) -> list[dict]:
+    """How each recon shapes the noise, measured directly.
+
+    Noise = noisy recon - that kind's noiseless recon, per draw, over the centre
+    ``block`` x ``block`` (before HSVD, which only subtracts a water model).
+    Reported per kind and FID window:
+
+    * ``adjacent_corr`` -- mean real correlation between horizontally and
+      vertically adjacent sub-voxels (zero-filling alone makes this large);
+    * ``sum_variance_gain`` -- var(block sum) / sum of per-voxel variances:
+      1 if independent, ``block²``-ish if fully correlated. ECC that randomises
+      phase between sub-voxels pulls it down where it acts;
+    * ``sum_variance_rel`` -- the summed noise variance in this window relative
+      to the first window: a step here is time-varying noise variance;
+
+    and once per kind, over the summed noise spectrum in :data:`FIT_BAND_PPM`,
+    ``spectral_lag1`` -- correlation between adjacent spectral points (0 =
+    white, which LCModel assumes).
+    """
+    c, h = setup.centre, block // 2
+    sl = slice(c - h, c + h + 1)
+    t_ms = np.arange(setup.points) * setup.dwell * 1e3
+    freq = np.fft.fftshift(np.fft.fftfreq(setup.points, setup.dwell))
+    ppm = 4.7 - freq / setup.hzppm          # carrier at water, as the recon
+    band = (ppm > FIT_BAND_PPM[0]) & (ppm < FIT_BAND_PPM[1])
+
+    def draw(args):
+        kind, r = args
+        ph = replace(setup.phantom, kspace=setup.phantom.kspace + _phase_encode_noise(
+            setup.phantom.kspace.shape, setup.reference * sigma, r))
+        return ph.reconstruct(setup.size, **recon_kwargs(kind, setup.cutoff, setup.kt,
+                                                         setup.true_field))[sl, sl]
+
+    rows = []
+    for kind in kinds:
+        clean = setup.phantom.reconstruct(setup.size, **recon_kwargs(
+            kind, setup.cutoff, setup.kt, setup.true_field))[sl, sl]
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            noise = np.stack(list(pool.map(draw, [(kind, r) for r in range(replicates)])))
+        noise -= clean[None]                           # (R, b, b, T)
+        total = noise.sum(axis=(1, 2))                 # (R, T)
+        var_vox = (np.abs(noise) ** 2).mean(axis=0)    # (b, b, T)
+        var_sum = (np.abs(total) ** 2).mean(axis=0)    # (T,)
+
+        def corr(a, b):
+            num = np.real(a * np.conj(b)).mean(axis=0)
+            den = np.sqrt((np.abs(a) ** 2).mean(axis=0) * (np.abs(b) ** 2).mean(axis=0))
+            return num / den
+        adj = np.concatenate([
+            corr(noise[:, :, :-1], noise[:, :, 1:]).reshape(-1, setup.points),
+            corr(noise[:, :-1, :], noise[:, 1:, :]).reshape(-1, setup.points)])
+        spec = np.fft.fftshift(np.fft.fft(total, axis=-1), axes=-1)[:, band]
+        lag1 = float(np.mean([np.corrcoef(s.real[:-1], s.real[1:])[0, 1] for s in spec]))
+        first = None
+        for lo, hi in NOISE_WINDOWS_MS:
+            w = (t_ms >= lo) & (t_ms < hi)
+            gain = float(var_sum[w].mean() / var_vox[..., w].sum(axis=(0, 1)).mean())
+            vs = float(var_sum[w].mean())
+            first = first or vs
+            rows.append(dict(kind=kind, window_ms=f"{lo:.0f}-{hi:.0f}",
+                             adjacent_corr=float(adj[:, w].mean()),
+                             sum_variance_gain=gain, sum_variance_rel=vs / first,
+                             spectral_lag1=lag1))
+    return rows

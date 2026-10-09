@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from ..io.config import series_number
 from pathlib import Path
@@ -37,6 +38,10 @@ class SeriesDir:
     #: choose between several phase maps — see :func:`discover_exam_inputs`.
     rows: int = 0
     slice_mm: float = 0.0
+    #: When the series was acquired (DICOM AcquisitionDate/Time, else
+    #: SeriesDate/Time), or None. Chooses the map that goes with each MRSI --
+    #: see :func:`phase_before`.
+    acquired: "datetime | None" = None
 
     @property
     def label(self) -> str:
@@ -46,6 +51,11 @@ class SeriesDir:
     @property
     def resolution_key(self) -> tuple:
         """Sort key: finer in-plane first, then thinner slices, then later series.
+
+        ⚠️ Now only the FALLBACK, and the order maps are listed in. The default is
+        the last map acquired before the MRSI (:func:`phase_before`): on
+        testcsi39 the finest map (HOSpatch 11_1) came 18 minutes after the
+        cortical MRSI and did not describe its field.
 
         🔑 **Resolution, not series number.** A study can carry more than one B0
         map and they are not equivalent: a *shim-optimisation input* is acquired
@@ -69,6 +79,86 @@ class ExamInputs:
 
     def missing(self) -> list[str]:
         return [k for k in ("t1", "phase", "pfile") if getattr(self, k) is None]
+
+
+def _dicom_time(ds) -> "datetime | None":
+    """Acquisition (else series) date and time of a DICOM dataset."""
+    from datetime import datetime
+
+    for d_key, t_key in (("AcquisitionDate", "AcquisitionTime"), ("SeriesDate", "SeriesTime"),
+                         ("StudyDate", "SeriesTime")):
+        d, t = str(getattr(ds, d_key, "") or ""), str(getattr(ds, t_key, "") or "")
+        if len(d) == 8 and len(t) >= 6:
+            try:
+                return datetime.strptime(d + t[:6], "%Y%m%d%H%M%S")
+            except ValueError:
+                continue
+    return None
+
+
+def _series_acquired(dicom_dir: Path) -> "datetime | None":
+    import pydicom
+
+    for f in sorted(dicom_dir.glob("*")):
+        if f.name.endswith("DS_Store"):
+            continue
+        try:
+            return _dicom_time(pydicom.dcmread(str(f), stop_before_pixels=True, force=True))
+        except Exception:
+            continue
+    return None
+
+
+def pfile_acquired(pfile: str | Path) -> "datetime | None":
+    """When a GE P-file was acquired, from its header, to the minute, or None.
+
+    ``rhr_rh_scan_date`` is ``mm/dd/yyy`` with the year counted from 1900
+    (``09/23/122`` = 2022-09-23); ``rhr_rh_scan_time`` is ``HH:MM``.
+    """
+    from datetime import datetime
+
+    try:
+        from .pfile import _read_header
+        h = _read_header(pfile)
+        date = bytes(h.rhr_rh_scan_date).split(b"\0")[0].decode().strip()
+        time_ = bytes(h.rhr_rh_scan_time).split(b"\0")[0].decode().strip()
+        mm, dd, yyy = (int(x) for x in date.split("/"))
+        hh, mi = (int(x) for x in time_.split(":")[:2])
+        return datetime(1900 + yyy if yyy < 1900 else yyy, mm, dd, hh, mi)
+    except Exception:
+        return None
+
+
+def phase_before(candidates: list[SeriesDir], pfile: str | Path | None) -> SeriesDir | None:
+    """The field map that goes with ``pfile``: the LAST one acquired before it.
+
+    🔑 A session's B0 maps are shim iterations, run before each MRSI (testcsi39:
+    HOS 3_1-3_3 then MRSI 4, 5_1-5_3 then MRSI 6, 7_1-7_6 then MRSI 8, and a
+    HOSpatch 11_1 eighteen minutes after MRSI 8). Each map records the field at
+    its own shim state, and the spread falls iteration by iteration as the shim
+    converges. Against each MRSI's own residual-water frequency only the last
+    map before it correlates with a consistent sign (r +0.38 to +0.47), while
+    the "finest" choice (11_1, after the MRSI) gives -0.27. Even that last map is
+    most likely the input to a final shim correction rather than the field
+    during the MRSI, so it is the closest record available, not an exact one.
+
+    The P-file time is to the minute, so a map in the same minute counts as
+    before. Falls back to the finest map (``resolution_key``) when times are
+    missing or no map precedes the MRSI.
+    """
+    from datetime import timedelta
+
+    if not candidates:
+        return None
+    finest = max(candidates, key=lambda s: s.resolution_key)
+    when = pfile_acquired(pfile) if pfile else None
+    if when is None:
+        return finest
+    before = [c for c in candidates if c.acquired is not None
+              and c.acquired <= when + timedelta(seconds=59)]
+    if not before:
+        return finest
+    return max(before, key=lambda c: (c.acquired, series_number(c.path)))
 
 
 def _series_geometry(dicom_dir: Path) -> tuple[int, float]:
@@ -116,11 +206,11 @@ def _is_phase(desc: str) -> bool:
 def discover_exam_inputs(data_dir: str | Path, exam: str) -> ExamInputs:
     """Find the T1, phase-map, and P-file for ``exam`` under ``data_dir``.
 
-    When several phase series exist the **finest** is the default, not the latest:
-    a coarse map is usually a shim-optimisation input rather than the field one
-    would render or measure from. All candidates are returned, sorted best-first,
-    so a caller can offer the choice — the GUI does, and ``mrsi-figures`` takes
-    ``--phase``.
+    When several phase series exist, the default is the **last map acquired
+    before the MRSI** (:func:`phase_before`); the finest map is only the
+    fallback when acquisition times are missing. All candidates are returned,
+    sorted finest-first, so a caller can offer the choice — the GUI does, and
+    ``mrsi-figures`` takes ``--phase``.
 
     ⚠️ This used to sort candidate *names* lexically and take the last, which
     put ``<exam>_4_2`` after ``<exam>_10_2`` and so contradicted its own
@@ -150,6 +240,7 @@ def discover_exam_inputs(data_dir: str | Path, exam: str) -> ExamInputs:
         sd = SeriesDir(path=d, description=desc)
         if _is_phase(desc):
             sd.rows, sd.slice_mm = _series_geometry(d)
+            sd.acquired = _series_acquired(d)
         if _is_phase(desc):
             result.phase_candidates.append(sd)
         elif _is_t1(desc):
@@ -158,7 +249,16 @@ def discover_exam_inputs(data_dir: str | Path, exam: str) -> ExamInputs:
     if result.t1_candidates:
         result.t1 = result.t1_candidates[0].path
     if result.phase_candidates:
-        # Finest map wins; see SeriesDir.resolution_key for why not "latest".
+        # Candidates stay listed finest-first for the GUI's choice; the DEFAULT
+        # is the map that goes with this exam's (first) MRSI -- phase_before.
+        # A caller fitting another MRSI of the session asks phase_before itself.
         result.phase_candidates.sort(key=lambda s: s.resolution_key, reverse=True)
-        result.phase = result.phase_candidates[0].path
+        chosen = phase_before(result.phase_candidates, result.pfile)
+        result.phase = chosen.path if chosen else None
     return result
+
+
+def phase_for(ex: ExamInputs, pfile: str | Path | None) -> Path | None:
+    """The field map for a specific MRSI P-file of this exam (see :func:`phase_before`)."""
+    chosen = phase_before(ex.phase_candidates, pfile or ex.pfile)
+    return chosen.path if chosen else ex.phase

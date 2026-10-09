@@ -5,6 +5,46 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-10-08
+
+- **Each MRSI now gets the field map acquired just before it.** A session's
+  HOS maps are shim iterations run before each MRSI, each recording the field
+  at its own shim state. Discovery used to take the finest map. On testcsi39
+  that was a HOSpatch map acquired 18 minutes AFTER the cortical MRSI, which
+  correlated −0.27 with that MRSI's own residual-water frequency; the last
+  iteration before each MRSI correlates +0.38 to +0.47.
+  - `imaging.discover.phase_before` / `phase_for` choose the last map at or
+    before the P-file's acquisition minute, falling back to the finest map when
+    times are missing.
+  - Used by the Figures tab (default of the map combo), `mrsi-figures`, the
+    recon's panels and Kirchner `--b0-source map`.
+  - ⚠️ Panel B and the field statistics already in GUI_output were made with the
+    old choice; re-render to update.
+  - The HOS maps are registered correctly (head-mask Dice vs T1 0.86 / 0.91 as
+    sampled); there was no orientation bug.
+- **`mrsi-recon --spatial kirchner`**: overdiscrete B0-corrected reconstruction
+  (Kirchner MRM 2017) as an alternative to Fermi + post-ZF ECC. See
+  `docs/overdiscrete.md`. Not the default.
+
+- **`mrsi-bias calibration`: Monte Carlo LCModel %SD calibration.** Measures,
+  against known truth and 200 independent noise draws, whether LCModel's %SD
+  stays honest after each processing arm:
+  - no ECC, nominal-grid ECC, post-zero-fill ECC (brick or smooth reference);
+  - Lorentzian or Gaussian apodisation, and truncation (experiment arms only;
+    the recon still never apodizes).
+
+  Results are in `docs/calibration-study.md`. **Headline:** per voxel every ECC
+  arm is harmless, but in summed regions the smooth reference understates %SD
+  about 1.6× relative to no-ECC while slightly worsening real precision. The
+  brick reference does not.
+- **Simulated studies resolve again.** `io.sources._is_standard` required the
+  canonical `<exam>_<series>_<n>_pfile.7/` name, so every `mrsi-sim-pfile` cell
+  (`sim_pfile.7/`) failed with "no P-files found". It now also accepts a
+  `*pfile.7/` directory holding a `P*.7`, as `io.config` always has.
+- **Sim regions gain a centred 7×7** (`middle7x7`), in `mrsi-sim-pfile` and in
+  `scripts/check_sim_truth.py`. The reprocessed 60-cell matrix passes
+  (worst |bias| 17.3 %).
+
 ## Unreleased — 2026-10-07
 
 - **The recon grid is 32 x 32 for every study; `--zerofill N` to choose

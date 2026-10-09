@@ -73,7 +73,7 @@ def collect(out_dir: Path, truth: dict[str, float]) -> pd.DataFrame:
             continue
         fw, nz, seed = int(m.group(1)), int(m.group(2)), int(m.group(3))
         d = pd.read_csv(f)
-        for region in ("all", "middle5x5", "middle3x3"):
+        for region in ("all", "middle7x7", "middle5x5", "middle3x3"):
             sub = d[d.structure == region]
             if sub.empty:
                 continue

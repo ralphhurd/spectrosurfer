@@ -113,7 +113,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--scan-id", default="testcsi_sim",
                    help="Prefix for the segmentation files written alongside.")
     p.add_argument("--regions", action="store_true", default=True,
-                   help="Also write centred all/5x5/3x3 percentages files.")
+                   help="Also write centred all/7x7/5x5/3x3 percentages files.")
     return p
 
 
@@ -326,7 +326,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def write_region_files(out_dir: Path, scan_id: str, *, nx: int = 9) -> list[Path]:
-    """The centred all / 5x5 / 3x3 percentages files the regional fits read.
+    """The centred all / 7x7 / 5x5 / 3x3 percentages files the regional fits read.
 
     ⚠️ The blocks are centred on the analysed grid's own centre, which for the
     9x9 grid is **mask_value 42, not 41** — matching the convention the shipped
@@ -336,7 +336,7 @@ def write_region_files(out_dir: Path, scan_id: str, *, nx: int = 9) -> list[Path
     centre = n // 2 + 2 if nx == 9 else n // 2 + 1   # 42 on the 9x9, per above
     row0, col0 = (centre - 1) // nx, (centre - 1) % nx
     written = []
-    for token, half in (("all", None), ("middle5x5", 2), ("middle3x3", 1)):
+    for token, half in (("all", None), ("middle7x7", 3), ("middle5x5", 2), ("middle3x3", 1)):
         if half is None:
             inside = set(range(1, n + 1))
         else:

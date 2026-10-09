@@ -86,6 +86,16 @@ def test_enumerate_studies_lists_each_subject_in_a_dump(tmp_path):
     assert len(one) == 1 and one[0].label == "testcsi53"
 
 
+def test_a_simulated_study_resolves_in_place(tmp_path):
+    # mrsi-sim-pfile writes <cell>/sim_pfile.7/P00000.7: not the canonical
+    # <exam>_<series>_<n> name, but a P-file directory all the readers accept.
+    cell = tmp_path / "sim_fw050_nz100_s0"
+    (cell / "sim_pfile.7").mkdir(parents=True)
+    (cell / "sim_pfile.7" / "P00000.7").write_bytes(b"\0" * 16)
+    s = resolve_study(cell, cache=tmp_path / "cache")
+    assert s.layout == "standard" and not s.staged and s.data_dir == cell.resolve()
+
+
 def test_standard_layout_is_returned_as_is(tmp_path):
     """Already <exam>_<series>_*pfile.7/ -> no staging, dir name is the label."""
     (tmp_path / "study" / "32599_5_1_pfile.7").mkdir(parents=True)

@@ -251,3 +251,27 @@ def test_phase_map_is_chosen_by_resolution_not_series_number(tmp_path):
     assert sorted([a, b], key=lambda s: s.resolution_key, reverse=True)[0] is b
 
     assert "128x128" in fine.label and "3.29 mm" in fine.label
+
+
+def test_each_mrsi_gets_the_last_field_map_acquired_before_it(monkeypatch, tmp_path):
+    # testcsi39's layout: shim iterations before each MRSI, a finer HOSpatch after.
+    from datetime import datetime
+
+    from mrsi_pipeline.imaging import discover
+    from mrsi_pipeline.imaging.discover import SeriesDir, phase_before
+
+    def m(name, hh, mi, ss, rows=64):
+        return SeriesDir(tmp_path / f"25953_{name}.dicom", "GE HOS FOV28", rows=rows,
+                         slice_mm=6.6, acquired=datetime(2022, 9, 23, hh, mi, ss))
+    maps = [m("3_3", 16, 10, 13), m("5_3", 16, 21, 23), m("7_5", 16, 36, 10),
+            m("7_6", 16, 37, 12), m("11_1", 16, 56, 17, rows=128)]
+    times = {"P4": datetime(2022, 9, 23, 16, 12), "P8": datetime(2022, 9, 23, 16, 38),
+             "early": datetime(2022, 9, 23, 15, 0), "same_minute": datetime(2022, 9, 23, 16, 37)}
+    monkeypatch.setattr(discover, "pfile_acquired", lambda p: times.get(str(p)))
+    assert phase_before(maps, "P4").path.name == "25953_3_3.dicom"
+    assert phase_before(maps, "P8").path.name == "25953_7_6.dicom"     # not the finer 11_1
+    # P-file times are to the minute: a map within that minute counts as before.
+    assert phase_before(maps, "same_minute").path.name == "25953_7_6.dicom"
+    # No map before the MRSI, or no time at all: the finest, as before.
+    assert phase_before(maps, "early").path.name == "25953_11_1.dicom"
+    assert phase_before(maps, "unknown").path.name == "25953_11_1.dicom"

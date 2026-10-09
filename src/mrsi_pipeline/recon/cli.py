@@ -71,6 +71,23 @@ def build_parser() -> argparse.ArgumentParser:
                      help="Output root (default: ~/Desktop/GUI_output).")
 
     rc = p.add_argument_group("recon")
+    rc.add_argument("--spatial", choices=("fermi", "kirchner"), default="fermi",
+                    help="Spatial path after coil combination. 'fermi' (default): "
+                         "Fermi k-space filter, zero-fill, post-ZF ECC. 'kirchner': "
+                         "overdiscrete B0-corrected reconstruction (Kirchner MRM "
+                         "2017): zero-fill to a finer grid, align every fine "
+                         "sub-voxel by its B0, combine with a Gaussian target SRF "
+                         "(PSF matched to Fermi 75/40 by default), then brick-"
+                         "reference ECC on the output. See docs/overdiscrete.md.")
+    rc.add_argument("--od-factor", type=int, default=4, metavar="N",
+                    help="Kirchner: fine grid = N x the acquired matrix (default 4).")
+    rc.add_argument("--srf-fwhm-mm", type=float, default=None, metavar="MM",
+                    help="Kirchner: target SRF FWHM in mm (default: match the "
+                         "Fermi 75/40 PSF).")
+    rc.add_argument("--b0-source", choices=("water", "map"), default="water",
+                    help="Kirchner: per-sub-voxel B0 from the residual water "
+                         "(default; no extra scan) or the study's HOS field map "
+                         "(sign and offset fitted against the water).")
     rc.add_argument("--zerofill", type=int, default=None, metavar="N",
                     help="Recon grid size, N x N (default 32 for every study). The "
                          "header's rhr_rh_user4 is recorded but not used: testcsi23 "
@@ -441,11 +458,17 @@ def main(argv: list[str] | None = None,
                       lipid_limit=getattr(args, "ecc_lipid_limit", None),
                       spatial_smooth=getattr(args, "ecc_spatial_smooth", 0))
     started = time.time()
+    od_kwargs = _overdiscrete_kwargs(args, pfile)
     result = reconstruct(
         pfile,
         fermi=args.fermi, fermi_legacy=args.fermi_legacy,
         ecc=ecc if args.ecc else None,
-        ecc_zf=ecc if args.ecc_zf else None,
+        # Kirchner's output ECC is always the brick reference: the smooth
+        # reference's phase model is what decorrelates the tail noise
+        # (docs/calibration-study.md), and the alignment already removed the
+        # frequency it would model.
+        ecc_zf=(_dc.replace(ecc, reference="brick") if args.spatial == "kirchner" else ecc)
+        if args.ecc_zf else None,
         # No getattr fallback: the parser always sets this, and a default
         # spelled twice is a default that drifts. A namespace missing it should
         # fail loudly rather than quietly pick the opposite of the real default
@@ -458,8 +481,20 @@ def main(argv: list[str] | None = None,
                       if ecc.reference == "smooth" else ecc) if args.ecc_per_coil else None,
         prewhiten=args.prewhiten,
         zerofill=args.zerofill,
-        **_fermi_kwargs(args, pfile),
+        **od_kwargs,
+        **({} if args.spatial == "kirchner" else _fermi_kwargs(args, pfile)),
     )
+    if result.overdiscrete:
+        print(f"# spatial: Kirchner overdiscrete {result.overdiscrete}", file=sys.stderr)
+        corr = result.overdiscrete.get("map_vs_water_corr")
+        if corr is not None and abs(corr) < 0.5:
+            # testcsi39_8 / testcsi53: the HOS maps are registered correctly but
+            # were acquired at a different shim state (shim calibration), so they
+            # spread 3-5x the MRSI's own field and do not correlate with it.
+            print(f"# ⚠️ the B0 map agrees poorly with the data's own water "
+                  f"(r = {corr:+.2f}): it was probably acquired at a different shim "
+                  f"state. --b0-source water describes the field this MRSI saw.",
+                  file=sys.stderr)
     print(f"# recon: {result.layout.n_coils} coils, {result.layout.matrix[0]}x"
           f"{result.layout.matrix[1]} -> {result.zerofill}x{result.zerofill}, "
           f"{time.time() - started:.0f}s", file=sys.stderr)
@@ -635,7 +670,11 @@ def main(argv: list[str] | None = None,
 
 def _settings_caption(args) -> str:
     """The recon settings, as a reader of the panel needs them."""
-    if args.fermi:
+    if getattr(args, "spatial", "fermi") == "kirchner":
+        fermi = (f"Kirchner overdiscrete x{args.od_factor}, B0 from {args.b0_source}, "
+                 f"SRF " + (f"{args.srf_fwhm_mm:g} mm" if args.srf_fwhm_mm else
+                            "matched to Fermi 75/40"))
+    elif args.fermi:
         fermi = (f"Fermi {args.fermi_diameter:g}/{args.fermi_transition:g}"
                  + (" (legacy)" if args.fermi_legacy else ""))
     else:
@@ -643,7 +682,9 @@ def _settings_caption(args) -> str:
     ecc = []
     if args.ecc:
         ecc.append(f"ECC before ZF (acquired grid, {args.ecc_extrapolation})")
-    if args.ecc_zf:
+    if args.ecc_zf and getattr(args, "spatial", "fermi") == "kirchner":
+        ecc.append(f"brick ECC on the output ({args.ecc_extrapolation})")
+    elif args.ecc_zf:
         ecc.append(f"post-ZF ECC ({args.ecc_extrapolation})")
     return " — ".join([fermi, *(ecc or ["ECC OFF"])])
 
@@ -768,7 +809,9 @@ def _render_imaging_panels(args, pfile, out_root: Path, scan_id: str):
         if ex is None or ex.t1 is None:
             print("# panels A/B/D/E skipped: no T1 found in the study", file=sys.stderr)
             return
-        phase, magnitude = load_b0map(ex.phase) if ex.phase else (None, None)
+        from ..imaging.discover import phase_for
+        phase_path = phase_for(ex, pfile)
+        phase, magnitude = load_b0map(phase_path) if phase_path else (None, None)
         labels_path = _find_labels(out_root, scan_id)
         labels = load_label_volume(labels_path) if labels_path else None
         geom = read_mrsi_geometry(pfile, args.zerofill)
@@ -1026,6 +1069,39 @@ def _config_for(data_dir: Path, scan_id: str, csv_path: Path, pfile: Path,
         raise SystemExit(f"error: {exc}") from exc
 
 
+def _overdiscrete_kwargs(args, pfile) -> dict:
+    """``reconstruct`` kwargs for ``--spatial kirchner`` (empty for fermi)."""
+    if getattr(args, "spatial", "fermi") != "kirchner":
+        return {}
+    from .overdiscrete import OverdiscreteSettings, sample_field_map
+    from .pfile_data import read_layout
+
+    settings = OverdiscreteSettings(factor=args.od_factor, srf_fwhm_mm=args.srf_fwhm_mm,
+                                    b0_source=args.b0_source)
+    out = dict(spatial="kirchner", overdiscrete=settings)
+    if args.b0_source == "map":
+        from ..imaging.dicom import load_b0map
+        from ..imaging.discover import detect_exam, discover_exam_inputs
+        from ..imaging.pfile import read_mrsi_geometry
+
+        exam = detect_exam(args.data_dir) if args.data_dir else None
+        ex = discover_exam_inputs(args.data_dir, exam) if exam else None
+        from ..imaging.discover import phase_for
+        map_path = phase_for(ex, pfile) if ex else None
+        if map_path is None:
+            raise SystemExit("error: --b0-source map, but no HOS field map was found "
+                             "in the study")
+        field, magnitude = load_b0map(map_path)
+        n_fine = args.od_factor * read_layout(pfile).matrix[0]
+        geom = read_mrsi_geometry(pfile, args.zerofill)
+        out["field_hz"] = sample_field_map(geom, field, n_fine)
+        args._b0_map_series = str(map_path)
+        print(f"# B0 map: {Path(map_path).name} (last before this MRSI), sampled on a "
+              f"{n_fine}x{n_fine} grid",
+              file=sys.stderr)
+    return out
+
+
 def _fermi_kwargs(args, pfile) -> dict:
     if not args.fermi:
         return {}
@@ -1168,7 +1244,11 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
                 basis_hzpppm(args.basis or _default_basis()), 6),
         },
         "recon": {
-            "fermi": bool(args.fermi),
+            "spatial": result.spatial,
+            "overdiscrete": (dict(result.overdiscrete,
+                                  b0_map=getattr(args, "_b0_map_series", None))
+                             if result.overdiscrete else None),
+            "fermi": bool(args.fermi) and result.spatial == "fermi",
             "fermi_diameter_pct": args.fermi_diameter if args.fermi else None,
             "fermi_transition_pct": args.fermi_transition if args.fermi else None,
             "fermi_legacy": bool(args.fermi_legacy) if args.fermi else None,

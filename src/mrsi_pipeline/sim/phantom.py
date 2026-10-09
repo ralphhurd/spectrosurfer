@@ -480,6 +480,34 @@ EDDY_TAU_S = 0.040
 #: some voxels is another. Identify what before modelling it.
 
 
+def smooth_field(grid: tuple[int, int], fov_mm: tuple[float, float], *,
+                 between_voxel_sd_hz: float, acquired: tuple[int, int],
+                 correlation_mm: float = 12.0, gradient_hz_per_cm: float = 0.0,
+                 seed: int = 0) -> np.ndarray:
+    """A continuous B0 field (Hz) on the object grid, with intravoxel variation.
+
+    A Gaussian random field of the given correlation length, plus an optional
+    linear gradient along the first axis. It is scaled so the SD of its
+    ACQUIRED-voxel means is ``between_voxel_sd_hz``, which makes it directly
+    comparable to a piecewise-constant field drawn at that SD (2.21 Hz measured
+    on testcsi53). The part inside each acquired voxel is what only an
+    overdiscrete correction can reach.
+    """
+    from scipy.ndimage import gaussian_filter
+
+    rng = np.random.default_rng(seed)
+    mm = (fov_mm[0] / grid[0], fov_mm[1] / grid[1])
+    field = gaussian_filter(rng.normal(size=grid),
+                            (correlation_mm / mm[0], correlation_mm / mm[1]), mode="wrap")
+    if gradient_hz_per_cm:
+        x = (np.arange(grid[0]) - grid[0] / 2) * mm[0] / 10.0
+        field = field + gradient_hz_per_cm * x[:, None]
+    f = grid[0] // acquired[0], grid[1] // acquired[1]
+    means = field.reshape(acquired[0], f[0], acquired[1], f[1]).mean(axis=(1, 3))
+    field = (field - means.mean()) * (between_voxel_sd_hz / means.std())
+    return field
+
+
 def eddy_transient(matrix: tuple[int, int], points: int, dwell: float, *,
                    spread_rad: float = EDDY_SPREAD_RAD,
                    common_rad: float = EDDY_COMMON_RAD,
@@ -513,7 +541,9 @@ class Phantom:
                     fermi_kt: float | None = None,
                     fermi_legacy: bool = False,
                     ecc: ECCSettings | None = None,
-                    ecc_zf: ECCSettings | None = None) -> np.ndarray:
+                    ecc_zf: ECCSettings | None = None,
+                    spatial: str = "fermi", overdiscrete=None,
+                    field_hz: np.ndarray | None = None) -> np.ndarray:
         """Run the **real** recon path. Returns the zero-filled volume.
 
         Every step is the pipeline's own function — ``apply_fermi``,
@@ -537,6 +567,8 @@ class Phantom:
                     f"carries no water at all, so it must be supplied here."
                 )
         kspace = self.kspace
+        if spatial == "kirchner":
+            fermi = False        # the target SRF replaces the Fermi window
         if fermi:
             # 🐛 FIXED 2026-08-09, and the workaround REMOVED 2026-08-25.
             # `fermi_axis` returns a window centred on the k-space origin (max
@@ -557,6 +589,13 @@ class Phantom:
                                  **({} if fermi_kt is None else {"kt": fermi_kt}))
         image = kspace_to_image(kspace)
         combined = combine_coils(iter([image]), what="phantom")
+        if spatial == "kirchner":
+            from ..recon.recon import apply_spatial_path_overdiscrete
+            volume, _pre, _info = apply_spatial_path_overdiscrete(
+                combined, 1.0 / self.dwell, size,
+                fov_mm=float(self.meta.get("fov_mm", (160.0,))[0]),
+                settings=overdiscrete, field_hz=field_hz, ecc=ecc, ecc_zf=ecc_zf)
+            return volume
         return apply_spatial_path(combined, 1.0 / self.dwell, size,
                                   ecc=ecc, ecc_zf=ecc_zf)
 
@@ -1018,10 +1057,17 @@ def build_phantom(
         # A static offset is a phase ramp in time. This is what makes voxels
         # add incoherently, and what ECC's phase estimate removes.
         offsets = np.asarray(b0_offsets, dtype=float)
-        if offsets.shape != tuple(matrix):
+        # Either per ACQUIRED voxel (replicated, piecewise constant) or already
+        # on the object's fine grid -- a continuous field with real intravoxel
+        # variation, which is what an overdiscrete B0 correction exists for
+        # (see :func:`smooth_field`).
+        if offsets.shape == tuple(grid) and factor > 1:
+            pass
+        elif offsets.shape != tuple(matrix):
             raise ValueError(
-                f"b0_offsets must be shaped {tuple(matrix)}; got {offsets.shape}")
-        if factor > 1:
+                f"b0_offsets must be shaped {tuple(matrix)} or {tuple(grid)}; "
+                f"got {offsets.shape}")
+        elif factor > 1:
             offsets = _upsample(offsets)
         t = np.arange(points) * dwell
         image = image * np.exp(2j * np.pi * offsets[:, :, None] * t[None, None, :])
@@ -1047,7 +1093,8 @@ def build_phantom(
         kspace=kspace,
         truth=truth.scaled_amplitudes(scale),
         dwell=dwell, hzppm=hzppm, noise_sigma=noise_sigma,
-        meta={"target_ppm": target_ppm, "seed": seed,
+        meta={"target_ppm": target_ppm, "seed": seed, "fov_mm": tuple(fov_mm),
+              "oversample": factor,
               "displacement": displacement, "water_amplitude": water_amplitude,
               # What ECC actually cares about — see MIN_WATER_RATIO_FOR_ECC.
               "water_ratio": water_ratio,

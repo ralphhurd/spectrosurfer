@@ -533,3 +533,25 @@ def test_pfile_writer_refuses_a_short_coil_iterable(tmp_path):
         assert not out.exists(), "a short write must leave no file behind"
     finally:
         pfile_writer.read_layout = monkey
+
+
+def test_a_continuous_b0_field_on_the_fine_grid_is_accepted_and_used(truth):
+    from mrsi_pipeline.sim.phantom import smooth_field
+
+    grid = (MATRIX[0] * 2, MATRIX[1] * 2)
+    field = smooth_field(grid, FOV, between_voxel_sd_hz=2.0, acquired=MATRIX, seed=2)
+    flat = _phantom(truth, oversample=2)
+    shifted = _phantom(truth, oversample=2, b0_offsets=field)
+    assert not np.allclose(flat.kspace, shifted.kspace)
+    with pytest.raises(ValueError, match="b0_offsets must be shaped"):
+        _phantom(truth, oversample=2, b0_offsets=np.zeros((5, 5)))
+
+
+def test_the_phantom_runs_the_kirchner_path(truth):
+    from mrsi_pipeline.recon.overdiscrete import OverdiscreteSettings
+
+    ph = _phantom(truth)
+    vol = ph.reconstruct(2 * MATRIX[0], spatial="kirchner",
+                         overdiscrete=OverdiscreteSettings(b0_source="none"))
+    assert vol.shape == (2 * MATRIX[0], 2 * MATRIX[1], POINTS)
+    assert np.isfinite(vol).all()

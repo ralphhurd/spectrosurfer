@@ -415,7 +415,11 @@ class ImagingTab(QWidget):
 
                 pfile = discover_pfile(staged, series=series)
         if pfile is not None:
-            ex = ex.__class__(**{**ex.__dict__, "pfile": pfile})
+            from ..imaging.discover import phase_for
+            # The field map that goes with THIS acquisition: the last shim
+            # iteration before it (imaging.discover.phase_before).
+            ex = ex.__class__(**{**ex.__dict__, "pfile": pfile,
+                                 "phase": phase_for(ex, pfile)})
         self._exam = ex
         self.t1_label.setText(f"T1: {ex.t1.name if ex.t1 else '— not found'}")
         self.pfile_label.setText(
@@ -424,6 +428,9 @@ class ImagingTab(QWidget):
         self.phase_combo.clear()
         for c in ex.phase_candidates:
             self.phase_combo.addItem(c.label, c.path)
+        for i, c in enumerate(ex.phase_candidates):
+            if c.path == ex.phase:
+                self.phase_combo.setCurrentIndex(i)
         # Populate the completed-fit picker from the output tree, so a study fitted
         # earlier shows its panel C here without a recon run this session. Default
         # to the first fit when nothing is selected yet, so panel C resolves.

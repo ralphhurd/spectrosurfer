@@ -159,7 +159,9 @@ def _resolve_inputs(args):
                   f"{', '.join(str(series_of(q)) for q in others)}",
                   file=sys.stderr)
         t1 = args.t1 or ex.t1
-        phase = args.phase or ex.phase
+        from .discover import phase_for
+        # The map that goes with THIS MRSI: the last shim iteration before it.
+        phase = args.phase or phase_for(ex, pfile)
         if not (pfile and t1):
             raise SystemExit(
                 f"error: could not find inputs for exam {args.exam} in {args.data_dir} "
@@ -172,8 +174,8 @@ def _resolve_inputs(args):
         if not args.phase and len(ex.phase_candidates) > 1:
             chosen = next((c for c in ex.phase_candidates if c.path == phase), None)
             print(f"# phase map: {chosen.label if chosen else phase.name} "
-                  f"(finest of {len(ex.phase_candidates)}; --phase to override)",
-                  file=sys.stderr)
+                  f"(last of {len(ex.phase_candidates)} acquired before this MRSI; "
+                  f"--phase to override)", file=sys.stderr)
             for c in ex.phase_candidates:
                 if c.path != phase:
                     print(f"#      also: {c.label}", file=sys.stderr)
