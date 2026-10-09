@@ -54,6 +54,19 @@ Run from this folder; GUI_output is only read (the session's segmentation).
    ```bash
    uv run --extra imaging python residual_dose.py troy_9_18
    ```
+5. Drift: was the narrowing frequency or shim drift between the runs? Both
+   sessions acquired default first. It reads the prescan frequency, the water
+   offset at the k-space centre, within-run drift of the central encodes, and
+   the change in the per-sub-voxel water-frequency map (mean, fitted plane,
+   relation to CSF and to the linewidth change).
+   ```bash
+   uv run --extra imaging python drift.py troy_9_18
+   ```
+   On 9/14 and 9/18 the global shift was small (+1.0 / −2.0 Hz), but the field
+   changed by a consistent ~0.5–0.65 Hz/cm plane in both sessions, and the
+   water-frequency map moved +2 to +2.5 Hz per unit CSF. The residual water
+   can't separate a field change from a reference change; a field map before
+   each run, and a default–default repeat, would.
 
 ## Notes
 
