@@ -55,7 +55,7 @@ for ecc in ECC:
 
 # Interactions: does a variant change the CSF-null effect? on - off is the ECC
 # mechanism test; kirchner - on asks whether CSF-null water helps Kirchner more.
-for a_, b_ in (("on", "off"), ("kirchner", "on")):
+for a_, b_ in (("on", "off"), ("kirchner", "on"), ("ecc64", "on"), ("ecc64", "kirchner")):
     if a_ not in ECC or b_ not in ECC:
         continue
     print(f"--- interaction: {a_} minus {b_}, of the CSF-null - default change (Hz, N/f² SE)")

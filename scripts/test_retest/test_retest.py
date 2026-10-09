@@ -1,0 +1,136 @@
+"""Test-retest of recon settings on the seven matched volunteers (V2-V8).
+
+Each volunteer was scanned in two sessions. Fitting both sessions' cortical
+MRSI with each recon setting and comparing the regional ratios between
+sessions measures each setting's REAL precision, with no simulation:
+
+    within-subject SD = sqrt(mean(d^2) / 2),   d = session 1 - session 2
+
+and the within-subject CV is that over the grand mean. It includes physiology
+and repositioning, so it bounds noise from above. That's fine for comparing
+settings, since those terms are shared by every setting. LCModel's reported %SD
+is printed beside it: a setting whose reported %SD falls while its
+within-subject CV doesn't is buying apparent precision only.
+
+    uv run --extra imaging python scripts/test_retest/test_retest.py run
+    uv run --extra imaging python scripts/test_retest/test_retest.py analyse
+
+Outputs go to TEST_RETEST_WORK (default ~/Desktop/test_retest_work), outside
+the repo. GUI_output is only read (each scan's P-file and segmentation).
+"""
+import csv
+import json
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+
+GUI_OUTPUT = Path.home() / "Desktop/GUI_output"
+DATA_ROOT = Path.home() / "Desktop/MRS_data/cni/spectrowips"
+WORK = Path(os.environ.get("TEST_RETEST_WORK", Path.home() / "Desktop/test_retest_work")).expanduser()
+
+#: The matched pairs ([[volunteer-grouping]]): cortical scan id per session.
+PAIRS = {
+    "V2": ("testcsi27", "testcsi34_9"),
+    "V3": ("testcsi25_14", "testcsi30_8"),
+    "V4": ("testcsi26_8", "testcsi35_8"),
+    "V5": ("testcsi28_8", "testcsi39_8"),
+    "V6": ("testcsi29_12", "testcsi36_8"),
+    "V7": ("testcsi31_8", "testcsi40_14"),
+    "V8": ("testcsi32_13", "testcsi37_11"),
+}
+#: Recon settings compared: name -> extra mrsi-recon arguments.
+CONFIGS = {
+    "fermi_pcon": [],
+    "fermi_pcoff": ["--no-ecc-per-coil"],
+    "ecc64_pcon": ["--spatial", "kirchner", "--b0-source", "ecc"],
+    "ecc64_pcoff": ["--spatial", "kirchner", "--b0-source", "ecc", "--no-ecc-per-coil"],
+}
+REGIONS = ("acc", "pcc", "supfront", "cmidfront", "rmidfront", "wm75")
+METABOLITES = ("NAA", "Glu", "Gln", "MYO", "GPC+Pch", "Glu+Gln")
+
+
+def study_of(scan: str) -> str:
+    return scan.split("_")[0]
+
+
+def run(configs) -> None:
+    from mrsi_pipeline.cli.segment import main as segment
+    from mrsi_pipeline.io.sources import (_manifest_acquisition, resolve_data_dir,
+                                          staged_mrsi_pfiles)
+    from mrsi_pipeline.recon.cli import main as recon
+
+    for scan in [s for pair in PAIRS.values() for s in pair]:
+        study = study_of(scan)
+        _, staged, _ = resolve_data_dir(DATA_ROOT / study)
+        want = _manifest_acquisition(GUI_OUTPUT, scan)
+        pfile = next(p for _, p in staged_mrsi_pfiles(staged) if (p.parent.name, p.name) == want)
+        labels = GUI_OUTPUT / f"{study}_seg" / study / "mri" / "aparc.DKTatlas+aseg.deep.mgz"
+        for cfg in configs:
+            out = WORK / cfg
+            if (out / f"{scan}_regional_results.csv").exists():
+                print(f"=== {scan} {cfg} (done)")
+                continue
+            out.mkdir(parents=True, exist_ok=True)
+            common = ["--data-dir", str(staged), "--pfile", str(pfile), "--scan-id", scan,
+                      "--out-dir", str(out)]
+            segment(common + ["--labels", str(labels), "--quiet", "--no-panel-e"])
+            recon(common + ["--workers", "18"] + CONFIGS[cfg])
+            print(f"=== {scan} {cfg} done", flush=True)
+
+
+def _table(cfg, scan):
+    path = WORK / cfg / f"{scan}_regional_results.csv"
+    return {(r["structure"], r["metabolite"]): r for r in csv.DictReader(open(path))}
+
+
+def analyse(configs) -> None:
+    rows = []
+    for cfg in configs:
+        for reg in REGIONS:
+            for met in METABOLITES:
+                d, means, rep, fwhm, snr = [], [], [], [], []
+                for a, b in PAIRS.values():
+                    ta, tb = _table(cfg, a), _table(cfg, b)
+                    ra, rb = ta.get((reg, met)), tb.get((reg, met))
+                    if not ra or not rb:
+                        continue
+                    xa, xb = float(ra["ratio_af"]), float(rb["ratio_af"])
+                    d.append(xa - xb); means.append((xa + xb) / 2)
+                    rep += [float(ra["crlb_af"]), float(rb["crlb_af"])]
+                    naa_a, naa_b = ta.get((reg, "NAA")), tb.get((reg, "NAA"))
+                    fwhm += [float(naa_a["fwhm_af"]), float(naa_b["fwhm_af"])]
+                    snr += [float(naa_a["snr_af"]), float(naa_b["snr_af"])]
+                if len(d) < 3:
+                    continue
+                d, means = np.array(d), np.array(means)
+                wsd = float(np.sqrt(np.mean(d ** 2) / 2))
+                rows.append(dict(config=cfg, region=reg, metabolite=met, n_pairs=len(d),
+                                 mean=float(means.mean()), within_sd=wsd,
+                                 within_cv_pct=100 * wsd / float(means.mean()),
+                                 mean_diff=float(d.mean()),
+                                 reported_sd_pct=float(np.mean(rep)),
+                                 naa_fwhm_ppm=float(np.mean(fwhm)), naa_snr=float(np.mean(snr))))
+    out = WORK / "test_retest_summary.csv"
+    with open(out, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)
+    print(f"wrote {out}")
+    for met in ("NAA", "Glu", "Gln", "MYO", "GPC+Pch"):
+        print(f"--- {met}: within-subject CV % (reported %SD) [NAA FWHM / S/N], 7 pairs")
+        print(f"  {'config':12s}" + "".join(f"{r:>22s}" for r in REGIONS))
+        for cfg in configs:
+            cells = []
+            for reg in REGIONS:
+                r = next((x for x in rows if x["config"] == cfg and x["region"] == reg
+                          and x["metabolite"] == met), None)
+                cells.append(f"{r['within_cv_pct']:.1f} ({r['reported_sd_pct']:.0f}) "
+                             f"[{r['naa_fwhm_ppm']:.3f}/{r['naa_snr']:.0f}]" if r else "-")
+            print(f"  {cfg:12s}" + "".join(f"{c:>22s}" for c in cells))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2 or sys.argv[1] not in ("run", "analyse"):
+        raise SystemExit(f"usage: {Path(sys.argv[0]).name} run|analyse [CONFIG ...]")
+    cfgs = tuple(sys.argv[2:]) or tuple(CONFIGS)
+    (run if sys.argv[1] == "run" else analyse)(cfgs)

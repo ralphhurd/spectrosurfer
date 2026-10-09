@@ -44,7 +44,7 @@ def test_truncation_keeps_the_length_and_zeros_the_tail():
 
 def test_every_arm_maps_to_a_recon_and_only_the_extras_post_process():
     names = [a.name for a in cal.ARMS]
-    assert len(names) == len(set(names)) == 13
+    assert len(names) == len(set(names)) == 14
     assert len(cal.DEFAULT_ARMS) == 10 and not any(
         a.name.startswith("kirchner") for a in cal.DEFAULT_ARMS)
     for arm in cal.ARMS:

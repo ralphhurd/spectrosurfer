@@ -72,8 +72,10 @@ class OverdiscreteSettings:
     srf_fwhm_mm: float | None = None
     #: "water" (residual water, default), "map" (supplied field map, sign and
     #: offset fitted against the water), "given" (a supplied field used as is,
-    #: e.g. a simulation's true field), or "none" (the null: a Gaussian-filtered
-    #: recon with no alignment).
+    #: e.g. a simulation's true field), "ecc" (NOT a frequency: the full
+    #: time-dependent water phase removed per fine sub-voxel by brick ECC -- the
+    #: "zero-fill to 64 then ECC" comparison), or "none" (the null: a
+    #: Gaussian-filtered recon with no alignment).
     b0_source: str = "water"
 
 
@@ -252,7 +254,14 @@ def overdiscrete_volume(combined: np.ndarray, sw: float, size: int, *,
     fine = zerofill_image(combined, n_fine)
     extra: dict = {}
 
-    if settings.b0_source == "none":
+    if settings.b0_source == "ecc":
+        # Full water-phase removal on every fine sub-voxel instead of a single,
+        # smoothed frequency: removes each one's eddy transient too, but stamps
+        # an independent, noisy, time-varying phase on each (recon-plan §2.4).
+        from .ecc import ECCSettings, apply_ecc
+        fine = apply_ecc(fine, sw, ECCSettings(extrapolation="linear", reference="brick"))
+        df0 = np.zeros(fine.shape[:2])
+    elif settings.b0_source == "none":
         df0 = np.zeros(fine.shape[:2])
     elif settings.b0_source == "water":
         df0 = water_field(fine, sw)
@@ -275,7 +284,7 @@ def overdiscrete_volume(combined: np.ndarray, sw: float, size: int, *,
                      map_fit_cells=int(ok.sum()))
     else:
         raise ValueError(f"unknown b0_source {settings.b0_source!r}")
-    if settings.b0_source != "none":
+    if settings.b0_source not in ("none", "ecc"):
         fine = align(fine, df0, sw)
 
     voxel_mm = fov_mm / n

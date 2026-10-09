@@ -138,7 +138,7 @@ def recon_kwargs(kind: str, cutoff: float, kt: float, field=None) -> dict:
         # matched to Fermi 75/40), then brick ECC on the output.
         from ..recon.overdiscrete import OverdiscreteSettings
         source = {"kirchner_nob0": "none", "kirchner_water": "water",
-                  "kirchner_true": "given"}[kind]
+                  "kirchner_true": "given", "kirchner_ecc64": "ecc"}[kind]
         if source == "given" and field is None:
             raise ValueError("kirchner_true needs the phantom's fine-grid field "
                              "(build_setup(intravoxel_field=True))")
@@ -149,7 +149,7 @@ def recon_kwargs(kind: str, cutoff: float, kt: float, field=None) -> dict:
 
 
 RECON_KINDS = ("none", "nominal", "zf_brick", "zf_smooth",
-               "kirchner_nob0", "kirchner_water", "kirchner_true")
+               "kirchner_nob0", "kirchner_water", "kirchner_true", "kirchner_ecc64")
 
 ARMS: tuple[Arm, ...] = (
     Arm("none", "none", describe="no ECC"),
@@ -169,6 +169,8 @@ ARMS: tuple[Arm, ...] = (
         describe="Kirchner overdiscrete, B0 from each fine sub-voxel's residual water"),
     Arm("kirchner_true", "kirchner_true",
         describe="Kirchner overdiscrete, the phantom's true field (the ceiling)"),
+    Arm("kirchner_ecc64", "kirchner_ecc64",
+        describe="zero-fill to 64, brick ECC per fine sub-voxel, then the same SRF"),
 )
 #: The original ten arms: what a run without --arms does, unchanged.
 DEFAULT_ARMS = tuple(a for a in ARMS if not a.name.startswith("kirchner_"))

@@ -106,10 +106,53 @@ water-derived B0 in the current cortical box: about 5–15 % narrower regional
 lines. The bound is the within-voxel field during MRSI, at most ~1–1.5 Hz SD
 given the 4–6 Hz measured linewidths.
 
+### ECC at 64 (`--b0-source ecc`, 2026-10-09)
+
+Zero-fill to 64, brick ECC on every fine sub-voxel (the full water phase, not
+a frequency), then the same Gaussian SRF and output ECC.
+
+**It beats water-derived Kirchner in simulation**, the opposite of the
+prediction that per-sub-voxel ECC would stamp independent phase noise:
+
+| | per-voxel calibration vs no-ECC | per-voxel true scatter, NAA / Glu / MYO | sum 5×5 calibration vs no-ECC |
+|---|---|---|---|
+| 0.05 ppm, S/N 8: Kirchner water | 0.72–0.77 | 5.0 / 12.9 / 21.5 % | 0.66–0.73 |
+| 0.05 ppm, S/N 8: **ECC at 64** | **0.92–0.97** | **4.7 / 11.6 / 21.2 %** | **0.90–0.99** |
+| 0.03 ppm, S/N 16: Kirchner water | 0.71–0.80 | 3.0 / 8.4 / 7.0 % | 0.61–0.84 |
+| 0.03 ppm, S/N 16: **ECC at 64** | **0.90–1.00** | **2.6 / 6.7 / 6.6 %** | 0.78–0.95 |
+
+- **Its tail noise stays correlated like no-ECC.** At 0.05 ppm / S/N 8 the
+  adjacent r is 0.78 against 0.43 for Kirchner water, and the summed tail
+  variance 0.83 against 0.13. The interpolated water is nearly identical in
+  neighbouring fine sub-voxels, so their ECC phases are too. Kirchner's
+  decorrelation comes from noise in its per-sub-voxel frequency estimate.
+- **Linewidth matches the true-field ceiling:** per voxel 0.0221 vs 0.0222 ppm
+  at 0.03 ppm.
+- **Real data** (testcsi35_8, testcsi39_8): the same regional linewidths and S/N
+  as Kirchner water, and ACC concentrations within 0.002.
+
+## Coil combination on the Kirchner path (grid, 2026-10-09)
+
+Fermi/Kirchner × per-coil ECC on/off × prewhitening off/on, on testcsi35_8 and
+testcsi39_8.
+- **Prewhitening:** no consistent benefit on either path. It lowers regional
+  S/N in most cells and raises N_eff sharply, a decorrelation signature.
+- **Per-coil ECC off:** regional S/N rises 10–100 % and N_eff reaches its
+  ceiling (165/165 on Fermi).
+  - Glu falls, Gln falls, MYO rises, consistent with the S/N-dependent bias
+    curve (`docs/bias-study-summary.md` §4) via a better-determined spline.
+  - The linewidth effect is mixed.
+- **This can't be settled without the multi-coil simulation** (eddy transient
+  plus intravoxel field) or test–retest on the seven matched pairs. Per-coil ECC
+  stays the default.
+
 ## Bottom line
 
 - **The real benefit is the coherent summation of aligned signal**, i.e.
-  narrower regional lines, from the water-derived field at no scan cost.
+  narrower regional lines, at no scan cost.
+- **ECC at 64 (`--b0-source ecc`) is the better alignment.** It gives the same
+  narrowing as water-derived Kirchner, with %SD close to no-ECC and the lowest
+  true scatter in simulation.
 - **Most of the S/N gain is noise decorrelation**, so neither regional nor
   per-voxel %SD should be read at face value on this path. Any use in the paper
   must report calibration alongside.

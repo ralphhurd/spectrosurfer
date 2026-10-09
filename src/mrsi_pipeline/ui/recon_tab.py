@@ -264,13 +264,22 @@ class ReconTab(QWidget):
         self._b0_source_items = [
             ("residual water (no extra scan)", "water"),
             ("HOS field map", "map"),
+            ("ECC per fine sub-voxel (zero-fill 64)", "ecc"),
         ]
         self.b0_source_combo = QComboBox()
         self.b0_source_combo.addItems([label for label, _ in self._b0_source_items])
         self.b0_source_combo.setToolTip(
-            "Where Kirchner takes each fine sub-voxel's B0 from: its own residual "
-            "water, or the study's HOS field map (its sign and offset are fitted "
-            "against the water and recorded in the manifest).")
+            "How Kirchner aligns each fine sub-voxel before the target response "
+            "combines them.\n\n"
+            "residual water: one frequency per fine sub-voxel, from its own "
+            "residual water (smoothed).\n\n"
+            "HOS field map: the study's last HOS map before this MRSI; sign and "
+            "offset fitted against the water. Not usable on existing studies: the "
+            "maps are at a different shim state.\n\n"
+            "ECC per fine sub-voxel: zero-fill to 64 and remove each fine "
+            "sub-voxel's full water phase (brick ECC). In simulation it narrows "
+            "lines as much as the others with the most honest %SD and the lowest "
+            "true scatter (docs/overdiscrete.md).")
         form.addRow("  B0 from", self.b0_source_combo)
 
         self.fermi_check = QCheckBox("Fermi k-space filter")

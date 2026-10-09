@@ -84,10 +84,12 @@ def build_parser() -> argparse.ArgumentParser:
     rc.add_argument("--srf-fwhm-mm", type=float, default=None, metavar="MM",
                     help="Kirchner: target SRF FWHM in mm (default: match the "
                          "Fermi 75/40 PSF).")
-    rc.add_argument("--b0-source", choices=("water", "map"), default="water",
+    rc.add_argument("--b0-source", choices=("water", "map", "ecc"), default="water",
                     help="Kirchner: per-sub-voxel B0 from the residual water "
                          "(default; no extra scan) or the study's HOS field map "
-                         "(sign and offset fitted against the water).")
+                         "(sign and offset fitted against the water). 'ecc': "
+                         "full brick ECC on every fine sub-voxel instead of a "
+                         "frequency (the zero-fill-to-64-then-ECC comparison).")
     rc.add_argument("--zerofill", type=int, default=None, metavar="N",
                     help="Recon grid size, N x N (default 32 for every study). The "
                          "header's rhr_rh_user4 is recorded but not used: testcsi23 "
@@ -871,9 +873,18 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
     # looking at; sharing <scan>_fits with ~100 per-sub-voxel fits buried them.
     regions_dir = out_root / f"{scan_id}_regions"
 
-    note = "fermi" if args.fermi else "nofermi"
-    if args.ecc_zf:
-        note += "+zfecc"
+    # The fit's title: every recon choice that changes the spectra, so two PDFs
+    # are never mistaken for the same processing.
+    if getattr(args, "spatial", "fermi") == "kirchner":
+        note = f"kirchner({args.b0_source})"
+        if args.ecc_zf:
+            note += "+brickecc"
+    else:
+        note = "fermi" if args.fermi else "nofermi"
+        if args.ecc_zf:
+            note += f"+zfecc({getattr(args, 'ecc_reference', 'brick')})"
+    note += "+percoil" if getattr(args, "ecc_per_coil", False) else ""
+    note += "+prewhite" if getattr(args, "prewhiten", False) else ""
     results = fit_regions(combos, template, regions_dir, scan_id=scan_id,
                           binary=args.lcmodel, note=note, workers=args.workers,
                           progress=progress)

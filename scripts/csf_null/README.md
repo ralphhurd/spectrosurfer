@@ -39,8 +39,8 @@ Run from this folder; GUI_output is only read (the session's segmentation).
    uv run --extra imaging python alignment.py troy_9_18
    ```
    Name recon variants after the session to compare others (steps 1–3):
-   `on` and `off` (the default pair), and `kirchner` (`--spatial kirchner`,
-   water B0). For example, Kirchner beside the default recon:
+   `on` and `off` (the default pair), `kirchner` (`--spatial kirchner`,
+   water B0) and `ecc64` (`--spatial kirchner --b0-source ecc`). For example, Kirchner beside the default recon:
    ```bash
    uv run --extra imaging python refit.py troy_9_18 on kirchner
    ```

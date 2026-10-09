@@ -47,7 +47,8 @@ RUNS = ("default", "null")
 ECC = ("on", "off")
 #: Recon variants beyond ECC on/off: name -> extra mrsi-recon arguments.
 VARIANTS = {"on": [], "off": ["--no-ecc-zf", "--no-ecc-per-coil"],
-            "kirchner": ["--spatial", "kirchner", "--b0-source", "water"]}
+            "kirchner": ["--spatial", "kirchner", "--b0-source", "water"],
+            "ecc64": ["--spatial", "kirchner", "--b0-source", "ecc"]}
 
 
 def session_from_argv() -> tuple[str, Session]:

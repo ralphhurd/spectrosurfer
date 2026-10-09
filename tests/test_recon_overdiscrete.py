@@ -124,6 +124,9 @@ def test_the_recon_tab_passes_kirchner_and_greys_the_fermi_controls(qtbot):
     assert argv[argv.index("--b0-source") + 1] == "map"
     assert not tab.fermi_check.isEnabled() and not tab.fermi_diameter.isEnabled()
     assert tab.b0_source_combo.isEnabled()
+    tab.apply_settings({"spatial": "kirchner", "b0_source": "ecc"})
+    argv = tab.build_argv()
+    assert argv[argv.index("--b0-source") + 1] == "ecc"
 
 
 def test_the_cli_takes_the_kirchner_options():
@@ -133,3 +136,14 @@ def test_the_cli_takes_the_kirchner_options():
                                    "--b0-source", "map", "--od-factor", "5"])
     assert (a.spatial, a.b0_source, a.od_factor, a.srf_fwhm_mm) == ("kirchner", "map", 5, None)
     assert build_parser().parse_args(["--data-dir", "s"]).spatial == "fermi"
+
+
+def test_the_ecc_source_runs_full_ecc_on_the_fine_grid():
+    n, t = 16, 256
+    combined = _combined(n, t) * 0.01
+    tt = np.arange(t) / SW
+    combined[6:10, 6:10] += 50.0 * np.exp(2j * np.pi * 6.0 * tt) * np.exp(-tt / 0.1)  # water
+    res = od.overdiscrete_volume(combined, SW, 32, fov_mm=160.0,
+                                 settings=od.OverdiscreteSettings(b0_source="ecc"))
+    assert res.volume.shape == (32, 32, t) and np.isfinite(res.volume).all()
+    assert res.b0_source == "ecc" and np.allclose(res.df0, 0.0)
