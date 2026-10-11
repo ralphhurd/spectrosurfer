@@ -154,7 +154,8 @@ def recon_kwargs(kind: str, cutoff: float, kt: float, field=None) -> dict:
 #: stage included. Per-coil ECC uses the taper reference, as the CLI does when
 #: the post-ZF reference is smooth; the Kirchner output ECC is always brick.
 MC_KINDS = ("mc_none", "mc_default", "mc_brick", "mc_pcoff", "mc_prewhite",
-            "mc_ecc64", "mc_ecc64_pcoff", "mc_kirchner_water")
+            "mc_ecc64", "mc_ecc64_pcoff", "mc_kirchner_water",
+            "mc_ecc64_smooth", "mc_ecc64_smooth_pcoff", "mc_kirchner_smooth")
 
 
 def mc_recon_kwargs(kind: str, cutoff: float, kt: float) -> dict:
@@ -166,9 +167,11 @@ def mc_recon_kwargs(kind: str, cutoff: float, kt: float) -> dict:
     per_coil = ECCSettings(extrapolation="linear", reference="taper")
     fermi = dict(fermi=True, fermi_cutoff=cutoff, fermi_kt=kt)
 
-    def kirchner(source):
-        return dict(spatial="kirchner", overdiscrete=OverdiscreteSettings(b0_source=source),
-                    ecc_zf=brick)
+    def kirchner(source, ref="brick"):
+        # ``ref``: the fine-grid ECC (the "ecc" source) and the output ECC.
+        return dict(spatial="kirchner",
+                    overdiscrete=OverdiscreteSettings(b0_source=source, ecc_reference=ref),
+                    ecc_zf=brick if ref == "brick" else smooth)
     return {
         "mc_none": fermi,
         "mc_default": {**fermi, "ecc_zf": smooth, "ecc_per_coil": per_coil},
@@ -179,6 +182,10 @@ def mc_recon_kwargs(kind: str, cutoff: float, kt: float) -> dict:
         "mc_ecc64": {**kirchner("ecc"), "ecc_per_coil": per_coil},
         "mc_ecc64_pcoff": kirchner("ecc"),
         "mc_kirchner_water": {**kirchner("water"), "ecc_per_coil": per_coil},
+        # Brick-free overdiscrete (RH, 2026-10-10): smooth everywhere.
+        "mc_ecc64_smooth": {**kirchner("ecc", "smooth"), "ecc_per_coil": per_coil},
+        "mc_ecc64_smooth_pcoff": kirchner("ecc", "smooth"),
+        "mc_kirchner_smooth": {**kirchner("water", "smooth"), "ecc_per_coil": per_coil},
     }[kind]
 
 
@@ -217,6 +224,12 @@ ARMS: tuple[Arm, ...] = (
     Arm("mc_ecc64_pcoff", "mc_ecc64_pcoff", describe="multi-coil, ECC at 64, per-coil off"),
     Arm("mc_kirchner_water", "mc_kirchner_water",
         describe="multi-coil, Kirchner with water B0, per-coil ECC on"),
+    Arm("mc_ecc64_smooth", "mc_ecc64_smooth",
+        describe="multi-coil, ECC at 64 with the smooth reference throughout, per-coil on"),
+    Arm("mc_ecc64_smooth_pcoff", "mc_ecc64_smooth_pcoff",
+        describe="multi-coil, ECC at 64 smooth throughout, per-coil off"),
+    Arm("mc_kirchner_smooth", "mc_kirchner_smooth",
+        describe="multi-coil, Kirchner water B0, smooth output ECC, per-coil on"),
 )
 #: The original ten arms: what a run without --arms does, unchanged.
 DEFAULT_ARMS = tuple(a for a in ARMS if not a.name.startswith(("kirchner_", "mc_")))
@@ -347,7 +360,7 @@ def build_setup(truth: GroundTruth, *, basis, points: int, dwell: float, hzppm: 
                 intravoxel_field: bool = False, oversample: int = 4,
                 coils=None, layout=None, geometry=None,
                 csf_fraction: np.ndarray | None = None, suppression: str = "default",
-                pool_jitter_rad: float = 0.0) -> Setup:
+                pool_jitter_rad: float = 0.0, coil_freq_sd_hz: float = 0.0) -> Setup:
     """One noiseless phantom with a real eddy transient, per-voxel B0 and residual
     water at :data:`WATER_RATIO`. Built once; every draw and arm reuses it.
 
@@ -379,9 +392,13 @@ def build_setup(truth: GroundTruth, *, basis, points: int, dwell: float, hzppm: 
                   oversample=oversample if intravoxel_field else 1)
     # Two passes, as arm 1: water_ratio is measured against the metabolite peak.
     unit = build_phantom(truth, water_amplitude=1e6, **common).meta["water_ratio"]
-    sens = None
+    sens = per_coil_hz = None
     if coils is not None:
         sens = coils.fine(oversample if intravoxel_field else 1)
+        if coil_freq_sd_hz:
+            from .multicoil import coil_offsets
+            per_coil_hz = coil_offsets(coils.n_coils, sens.shape[1:], fov_mm, matrix,
+                                       sd_hz=coil_freq_sd_hz, seed=FIELD_SEED)
     water_amplitude = WATER_RATIO * 1e6 / unit
     pool = None
     if csf_fraction is not None:
@@ -400,7 +417,7 @@ def build_setup(truth: GroundTruth, *, basis, points: int, dwell: float, hzppm: 
         water_amplitude *= dose["tissue"]
         common = {**common, "tissue_fraction": 1.0 - csf_fraction}
     phantom = build_phantom(truth, water_amplitude=water_amplitude,
-                            coil_sensitivity=sens, **common)
+                            coil_sensitivity=sens, coil_offsets_hz=per_coil_hz, **common)
     assert phantom.meta["water_ratio"] >= MIN_WATER_RATIO_FOR_ECC
     reference = float(np.abs(build_phantom(truth, water_amplitude=0.0, **common).kspace).max())
     meta = dict(linewidth_ppm=linewidth_ppm, matrix=list(matrix), fov_mm=list(fov_mm),
@@ -415,6 +432,7 @@ def build_setup(truth: GroundTruth, *, basis, points: int, dwell: float, hzppm: 
                 multicoil=None if coils is None else dict(
                     n_coils=coils.n_coils, template=coils.source,
                     psi_mean_offdiag=float(_offdiag(coils.psi))),
+                coil_freq_sd_hz=coil_freq_sd_hz,
                 csf_pool=None if pool is None else dict(
                     suppression=suppression, pool_jitter_rad=pool_jitter_rad,
                     mean_csf=float(csf_fraction.mean())))

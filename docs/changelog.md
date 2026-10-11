@@ -5,6 +5,29 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-10-10
+
+- **`mrsi-recon --od-ecc-reference {brick,smooth}`** (Kirchner path): the
+  reference for the output ECC and for `--b0-source ecc`'s fine-grid ECC.
+  Default brick, unchanged; smooth avoids the brick-wall phase discontinuity.
+  The manifest records `fine_ecc_reference` / `output_ecc_reference`.
+- **Multi-coil sim:**
+  - `--coil-freq-sd-hz`: per-coil frequency disagreement beyond sensitivity
+    weighting, measured at most ~0.25 Hz on four cortical scans;
+  - arms `mc_ecc64_smooth`, `mc_ecc64_smooth_pcoff`, `mc_kirchner_smooth`;
+  - Stage B (CSF-null) results;
+  - the default lock-down on overall absolute bias.
+
+  See `docs/multicoil-study.md`.
+- **Real-data scripts:**
+  - `scripts/test_retest/svs_agreement.py`: MRSI region vs session SVS, an
+    overall-bias proxy;
+  - `scripts/test_retest/pooled.py`: pooled within-subject SD relative to the
+    default, bootstrapped over volunteers;
+  - `TEST_RETEST_EXCLUDE`;
+  - configs `ecc64s_pcoff` / `ecc64s_pcon`;
+  - `scripts/multicoil/default_lockdown.py`.
+
 ## Unreleased — 2026-10-09
 
 - **🐛 Prewhitened coil combination normalised every voxel to its own NAA.**

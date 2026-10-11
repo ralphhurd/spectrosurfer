@@ -121,6 +121,30 @@ def coil_model(template: Path, *, cache: Path | None = None) -> CoilModel:
     return model
 
 
+#: Per-coil frequency disagreement beyond sensitivity weighting (Hz, coil-voxel
+#: SD). Measured 2026-10-10 on testcsi26_8/28_8/35_8/39_8: each coil's water
+#: frequency against the combined, fitted over 2-40 ms, spreads 0.18-0.32 Hz,
+#: against 0.12-0.17 Hz in the noisy simulation without such a term (0.06 Hz
+#: noiseless). The excess is at most ~0.1-0.25 Hz; this is the upper value.
+COIL_FREQ_SD_HZ = 0.25
+
+
+def coil_offsets(n_coils: int, grid: tuple[int, int], fov_mm, matrix, *,
+                 sd_hz: float = COIL_FREQ_SD_HZ, seed: int = 0) -> np.ndarray:
+    """Per-coil frequency maps (n_coils, *grid), Hz: half channel-level, half smooth.
+
+    A constant per channel (SD ``sd_hz / sqrt 2``) plus a smooth spatial field
+    per channel (12 mm correlation, acquired-voxel SD ``sd_hz / sqrt 2``).
+    """
+    from .phantom import smooth_field
+
+    rng = np.random.default_rng((seed, 31))
+    part = sd_hz / np.sqrt(2.0)
+    return np.stack([rng.normal(0.0, part) + smooth_field(
+        grid, fov_mm, between_voxel_sd_hz=part, acquired=matrix, seed=seed * 1000 + c)
+        for c in range(n_coils)])
+
+
 def coil_noise(shape: tuple[int, int, int, int], chol: np.ndarray, sigma: float,
                seed: int) -> np.ndarray:
     """Coloured complex noise ``(n_coils, nx, ny, t)``, one seed per phase encode.

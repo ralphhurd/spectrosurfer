@@ -32,9 +32,13 @@ ECC (`src/mrsi_pipeline/recon/overdiscrete.py`):
    fraction and downstream step is unchanged. By default its width makes the
    **overall PSF match Fermi 75/40** (1.48 acquired voxels): an SRF of FWHM
    1.22 voxels (12.2 mm). `--srf-fwhm-mm` overrides it.
-4. **ECC.** Per-coil ECC inside the combination as before, then
-   **brick-reference** ECC on the output. The smooth reference is never used on
-   this path; see below.
+4. **ECC.** Per-coil ECC inside the combination as before, then ECC on the
+   output. `--od-ecc-reference` sets that output ECC's reference, and the
+   fine-grid ECC's for `--b0-source ecc`.
+   - **brick** (the default, so earlier runs reproduce);
+   - **smooth** (added 2026-10-10, RH: no brick-wall phase discontinuity). It
+     was better on bias, and on in-vivo test–retest, in
+     `docs/multicoil-study.md`.
 
 **With Δf₀ = 0 the path is exactly a Gaussian k-space filter** (tested to
 0.2 %). Everything the method adds comes from putting the alignment *between*

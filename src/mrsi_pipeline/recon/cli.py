@@ -90,6 +90,11 @@ def build_parser() -> argparse.ArgumentParser:
                          "(sign and offset fitted against the water). 'ecc': "
                          "full brick ECC on every fine sub-voxel instead of a "
                          "frequency (the zero-fill-to-64-then-ECC comparison).")
+    rc.add_argument("--od-ecc-reference", choices=("brick", "smooth"), default="brick",
+                    help="Kirchner: ECC reference for the output ECC and for "
+                         "--b0-source ecc's fine-grid ECC (default brick, as every "
+                         "earlier run). 'smooth' avoids the brick-wall low-pass's "
+                         "phase discontinuity. Per-coil ECC follows --ecc-reference as before.")
     rc.add_argument("--zerofill", type=int, default=None, metavar="N",
                     help="Recon grid size, N x N (default 32 for every study). The "
                          "header's rhr_rh_user4 is recorded but not used: testcsi23 "
@@ -469,8 +474,8 @@ def main(argv: list[str] | None = None,
         # reference's phase model is what decorrelates the tail noise
         # (docs/calibration-study.md), and the alignment already removed the
         # frequency it would model.
-        ecc_zf=(_dc.replace(ecc, reference="brick") if args.spatial == "kirchner" else ecc)
-        if args.ecc_zf else None,
+        ecc_zf=(_dc.replace(ecc, reference=args.od_ecc_reference)
+                if args.spatial == "kirchner" else ecc) if args.ecc_zf else None,
         # No getattr fallback: the parser always sets this, and a default
         # spelled twice is a default that drifts. A namespace missing it should
         # fail loudly rather than quietly pick the opposite of the real default
@@ -674,6 +679,7 @@ def _settings_caption(args) -> str:
     """The recon settings, as a reader of the panel needs them."""
     if getattr(args, "spatial", "fermi") == "kirchner":
         fermi = (f"Kirchner overdiscrete x{args.od_factor}, B0 from {args.b0_source}, "
+                 f"{getattr(args, 'od_ecc_reference', 'brick')} ECC, "
                  f"SRF " + (f"{args.srf_fwhm_mm:g} mm" if args.srf_fwhm_mm else
                             "matched to Fermi 75/40"))
     elif args.fermi:
@@ -878,7 +884,7 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
     if getattr(args, "spatial", "fermi") == "kirchner":
         note = f"kirchner({args.b0_source})"
         if args.ecc_zf:
-            note += "+brickecc"
+            note += f"+{getattr(args, 'od_ecc_reference', 'brick')}ecc"
     else:
         note = "fermi" if args.fermi else "nofermi"
         if args.ecc_zf:
@@ -1088,7 +1094,8 @@ def _overdiscrete_kwargs(args, pfile) -> dict:
     from .pfile_data import read_layout
 
     settings = OverdiscreteSettings(factor=args.od_factor, srf_fwhm_mm=args.srf_fwhm_mm,
-                                    b0_source=args.b0_source)
+                                    b0_source=args.b0_source,
+                                    ecc_reference=getattr(args, "od_ecc_reference", "brick"))
     out = dict(spatial="kirchner", overdiscrete=settings)
     if args.b0_source == "map":
         from ..imaging.dicom import load_b0map

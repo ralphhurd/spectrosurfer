@@ -146,6 +146,200 @@ and 0.007165.
    poorly determined) are set by S/N and linewidth far more than by
    processing.
 
-### Stage B: CSF-null vs default suppression
+### Stage B: CSF-null vs default suppression (20 paired draws per cell, 2026-10-10)
 
-*(20 paired draws per cell; running.)*
+**Setup:**
+- testcsi53's CSF map (mean 0.19; 31 sub-voxels > 0.2, 45 < 0.05) splits the
+  object into tissue and a CSF water pool (T2 0.4 Hz, +2 Hz off the tissue
+  line).
+- Residual water per pool follows troy 9/18's measured doses: CSF/tissue share
+  0.34 under default, 0.15 under CSF-null, with tissue water ×1.23.
+- Pulsation is a per-encode random phase on the pool, SD 0, 0.5 or 1 rad.
+- Arms: `mc_none` (the ECC-off control), `mc_default`, `mc_kirchner_water`,
+  `mc_ecc64`.
+- Run with `scripts/multicoil/stage_b.py`; outputs in
+  `~/Desktop/sim_calibration/mcB/`.
+
+**The pool does change the reference.** In noiseless `mc_none` recons:
+- High-CSF water amplitude relative to low-CSF falls from 0.96 (no pool) to
+  0.74 (default) and 0.71 (CSF-null).
+- CSF-null moves the water frequency +0.87 Hz per unit CSF. Troy moved
+  +2 to +2.5 Hz (`scripts/csf_null/drift.py`): the same direction, about a third
+  of the size.
+
+**Result: no CSF-null effect on linewidth in any arm, at any jitter.**
+Per-voxel NAA FWHM, CSF-null minus default:
+
+| Jitter | Arm | All | CSF > 0.2 | Slope (Hz per unit CSF) | Troy-style p < 0.05 |
+|---|---|---|---|---|---|
+| 0 | default | −0.00 ± 0.01 | +0.02 ± 0.01 | +0.07 ± 0.03 | 5 % |
+| 0 | ECC at 64 | −0.01 ± 0.01 | −0.00 ± 0.02 | −0.01 ± 0.04 | 10 % |
+| 0.5 | default | +0.00 ± 0.01 | +0.00 ± 0.02 | +0.00 ± 0.05 | 0 % |
+| 0.5 | ECC at 64 | −0.03 ± 0.01 | −0.04 ± 0.02 | −0.05 ± 0.03 | 20 % |
+| 1 | default | −0.01 ± 0.01 | −0.01 ± 0.02 | +0.02 ± 0.03 | 5 % |
+| 1 | ECC at 64 | −0.01 ± 0.01 | −0.00 ± 0.02 | −0.01 ± 0.03 | 20 % |
+| troy 9/18 | default (real) | −0.50 | −1.08 | about −1 | p 0.06 |
+| troy 9/18 | ECC at 64 (real) | −0.81 | −1.28 (sulcal) | −0.39 | p 0.0002 |
+
+Values are in Hz; ± is the SE across draws. Kirchner water and `mc_none` are
+the same to within ±0.03 Hz.
+
+**Findings:**
+1. **Neither CSF water in the ECC reference nor pulsation up to 1 rad changes
+   metabolite linewidth.** Every effect is at least 10× below troy's.
+2. **Nothing else moves either.**
+   - Interactions (variant minus default) are ≤ 0.04 Hz.
+   - Alignment spread in CSF > 0.2 voxels shrinks a little, 0.32 → 0.27 Hz at
+     1 rad, against troy's 1.75 → 0.61.
+   - Calibration and Glu/MYO/NAA bias are identical between default and
+     CSF-null to within 0.3 points.
+3. **The troy-style single-session test is anticonservative on ECC at 64.**
+   - With no true effect it reached p < 0.05 in 10 of 60 draws across the
+     three jitters (expected 3; binomial p ≈ 0.001).
+   - The default (2/60) and Kirchner (4/60) arms are near nominal.
+   - The change-map N_eff underestimates the correlation the ECC-at-64 path
+     leaves, so troy's ECC-at-64 p-values (0.0001–0.0002) overstate the
+     evidence.
+4. **So what the model leaves out has to explain troy.** Candidates:
+   - **Run order / drift.** Both sessions ran default first. Between runs the
+     field changed by a consistent ~0.5–0.65 Hz/cm plane in both, and the
+     field spread was smaller in the CSF-null run both times (`drift.py`).
+   - **A larger or different CSF residual than modelled.** Troy's
+     water-frequency shift per unit CSF is about 3× the model's. The CSF line
+     may sit further off-resonance, or be broadened by flow.
+   - **Pulsation stronger than 1 rad, or affecting tissue as well** (brain
+     motion), which this model doesn't include.
+
+   The decisive data are a default–default repeat and counterbalanced order,
+   with a field map before each run (`reports/Paper 1 scanner to-do.md`).
+
+### Default lock-down: overall absolute bias (2026-10-10)
+
+**RH's criterion:**
+- Minimise overall ABSOLUTE bias: the per-metabolite bias against truth (ratio to
+  tCr), then its absolute value averaged over NAA+NAAG, GPC+Pch, MYO and Glu,
+  so opposing biases can't cancel. Gln (+40 to +150 %, poorly determined) is
+  reported but not scored.
+- FWHM and S/N gains should appear in that number.
+- No brick ECC.
+
+**Grid:** two truths (testcsi53 subcortical, testcsi35_8 cortical) × two
+conditions, 100 draws, with the measured per-coil frequency disagreement
+(0.25 Hz). Run with `scripts/multicoil/default_lockdown.py`; outputs in
+`~/Desktop/sim_calibration/lockdown/`.
+
+**Mean |bias| % over the four cells** (RMS error, bias and scatter combined):
+
+| Arm | Per voxel | Sum 3×3 | Sum 5×5 | Sum 7×7 |
+|---|---|---|---|---|
+| no ECC | 10.8 (14.6) | 9.6 (12.4) | 8.1 (10.2) | 7.2 (8.8) |
+| current default (Fermi, per-coil taper, smooth ZF-ECC) | 11.2 (15.1) | 9.4 (12.4) | 7.3 (9.6) | 6.1 (7.9) |
+| Fermi, per-coil off | 11.9 (15.6) | 9.6 (12.5) | **6.8** (9.1) | **5.2 (7.2)** |
+| prewhiten | 11.0 (14.8) | 9.2 (12.0) | 7.1 (9.2) | 5.9 (7.7) |
+| ECC at 64, brick | 10.7 (13.8) | 9.7 (12.2) | 8.6 (10.3) | 7.8 (9.2) |
+| ECC at 64, smooth | 10.4 (13.7) | 9.4 (11.9) | 8.0 (9.9) | 7.0 (8.5) |
+| **ECC at 64, smooth, per-coil off** | **9.3 (12.8)** | **8.5 (11.1)** | **6.9 (9.0)** | 5.9 (7.6) |
+| Kirchner water, smooth | 10.4 (13.6) | 9.4 (11.9) | 8.0 (9.9) | 6.9 (8.5) |
+
+The ranking is the same in each truth and each condition taken separately.
+
+**Findings:**
+1. **ECC at 64 with smooth throughout and per-coil ECC off has the lowest
+   overall bias.** It is best per voxel and in the 3×3 sum, tied for best in
+   the 5×5, and 0.7 points behind Fermi with per-coil off in the 7×7. Its RMS
+   error is the lowest at every estimator except 7×7.
+2. **Replacing brick with smooth improves ECC at 64 at every estimator.** The
+   brick-free version is also the better one.
+3. **Switching per-coil ECC off lowers bias on both paths.**
+   - On ECC at 64 with smooth it costs some Glu precision at cortical S/N
+     (per-voxel SD +6–11 % vs per-coil on). That is far less than the brick
+     version's +26–31 %, and still 8–15 % better than the current default.
+   - Per-coil disagreement in real coils is small (≤ 0.25 Hz, included here).
+4. **Its per-voxel %SD reads ~20 % small** (calibration 0.80–0.83 vs no-ECC,
+   against 0.85–0.88 for the current default). CRLB-based gates become
+   correspondingly more lenient.
+5. **The arm differences are 1–2 points of mean |bias|. The large biases are
+   common to every arm and set by the fit, not the recon:**
+   - MYO −8 to −27 % and Glu +5 to +15 % in the summed 5×5;
+   - per-voxel Glu reaches +28 % at S/N 8.
+
+   No recon choice removes them; that is a basis/baseline question.
+
+### Real-data check of the lock-down winner (2026-10-10): it fails
+
+`scripts/test_retest` config `ecc64s_pcoff` (ECC at 64, smooth throughout,
+per-coil ECC off) on the 14 cortical sessions (V2–V8).
+
+**Test-retest (within-subject SD, ratio units):**
+
+| | acc Glu | acc Gln | supfront Glu |
+|---|---|---|---|
+| current default | 0.054 | 0.057 | 0.066 |
+| `ecc64s_pcoff` | **0.211** | **0.165** | 0.096 |
+
+**The cause is one session.** V2's second scan (testcsi34_9) reads ACC Glu/tCr
+0.17, against ~0.80 with per-coil ECC on (0.42 with the brick version, which is
+the earlier `ecc64_pcoff` failure). Without V2, ACC Glu SD is 0.060 vs 0.057.
+
+**SVS agreement:** the worst score of the five settings (5.24; Glu −6.4 ± 4.7 %).
+
+**Conclusion:**
+- Per-coil ECC protects against a channel that misbehaves in an individual
+  session. Without it the ECC-at-64 path, which ECCs every fine sub-voxel, can
+  fail badly.
+- The simulation can't show this; its channels never misbehave. The measured
+  per-coil disagreement (≤ 0.25 Hz) is the typical channel, not the outlier.
+- **Per-coil ECC stays ON.**
+
+### The locked default (2026-10-10)
+
+Among arms with per-coil ECC on, the summed regions that SpectroSurfer reports
+favour the current default:
+
+| | Per voxel | Sum 5×5 | Sum 7×7 |
+|---|---|---|---|
+| current default | 11.2 % | 7.3 % | 6.1 % |
+| ECC at 64, smooth | 10.4 % | 8.0 % | 7.0 % |
+| Kirchner, smooth | 10.4 % | 8.0 % | 6.9 % |
+| prewhiten | 11.0 % | 7.1 % | 5.9 % |
+
+Values are mean |bias|.
+
+**Default: Fermi 75/40 per coil → per-coil ECC (taper reference) → zero-fill 32
+→ smooth post-ZF ECC → HSVD; no brick ECC, no prewhitening, no apodisation.**
+- This is the existing default, now chosen on overall absolute bias against two
+  truths, and it uses no brick reference.
+- **Prewhitening** is marginally better in sums (0.2 points). It isn't adopted
+  until its real-data summed-S/N loss is explained.
+- **ECC at 64 smooth with per-coil on** is better per voxel and stays an option
+  for per-voxel work; it hasn't been checked on real data.
+- **For regional %SD:** the default's summed calibration is 0.78–0.89 vs no-ECC.
+  Report regional precision accordingly.
+
+### Real-data check: ECC at 64, smooth, per-coil ECC on (2026-10-10)
+
+The brick-free counterpart of the only setting that trended better on real
+data. Within-subject SD relative to the default, geometric mean over 25 region ×
+metabolite cells (`scripts/test_retest/pooled.py`), with 95 % bootstrap
+intervals over volunteers:
+
+| | All 5 | Glu | Gln | GPC+Pch |
+|---|---|---|---|---|
+| V3–V8 (`TEST_RETEST_EXCLUDE=V2`) | **0.86 [0.76, 0.98]** | **0.73 [0.58, 0.91]** | 1.03 | **0.87 [0.68, 0.99]** |
+| all 7 | 1.02 [0.79, 1.21] | **0.79 [0.62, 0.96]** | 1.54 [0.82, 2.10] | 0.92 |
+
+- **Without V2 it is the only setting significantly more reproducible than the
+  default.** It also beats its own brick version (0.86 vs 0.93).
+- **V2's Gln anomaly appears on every ECC-at-64 path:** testcsi34_9 ACC Gln
+  0.44 vs 0.14. V2 has poor prescriptions with heavy out-of-band lipid (RH).
+- **SVS agreement:** 3.73 % (with V2) and 4.22 % (without) vs the default's
+  4.14 / 4.09. These are indistinguishable.
+- **Against the simulation:**
+  - per-voxel bias is better (10.4 vs 11.2 %);
+  - regional bias is worse (summed 5×5 8.0 vs 7.3 %, 7×7 7.0 vs 6.1 %);
+  - %SD is more honest (summed calibration 0.84–0.91 vs 0.77–0.78).
+
+**The default decision is RH's.** The current default wins on simulated
+regional bias by ~0.8 points. ECC at 64 smooth with per-coil on wins on in-vivo
+reproducibility, per-voxel bias and %SD honesty, without brick. V2's
+behaviour should be understood first.

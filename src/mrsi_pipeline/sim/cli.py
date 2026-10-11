@@ -198,6 +198,11 @@ def build_parser() -> argparse.ArgumentParser:
                           "water, and its measured noise covariance. Runs the real "
                           "coil stage (per-coil ECC, prewhitening); default arms "
                           "become the mc_* set. Implies --intravoxel-field.")
+    cal.add_argument("--coil-freq-sd-hz", type=float, default=0.0, metavar="HZ",
+                     help="Multi-coil: per-coil frequency disagreement beyond the "
+                          "sensitivity weighting (half per channel, half smooth in "
+                          "space). Real cortical scans: at most ~0.25 Hz "
+                          "(multicoil.COIL_FREQ_SD_HZ). Default 0.")
     cal.add_argument("--csf-fraction", type=Path, metavar="PERCENTAGES",
                      help="A study's *_percentages_csf.txt: split the multi-coil "
                           "object into tissue and a CSF water pool (stage B of "
@@ -435,6 +440,8 @@ def _calibration(args, truth, basis_path, basis, out) -> int:
         started = time.time()
         dwell = 1.0 / args.spectral_width
         mc = _multicoil_kwargs(args, out) if args.multicoil else {}
+        if mc and args.coil_freq_sd_hz:
+            mc["coil_freq_sd_hz"] = args.coil_freq_sd_hz
         if args.csf_fraction:
             if not mc:
                 print("error: --csf-fraction needs --multicoil", file=sys.stderr)

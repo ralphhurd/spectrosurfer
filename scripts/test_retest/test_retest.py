@@ -41,12 +41,25 @@ PAIRS = {
     "V7": ("testcsi31_8", "testcsi40_14"),
     "V8": ("testcsi32_13", "testcsi37_11"),
 }
+#: Volunteers to leave out, e.g. TEST_RETEST_EXCLUDE=V2: V2's two sessions
+#: (testcsi27, testcsi34_9) have poor prescriptions with heavy out-of-band
+#: lipid, and their ACC voxel sets differ between recons (RH, 2026-10-10).
+for _v in filter(None, os.environ.get("TEST_RETEST_EXCLUDE", "").split(",")):
+    PAIRS.pop(_v.strip(), None)
+
 #: Recon settings compared: name -> extra mrsi-recon arguments.
 CONFIGS = {
     "fermi_pcon": [],
     "fermi_pcoff": ["--no-ecc-per-coil"],
     "ecc64_pcon": ["--spatial", "kirchner", "--b0-source", "ecc"],
     "ecc64_pcoff": ["--spatial", "kirchner", "--b0-source", "ecc", "--no-ecc-per-coil"],
+    # The 2026-10-10 lock-down winner: ECC at 64, smooth reference throughout
+    # (no brick anywhere), per-coil ECC off (docs/multicoil-study.md).
+    "ecc64s_pcoff": ["--spatial", "kirchner", "--b0-source", "ecc", "--od-ecc-reference",
+                     "smooth", "--no-ecc-per-coil"],
+    # Its per-coil-on counterpart: the brick-free version of ecc64_pcon.
+    "ecc64s_pcon": ["--spatial", "kirchner", "--b0-source", "ecc", "--od-ecc-reference",
+                    "smooth"],
 }
 REGIONS = ("acc", "pcc", "supfront", "cmidfront", "rmidfront", "wm75")
 METABOLITES = ("NAA", "Glu", "Gln", "MYO", "GPC+Pch", "Glu+Gln")

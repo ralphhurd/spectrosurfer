@@ -900,7 +900,8 @@ def object_to_kspace(image: np.ndarray, *, matrix: tuple[int, int], factor: int,
                      extra_gaussian_hz: np.ndarray | None = None,
                      eddy_phase: np.ndarray | None = None,
                      b0_offsets: np.ndarray | None = None,
-                     coil_sensitivity: np.ndarray | None = None) -> np.ndarray:
+                     coil_sensitivity: np.ndarray | None = None,
+                     coil_offsets_hz: np.ndarray | None = None) -> np.ndarray:
     """The object (fine grid) -> sampled k-space: field effects, then the encodes.
 
     Factored out of :func:`build_phantom` so a second water pool (the CSF pool
@@ -909,6 +910,9 @@ def object_to_kspace(image: np.ndarray, *, matrix: tuple[int, int], factor: int,
     ``coil_sensitivity`` ``(n_coils, *grid)`` multiplies the object per channel
     BEFORE the encodes are cropped, so each coil sees its own weighting inside
     an acquired voxel; the result is then ``(n_coils, nx, ny, points)``.
+    ``coil_offsets_hz`` (same shape) adds a per-coil frequency on top: real
+    channels disagree by up to ~0.25 Hz beyond what sensitivity weighting
+    explains (sim/multicoil.py, measured on four cortical scans).
     """
     grid = (matrix[0] * factor, matrix[1] * factor)
 
@@ -987,7 +991,12 @@ def object_to_kspace(image: np.ndarray, *, matrix: tuple[int, int], factor: int,
     if sens.shape[1:] != tuple(grid):
         raise ValueError(f"coil_sensitivity must be shaped (n_coils, {grid[0]}, {grid[1]}); "
                          f"got {sens.shape}")
-    return np.stack([_crop(image_to_acquired_kspace(image * c[:, :, None])) for c in sens])
+    if coil_offsets_hz is None:
+        return np.stack([_crop(image_to_acquired_kspace(image * c[:, :, None])) for c in sens])
+    t = np.arange(points) * dwell
+    return np.stack([_crop(image_to_acquired_kspace(
+        image * c[:, :, None] * np.exp(2j * np.pi * df[:, :, None] * t[None, None, :])))
+        for c, df in zip(sens, np.asarray(coil_offsets_hz))])
 
 
 def build_phantom(
@@ -1016,6 +1025,7 @@ def build_phantom(
     transition_mm: float = 0.0,
     coil_sensitivity: np.ndarray | None = None,
     tissue_fraction: np.ndarray | None = None,
+    coil_offsets_hz: np.ndarray | None = None,
 ) -> Phantom:
     r"""Assemble one simulated acquisition.
 
@@ -1134,7 +1144,8 @@ def build_phantom(
     kspace = object_to_kspace(image, matrix=matrix, factor=factor, points=points,
                               dwell=dwell, extra_gaussian_hz=extra_gaussian_hz,
                               eddy_phase=eddy_phase, b0_offsets=b0_offsets,
-                              coil_sensitivity=coil_sensitivity)
+                              coil_sensitivity=coil_sensitivity,
+                              coil_offsets_hz=coil_offsets_hz)
     if noise_sigma:
         if kspace.ndim != 3:
             raise ValueError("noise_sigma is single-coil; sim/multicoil.py draws "

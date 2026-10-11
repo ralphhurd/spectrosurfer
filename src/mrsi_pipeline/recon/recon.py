@@ -278,6 +278,9 @@ def apply_spatial_path_overdiscrete(combined, spectral_width, size, *, fov_mm,
     pre = res.volume
     volume = apply_ecc(pre, spectral_width, ecc_zf) if ecc_zf is not None else pre
     info = dict(factor=res.factor, b0_source=res.b0_source,
+                fine_ecc_reference=(settings or OverdiscreteSettings()).ecc_reference
+                if res.b0_source == "ecc" else None,
+                output_ecc_reference=ecc_zf.reference if ecc_zf is not None else None,
                 srf_fwhm_mm=round(res.srf_fwhm_mm, 3),
                 psf_fwhm_voxels=round(res.psf_fwhm_voxels, 4),
                 df0_sd_hz=round(res.meta["df0_sd_hz"], 3), n_fine=res.meta["n_fine"],

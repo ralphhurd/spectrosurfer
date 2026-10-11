@@ -202,3 +202,42 @@ def test_tissue_fraction_scales_the_whole_tissue_object():
     full = build_phantom(truth, **common).kspace
     half = build_phantom(truth, tissue_fraction=np.full((16, 16), 0.5), **common).kspace
     assert np.allclose(half, 0.5 * full)
+
+
+def test_coil_offsets_have_the_requested_spread_and_shift_each_coil():
+    from mrsi_pipeline.sim.phantom import object_to_kspace
+
+    off = mc.coil_offsets(8, (64, 64), (160.0, 160.0), (16, 16), sd_hz=0.25, seed=1)
+    assert off.shape == (8, 64, 64)
+    means = off.reshape(8, 16, 4, 16, 4).mean(axis=(2, 4))
+    assert 0.1 < means.std() < 0.5
+    rng = np.random.default_rng(0)
+    image = rng.normal(size=(16, 16, 32)) + 0j
+    sens = np.ones((2, 16, 16), complex)
+    flat = np.zeros((2, 16, 16))
+    a = object_to_kspace(image, matrix=(8, 8), factor=2, points=32, dwell=1 / SW,
+                         coil_sensitivity=sens)
+    b = object_to_kspace(image, matrix=(8, 8), factor=2, points=32, dwell=1 / SW,
+                         coil_sensitivity=sens, coil_offsets_hz=flat)
+    assert np.allclose(a, b)
+    c = object_to_kspace(image, matrix=(8, 8), factor=2, points=32, dwell=1 / SW,
+                         coil_sensitivity=sens, coil_offsets_hz=flat + 10.0)
+    t = np.arange(32) / SW
+    assert np.allclose(c[1], a[1] * np.exp(2j * np.pi * 10.0 * t))
+
+
+def test_the_overdiscrete_path_runs_without_brick():
+    from mrsi_pipeline.recon import overdiscrete as od
+    from mrsi_pipeline.recon.cli import build_parser
+
+    rng = np.random.default_rng(1)
+    t = np.arange(256) / SW
+    combined = 0.01 * (rng.normal(size=(16, 16, 256)) + 1j * rng.normal(size=(16, 16, 256)))
+    combined[6:10, 6:10] += 50.0 * np.exp(2j * np.pi * 6.0 * t) * np.exp(-t / 0.1)
+    res = od.overdiscrete_volume(combined, SW, 32, fov_mm=160.0, settings=od.OverdiscreteSettings(
+        b0_source="ecc", ecc_reference="smooth"))
+    assert np.isfinite(res.volume).all()
+    a = build_parser().parse_args(["--data-dir", "s", "--spatial", "kirchner",
+                                   "--od-ecc-reference", "smooth"])
+    assert a.od_ecc_reference == "smooth"
+    assert build_parser().parse_args(["--data-dir", "s"]).od_ecc_reference == "brick"

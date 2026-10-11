@@ -77,6 +77,12 @@ class OverdiscreteSettings:
     #: "zero-fill to 64 then ECC" comparison), or "none" (the null: a
     #: Gaussian-filtered recon with no alignment).
     b0_source: str = "water"
+    #: ECC reference for the ``"ecc"`` source's fine-grid ECC ("brick", "smooth"
+    #: or "taper"). The recon CLI's ``--od-ecc-reference`` also uses it for the
+    #: output ECC. Brick keeps every earlier result reproducible; RH wants a
+    #: default without it (its brick-wall low-pass puts a phase discontinuity,
+    #: and sidebands, at the cutoff).
+    ecc_reference: str = "brick"
 
 
 # --- the target SRF -------------------------------------------------------------
@@ -259,7 +265,8 @@ def overdiscrete_volume(combined: np.ndarray, sw: float, size: int, *,
         # smoothed frequency: removes each one's eddy transient too, but stamps
         # an independent, noisy, time-varying phase on each (recon-plan §2.4).
         from .ecc import ECCSettings, apply_ecc
-        fine = apply_ecc(fine, sw, ECCSettings(extrapolation="linear", reference="brick"))
+        fine = apply_ecc(fine, sw, ECCSettings(extrapolation="linear",
+                                               reference=settings.ecc_reference))
         df0 = np.zeros(fine.shape[:2])
     elif settings.b0_source == "none":
         df0 = np.zeros(fine.shape[:2])
