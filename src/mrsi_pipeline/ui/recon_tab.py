@@ -900,7 +900,13 @@ class ReconTab(QWidget):
         settings = self.settings()
         argv += ["--zerofill", str(settings["zerofill"])]
         if settings["spatial"] == "kirchner":
-            argv += ["--spatial", "kirchner", "--b0-source", settings["b0_source"]]
+            # The one "water reference" combo governs every ECC stage, so on
+            # this path it also sets the output / fine-grid ECC. Without this
+            # the Kirchner path fell back to its brick default and a "smooth"
+            # selection was silently ignored (RH, 2026-10-10: fits labelled
+            # +brickecc).
+            argv += ["--spatial", "kirchner", "--b0-source", settings["b0_source"],
+                     "--od-ecc-reference", settings.get("ecc_reference", "brick")]
         if not settings["fermi"]:
             argv.append("--no-fermi")
         else:

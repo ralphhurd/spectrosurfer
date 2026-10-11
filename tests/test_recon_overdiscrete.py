@@ -127,6 +127,13 @@ def test_the_recon_tab_passes_kirchner_and_greys_the_fermi_controls(qtbot):
     tab.apply_settings({"spatial": "kirchner", "b0_source": "ecc"})
     argv = tab.build_argv()
     assert argv[argv.index("--b0-source") + 1] == "ecc"
+    # The water-reference combo reaches the Kirchner path's ECC too.
+    tab.apply_settings({"spatial": "kirchner", "ecc_reference": "smooth"})
+    argv = tab.build_argv()
+    assert argv[argv.index("--od-ecc-reference") + 1] == "smooth"
+    tab.apply_settings({"spatial": "kirchner", "ecc_reference": "brick"})
+    argv = tab.build_argv()
+    assert argv[argv.index("--od-ecc-reference") + 1] == "brick"
 
 
 def test_the_cli_takes_the_kirchner_options():
