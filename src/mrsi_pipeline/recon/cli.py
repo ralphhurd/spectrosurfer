@@ -90,7 +90,8 @@ def build_parser() -> argparse.ArgumentParser:
                          "(sign and offset fitted against the water). 'ecc': "
                          "full brick ECC on every fine sub-voxel instead of a "
                          "frequency (the zero-fill-to-64-then-ECC comparison).")
-    rc.add_argument("--od-ecc-reference", choices=("brick", "smooth"), default="brick",
+    rc.add_argument("--od-ecc-reference", choices=("brick", "smooth", "poly", "poly_eddy"),
+                    default="brick",
                     help="Kirchner: ECC reference for the output ECC and for "
                          "--b0-source ecc's fine-grid ECC (default brick, as every "
                          "earlier run). 'smooth' avoids the brick-wall low-pass's "
@@ -147,6 +148,16 @@ def build_parser() -> argparse.ArgumentParser:
                          "channels being made to AGREE. Already the default, "
                          "so passing it changes nothing; it is accepted to "
                          "keep older scripts working and to state intent.")
+    rc.add_argument("--ecc-per-coil-reference", default="auto",
+                    choices=("auto", "brick", "taper", "smooth", "poly", "poly_eddy"),
+                    help="Reference for the per-coil ECC stage. 'auto' (default): "
+                         "taper when --ecc-reference is smooth/poly, else the same "
+                         "as --ecc-reference, i.e. the behaviour before this option. "
+                         "'poly_eddy': each coil's eddy terms fitted across space "
+                         "(--ecc-poly-order), each coil keeping its own frequency "
+                         "-- a single coil's water is too noisy for a per-voxel "
+                         "model, and this borrows the field's spatial smoothness "
+                         "instead (docs/multicoil-study.md, 2026-10-11).")
     rc.add_argument("--no-ecc-per-coil", dest="ecc_per_coil",
                     action="store_false",
                     help="Combine the channels first and correct afterwards, "
@@ -191,7 +202,11 @@ def build_parser() -> argparse.ArgumentParser:
     rc.add_argument("--ecc-extrapolation", default="linear",
                     choices=("linear", "hold", "none"),
                     help="Phase treatment past water decay. Default linear.")
-    rc.add_argument("--ecc-reference", default="smooth", choices=("brick", "smooth"),
+    rc.add_argument("--ecc-poly-order", type=int, default=4, metavar="N",
+                    help="Spatial polynomial degree for the 'poly' / 'poly_eddy' ECC "
+                         "references (default 4).")
+    rc.add_argument("--ecc-reference", default="smooth",
+                    choices=("brick", "smooth", "poly", "poly_eddy"),
                     help="How ECC obtains the water phase. 'smooth' (default "
                          "since 2026-09-24): raised-cosine low-pass (no ringing, "
                          "no sidebands); the combined-signal stages (post-zero-"
@@ -202,7 +217,13 @@ def build_parser() -> argparse.ArgumentParser:
                          "the model. Tracks SAGE at least as well. 'brick': the "
                          "original brick-wall 40 Hz low-pass and raw phase, which "
                          "rings and puts ~1.5-2%% sidebands at +-40 Hz on water and "
-                         "every metabolite; reproduces runs before 2026-09-24.")
+                         "every metabolite; reproduces runs before 2026-09-24. "
+                         "'poly': the smooth model's time-varying part fitted ACROSS "
+                         "space with a 2-D polynomial (--ecc-poly-order), each voxel "
+                         "keeping its own zero-order phase -- Coello et al. MRM "
+                         "2020;84:11, from each sub-voxel's own residual water. "
+                         "'poly_eddy': the same for the eddy terms only; each voxel "
+                         "keeps its own frequency. Per-coil ECC uses taper for both.")
     rc.add_argument("--repair-water-phase", dest="phase_align",
                     action="store_true",
                     help="Flip the sub-voxels whose residual water came back "
@@ -462,6 +483,7 @@ def main(argv: list[str] | None = None,
 
     ecc = ECCSettings(extrapolation=args.ecc_extrapolation,
                       reference=getattr(args, "ecc_reference", "brick"),
+                      poly_order=getattr(args, "ecc_poly_order", 4),
                       lipid_limit=getattr(args, "ecc_lipid_limit", None),
                       spatial_smooth=getattr(args, "ecc_spatial_smooth", 0))
     started = time.time()
@@ -484,8 +506,8 @@ def main(argv: list[str] | None = None,
         # "smooth": the per-coil stage keeps the raw (tapered) phase -- a single
         # coil's water is too noisy, and in CSF-nulled voxels too beat-ridden,
         # for the phase model; see ecc.ReferenceKind.
-        ecc_per_coil=(_dc.replace(ecc, reference="taper")
-                      if ecc.reference == "smooth" else ecc) if args.ecc_per_coil else None,
+        ecc_per_coil=_dc.replace(ecc, reference=_per_coil_reference(args))
+        if args.ecc_per_coil else None,
         prewhiten=args.prewhiten,
         zerofill=args.zerofill,
         **od_kwargs,
@@ -675,11 +697,30 @@ def main(argv: list[str] | None = None,
 
 
 
+def _per_coil_reference(args) -> str:
+    """The per-coil stage's reference: explicit, or 'auto' = taper for any
+    smooth/poly reference (one coil's water is too noisy for a per-voxel
+    model), else the main reference -- the rule before the option existed."""
+    explicit = getattr(args, "ecc_per_coil_reference", "auto")
+    if explicit != "auto":
+        return explicit
+    main = getattr(args, "ecc_reference", "brick")
+    return "taper" if main in ("smooth", "poly", "poly_eddy") else main
+
+
+def _ref_label(ref: str, args) -> str:
+    """An ECC reference as titles show it: 'poly' carries its order (poly4)."""
+    if ref in ("poly", "poly_eddy"):
+        order = getattr(args, "ecc_poly_order", 4)
+        return f"poly{order}" + ("eddy" if ref == "poly_eddy" else "")
+    return ref
+
+
 def _settings_caption(args) -> str:
     """The recon settings, as a reader of the panel needs them."""
     if getattr(args, "spatial", "fermi") == "kirchner":
         fermi = (f"Kirchner overdiscrete x{args.od_factor}, B0 from {args.b0_source}, "
-                 f"{getattr(args, 'od_ecc_reference', 'brick')} ECC, "
+                 f"{_ref_label(getattr(args, 'od_ecc_reference', 'brick'), args)} ECC, "
                  f"SRF " + (f"{args.srf_fwhm_mm:g} mm" if args.srf_fwhm_mm else
                             "matched to Fermi 75/40"))
     elif args.fermi:
@@ -691,9 +732,11 @@ def _settings_caption(args) -> str:
     if args.ecc:
         ecc.append(f"ECC before ZF (acquired grid, {args.ecc_extrapolation})")
     if args.ecc_zf and getattr(args, "spatial", "fermi") == "kirchner":
-        ecc.append(f"brick ECC on the output ({args.ecc_extrapolation})")
+        ref = _ref_label(getattr(args, "od_ecc_reference", "brick"), args)
+        ecc.append(f"{ref} ECC on the output ({args.ecc_extrapolation})")
     elif args.ecc_zf:
-        ecc.append(f"post-ZF ECC ({args.ecc_extrapolation})")
+        ref = _ref_label(getattr(args, "ecc_reference", "brick"), args)
+        ecc.append(f"post-ZF ECC, {ref} reference ({args.ecc_extrapolation})")
     return " — ".join([fermi, *(ecc or ["ECC OFF"])])
 
 
@@ -884,12 +927,15 @@ def _fit_regions(args, pipeline, gates, fids, template, out_root: Path, scan_id:
     if getattr(args, "spatial", "fermi") == "kirchner":
         note = f"kirchner({args.b0_source})"
         if args.ecc_zf:
-            note += f"+{getattr(args, 'od_ecc_reference', 'brick')}ecc"
+            note += f"+{_ref_label(getattr(args, 'od_ecc_reference', 'brick'), args)}ecc"
     else:
         note = "fermi" if args.fermi else "nofermi"
         if args.ecc_zf:
-            note += f"+zfecc({getattr(args, 'ecc_reference', 'brick')})"
-    note += "+percoil" if getattr(args, "ecc_per_coil", False) else ""
+            note += f"+zfecc({_ref_label(getattr(args, 'ecc_reference', 'brick'), args)})"
+    if getattr(args, "ecc_per_coil", False):
+        explicit = getattr(args, "ecc_per_coil_reference", "auto")
+        note += ("+percoil" if explicit == "auto"
+                 else f"+percoil({_ref_label(explicit, args)})")
     note += "+prewhite" if getattr(args, "prewhiten", False) else ""
     results = fit_regions(combos, template, regions_dir, scan_id=scan_id,
                           binary=args.lcmodel, note=note, workers=args.workers,
@@ -1095,7 +1141,8 @@ def _overdiscrete_kwargs(args, pfile) -> dict:
 
     settings = OverdiscreteSettings(factor=args.od_factor, srf_fwhm_mm=args.srf_fwhm_mm,
                                     b0_source=args.b0_source,
-                                    ecc_reference=getattr(args, "od_ecc_reference", "brick"))
+                                    ecc_reference=getattr(args, "od_ecc_reference", "brick"),
+                                    ecc_poly_order=getattr(args, "ecc_poly_order", 4))
     out = dict(spatial="kirchner", overdiscrete=settings)
     if args.b0_source == "map":
         from ..imaging.dicom import load_b0map
@@ -1276,9 +1323,21 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
             # the file and nothing else in the output would reveal it.
             "ecc_per_coil": (args.ecc_extrapolation
                              if args.ecc_per_coil else None),
+            "ecc_per_coil_reference": (_per_coil_reference(args)
+                                       if args.ecc_per_coil else None),
             # brick = original brick-wall reference (rings: +-40 Hz sidebands);
             # smooth = taper + phase model. Changes every number in the file.
             "ecc_reference": getattr(args, "ecc_reference", "brick"),
+            # Recorded only where a polynomial reference actually ran.
+            "ecc_poly_order": (getattr(args, "ecc_poly_order", 4) if any(
+                r in ("poly", "poly_eddy") for r in (
+                    getattr(args, "ecc_reference", ""),
+                    _per_coil_reference(args) if args.ecc_per_coil else "",
+                    getattr(args, "od_ecc_reference", "")
+                    if getattr(args, "spatial", "fermi") == "kirchner" else ""))
+                else None),
+            "od_ecc_reference": (getattr(args, "od_ecc_reference", "brick")
+                                 if getattr(args, "spatial", "fermi") == "kirchner" else None),
             # HSVD residual-water removal. Recorded because, like ECC placement,
             # it changes every fitted number near the water-adjacent metabolites.
             "remove_water": (

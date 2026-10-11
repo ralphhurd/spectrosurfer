@@ -14,6 +14,11 @@ without the brick reference except mc_ecc64, kept as the comparison.
 
     uv run --extra imaging python scripts/multicoil/default_lockdown.py run
     uv run --extra imaging python scripts/multicoil/default_lockdown.py score
+
+Later arm sets run beside the first with a tag (same seeds, so draw-paired),
+and ``score`` merges every set it finds:
+
+    ... default_lockdown.py run --tag poly mc_none mc_poly4 mc_poly4_eddy ...
 """
 from __future__ import annotations
 
@@ -42,9 +47,14 @@ def cells():
     return [(t, c) for t in TRUTHS for c in CONDITIONS]
 
 
-def run(workers: int = 18) -> None:
+def cell_dirs(t: str, c: str) -> list[Path]:
+    """The first set's directory and every tagged set's, for one cell."""
+    return sorted(p for p in WORK.glob(f"{t}_{c}*") if p.is_dir())
+
+
+def run(arms=ARMS, tag: str = "", workers: int = 18) -> None:
     for t, c in cells():
-        out = WORK / f"{t}_{c}"
+        out = WORK / (f"{t}_{c}_{tag}" if tag else f"{t}_{c}")
         if (out / "calibration_summary.csv").exists():
             print(f"# {out.name}: done already", flush=True)
             continue
@@ -52,17 +62,22 @@ def run(workers: int = 18) -> None:
         cmd = ["mrsi-bias", "calibration", "--truth", TRUTHS[t], "--out-dir", str(out),
                "--replicates", str(DRAWS), "--workers", str(workers),
                "--linewidth", lw, "--target-snr", snr, "--multicoil", TEMPLATE,
-               "--coil-freq-sd-hz", COIL_FREQ_SD_HZ, "--arms", *ARMS]
+               "--coil-freq-sd-hz", COIL_FREQ_SD_HZ, "--arms", *arms]
         print("#", " ".join(cmd), flush=True)
         out.mkdir(parents=True, exist_ok=True)
         with open(out.with_suffix(".log"), "w") as log:
             subprocess.run(cmd, check=True, stdout=log, stderr=subprocess.STDOUT)
 
 
-def scores(path: Path) -> dict:
-    rows = list(csv.DictReader(open(path)))
+def scores(paths) -> dict:
+    """Score every arm in the given summaries (earlier sets win a repeated arm)."""
+    rows, seen = [], set()
+    for path in paths:
+        new = [r for r in csv.DictReader(open(path)) if r["arm"] not in seen]
+        seen |= {r["arm"] for r in new}
+        rows += new
     out = {}
-    for arm in ARMS:
+    for arm in all_arms(rows):
         for est in ESTIMATORS:
             d = {r["metabolite"]: r for r in rows if r["arm"] == arm and r["estimator"] == est}
             if not all(m in d for m in SCORED):
@@ -78,18 +93,26 @@ def scores(path: Path) -> dict:
     return out
 
 
+def all_arms(rows) -> list[str]:
+    """ARMS first, in order, then any tagged set's arms in the order they appear."""
+    found = list(dict.fromkeys(r["arm"] for r in rows))
+    return [a for a in ARMS if a in found] + [a for a in found if a not in ARMS]
+
+
 def score() -> None:
     table = {}
     for t, c in cells():
-        path = WORK / f"{t}_{c}" / "calibration_summary.csv"
-        if path.exists():
-            table[(t, c)] = scores(path)
+        paths = [d / "calibration_summary.csv" for d in cell_dirs(t, c)
+                 if (d / "calibration_summary.csv").exists()]
+        if paths:
+            table[(t, c)] = scores(paths)
     if not table:
         raise SystemExit("no results yet")
     for est in ESTIMATORS:
         print(f"\n=== {est}: mean |bias| % over {', '.join(SCORED)}  (RMS error %)  [Gln bias]")
         print(f"  {'arm':22s}" + "".join(f"{t}_{c:>12s}      " for t, c in table) + "   mean |bias|  mean RMSE")
-        for arm in ARMS:
+        arms = list(dict.fromkeys(a for sc in table.values() for (a, _) in sc))
+        for arm in arms:
             vals = [table[k].get((arm, est)) for k in table]
             if not all(vals):
                 continue
@@ -101,7 +124,7 @@ def score() -> None:
     print("\n=== sum5x5 signed bias per metabolite (%), per cell")
     for (t, c), sc in table.items():
         print(f"  {t}_{c}")
-        for arm in ARMS:
+        for arm in dict.fromkeys(a for (a, _) in sc):
             v = sc.get((arm, "sum5x5"))
             if v:
                 print(f"    {arm:22s} " + "  ".join(f"{m} {v['bias'][m]:+5.1f}" for m in SCORED)
@@ -109,4 +132,9 @@ def score() -> None:
 
 
 if __name__ == "__main__":
-    {"run": run, "score": score}[sys.argv[1] if len(sys.argv) > 1 else "score"]()
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "score"
+    if cmd == "run" and "--tag" in sys.argv:
+        i = sys.argv.index("--tag")
+        run(arms=tuple(sys.argv[i + 2:]) or ARMS, tag=sys.argv[i + 1])
+    else:
+        {"run": run, "score": score}[cmd]()

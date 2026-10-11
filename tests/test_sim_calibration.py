@@ -44,8 +44,14 @@ def test_truncation_keeps_the_length_and_zeros_the_tail():
 
 def test_every_arm_maps_to_a_recon_and_only_the_extras_post_process():
     names = [a.name for a in cal.ARMS]
-    assert len(names) == len(set(names)) == 25
-    assert {a.name for a in cal.MC_ARMS} == set(cal.MC_KINDS)
+    assert len(names) == len(set(names)) == 56
+    assert {a.name for a in cal.MC_ARMS} == {k for k in cal.MC_KINDS if "_poly" not in k}
+    assert cal.mc_recon_kwargs("mc_ecc64_poly4_eddy", 6.0, 1.5)[
+        "overdiscrete"].ecc_reference == "poly_eddy"
+    assert cal.mc_recon_kwargs("mc_poly6", 6.0, 1.5)["ecc_zf"].poly_order == 6
+    assert "ecc_per_coil" not in cal.mc_recon_kwargs("mc_pcoff_poly4", 6.0, 1.5)
+    assert cal.mc_recon_kwargs("mc_pcpoly_poly2_eddy", 6.0, 1.5)[
+        "ecc_per_coil"].reference == "poly_eddy"
     assert len(cal.DEFAULT_ARMS) == 10 and not any(
         a.name.startswith("kirchner") for a in cal.DEFAULT_ARMS)
     for arm in cal.ARMS:

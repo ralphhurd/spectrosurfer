@@ -57,6 +57,13 @@ CONFIGS = {
     # (no brick anywhere), per-coil ECC off (docs/multicoil-study.md).
     "ecc64s_pcoff": ["--spatial", "kirchner", "--b0-source", "ecc", "--od-ecc-reference",
                      "smooth", "--no-ecc-per-coil"],
+    # The 2026-10-11 polynomial pilot's winner: each coil's eddy terms fitted
+    # across space (order 4), each coil keeping its own frequency; post-ZF the same.
+    "fermi_pcpoly4e": ["--ecc-reference", "poly_eddy", "--ecc-per-coil-reference", "poly_eddy",
+                       "--ecc-poly-order", "4"],
+    # The same with the frequency smoothed too.
+    "fermi_pcpoly4": ["--ecc-reference", "poly", "--ecc-per-coil-reference", "poly",
+                      "--ecc-poly-order", "4"],
     # Its per-coil-on counterpart: the brick-free version of ecc64_pcon.
     "ecc64s_pcon": ["--spatial", "kirchner", "--b0-source", "ecc", "--od-ecc-reference",
                     "smooth"],

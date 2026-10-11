@@ -83,6 +83,8 @@ class OverdiscreteSettings:
     #: default without it (its brick-wall low-pass puts a phase discontinuity,
     #: and sidebands, at the cutoff).
     ecc_reference: str = "brick"
+    #: Spatial polynomial degree when ``ecc_reference`` is "poly"/"poly_eddy".
+    ecc_poly_order: int = 4
 
 
 # --- the target SRF -------------------------------------------------------------
@@ -266,7 +268,8 @@ def overdiscrete_volume(combined: np.ndarray, sw: float, size: int, *,
         # an independent, noisy, time-varying phase on each (recon-plan §2.4).
         from .ecc import ECCSettings, apply_ecc
         fine = apply_ecc(fine, sw, ECCSettings(extrapolation="linear",
-                                               reference=settings.ecc_reference))
+                                               reference=settings.ecc_reference,
+                                               poly_order=settings.ecc_poly_order))
         df0 = np.zeros(fine.shape[:2])
     elif settings.b0_source == "none":
         df0 = np.zeros(fine.shape[:2])

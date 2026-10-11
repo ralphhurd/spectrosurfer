@@ -5,6 +5,41 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-10-11
+
+- **Coello-style spatio-temporal polynomial ECC reference** (Coello et al., MRM
+  2020;84:11), here fitted to each sub-voxel's own residual water with no
+  reference scan.
+  - **How it works:** `--ecc-reference poly` (or `--od-ecc-reference poly` on
+    the Kirchner path) fits the smooth reference's time-varying phase across
+    space with a 2-D polynomial (`--ecc-poly-order`, default 4). Each sub-voxel
+    keeps its own zero-order phase.
+  - **`poly_eddy`** smooths the eddy terms only, so every sub-voxel keeps its
+    own B0 frequency.
+  - **Where:** `recon.ecc.spatiotemporal_phase`. Per-coil ECC uses taper for
+    both, as it does for smooth.
+  - **Recon tab:** two new water-reference choices and an order control
+    (extrapolation is locked to linear).
+  - **Records:** the manifest records `ecc_poly_order` and
+    `od_ecc_reference`; fit titles read `zfecc(poly4)` / `+poly4eddyecc`.
+  - **Simulation:** arms `mc_poly{2,4,6}[_eddy]` and
+    `mc_ecc64_poly{2,4,6}[_eddy]`.
+- **`--ecc-per-coil-reference {auto,brick,taper,smooth,poly,poly_eddy}`.** `auto`
+  (the default) keeps the old rule. The Recon tab has a "per-coil reference"
+  combo, the manifest records `ecc_per_coil_reference`, and fit titles read
+  `+percoil(poly4eddy)` when it is set.
+- **Simulation, before vs after a sum** (`sim/sum_order.py`, arms `bs_*`): the
+  same correction after zero-fill, before interpolation, or before the coil
+  sum, each with an estimated or an oracle phase. Applied after the last sum,
+  ECC leaves per-voxel %SD exactly as without ECC.
+- **Default recon decided: unchanged** (`docs/multicoil-study.md`). The
+  polynomial references stay off by default: they look better in simulation,
+  but are 17–24 % less reproducible on test–retest.
+- The panel caption names the post-zero-fill ECC reference, and no longer
+  calls every Kirchner output ECC "brick".
+- `scripts/multicoil/default_lockdown.py run --tag NAME ARM ...` adds an arm set
+  beside the first (same seeds); `score` merges them.
+
 ## Unreleased — 2026-10-10
 
 - **`mrsi-recon --od-ecc-reference {brick,smooth}`** (Kirchner path): the

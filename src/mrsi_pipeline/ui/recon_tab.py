@@ -347,6 +347,8 @@ class ReconTab(QWidget):
         self._ecc_reference_items = [
             ("brick-wall 40 Hz (original)", "brick"),
             ("smooth (taper + phase model)", "smooth"),
+            ("polynomial in space (Coello-style)", "poly"),
+            ("polynomial in space, eddy terms only", "poly_eddy"),
         ]
         self.ecc_reference = QComboBox()
         self.ecc_reference.addItems([label for label, _ in self._ecc_reference_items])
@@ -364,8 +366,41 @@ class ReconTab(QWidget):
             "per-coil stage keeps the raw tapered phase, because a single coil's "
             "water is too noisy -- and in CSF-nulled voxels too beat-ridden -- for "
             "the model. Tracks SAGE at least as well; N_eff higher on troy_3t2 "
-            "and testcsi35. Changes every fitted number.")
+            "and testcsi35. Changes every fitted number.\n\n"
+            "polynomial in space (Coello-style, MRM 2020): the smooth model's "
+            "time-varying part fitted across sub-voxels with a 2-D polynomial, "
+            "each keeping its own zero-order phase. Borrows the field's spatial "
+            "smoothness to remove reference noise; the B0 frequency is smoothed "
+            "too, so voxels align less closely.\n\n"
+            "eddy terms only: the same for the eddy-current terms; each sub-voxel "
+            "keeps its own frequency.\n\n"
+            "Per-coil ECC uses the raw tapered phase for every non-brick choice.")
         ecc.addRow("  water reference", self.ecc_reference)
+        self.ecc_poly_order = QSpinBox()
+        self.ecc_poly_order.setRange(1, 8)
+        self.ecc_poly_order.setValue(4)
+        self.ecc_poly_order.setToolTip(
+            "Degree of the spatial polynomial (polynomial references only). Low "
+            "orders smooth more; high ones follow the field more closely and "
+            "keep more of the reference noise.")
+        ecc.addRow("  polynomial order", self.ecc_poly_order)
+        # (label shown, value passed as --ecc-per-coil-reference)
+        self._per_coil_reference_items = [
+            ("automatic (taper for smooth / polynomial)", "auto"),
+            ("polynomial in space, eddy terms only", "poly_eddy"),
+            ("taper (raw tapered phase)", "taper"),
+        ]
+        self.per_coil_reference = QComboBox()
+        self.per_coil_reference.addItems([l for l, _ in self._per_coil_reference_items])
+        self.per_coil_reference.setToolTip(
+            "Reference for the per-coil ECC stage. Automatic keeps the behaviour "
+            "before this option: the raw tapered phase whenever the water "
+            "reference is smooth or polynomial, because one coil's water is too "
+            "noisy for a per-voxel model.\n\n"
+            "Polynomial, eddy terms only: each coil's eddy-current terms fitted "
+            "across space (the polynomial order above), each coil keeping its own "
+            "frequency. Lowest overall bias in the 2026-10-11 simulation pilot; "
+            "see docs/multicoil-study.md.")
 
         self.ecc_check = QCheckBox("ECC on the acquired grid (before zero-fill)")
         self.ecc_check.setToolTip(
@@ -393,6 +428,7 @@ class ReconTab(QWidget):
             "that became the default; the run then passes "
             "--no-ecc-per-coil.")
         ecc.addRow(self.ecc_per_coil_check)
+        ecc.addRow("  per-coil reference", self.per_coil_reference)
 
         lipid_row = QWidget()
         lipid_layout = QHBoxLayout(lipid_row)
@@ -471,6 +507,8 @@ class ReconTab(QWidget):
         self.ecc_zf_check.toggled.connect(self._sync_enabled)
         self.ecc_check.toggled.connect(self._sync_enabled)
         self.ecc_per_coil_check.toggled.connect(self._sync_enabled)
+        self.ecc_reference.currentIndexChanged.connect(self._sync_enabled)
+        self.per_coil_reference.currentIndexChanged.connect(self._sync_enabled)
         self._sync_enabled()
         return box
 
@@ -550,12 +588,22 @@ class ReconTab(QWidget):
         for w in (self.fermi_diameter, self.fermi_transition, self.fermi_legacy):
             w.setEnabled(self.fermi_check.isChecked() and not kirchner)
         self.b0_source_combo.setEnabled(kirchner)
-        self.ecc_extrapolation.setEnabled(self.ecc_zf_check.isChecked())
         # The reference applies to whichever ECC stage runs, so it is live
         # while any of them is on.
         self.ecc_reference.setEnabled(
             self.ecc_zf_check.isChecked() or self.ecc_check.isChecked()
             or self.ecc_per_coil_check.isChecked())
+        poly = self._ecc_reference_items[self.ecc_reference.currentIndex()][1] in (
+            "poly", "poly_eddy")
+        per_coil = self._per_coil_reference_items[self.per_coil_reference.currentIndex()][1]
+        self.per_coil_reference.setEnabled(self.ecc_per_coil_check.isChecked())
+        self.ecc_poly_order.setEnabled(
+            (poly and self.ecc_reference.isEnabled())
+            or (per_coil.startswith("poly") and self.ecc_per_coil_check.isChecked()))
+        if poly:
+            # The polynomial model continues its fitted frequency: linear only.
+            self.ecc_extrapolation.setCurrentText("linear")
+        self.ecc_extrapolation.setEnabled(self.ecc_zf_check.isChecked() and not poly)
 
     # --- inputs ----------------------------------------------------------
 
@@ -821,6 +869,9 @@ class ReconTab(QWidget):
             "ecc_extrapolation": self.ecc_extrapolation.currentText(),
             "ecc_reference": self._ecc_reference_items[
                 self.ecc_reference.currentIndex()][1],
+            "ecc_poly_order": self.ecc_poly_order.value(),
+            "ecc_per_coil_reference": self._per_coil_reference_items[
+                self.per_coil_reference.currentIndex()][1],
             "spatial": self._spatial_items[self.spatial_combo.currentIndex()][1],
             "b0_source": self._b0_source_items[self.b0_source_combo.currentIndex()][1],
             "prewhiten": self.prewhiten_check.isChecked(),
@@ -851,6 +902,8 @@ class ReconTab(QWidget):
                 widget.setValue(float(values[key]))
         if "workers" in values:
             self.workers_spin.setValue(int(values["workers"]))
+        if values.get("ecc_poly_order"):
+            self.ecc_poly_order.setValue(int(values["ecc_poly_order"]))
         if values.get("zerofill"):
             self.zerofill_spin.setValue(int(values["zerofill"]))
         if values.get("ecc_extrapolation"):
@@ -861,6 +914,10 @@ class ReconTab(QWidget):
             for i, (_, value) in enumerate(items):
                 if values.get(key) == value:
                     combo.setCurrentIndex(i)
+        if values.get("ecc_per_coil_reference"):
+            for i, (_, value) in enumerate(self._per_coil_reference_items):
+                if value == values["ecc_per_coil_reference"]:
+                    self.per_coil_reference.setCurrentIndex(i)
         if values.get("ecc_reference"):
             for i, (_, value) in enumerate(self._ecc_reference_items):
                 if value == values["ecc_reference"]:
@@ -932,6 +989,8 @@ class ReconTab(QWidget):
                     else "--no-remove-water")
         argv += ["--ecc-extrapolation", settings["ecc_extrapolation"],
                  "--ecc-reference", settings.get("ecc_reference", "brick"),
+                 "--ecc-poly-order", str(settings.get("ecc_poly_order", 4)),
+                 "--ecc-per-coil-reference", settings.get("ecc_per_coil_reference", "auto"),
                  "--workers", str(settings["workers"])]
         if settings["reuse"]:
             argv.append("--reuse")

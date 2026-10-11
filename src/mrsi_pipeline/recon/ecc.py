@@ -97,6 +97,9 @@ class ECCSettings:
     #: flagged ones. 0 falls back to the neighbour rule, which CANNOT reach a
     #: contiguous patch -- see :func:`_polynomial_phase`.
     lipid_fit_order: int = 2
+    #: Degree of the spatial polynomial for the ``"poly"`` / ``"poly_eddy"``
+    #: references (:func:`spatiotemporal_phase`). Ignored otherwise.
+    poly_order: int = 4
 
 
 #: Lipid band, and the residual water it has to compete with, in ppm.
@@ -340,6 +343,146 @@ def _smooth_phase(phase: np.ndarray, radius: int = 1) -> np.ndarray:
     return np.angle(acc)
 
 
+#: Spatio-temporal references (Coello et al., MRM 2020;84:11-24, here fitted to
+#: each sub-voxel's OWN residual water rather than a separate reference scan).
+#: ``"poly"`` smooths the whole time-varying phase in space, B0 frequency
+#: included; ``"poly_eddy"`` smooths only the eddy terms and leaves every voxel
+#: its own frequency. See :func:`spatiotemporal_phase`.
+POLY_REFERENCES = ("poly", "poly_eddy")
+DEFAULT_POLY_ORDER = 4
+
+
+def phase_model_coefficients(water: np.ndarray, sw: float, *,
+                             floor: float = DEFAULT_WATER_FLOOR,
+                             taus_ms: tuple[float, ...] = PHASE_MODEL_TAUS_MS):
+    """The per-voxel fit of :func:`mrs_core.ecc.phase_model`, as coefficients.
+
+    Returns ``(coef, weight, basis, end)``: ``coef`` ``(n_voxels, 2 + K)`` on the
+    basis ``[1, t, exp(-t/tau_k)]``; ``weight`` each voxel's water energy over
+    its reliable stretch (the fit's own weights, summed); ``basis`` ``(t, 2 + K)``;
+    ``end`` each voxel's last fitted sample.
+    ``basis @ coef[i]`` reproduces ``phase_model`` for voxel ``i`` exactly
+    (linear extrapolation). Kept here rather than in mrs-core, which is shared.
+    """
+    flat = np.asarray(water).reshape(-1, np.asarray(water).shape[-1])
+    n = flat.shape[-1]
+    t = np.arange(n) / sw
+    basis = np.column_stack(
+        [np.ones(n), t] + [np.exp(-t / (tau / 1000.0)) for tau in taus_ms])
+    phase = np.unwrap(np.angle(flat), axis=-1)
+    magnitude = np.abs(flat)
+    coef = np.zeros((flat.shape[0], basis.shape[1]))
+    weight = np.zeros(flat.shape[0])
+    ends = np.zeros(flat.shape[0], dtype=int)
+    min_points = basis.shape[1] + 4
+    for i in range(flat.shape[0]):
+        m = magnitude[i]
+        peak = m.max()
+        if not peak > 0:
+            continue
+        start = int(np.argmax(m))
+        below = np.flatnonzero(m[start:] < floor * peak)
+        end = start + (int(below[0]) if below.size else n - start)
+        end = int(np.clip(end, min_points, n))
+        w = m[:end] ** 2
+        a = basis[:end] * w[:, None]
+        gram = a.T @ basis[:end]
+        gram += 1e-12 * np.trace(gram) * np.eye(gram.shape[0])
+        coef[i] = np.linalg.solve(gram, a.T @ phase[i, :end])
+        weight[i] = float(w.sum())
+        ends[i] = end
+    return coef, weight, basis, ends
+
+
+def spatiotemporal_phase(volume: np.ndarray, sw: float, *, order: int = DEFAULT_POLY_ORDER,
+                         smooth_frequency: bool = True,
+                         lowpass_hz: float = DEFAULT_LOWPASS_HZ,
+                         floor: float = DEFAULT_WATER_FLOOR,
+                         max_distance: int = 3) -> np.ndarray:
+    """A water phase smooth in time AND space, shaped like ``volume`` (rows, cols, t).
+
+    Coello-style (MRM 2020;84:11): the spatio-temporal phase is a low-order
+    polynomial in space. Here it is fitted to each sub-voxel's own residual
+    water, so no reference scan is needed.
+
+    1. Per voxel, the smooth reference's model on the tapered water
+       (:func:`phase_model_coefficients`): ``a0 + a1 t + sum b_k exp(-t/tau_k)``.
+    2. Split it into the voxel's own zero-order phase ``phi(0) = a0 + sum b_k``
+       -- **never smoothed**: it carries the water's sign (positive, inverted,
+       nulled) -- and the time-varying part ``a1 t + sum b_k (exp(-t/tau_k) - 1)``,
+       which starts at 0 everywhere and so cannot wrap between voxels.
+    3. Fit each time-varying coefficient map with a weighted 2-D polynomial of
+       degree ``order`` over the voxels that have water (weights: each voxel's
+       water energy). ``smooth_frequency=False`` (``"poly_eddy"``) leaves ``a1``
+       per voxel and smooths only the ``b_k``.
+
+    Evaluation is linear in the coefficients, so this equals fitting the
+    polynomial to the voxels' modelled trajectories at every t with fixed
+    weights. Voxels further than ``max_distance`` from any voxel with water keep
+    their own model, as in :func:`_polynomial_phase`: a polynomial must not
+    invent the background.
+    """
+    volume = np.asarray(volume)
+    if volume.ndim != 3:
+        raise ValueError(f"spatiotemporal_phase needs (rows, cols, t); got {volume.shape}")
+    rows, cols, n = volume.shape
+    water = water_reference(volume, sw, lowpass_hz, shape="taper")
+    coef, weight, basis, ends = phase_model_coefficients(water, sw, floor=floor)
+    own = coef @ basis.T                                    # (voxels, t): the smooth reference
+
+    peak = np.abs(water).max(axis=-1)
+    pool = _band_masks(peak).ravel() & (weight > 0)
+    terms = (order + 1) * (order + 2) // 2
+    if pool.sum() < 2 * terms:
+        return own.reshape(volume.shape)
+
+    ii, jj = np.mgrid[0:rows, 0:cols]
+    pi_, pj_ = ii.ravel()[pool], jj.ravel()[pool]
+    # Centred and scaled to the pool's extent (conditioning, and so ``order``
+    # means the same smoothness whatever the grid size).
+    ci, cj = (pi_.min() + pi_.max()) / 2, (pj_.min() + pj_.max()) / 2
+    si, sj = max((pi_.max() - pi_.min()) / 2, 1), max((pj_.max() - pj_.min()) / 2, 1)
+    u, v = ((ii - ci) / si).ravel(), ((jj - cj) / sj).ravel()
+    A = np.stack([u ** a * v ** b for a in range(order + 1) for b in range(order + 1 - a)],
+                 axis=1)
+
+    # The time-varying basis: t and exp(-t/tau_k) - 1 (zero at t = 0).
+    t = basis[:, 1]
+    tv_basis = basis[:, 1:].copy()
+    tv_basis[:, 1:] -= 1.0
+    if not smooth_frequency:
+        # 🐛 FIXED 2026-10-11 (every real session broadened 2-5x). Over a short
+        # reliable stretch the frequency a1 and the slow exponentials (30, 100
+        # ms) are nearly collinear: each voxel's a1 partly compensates its OWN
+        # b_k. Keeping a1 while smoothing the b_k broke that compensation. The
+        # frequency kept is now the voxel's mean slope over the pool's common
+        # window -- a1 plus the exponentials' linear part, which is well
+        # determined -- and only the exponentials' CURVATURE (orthogonal to t
+        # over that window) is smoothed. Unsmoothed, the phase is identical.
+        window = int(np.median(ends[pool]))
+        tw = t[:window]
+        beta = (tv_basis[:window, 1:] * tw[:, None]).sum(axis=0) / (tw @ tw)
+        coef = coef.copy()
+        coef[:, 1] = coef[:, 1] + coef[:, 2:] @ beta
+        tv_basis[:, 1:] -= beta[None, :] * t[:, None]
+    k0 = 1 if smooth_frequency else 2                      # a1 and the b_k, or the b_k only
+    sw_ = np.sqrt(weight[pool] / weight[pool].max())[:, None]
+    fit, *_ = np.linalg.lstsq(A[pool] * sw_, coef[pool, k0:] * sw_, rcond=None)
+
+    from scipy.ndimage import distance_transform_cdt
+    reach = (distance_transform_cdt(~pool.reshape(rows, cols), metric="taxicab")
+             <= max_distance).ravel()
+
+    new = coef.copy()
+    new[reach, k0:] = (A @ fit)[reach]
+    # phi(t) = own phi(0) + the (smoothed) time-varying part. phi(0) = a0 + sum b_k
+    # from the ORIGINAL coefficients (the b_k are unchanged by the re-basing).
+    phi0 = coef[:, 0] + coef[:, 2:].sum(axis=1)
+    phase = phi0[:, None] + new[:, 1:] @ tv_basis.T
+    phase[~reach] = own[~reach]
+    return phase.reshape(volume.shape)
+
+
 def apply_ecc(
     fid: np.ndarray,
     sw: float,
@@ -351,13 +494,29 @@ def apply_ecc(
     Phase-only by construction, so ``|corrected| == |fid|`` exactly.
     """
     settings = settings or ECCSettings(**kwargs)
-    phase = ecc_phase(
-        fid, sw,
-        lowpass_hz=settings.lowpass_hz,
-        extrapolation=settings.extrapolation,
-        floor=settings.floor,
-        reference=settings.reference,
-    )
+    if settings.reference in POLY_REFERENCES:
+        if settings.extrapolation != "linear":
+            raise ValueError(f"the {settings.reference!r} reference continues its fitted "
+                             f"frequency (linear extrapolation); got "
+                             f"{settings.extrapolation!r}")
+        if np.ndim(fid) == 3:
+            phase = spatiotemporal_phase(
+                fid, sw, order=settings.poly_order,
+                smooth_frequency=settings.reference == "poly",
+                lowpass_hz=settings.lowpass_hz, floor=settings.floor)
+        else:
+            # A single voxel or a flat list has no space to be smooth in.
+            phase = ecc_phase(fid, sw, lowpass_hz=settings.lowpass_hz,
+                              extrapolation="linear", floor=settings.floor,
+                              reference="smooth")
+    else:
+        phase = ecc_phase(
+            fid, sw,
+            lowpass_hz=settings.lowpass_hz,
+            extrapolation=settings.extrapolation,
+            floor=settings.floor,
+            reference=settings.reference,
+        )
     if settings.lipid_limit is not None and settings.hzppm:
         quality, water, metab = reference_quality(fid, sw, settings.hzppm,
                                                   with_water=True)

@@ -39,6 +39,10 @@ ECC (`src/mrsi_pipeline/recon/overdiscrete.py`):
    - **smooth** (added 2026-10-10, RH: no brick-wall phase discontinuity). It
      was better on bias, and on in-vivo test–retest, in
      `docs/multicoil-study.md`.
+   - **poly / poly_eddy** (2026-10-11): the Coello-style spatial polynomial
+     reference (`--ecc-poly-order`). On this path it sets the fine-grid ECC
+     of `--b0-source ecc` too, which is the closest analogue of Coello's
+     overdiscrete-grid correction.
 
 **With Δf₀ = 0 the path is exactly a Gaussian k-space filter** (tested to
 0.2 %). Everything the method adds comes from putting the alignment *between*

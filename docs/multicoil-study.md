@@ -343,3 +343,109 @@ intervals over volunteers:
 regional bias by ~0.8 points. ECC at 64 smooth with per-coil on wins on in-vivo
 reproducibility, per-voxel bias and %SD honesty, without brick. V2's
 behaviour should be understood first.
+
+### Before vs after a sum (2026-10-11)
+
+`sim/sum_order.py`: the same correction is placed after zero-fill, on the
+acquired grid before the interpolation sum, or per coil before the coil sum.
+The phase is either estimated or an oracle from the noiseless phantom.
+testcsi53 truth, 100 draws, both conditions. Outputs are in
+`~/Desktop/sim_calibration/sum_order/`.
+
+**ABSOLUTE calibration** (1 = honest), Glu / MYO / NAA+NAAG, 0.05 ppm / S/N 8:
+
+| Arm | Per voxel | Sum 5×5 | Sum 7×7 |
+|---|---|---|---|
+| no ECC | 1.31 / 1.15 / 1.24 | 1.54 / 1.11 / 1.27 | 1.53 / 1.18 / 1.22 |
+| after zero-fill | 1.30 / 1.13 / 1.23 | 1.23 / 0.85 / 1.01 | 1.17 / 0.85 / 0.90 |
+| after, oracle | 1.29 / 1.14 / 1.23 | 1.24 / 0.85 / 1.03 | 1.19 / 0.84 / 0.90 |
+| before interpolation, oracle | 1.27 / 1.10 / 1.21 | 1.29 / 0.88 / 1.04 | 1.29 / 0.93 / 0.96 |
+| before coil sum | 1.12 / 0.96 / 1.06 | 1.23 / 0.81 / 1.00 | 1.22 / 0.88 / 0.93 |
+| before coil sum, oracle | 1.18 / 1.02 / 1.13 | 1.22 / 0.81 / 1.00 | 1.21 / 0.89 / 0.94 |
+
+**Findings:**
+1. **After the last sum, ECC leaves per-voxel %SD exactly as without ECC**
+   (1.30 vs 1.31), whether the phase is estimated or the oracle. This is
+   ZF-ECC's distinctive property.
+2. **Before the coil sum it shifts per-voxel %SD** by about −0.15, and the
+   spectral lag-1 correlation rises to 0.18. About half the shift is each
+   coil's noisy water reference (the oracle recovers to 1.18); the other half
+   is rotating each coil's noise differently before the coils are summed.
+3. **On the acquired grid** (independent noise) the per-voxel effect is small,
+   which is why nominal-grid ECC stayed honest in the single-coil study.
+4. **The regional decorrelation is deterministic.** The oracle equals the
+   estimate, and the tail adjacent correlation falls 0.78 → ~0.4 either way.
+   It comes from rotating zero-filled sub-voxels, which share noise, by
+   different phases.
+5. ⚠️ **Report regional calibration in ABSOLUTE terms.** Unaligned no-ECC sums
+   are strongly over-reported by LCModel (Glu 1.54–1.75), so "relative to
+   no-ECC" overstates the understatement.
+   - In absolute terms ZF-ECC regional %SD is 0.85–1.33: still over-reported
+     for Glu, about right for NAA, and slightly understated for MYO at S/N 8.
+   - The earlier "0.6–0.9× no-ECC" statements (calibration study, this doc's
+     Stage A) are relative figures.
+
+### Coello-style polynomial reference (2026-10-11)
+
+`--ecc-reference poly|poly_eddy`, `--ecc-per-coil-reference`,
+`--ecc-poly-order` (recon/ecc.py `spatiotemporal_phase`): each sub-voxel's
+smooth phase model, with the time-varying part fitted across space by a 2-D
+polynomial. Each sub-voxel keeps its own zero-order phase.
+
+**Where it can act.** With per-coil ECC on, the post-zero-fill stage sees only
+~0.03 rad of phase (the polynomial changes it by 0.006 rad), so any reference
+there is inert.
+- **Coello-faithful** (per-coil ECC off, polynomial post-ZF): no gain over
+  plain smooth ECC.
+- **Smoothing the frequency too** costs voxel alignment (testcsi35_8: ACC
+  0.024 → 0.029 ppm).
+
+**Per-coil stage.** The polynomial is applied to each coil's own water, eddy
+terms only.
+- **A bug** first broke every real session. The frequency and the slow
+  exponentials are collinear over a short reliable stretch, so the eddy-only
+  variant now keeps each voxel's mean slope over the common window and smooths
+  only the curvature (regression test in `tests/test_recon_ecc_poly.py`).
+- **Corrected lock-down, mean |bias|** (two truths × two conditions, 100
+  draws):
+
+  | | Per voxel | Sum 3×3 | Sum 5×5 | Sum 7×7 |
+  |---|---|---|---|---|
+  | default | 11.2 | 9.4 | 7.3 | 6.1 |
+  | per-coil poly4, eddy-only | 10.9 | 8.7 | 6.4 | 5.1 |
+  | per-coil poly2, eddy-only | 10.8 | 8.6 | 6.4 | 5.0 |
+  | per-coil poly4, frequency smoothed | 10.9 | 8.7 | 6.6 | 5.3 |
+  | per-coil off + post-ZF poly4 eddy-only (Coello-faithful) | 11.8 | 9.8 | 7.0 | 5.3 |
+
+- **Real data reverses it.** Test–retest relative to the default, V3–V8:
+  eddy-only 1.24 [1.11, 1.36], frequency-smoothed 1.17 [0.95, 1.39]. Regional
+  lines broaden slightly in about half the sessions, and SVS agreement is
+  indistinguishable.
+- **Why the simulation misjudged it:** real eddy transients are only weakly
+  smooth across acquired voxels (adjacent r 0 to +0.42 on five scans), so the
+  polynomial removes real coil-and-voxel phase structure. This is the third time
+  the simulation has misjudged the per-coil stage (after per-coil ECC off and
+  ECC at 64 with per-coil off). The coil model is the simulation's weak point.
+
+**Not adopted.** Kept as documented options, off by default.
+
+## Default recon: decision (2026-10-11)
+
+**Keep the current default:** Fermi 75/40 per coil → per-coil ECC (taper) →
+zero-fill 32 → smooth post-zero-fill ECC → HSVD. No brick, no prewhitening, no
+apodisation.
+- It is robust in vivo in every session, V2 included.
+- It is mid-field on simulated bias, and among the settings that held up in
+  vivo only ECC at 64 smooth with per-coil on beats it, and only per voxel.
+- Its final stage is ECC after the last sum, which leaves per-voxel %SD exactly
+  as without ECC.
+
+**Recommended option** for per-voxel or targeted work: ECC at 64, smooth
+throughout, per-coil ECC on (`--spatial kirchner --b0-source ecc
+--od-ecc-reference smooth`).
+- **For:** the only setting significantly more reproducible in vivo (0.86×
+  default in V3–V8, Glu 0.73×); better simulated per-voxel bias.
+- **Against:** worse simulated regional bias; V2's Gln sensitivity.
+
+**Ruled out:** per-coil ECC off on any path, brick references, and the
+polynomial references.

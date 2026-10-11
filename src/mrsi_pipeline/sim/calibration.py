@@ -147,15 +147,34 @@ def recon_kwargs(kind: str, cutoff: float, kt: float, field=None) -> dict:
                     ecc_zf=ECCSettings(extrapolation="linear", reference="brick"))
     if kind in MC_KINDS:
         return mc_recon_kwargs(kind, cutoff, kt)
+    if kind in SUM_ORDER_KINDS:
+        # Their own chain (sim/sum_order.py); recorded for the manifest only.
+        return {"sum_order": kind}
     raise ValueError(f"unknown recon kind {kind!r}")
 
+
+from .sum_order import SUM_ORDER_KINDS  # noqa: E402
+
+#: Spatial polynomial degrees offered as simulation arms.
+POLY_ORDERS = (2, 4, 6)
 
 #: Multi-coil kinds (``sim/multicoil.py``): the recon CLI's own settings, coil
 #: stage included. Per-coil ECC uses the taper reference, as the CLI does when
 #: the post-ZF reference is smooth; the Kirchner output ECC is always brick.
 MC_KINDS = ("mc_none", "mc_default", "mc_brick", "mc_pcoff", "mc_prewhite",
             "mc_ecc64", "mc_ecc64_pcoff", "mc_kirchner_water",
-            "mc_ecc64_smooth", "mc_ecc64_smooth_pcoff", "mc_kirchner_smooth")
+            "mc_ecc64_smooth", "mc_ecc64_smooth_pcoff", "mc_kirchner_smooth",
+            # Coello-style polynomial references (recon/ecc.spatiotemporal_phase),
+            # orders 2/4/6: Fermi path and ECC at 64, per-coil ECC on (taper).
+            *(f"mc{path}_poly{o}{v}" for path in ("", "_ecc64") for o in POLY_ORDERS
+              for v in ("", "_eddy")),
+            # Where the polynomial can act (2026-10-11): with per-coil ECC on, the
+            # post-ZF stage sees ~0.03 rad of phase and any reference is inert.
+            # "_pcoff": Coello-faithful, per-coil ECC off, post-ZF poly only.
+            # "_pcpoly": the polynomial at the per-coil stage too (each coil's
+            # weak water borrowing the field's spatial smoothness).
+            *(f"mc{stage}_poly{o}{v}" for stage in ("_pcoff", "_pcpoly") for o in POLY_ORDERS
+              for v in ("", "_eddy")))
 
 
 def mc_recon_kwargs(kind: str, cutoff: float, kt: float) -> dict:
@@ -167,11 +186,28 @@ def mc_recon_kwargs(kind: str, cutoff: float, kt: float) -> dict:
     per_coil = ECCSettings(extrapolation="linear", reference="taper")
     fermi = dict(fermi=True, fermi_cutoff=cutoff, fermi_kt=kt)
 
-    def kirchner(source, ref="brick"):
+    def kirchner(source, ref="brick", order=4):
         # ``ref``: the fine-grid ECC (the "ecc" source) and the output ECC.
+        out_ecc = {"brick": brick, "smooth": smooth}.get(ref) or ECCSettings(
+            extrapolation="linear", reference=ref, poly_order=order)
         return dict(spatial="kirchner",
-                    overdiscrete=OverdiscreteSettings(b0_source=source, ecc_reference=ref),
-                    ecc_zf=brick if ref == "brick" else smooth)
+                    overdiscrete=OverdiscreteSettings(b0_source=source, ecc_reference=ref,
+                                                      ecc_poly_order=order),
+                    ecc_zf=out_ecc)
+
+    if "_poly" in kind:
+        # mc[_ecc64|_pcoff|_pcpoly]_poly<order>[_eddy]
+        stem, _, rest = kind.rpartition("_poly")
+        order = int(rest.split("_")[0])
+        ref = "poly_eddy" if rest.endswith("_eddy") else "poly"
+        zf = ECCSettings(extrapolation="linear", reference=ref, poly_order=order)
+        if stem == "mc_ecc64":
+            return {**kirchner("ecc", ref, order), "ecc_per_coil": per_coil}
+        if stem == "mc_pcoff":
+            return {**fermi, "ecc_zf": zf}
+        if stem == "mc_pcpoly":
+            return {**fermi, "ecc_per_coil": zf, "ecc_zf": zf}
+        return {**fermi, "ecc_per_coil": per_coil, "ecc_zf": zf}
     return {
         "mc_none": fermi,
         "mc_default": {**fermi, "ecc_zf": smooth, "ecc_per_coil": per_coil},
@@ -191,7 +227,7 @@ def mc_recon_kwargs(kind: str, cutoff: float, kt: float) -> dict:
 
 RECON_KINDS = ("none", "nominal", "zf_brick", "zf_smooth",
                "kirchner_nob0", "kirchner_water", "kirchner_true", "kirchner_ecc64",
-               *MC_KINDS)
+               *MC_KINDS, *SUM_ORDER_KINDS)
 
 ARMS: tuple[Arm, ...] = (
     Arm("none", "none", describe="no ECC"),
@@ -230,11 +266,24 @@ ARMS: tuple[Arm, ...] = (
         describe="multi-coil, ECC at 64 smooth throughout, per-coil off"),
     Arm("mc_kirchner_smooth", "mc_kirchner_smooth",
         describe="multi-coil, Kirchner water B0, smooth output ECC, per-coil on"),
+    *(Arm(k, k, describe=("multi-coil, " + ("ECC at 64, " if "_ecc64" in k else "Fermi, ")
+                          + "Coello-style polynomial reference, order "
+                          + k.rpartition("_poly")[2].split("_")[0]
+                          + (", eddy terms only" if k.endswith("_eddy") else "")
+                          + {"mc_pcoff": ", per-coil ECC off",
+                             "mc_pcpoly": ", the same polynomial at the per-coil stage"}.get(
+                              k.rpartition("_poly")[0], ", per-coil on (taper)")))
+      for k in MC_KINDS if "_poly" in k),
+    # Before vs after a sum (sim/sum_order.py): the same correction at each
+    # point in the chain, estimated or from the noiseless phantom (oracle).
+    *(Arm(k, k, describe="sum order: " + k[3:].replace("_", " ")) for k in SUM_ORDER_KINDS),
 )
 #: The original ten arms: what a run without --arms does, unchanged.
-DEFAULT_ARMS = tuple(a for a in ARMS if not a.name.startswith(("kirchner_", "mc_")))
-#: What a --multicoil run does without --arms.
-MC_ARMS = tuple(a for a in ARMS if a.name.startswith("mc_"))
+DEFAULT_ARMS = tuple(a for a in ARMS if not a.name.startswith(("kirchner_", "mc_", "bs_")))
+#: What a --multicoil run does without --arms (the polynomial arms are opt-in).
+MC_ARMS = tuple(a for a in ARMS if a.name.startswith("mc_") and "_poly" not in a.name)
+#: The before-vs-after-sum experiment (``--arms`` these, with --multicoil).
+SUM_ORDER_ARMS = tuple(a for a in ARMS if a.name in SUM_ORDER_KINDS)
 
 
 # --- estimators: which FIDs are fitted ------------------------------------------
@@ -455,6 +504,9 @@ def draw_volume(setup: Setup, kind: str, replicate: int, sigma: float) -> np.nda
     The one place a draw is made, single- or multi-coil, so the fits and the
     noise-structure test see identical data.
     """
+    if kind in SUM_ORDER_KINDS:
+        from .sum_order import sum_order_volume
+        return sum_order_volume(setup, kind, replicate, sigma)
     kwargs = recon_kwargs(kind, setup.cutoff, setup.kt, setup.true_field)
     if not setup.multicoil:
         if kind in MC_KINDS:
