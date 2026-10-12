@@ -76,3 +76,14 @@ Run from this folder; GUI_output is only read (the session's segmentation).
   inside the brain mask. They sum to the `csf` token (checked).
 - Regional linewidth also reflects how well sub-voxels are aligned before
   summing, which is why it can change more than per-voxel linewidth does.
+
+## Per-shot residual-water phase in SVS
+
+`svs_shot_phase.py` measures every stored average's residual-water phase and
+frequency in the existing GE SVS (thalamus, insula, ACC, PCC, DLPFC, BG,
+hippocampus). It writes `~/Desktop/csf_null_work/svs_shot_phase.csv`;
+`svs_shot_phase.py summarise` re-prints the table.
+```bash
+uv run --extra imaging python svs_shot_phase.py
+```
+

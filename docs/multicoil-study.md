@@ -449,3 +449,38 @@ throughout, per-coil ECC on (`--spatial kirchner --b0-source ecc
 
 **Ruled out:** per-coil ECC off on any path, brick references, and the
 polynomial references.
+
+### Stage B, continued: per-shot SVS phase and tissue motion (2026-10-12)
+
+**Existing SVS** (`scripts/csf_null/svs_shot_phase.py`; 172 voxels, rejected
+studies excluded; the GE files keep all 196 averages).
+- **Shot-to-shot residual-water phase** (detrended; thermal noise < 0.1°):
+  thalamus 5.8°, insula 5.3°, basal ganglia (CHESS) 5.3°, hippocampus 7.7°,
+  ACC 4.5°, PCC 4.3°, DLPFC 4.0°.
+  - Deep vs cortical: 5.7 vs 4.2° (p = 1e-4). Frequency scatter is ~50 % higher
+    in the deep voxels.
+  - **It is unrelated to voxel CSF fraction** (ρ −0.07). The thalamus (CSF
+    0.01) scatters most, which points to regional tissue motion (Greitz 1992),
+    not CSF in the reference.
+- **troy, default vs CSF-null SVS:** phase scatter is lower with CSF-null in 3/3
+  pairs (PCC 4.4 → 3.9°, ACC 6.2 → 5.0°, 9/14 4.7 → 4.0°).
+  - Each pair alone is ≈ 1–2 SE, and the order is not counterbalanced.
+  - Frequency scatter is unchanged.
+
+**Tissue-motion simulation** (`--motion-map` subcortical, `--deep-jitter`,
+`--global-jitter`; `stage_b.py run_motion`).
+- **Conditions:** measured (global 0.073, deep 0.068, CSF 0.5 rad) and stress
+  (≈5×).
+- **The CSF-null linewidth change is ≤ 0.04 Hz in every group** (all, moving,
+  static, CSF > 0.2) and every arm. Still null.
+- **Motion costs precision at the stress level:** default per-voxel NAA SD
+  +35 %, calibration 0.79–0.81. ECC at 64 smooth is less affected (calibration
+  0.87–0.90).
+- **The model's limit:** a per-encode phase constant over the readout blurs
+  across voxels but cannot broaden a line. That would need per-shot frequency
+  jitter, which CSF-null did not reduce in troy.
+
+**Conclusion:** no simulated mechanism (CSF reference, CSF pulsation, tissue
+motion) reproduces troy's narrowing. Order or drift remains the leading
+explanation. The prospective SVS study (stored singles plus PPU,
+counterbalanced, a default–default repeat) decides it.

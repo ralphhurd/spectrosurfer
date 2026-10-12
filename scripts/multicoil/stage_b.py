@@ -34,12 +34,39 @@ DRAWS = 20
 JITTERS = (0.0, 0.5, 1.0)
 SUPPRESSIONS = ("default", "csf_null")
 ARMS = ("mc_none", "mc_default", "mc_kirchner_water", "mc_ecc64")
+#: Tissue-motion conditions (2026-10-12): the moving compartment is testcsi53's
+#: subcortical map (Greitz 1992). tag -> (global, deep, CSF) jitter in rad.
+#: "m" = measured in the existing SVS (scripts/csf_null/svs_shot_phase.py),
+#: CSF 0.5 rad; "s" = stress, ~5x the measured (near Helms 2001's 40 deg).
+MOTION = {"m": (0.073, 0.068, 0.5), "s": (0.37, 0.34, 1.0)}
+MOTION_MAP = Path("~/Desktop/GUI_output/testcsi53_percentages_subcort.txt").expanduser()
+MOTION_ARMS = ("mc_none", "mc_default", "mc_ecc64_smooth")
 HZPPM = 127.798625
 N = 9
 
 
-def run_dir(supp: str, jitter: float) -> Path:
-    return WORK / f"{supp}_j{jitter:g}"
+def run_dir(supp: str, jitter) -> Path:
+    """``jitter`` is a CSF jitter (float) or a tissue-motion tag ("m", "s")."""
+    return WORK / (f"{supp}_{jitter}" if isinstance(jitter, str) else f"{supp}_j{jitter:g}")
+
+
+def run_motion(workers: int = 18) -> None:
+    for tag, (g, d, c) in MOTION.items():
+        for supp in SUPPRESSIONS:
+            out = run_dir(supp, tag)
+            if (out / "calibration_fits.csv").exists():
+                print(f"# {out.name}: done already")
+                continue
+            cmd = ["mrsi-bias", "calibration", "--truth", TRUTH, "--out-dir", str(out),
+                   "--replicates", str(DRAWS), "--workers", str(workers),
+                   "--multicoil", TEMPLATE, "--csf-fraction", str(CSF),
+                   "--suppression", supp, "--csf-jitter", str(c), "--voxels", "9",
+                   "--motion-map", str(MOTION_MAP), "--deep-jitter", str(d),
+                   "--global-jitter", str(g), "--sigma", str(SIGMA), "--arms", *MOTION_ARMS]
+            print("#", " ".join(cmd), flush=True)
+            out.mkdir(parents=True, exist_ok=True)
+            with open(out.with_suffix(".log"), "w") as log:
+                subprocess.run(cmd, check=True, stdout=log, stderr=subprocess.STDOUT)
 
 
 def run(workers: int = 18) -> None:
@@ -63,8 +90,8 @@ def run(workers: int = 18) -> None:
 # --- analysis ------------------------------------------------------------------
 
 
-def csf_cells() -> np.ndarray:
-    v = np.loadtxt(CSF, skiprows=1)
+def csf_cells(path: Path = CSF) -> np.ndarray:
+    v = np.loadtxt(path, skiprows=1)
     out = np.zeros(N * N)
     out[v[:, 0].astype(int) - 1] = v[:, 1]
     return out.reshape(N, N)
@@ -113,17 +140,22 @@ def troy_style_p(delta: np.ndarray) -> float:
 
 def analyse() -> None:
     csf = csf_cells()
-    groups = {"all": np.ones_like(csf, bool), "CSF<0.05": csf < 0.05, "CSF>0.2": csf > 0.2}
+    moving = csf_cells(MOTION_MAP)
+    groups = {"all": np.ones_like(csf, bool), "CSF<0.05": csf < 0.05, "CSF>0.2": csf > 0.2,
+              "moving": moving > 0.5, "static": moving < 0.05}
     print(f"CSF map: mean {csf.mean():.2f}; {groups['CSF>0.2'].sum()} sub-voxels > 0.2, "
           f"{groups['CSF<0.05'].sum()} < 0.05.  Paired by draw ({DRAWS}); SE across draws.")
     deltas = {}
-    for jitter in JITTERS:
+    for jitter in (*JITTERS, *MOTION):
         try:
             a, b = read("default", jitter), read("csf_null", jitter)
         except FileNotFoundError:
             continue
-        print(f"\n=== pulsation jitter {jitter:g} rad: per-voxel NAA FWHM, CSF-null minus default (Hz)")
-        for arm in ARMS:
+        label = (f"tissue motion '{jitter}' (global/deep/CSF {MOTION[jitter]} rad)"
+                 if isinstance(jitter, str) else f"pulsation jitter {jitter:g} rad")
+        print(f"\n=== {label}: per-voxel NAA FWHM, CSF-null minus default (Hz)")
+        arms = MOTION_ARMS if isinstance(jitter, str) else ARMS
+        for arm in arms:
             reps = sorted(r for (x, r) in a if x == arm and r >= 0 and (arm, r) in b)
             if not reps:
                 continue
@@ -147,14 +179,14 @@ def analyse() -> None:
                      f"{np.nanmean(clean_d[groups['CSF>0.2']]):+.2f}" if clean_d is not None else "")
                   + ")")
         print("  shift SD across CSF>0.2 voxels (Hz), default -> null:")
-        for arm in ARMS:
+        for arm in arms:
             reps = sorted(r for (x, r) in a if x == arm and r >= 0 and (arm, r) in b)
             if not reps:
                 continue
             sd = [np.nanstd(d[(arm, r)]["shift"][groups["CSF>0.2"]]) for d in (a, b) for r in reps]
             print(f"    {arm:18s} {np.mean(sd[:len(reps)]):.2f} -> {np.mean(sd[len(reps):]):.2f}")
         print("  regional sums, NAA FWHM (Hz) default -> null:")
-        for arm in ARMS:
+        for arm in arms:
             reps = sorted(r for (x, r) in a if x == arm and r >= 0 and (arm, r) in b)
             if reps:
                 cells = [f"{e} {np.mean([a[(arm, r)]['sums'][e] for r in reps]):.2f}->"
@@ -162,8 +194,8 @@ def analyse() -> None:
                          for e in ("sum3x3", "sum5x5", "sum7x7")]
                 print(f"    {arm:18s} " + "  ".join(cells))
     print("\n=== interactions (variant minus mc_default) of the CSF-null change, Hz, SE across draws")
-    for jitter in JITTERS:
-        for arm in ("mc_none", "mc_kirchner_water", "mc_ecc64"):
+    for jitter in (*JITTERS, *MOTION):
+        for arm in ("mc_none", "mc_kirchner_water", "mc_ecc64", "mc_ecc64_smooth"):
             if (jitter, arm) not in deltas or (jitter, "mc_default") not in deltas:
                 continue
             dd = deltas[(jitter, arm)] - deltas[(jitter, "mc_default")]
@@ -171,15 +203,15 @@ def analyse() -> None:
             for g, sel in groups.items():
                 pd = np.nanmean(dd[:, sel], axis=1)
                 cells.append(f"{g} {pd.mean():+.2f}±{pd.std(ddof=1) / np.sqrt(len(pd)):.2f}")
-            print(f"  jitter {jitter:g}  {arm:18s} " + "  ".join(cells))
+            print(f"  {_tag(jitter):10s} {arm:18s} " + "  ".join(cells))
     print("\n=== calibration / bias per run (per-voxel family, vs mc_none), Glu / MYO / NAA+NAAG")
-    for jitter in JITTERS:
+    for jitter in (*JITTERS, *MOTION):
         for supp in SUPPRESSIONS:
             path = run_dir(supp, jitter) / "calibration_summary.csv"
             if not path.exists():
                 continue
             rows = list(csv.DictReader(open(path)))
-            for arm in ARMS:
+            for arm in dict.fromkeys(r["arm"] for r in rows):
                 sel = {r["metabolite"]: r for r in rows if r["arm"] == arm and r["estimator"] == "voxel"}
                 if not sel:
                     continue
@@ -187,8 +219,13 @@ def analyse() -> None:
                          f"SD/tCr {float(sel[m]['empirical_sd_tcr']):.4f} "
                          f"bias {float(sel[m]['bias_vs_truth_pct']):+.1f}%"
                          for m in ("Glu", "MYO", "NAA+NAAG") if m in sel]
-                print(f"  j{jitter:g} {supp:8s} {arm:18s} " + "  |  ".join(cells))
+                print(f"  {_tag(jitter):10s} {supp:8s} {arm:18s} " + "  |  ".join(cells))
+
+
+def _tag(jitter) -> str:
+    return f"motion {jitter}" if isinstance(jitter, str) else f"jitter {jitter:g}"
 
 
 if __name__ == "__main__":
-    {"run": run, "analyse": analyse}[sys.argv[1] if len(sys.argv) > 1 else "analyse"]()
+    {"run": run, "run_motion": run_motion, "analyse": analyse}[
+        sys.argv[1] if len(sys.argv) > 1 else "analyse"]()

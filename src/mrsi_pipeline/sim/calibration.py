@@ -395,6 +395,11 @@ class Setup:
     #: per-draw random phase of SD ``pool_jitter_rad`` (pulsatile CSF).
     pool_kspace: np.ndarray | None = None
     pool_jitter_rad: float = 0.0
+    #: The moving tissue compartment (n_coils, nx, ny, t) and its per-draw
+    #: encode jitter; a global jitter rotates every compartment.
+    moving_kspace: np.ndarray | None = None
+    deep_jitter_rad: float = 0.0
+    global_jitter_rad: float = 0.0
 
     @property
     def multicoil(self) -> bool:
@@ -409,7 +414,9 @@ def build_setup(truth: GroundTruth, *, basis, points: int, dwell: float, hzppm: 
                 intravoxel_field: bool = False, oversample: int = 4,
                 coils=None, layout=None, geometry=None,
                 csf_fraction: np.ndarray | None = None, suppression: str = "default",
-                pool_jitter_rad: float = 0.0, coil_freq_sd_hz: float = 0.0) -> Setup:
+                pool_jitter_rad: float = 0.0, coil_freq_sd_hz: float = 0.0,
+                motion_fraction: np.ndarray | None = None, deep_jitter_rad: float = 0.0,
+                global_jitter_rad: float = 0.0) -> Setup:
     """One noiseless phantom with a real eddy transient, per-voxel B0 and residual
     water at :data:`WATER_RATIO`. Built once; every draw and arm reuses it.
 
@@ -465,10 +472,28 @@ def build_setup(truth: GroundTruth, *, basis, points: int, dwell: float, hzppm: 
             eddy_phase=eddy, b0_offsets=offsets, coil_sensitivity=sens, factor=oversample)
         water_amplitude *= dose["tissue"]
         common = {**common, "tissue_fraction": 1.0 - csf_fraction}
+    moving = None
+    if motion_fraction is not None:
+        # Tissue motion (Greitz 1992): the tissue splits into a moving
+        # compartment (motion_fraction, e.g. the subcortical map) and a static
+        # one; each draw rotates the moving one's encodes by its own phase.
+        if coils is None or not intravoxel_field:
+            raise ValueError("tissue motion needs the multi-coil, fine-grid phantom")
+        tf = np.asarray(common.get("tissue_fraction", 1.0), dtype=float)
+        m = np.clip(np.asarray(motion_fraction, dtype=float), 0.0, 1.0)
+        moving = build_phantom(truth, water_amplitude=water_amplitude, coil_sensitivity=sens,
+                               coil_offsets_hz=per_coil_hz,
+                               **{**common, "tissue_fraction": tf * m}).kspace
+        common = {**common, "tissue_fraction": tf * (1.0 - m)}
     phantom = build_phantom(truth, water_amplitude=water_amplitude,
                             coil_sensitivity=sens, coil_offsets_hz=per_coil_hz, **common)
     assert phantom.meta["water_ratio"] >= MIN_WATER_RATIO_FOR_ECC
-    reference = float(np.abs(build_phantom(truth, water_amplitude=0.0, **common).kspace).max())
+    # The reference scale is the WHOLE object's, whatever the compartments.
+    ref_common = {k: v for k, v in common.items() if k != "tissue_fraction"}
+    if csf_fraction is not None:
+        ref_common["tissue_fraction"] = 1.0 - csf_fraction
+    reference = float(np.abs(build_phantom(truth, water_amplitude=0.0,
+                                           **ref_common).kspace).max())
     meta = dict(linewidth_ppm=linewidth_ppm, matrix=list(matrix), fov_mm=list(fov_mm),
                 box_mm=list(box_mm), water_ratio=phantom.meta["water_ratio"],
                 b0_sd_hz=b0_sd_hz, eddy_spread_rad=eddy_scale * EDDY_SPREAD_RAD,
@@ -482,6 +507,10 @@ def build_setup(truth: GroundTruth, *, basis, points: int, dwell: float, hzppm: 
                     n_coils=coils.n_coils, template=coils.source,
                     psi_mean_offdiag=float(_offdiag(coils.psi))),
                 coil_freq_sd_hz=coil_freq_sd_hz,
+                tissue_motion=None if moving is None and not global_jitter_rad else dict(
+                    deep_jitter_rad=deep_jitter_rad, global_jitter_rad=global_jitter_rad,
+                    mean_moving=None if motion_fraction is None
+                    else float(np.mean(motion_fraction))),
                 csf_pool=None if pool is None else dict(
                     suppression=suppression, pool_jitter_rad=pool_jitter_rad,
                     mean_csf=float(csf_fraction.mean())))
@@ -489,7 +518,9 @@ def build_setup(truth: GroundTruth, *, basis, points: int, dwell: float, hzppm: 
                  points, hzppm, meta,
                  true_field=offsets if intravoxel_field else None,
                  coils=coils, layout=layout, geometry=geometry,
-                 pool_kspace=pool, pool_jitter_rad=pool_jitter_rad)
+                 pool_kspace=pool, pool_jitter_rad=pool_jitter_rad,
+                 moving_kspace=moving, deep_jitter_rad=deep_jitter_rad,
+                 global_jitter_rad=global_jitter_rad)
 
 
 def _offdiag(psi: np.ndarray) -> float:
@@ -523,9 +554,16 @@ def draw_volume(setup: Setup, kind: str, replicate: int, sigma: float) -> np.nda
     k = setup.phantom.kspace
     noise = (coil_noise(k.shape, setup.coils.chol, setup.reference * sigma, replicate)
              if replicate >= 0 else None)
-    phase = (encode_jitter(k.shape[1:3], setup.pool_jitter_rad, replicate)
-             if setup.pool_kspace is not None and replicate >= 0 else None)
-    source = coil_source(k, noise=noise, pool=setup.pool_kspace, pool_phase=phase)
+    jit = replicate >= 0
+    phase = (encode_jitter(k.shape[1:3], setup.pool_jitter_rad, replicate, "csf")
+             if setup.pool_kspace is not None and jit else None)
+    m_phase = (encode_jitter(k.shape[1:3], setup.deep_jitter_rad, replicate, "deep")
+               if setup.moving_kspace is not None and jit else None)
+    g_phase = (encode_jitter(k.shape[1:3], setup.global_jitter_rad, replicate, "global")
+               if setup.global_jitter_rad and jit else None)
+    source = coil_source(k, noise=noise, pool=setup.pool_kspace, pool_phase=phase,
+                         moving=setup.moving_kspace, moving_phase=m_phase,
+                         global_phase=g_phase)
     if kwargs.get("prewhiten") and noise is None:
         # Noiseless: the data's noise band is empty, so give it the true Ψ.
         from ..recon.prewhiten import NoiseStats

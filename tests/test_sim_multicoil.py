@@ -241,3 +241,32 @@ def test_the_overdiscrete_path_runs_without_brick():
                                    "--od-ecc-reference", "smooth"])
     assert a.od_ecc_reference == "smooth"
     assert build_parser().parse_args(["--data-dir", "s"]).od_ecc_reference == "brick"
+
+
+def test_moving_and_global_jitters_rotate_their_compartments():
+    k = np.ones((2, 3, 3, 4), complex)
+    moving = np.full((2, 3, 3, 4), 3.0 + 0j)
+    mp = mc.encode_jitter((3, 3), 0.2, seed=1, tag="deep")
+    gp = mc.encode_jitter((3, 3), 0.1, seed=1, tag="global")
+    assert not np.allclose(mp, mc.encode_jitter((3, 3), 0.2, seed=1, tag="csf"))  # independent
+    got = dict(mc.coil_source(k, moving=moving, moving_phase=mp, global_phase=gp)())
+    want = (1.0 + 3.0 * np.exp(1j * mp)[:, :, None]) * np.exp(1j * gp)[:, :, None]
+    assert np.allclose(got[0], want)
+
+
+def test_static_plus_moving_compartments_are_the_whole_object():
+    from mrsi_pipeline.sim.phantom import build_phantom
+    from mrsi_pipeline.sim.truth import GroundTruth
+
+    ppm = np.linspace(0.2, 4.2, 400)
+    unit = np.exp(-((ppm - 2.01) / 0.02) ** 2)
+    truth = GroundTruth(ppm=ppm, amplitudes={"NAA": 1.0}, composite=0.1 * unit,
+                        unit_curves={"NAA": unit})
+    common = dict(matrix=(8, 8), fov_mm=(80.0, 80.0), box_mm=(40.0, 40.0), points=256,
+                  dwell=1 / SW, hzppm=HZPPM, metabolite_ppm={}, water_amplitude=5.0,
+                  oversample=2)
+    m = np.random.default_rng(0).uniform(size=(16, 16))
+    whole = build_phantom(truth, **common).kspace
+    parts = (build_phantom(truth, tissue_fraction=m, **common).kspace
+             + build_phantom(truth, tissue_fraction=1 - m, **common).kspace)
+    assert np.allclose(parts, whole)

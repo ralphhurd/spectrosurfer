@@ -162,32 +162,57 @@ def coil_noise(shape: tuple[int, int, int, int], chol: np.ndarray, sigma: float,
     return out
 
 
-def encode_jitter(matrix: tuple[int, int], sd_rad: float, seed: int) -> np.ndarray:
-    """Per-phase-encode random phase (radians): pulsatile motion of a pool.
+#: Seed tags, so the CSF, deep-tissue and global jitters are independent draws.
+JITTER_TAGS = {"csf": 7_919, "deep": 104_729, "global": 1_299_709}
 
-    The same for every coil and every time point of an encode -- the pool moved
-    between excitations, not during the readout.
+#: Measured shot-to-shot residual-water phase in the existing sLASER SVS
+#: (scripts/csf_null/svs_shot_phase.py, 172 voxels, 2026-10-12): cortical
+#: ACC/PCC/DLPFC 4.2 deg median, thalamus/insula 5.7 deg (p = 1e-4), thermal
+#: noise < 0.1 deg. Not related to voxel CSF fraction (rho -0.07): it follows
+#: REGIONAL TISSUE motion (Greitz 1992), so the cortical value is the global
+#: part and the deep excess sqrt(5.7^2 - 4.2^2) the moving compartment's.
+GLOBAL_JITTER_RAD = np.radians(4.2)
+DEEP_JITTER_RAD = np.radians(np.sqrt(5.7 ** 2 - 4.2 ** 2))
+
+
+def encode_jitter(matrix: tuple[int, int], sd_rad: float, seed: int,
+                  tag: str = "csf") -> np.ndarray:
+    """Per-phase-encode random phase (radians): motion between excitations.
+
+    The same for every coil and every time point of an encode -- the object
+    moved between excitations, not during the readout. ``tag`` makes the CSF,
+    deep-tissue and global jitters independent.
     """
     if not sd_rad:
         return np.zeros(matrix)
-    return np.random.default_rng((seed, 7_919)).normal(0.0, sd_rad, matrix)
+    return np.random.default_rng((seed, JITTER_TAGS[tag])).normal(0.0, sd_rad, matrix)
 
 
 def coil_source(kspace: np.ndarray, *, noise: np.ndarray | None = None,
-                pool: np.ndarray | None = None, pool_phase: np.ndarray | None = None):
+                pool: np.ndarray | None = None, pool_phase: np.ndarray | None = None,
+                moving: np.ndarray | None = None, moving_phase: np.ndarray | None = None,
+                global_phase: np.ndarray | None = None):
     """A re-iterable ``(coil, kspace)`` source for ``reconstruct_coils``.
 
-    ``kspace`` (n_coils, nx, ny, t) is the noiseless object; ``pool`` the same
-    shape for a second water pool whose encodes are rotated by ``pool_phase``
-    (nx, ny); ``noise`` is added last.
+    ``kspace`` (n_coils, nx, ny, t) is the noiseless (static) object. ``pool``
+    (the CSF water) and ``moving`` (the moving tissue compartment) have the same
+    shape, and each has its encodes rotated by its own phase (nx, ny).
+    ``global_phase`` rotates every compartment (the whole head, or a global B0
+    fluctuation). ``noise`` is added last.
     """
-    rot = None if pool is None or pool_phase is None else np.exp(1j * pool_phase)[:, :, None]
+    def rot(phase):
+        return None if phase is None else np.exp(1j * phase)[:, :, None]
+    r_pool, r_move, r_glob = rot(pool_phase), rot(moving_phase), rot(global_phase)
 
     def source():
         for c in range(kspace.shape[0]):
             k = kspace[c]
             if pool is not None:
-                k = k + (pool[c] if rot is None else pool[c] * rot)
+                k = k + (pool[c] if r_pool is None else pool[c] * r_pool)
+            if moving is not None:
+                k = k + (moving[c] if r_move is None else moving[c] * r_move)
+            if r_glob is not None:
+                k = k * r_glob
             if noise is not None:
                 k = k + noise[c]
             yield c, k

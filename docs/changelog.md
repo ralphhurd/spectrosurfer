@@ -5,6 +5,25 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-10-12
+
+- **Tissue motion in the multi-coil sim:**
+  - `mrsi-bias calibration --motion-map PERCENTAGES --deep-jitter RAD
+    --global-jitter RAD` splits the tissue into a moving compartment (e.g. the
+    subcortical map; Greitz 1992) and a static one. Each draw rotates their
+    encodes independently, plus a global per-encode phase.
+  - Defaults come from the measured SVS (`multicoil.GLOBAL_JITTER_RAD`,
+    `DEEP_JITTER_RAD`).
+  - `scripts/multicoil/stage_b.py run_motion` adds moving/static groups. The
+    CSF-null effect is still null.
+- **`scripts/csf_null/svs_shot_phase.py`:** shot-to-shot residual-water phase in
+  the existing GE SVS (all 196 averages stored).
+  - Thalamus and insula scatter more than ACC/PCC/DLPFC (5.7 vs 4.2°,
+    p = 1e-4), unrelated to voxel CSF.
+  - troy CSF-null lowers it in 3/3 pairs.
+- **`scripts/paper1/fig2_sum_order.py`:** a draft Fig. 2 for Paper 1 (before vs
+  after a sum), drawn from the sum-order runs and test–retest.
+
 ## Unreleased — 2026-10-11
 
 - **Coello-style spatio-temporal polynomial ECC reference** (Coello et al., MRM

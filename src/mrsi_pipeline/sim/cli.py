@@ -213,6 +213,18 @@ def build_parser() -> argparse.ArgumentParser:
     cal.add_argument("--csf-jitter", type=float, default=0.0, metavar="RAD",
                      help="SD of a per-phase-encode random phase on the CSF pool "
                           "(pulsation), new each draw.")
+    cal.add_argument("--motion-map", type=Path, metavar="PERCENTAGES",
+                     help="A *_percentages_<token>.txt (e.g. subcort) marking the "
+                          "moving tissue compartment (Greitz 1992: deep GM and "
+                          "brainstem move, the periphery does not). Multi-coil only.")
+    cal.add_argument("--deep-jitter", type=float, default=0.0, metavar="RAD",
+                     help="SD of the per-encode phase on the moving compartment. "
+                          "Measured excess in thalamus/insula SVS: ~0.068 rad "
+                          "(multicoil.DEEP_JITTER_RAD).")
+    cal.add_argument("--global-jitter", type=float, default=0.0, metavar="RAD",
+                     help="SD of a per-encode phase on everything (head motion or "
+                          "global B0). Cortical SVS: ~0.073 rad "
+                          "(multicoil.GLOBAL_JITTER_RAD).")
     cal.add_argument("--noise-structure", action="store_true",
                      help="Mechanism test instead: measure the noise each recon "
                           "leaves (sub-voxel correlation by FID window, summed "
@@ -449,6 +461,15 @@ def _calibration(args, truth, basis_path, basis, out) -> int:
             from .multicoil import csf_map
             mc.update(csf_fraction=csf_map(args.csf_fraction.expanduser()),
                       suppression=args.suppression, pool_jitter_rad=args.csf_jitter)
+        if args.motion_map or args.global_jitter:
+            if not mc:
+                print("error: tissue motion needs --multicoil", file=sys.stderr)
+                return 2
+            from .multicoil import csf_map
+            if args.motion_map:
+                mc.update(motion_fraction=csf_map(args.motion_map.expanduser()),
+                          deep_jitter_rad=args.deep_jitter)
+            mc["global_jitter_rad"] = args.global_jitter
         setup = cal.build_setup(truth, basis=basis, points=args.points, dwell=dwell,
                                 hzppm=args.hzppm, linewidth_ppm=args.linewidth,
                                 eddy_scale=args.eddy_scale, b0_sd_hz=args.b0_sd_hz,
