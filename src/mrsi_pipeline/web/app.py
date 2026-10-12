@@ -39,7 +39,8 @@ def _safe(output_root: Path, rel: str) -> Path:
     return target
 
 
-def create_app(data_root: str | Path | None, output_root: str | Path) -> FastAPI:
+def create_app(data_root: str | Path | None, output_root: str | Path, *,
+               device: str = "cpu", workers: int | None = None) -> FastAPI:
     output_root = Path(output_root).expanduser()
     data_root = Path(data_root).expanduser() if data_root else None
     from .. import APP_NAME, __version__
@@ -168,8 +169,9 @@ def create_app(data_root: str | Path | None, output_root: str | Path) -> FastAPI
             raise HTTPException(status_code=400, detail="raw study not on the server")
         verb = "Re-segment" if resegment else "Segment"
         job = Job(id=jm.new_id(), kind="segment", base=base,
-                  title=f"{verb} {base} (FastSurfer)",
-                  build=lambda: segment_steps(base, sdir, output_root, resegment=resegment))
+                  title=f"{verb} {base} (FastSurfer, {device})",
+                  build=lambda: segment_steps(base, sdir, output_root, device=device,
+                                              resegment=resegment))
         jm.submit(job)
         return JSONResponse({"id": job.id})
 
@@ -186,7 +188,8 @@ def create_app(data_root: str | Path | None, output_root: str | Path) -> FastAPI
         what = ", ".join(picked) + (" + single-voxel" if svs else "") if picked else "single-voxel"
         job = Job(id=jm.new_id(), kind="fit", base=base,
                   title=f"Fit {base}: {what}",
-                  build=lambda: fit_steps(base, sdir, output_root, picked, svs))
+                  build=lambda: fit_steps(base, sdir, output_root, picked, svs,
+                                          workers=workers))
         jm.submit(job)
         return JSONResponse({"id": job.id})
 

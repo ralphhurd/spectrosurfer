@@ -106,6 +106,33 @@ class SegmentationResult:
     t1_nifti: Path
 
 
+def cuda_available() -> bool:
+    """Is an NVIDIA GPU visible (``nvidia-smi -L`` lists one)?
+
+    A driver check only. FastSurfer also needs a PyTorch build for that GPU's
+    architecture -- Blackwell (RTX PRO 2000) needs CUDA 12.8 or later -- which
+    this cannot see; a mismatch shows up as FastSurfer's own error.
+    """
+    import shutil
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return False
+    try:
+        out = subprocess.run([exe, "-L"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return out.returncode == 0 and "GPU" in out.stdout
+
+
+def resolve_device(device: str) -> str:
+    """``cpu`` / ``cuda`` as given; ``auto`` -> cuda when a GPU is visible, else cpu."""
+    if device == "auto":
+        return "cuda" if cuda_available() else "cpu"
+    if device not in ("cpu", "cuda"):
+        raise ValueError(f"unknown FastSurfer device {device!r} (cpu, cuda or auto)")
+    return device
+
+
 def default_home() -> Path:
     """The FastSurfer checkout: ``$FASTSURFER_HOME``, else the first that exists.
 

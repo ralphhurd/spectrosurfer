@@ -66,7 +66,7 @@ def segment_steps(base: str, study_dir: Path, out_root: Path, *,
 
 
 def fit_steps(base: str, study_dir: Path, out_root: Path,
-              idents: list[str], do_svs: bool) -> list[Step]:
+              idents: list[str], do_svs: bool, *, workers: int | None = None) -> list[Step]:
     """Per ident: project the one segmentation onto its grid, then recon+fit.
 
     Mirrors ``ui/recon_tab.py:_run_acquisitions`` / ``_project_argv``. Staging is
@@ -97,7 +97,8 @@ def fit_steps(base: str, study_dir: Path, out_root: Path,
             steps.append(Step(
                 f"recon + fit {ident}", "mrsi-recon",
                 ["--data-dir", str(staged), "--pfile", str(pfile),
-                 "--scan-id", sid, "--out-dir", str(out_root)]))
+                 "--scan-id", sid, "--out-dir", str(out_root)]
+                + (["--workers", str(workers)] if workers else [])))
     if do_svs:
         argv = ["--data-dir", str(study_dir), "--out-dir", str(out_root)]
         if labels is None:  # no tissue fractions → tCr ratios only

@@ -41,6 +41,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--open", action="store_true",
                    help="Open the default web browser on the study list once the "
                         "server is up (local use).")
+    p.add_argument("--device", choices=("cpu", "cuda", "auto"), default="cpu",
+                   help="Device for FastSurfer segmentation jobs started from the "
+                        "browser. 'cpu' (default) keeps existing servers unchanged; "
+                        "'cuda' on a host with an NVIDIA GPU (a segmentation drops "
+                        "from tens of minutes to about one); 'auto' picks cuda when "
+                        "nvidia-smi lists a GPU. FastSurfer's PyTorch must support "
+                        "the GPU (Blackwell needs CUDA 12.8+).")
+    p.add_argument("--workers", type=int, default=None, metavar="N",
+                   help="Concurrent LCModel fits for MRSI jobs started from the "
+                        "browser (default: mrsi-recon's own, 6). The server runs one "
+                        "job at a time, so set it near the core count: ~18 on a "
+                        "20-core box.")
     p.add_argument("--socket", type=Path, default=None, metavar="PATH",
                    help="Serve on a unix socket file instead of a TCP port, for a "
                         "server shared by several logins. Its folder must be "
@@ -133,13 +145,19 @@ def main(argv=None) -> int:
             "the web GUI needs the 'web' extra (fastapi, uvicorn, jinja2).\n"
             "  uv run --extra web mrsi-web ..."
         )
+    from ..segmentation.fastsurfer import resolve_device
     from .app import create_app
+
+    device = resolve_device(args.device)
+    print(f"SpectroSurfer web: FastSurfer device {device}"
+          + (f" (from {args.device})" if args.device == "auto" else ""), flush=True)
 
     if args.socket is not None:
         if args.open:
             raise SystemExit("error: --open cannot reach a socket; tunnel to it instead")
         path = prepare_socket(args.socket)
-        app = create_app(data_root_for(args.data_root), args.output_root)
+        app = create_app(data_root_for(args.data_root), args.output_root, device=device,
+                         workers=args.workers)
         sock = bind_private_socket(path)
         print(f"SpectroSurfer web: unix socket {path}\n{tunnel_hint(path)}", flush=True)
         try:
@@ -151,7 +169,8 @@ def main(argv=None) -> int:
 
     port = args.port or free_port(args.host)
     url = f"http://{args.host}:{port}/"
-    app = create_app(data_root_for(args.data_root), args.output_root)
+    app = create_app(data_root_for(args.data_root), args.output_root, device=device,
+                     workers=args.workers)
     print(f"SpectroSurfer web: {url}", flush=True)
     if args.open:
         import threading

@@ -157,3 +157,52 @@ def test_study_page_reattaches_to_its_live_job_and_warns_when_busy(tmp_path):
         assert 'data-active="job7"' in own
         other = c.get("/study/testcsi99").text
         assert "data-active" not in other and "Fit testcsi98" in other   # busy note
+
+
+def test_the_server_device_reaches_browser_segmentation_jobs(tmp_path, monkeypatch):
+    # mrsi-web --device cuda: every segmentation started from the browser uses it.
+    data = tmp_path / "MRS_data"
+    acq = data / "cni" / "spectrowips" / "testcsi99" / "25838" / "MRSI Cortical sLASER 30"
+    acq.mkdir(parents=True)
+    (acq / "25838_8_1_pfile.7.zip").write_bytes(b"")
+    out = tmp_path / "out"; out.mkdir()
+    app = create_app(data, out, device="cuda")
+    submitted = []
+    monkeypatch.setattr(app.state.jobs, "submit", submitted.append)
+    with TestClient(app) as c:
+        assert c.post("/jobs/segment", data={"base": "testcsi99"}).status_code == 200
+    (job,) = submitted
+    assert "cuda" in job.title
+    (step,) = job.build()
+    assert step.argv[step.argv.index("--device") + 1] == "cuda"
+
+
+def test_mrsi_web_device_option_and_auto_detection(monkeypatch):
+    from mrsi_pipeline.segmentation import fastsurfer
+    from mrsi_pipeline.web.cli import build_parser
+
+    assert build_parser().parse_args([]).device == "cpu"          # unchanged default
+    assert build_parser().parse_args(["--device", "auto"]).device == "auto"
+    monkeypatch.setattr(fastsurfer, "cuda_available", lambda: True)
+    assert fastsurfer.resolve_device("auto") == "cuda"
+    monkeypatch.setattr(fastsurfer, "cuda_available", lambda: False)
+    assert fastsurfer.resolve_device("auto") == "cpu"
+    assert fastsurfer.resolve_device("cuda") == "cuda"
+    with pytest.raises(ValueError):
+        fastsurfer.resolve_device("mps")
+
+
+def test_server_workers_reach_browser_recon_fits(tmp_path, monkeypatch):
+    import mrsi_pipeline.io.sources as sources
+
+    staged = tmp_path / "staged"; staged.mkdir()
+    pf = staged / "P1.7"; pf.write_bytes(b"")
+    monkeypatch.setattr(sources, "resolve_data_dir", lambda d: (None, staged, None))
+    monkeypatch.setattr(sources, "staged_mrsi_pfiles", lambda s: [("8_1", pf)])
+    monkeypatch.setattr(sources, "acquisition_scan_id", lambda *a, **k: "demo")
+    steps = jobs.fit_steps("demo", tmp_path / "study", tmp_path / "out", ["8_1"], False,
+                           workers=18)
+    recon = [s for s in steps if s.program == "mrsi-recon"][0]
+    assert recon.argv[recon.argv.index("--workers") + 1] == "18"
+    default = jobs.fit_steps("demo", tmp_path / "study", tmp_path / "out", ["8_1"], False)
+    assert "--workers" not in [s for s in default if s.program == "mrsi-recon"][0].argv

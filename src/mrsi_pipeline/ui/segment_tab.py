@@ -160,9 +160,17 @@ class SegmentTab(QWidget):
 
         self.device_combo = QComboBox()
         self.device_combo.addItems(["cpu", "cuda"])
+        # Preselect cuda where an NVIDIA GPU is visible (e.g. the CNI server's
+        # RTX PRO 2000); everywhere else, and on any Mac, cpu as before.
+        from ..segmentation.fastsurfer import cuda_available
+        if cuda_available():
+            self.device_combo.setCurrentText("cuda")
         self.device_combo.setToolTip(
+            "cuda on a host with an NVIDIA GPU (preselected when nvidia-smi lists "
+            "one): a segmentation drops from tens of minutes to about one. "
+            "FastSurfer's PyTorch must support the GPU (Blackwell needs CUDA 12.8+).\n\n"
             "⚠️ Metal/mps is NOT a supported FastSurfer device — a Mac's GPU "
-            "cores do not accelerate this. Choose cuda only on a host with one."
+            "cores do not accelerate this."
         )
         form.addRow("Device", self.device_combo)
 

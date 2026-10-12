@@ -158,6 +158,15 @@ systemctl --user enable --now mrsi-web
   side needs.
 - **After a code deploy:** `systemctl --user restart mrsi-web`. Status:
   `systemctl --user status mrsi-web`.
+- **On a host with a GPU, or many cores** (e.g. the CNI collaborator server: 20
+  cores, RTX PRO 2000), add `--device cuda --workers 18` to `ExecStart`.
+  - `--device` sets FastSurfer's device for browser segmentations (`cpu` by
+    default, `auto` = cuda when a GPU is visible). Check FastSurfer's PyTorch
+    first (`server_install.md` §5 GPU).
+  - `--workers` sets the concurrent LCModel fits for browser MRSI jobs
+    (default 6). The server runs one job at a time, so set it near the core
+    count.
+  - The startup line in `~/mrsi-web.log` reports the device chosen.
 - Stop any hand-started `mrsi-web` first (`pkill -f "mrsi-web --data-root"`), or
   the service will fail to bind the port.
 

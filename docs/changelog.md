@@ -7,6 +7,16 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-10-12
 
+- **`mrsi-web --device {cpu,cuda,auto}`** (default cpu, unchanged): the
+  FastSurfer device for segmentations started from the browser. `auto` picks
+  cuda when `nvidia-smi` lists a GPU. Job titles show the device.
+- **`mrsi-web --workers N`:** concurrent LCModel fits for browser MRSI jobs
+  (default: mrsi-recon's 6).
+- The desktop Anatomy tab preselects cuda when a GPU is visible.
+- `docs/deploy_web_server.md` covers the GPU check (Blackwell needs a PyTorch
+  built for CUDA 12.8+), memory and storage sizing, and the CNI collaborator
+  server's settings (`--device cuda --workers 18`).
+
 - **Tissue motion in the multi-coil sim:**
   - `mrsi-bias calibration --motion-map PERCENTAGES --deep-jitter RAD
     --global-jitter RAD` splits the tissue into a moving compartment (e.g. the

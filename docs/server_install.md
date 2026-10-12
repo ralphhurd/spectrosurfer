@@ -419,6 +419,18 @@ Metal) is not a supported FastSurfer device** — do not pass it hoping for
 acceleration on a Mac, GPU cores or not. The device is a parameter rather than a
 constant precisely so a GPU host can be adopted later with no code change.
 
+- **For the web server,** start `mrsi-web --device cuda` (or `auto`): every
+  segmentation started from the browser then uses the GPU
+  (`web_server.md`).
+- **On the desktop GUI,** the Anatomy tab preselects cuda when `nvidia-smi`
+  lists a GPU.
+- **Check the PyTorch first.** A Blackwell card (e.g. RTX PRO 2000) needs a
+  PyTorch built for CUDA 12.8 or later; an older one installs fine and fails
+  at the first segmentation:
+  ```bash
+  "$FASTSURFER_HOME"/venv/bin/python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+  ```
+
 ### Verify
 
 ```bash
