@@ -68,10 +68,32 @@ Code: `src/mrsi_pipeline/sim/calibration.py`. Outputs: `calibration_fits.csv`
 **1. LCModel is not calibrated at 1 even with no processing.** Unprocessed, it
 reports about 1.15–1.3× the true scatter (per voxel and in sums). That is
 consistent with its regularised fit (baseline and lineshape priors) being a
-biased estimator, which can scatter less than its own CRLB. **Arms are therefore
-compared with `none`**: `calibration_vs_none` in the summary.
+biased estimator, which can scatter less than its own CRLB. `calibration_vs_none`
+in the summary compares each arm with `none`.
 
-**2. Calibration relative to no-ECC, 200 draws.** Each range spans NAA+NAAG,
+⚠️ **Read the ABSOLUTE calibration first** (corrected 2026-10-11). It says
+whether a reported %SD can be trusted; 1 is honest. The ratio to `none` mixes
+two things:
+- the arm's own effect;
+- LCModel's over-reporting of the no-ECC baseline. That over-reporting is
+  largest in unaligned sums (1.19–1.57 here) and grows with S/N.
+
+An arm that aligns voxels raises the summed S/N, and LCModel then over-reports
+less. So the ratio to `none` makes a regional understatement look larger than
+it is. The first version of this document led with those ratios.
+
+**2a. Absolute calibration, 200 draws** (NAA+NAAG / Glu / GPC+Pch / MYO; 1 =
+honest):
+
+| Arm | Per voxel | Sum 3×3 | Sum 5×5 | Sum 7×7 |
+|---|---|---|---|---|
+| none | 1.30 / 1.17 / 1.12 / 1.22 | 1.34 / 1.17 / 1.19 / 1.26 | 1.34 / 1.20 / 1.34 / 1.22 | 1.32 / 1.28 / 1.34 / 1.19 |
+| zfecc_brick | 1.29 / 1.16 / 1.15 / 1.20 | 1.28 / 1.12 / 1.22 / 1.19 | 1.30 / 1.15 / 1.33 / 1.15 | 1.28 / 1.21 / 1.38 / 1.11 |
+| zfecc_smooth | 1.28 / 1.16 / 1.17 / 1.21 | 0.91 / 0.83 / 0.92 / 0.85 | 0.75 / 0.76 / 0.89 / 0.72 | 0.82 / 0.79 / 0.83 / 0.70 |
+| lor1 | 0.61 / 0.58 / 0.60 / 0.56 | 0.59 / 0.56 / 0.57 / 0.51 | 0.52 / 0.53 / 0.58 / 0.49 | 0.51 / 0.55 / 0.57 / 0.52 |
+| trunc200 | 0.61 / 0.56 / 0.58 / 0.52 | 0.64 / 0.58 / 0.61 / 0.50 | 0.59 / 0.57 / 0.61 / 0.51 | 0.62 / 0.59 / 0.63 / 0.50 |
+
+**2b. Calibration relative to no-ECC, 200 draws** (see the warning above). Each range spans NAA+NAAG,
 Cre+PCr, Glu, GPC+Pch and MYO.
 
 | Arm | Per voxel | Sum 3×3 | Sum 5×5 | Sum 7×7 |
@@ -93,12 +115,15 @@ slightly worse.** The two sides of the ratio, summed 5×5:
 | **zfecc_smooth** | **3.2 / 4.2 %** | **8.8 / 11.6 %** | **11.3 / 15.6 %** |
 | lor2 | 2.7 / 6.2 % | 6.6 / 15.0 % | 6.3 / 14.9 % |
 
-- In absolute terms, the default's regional calibration is 0.76–0.83 (sums).
+- In absolute terms, the default's regional calibration is 0.70–0.92 in this
+  condition (table 2a).
   So regional %SD from the default recon understates the true scatter by about
-  20–30 %, and by about 1.6× relative to no-ECC.
+  10–30 %. The "1.6× relative to no-ECC" quoted here first is mostly the
+  no-ECC baseline's own over-reporting.
 - **Per-voxel %SD (which the gates use) is unaffected.**
 - **The brick reference gets the same concentrations with an honest %SD.**
-- Apodisation and truncation understate %SD 2–4× and also *increase* the true
+- Apodisation and truncation understate %SD about 1.6–3.3× in absolute terms
+  (2–4× relative to no-ECC), and also *increase* the true
   scatter (per-voxel NAA 5.5 → 7.1 % at Lorentzian 1 Hz). Their apparent
   precision is entirely false.
 
@@ -107,7 +132,8 @@ slightly worse.** The two sides of the ratio, summed 5×5:
 - The smooth phase model continues deterministically through the signal-free
   tail. This decorrelates the noise *between* sub-voxels there, so the summed
   noise floor drops without any gain in information. That is §2.4/§2.4c's
-  "information-neutral" decorrelation, here measured at ~1.6× rather than the
+  "information-neutral" decorrelation, here measured at 0.70–0.92 absolute
+  (~1.6× relative to no-ECC, which overstates it) rather than the
   estimated 1.14×.
 - It also explains why smooth raised N_eff on real data (troy 8_2: 169 → 230):
   that gain is this decorrelation.
@@ -142,7 +168,12 @@ A fix was needed first: `io/sources._is_standard` rejected the simulated layout
 
 ## Further conditions (2026-10-08): 0.03 ppm, and the cortical S/N
 
-Six arms, 200 draws each. Calibration relative to no-ECC in the summed 5×5
+Six arms, 200 draws each. **Absolute** calibration of smooth ZF-ECC in the sums
+(all four metabolites, 3×3 to 7×7):
+- 0.79–1.02 at 0.03 ppm / S/N 8;
+- 0.85–1.14 at 0.03 ppm / S/N 16 (brick 0.93–1.12).
+
+Calibration relative to no-ECC in the summed 5×5
 (Glu / MYO):
 
 | | 0.05 ppm, S/N 8 | 0.03 ppm, S/N 8 | 0.03 ppm, S/N 16 |
@@ -183,3 +214,19 @@ Six arms, 200 draws each. Calibration relative to no-ECC in the summed 5×5
 3. Widen to 0.03 ppm and a second noise level.
 4. The multi-coil P-file check with eddy and B0 added (`mrsi-sim-pfile`
    `--eddy-scale`/`--b0-sd-hz`).
+
+## Correction (2026-10-11)
+
+The multi-coil before-vs-after-sum experiment (`docs/multicoil-study.md`)
+showed that a ratio to no-ECC exaggerates any regional understatement.
+Unaligned no-ECC sums are themselves over-reported by LCModel, up to 1.5–1.75
+for Glu. The absolute values are the ones to quote:
+- **Single coil, piecewise field** (table 2a): smooth ZF-ECC's sums are
+  0.70–0.92 at S/N 8. This is a real understatement, smaller than first stated.
+- **0.03 ppm:** 0.79–1.14.
+- **Multi-coil, after-zero-fill ECC:** 0.85–1.33.
+
+**Per voxel, every ECC arm matches no-ECC.** The before-vs-after experiment
+traces this to the correction coming after the last sum. The regional
+decorrelation is real and deterministic (an oracle phase gives the same).
+
