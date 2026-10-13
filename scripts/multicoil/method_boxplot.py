@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import json
 from collections import defaultdict
 from pathlib import Path
 
@@ -43,8 +42,8 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
 LOCK = Path.home() / "Desktop" / "sim_calibration" / "lockdown"
-TRUTH = {"t53": Path.home() / "Desktop" / "truth" / "testcsi53_sum_truth.json",
-         "t35": Path.home() / "Desktop" / "truth" / "testcsi35_8_sum_truth.json"}
+TRUTH_DIR = Path.home() / "Desktop" / "truth"
+TRUTH = {"t53": TRUTH_DIR / "testcsi53_sum.COORD", "t35": TRUTH_DIR / "testcsi35_8_sum.COORD"}
 OUT = Path("reports") / "figures"
 TCR_MM = 9.18          # testcsi53 svs6 (45x50x10 mm) Cre+PCr, water-scaled, mM
 
@@ -62,26 +61,35 @@ COLOR = {"ZF-ECC default": "#56B4E9", "ZF-ECC": "#0072B2", "Kirchner": "#E69F00"
 DEFAULT_ARM = "mc_default"
 SCORED = ("NAA+NAAG", "GPC+Pch", "MYO", "Glu")
 COMBOS = {"NAA+NAAG": ("NAA", "NAAG"), "Cre+PCr": ("Cre", "PCr"),
-          "GPC+Pch": ("GPC", "Pch"), "Glu+Gln": ("Glu", "Gln")}
+          "GPC+Pch": ("GPC", "Pch"), "Glu+Gln": ("Glu", "Gln"),
+          # Not an LCModel CHCOMB: summed per draw here (RH, 2026-10-13), since
+          # Gly sits under the MYO singlet at 3.55 ppm.
+          "Gly+MYO": ("Gly", "MYO")}
 #: Pairs beside their sum, then the rest; absent-from-truth metabolites last.
 ROW1 = ["NAA", "NAAG", "NAA+NAAG", "Cre", "PCr", "Cre+PCr", "Glu", "Gln", "Glu+Gln",
-        "GPC", "Pch", "GPC+Pch", "MYO"]
-ROW2 = ["ASP", "PE", "GABA", "Glc", "ASC", "Gly", "Lac", "Tau", "GSH", "SCY", "Ala", "Suc",
+        "GPC", "Pch", "GPC+Pch", "Gly", "MYO", "Gly+MYO"]
+ROW2 = ["ASP", "PE", "GABA", "Glc", "ASC", "Lac", "Tau", "GSH", "SCY", "Ala", "Suc",
         "Crn", "GSSG", "-CrCH2"]
 #: The basis calls truth's names differently in two places.
 TRUTH_NAME = {"Pch": "PCho"}
 
 
-def truth_mm(cell: str) -> dict[str, float]:
-    amp = json.loads(TRUTH[cell[:3]].read_text())["amplitudes"]
+def truth_mm(coord: Path, tcr_mm: float) -> dict[str, float]:
+    from mrsi_pipeline.sim.coord import read_coord
+    from mrsi_pipeline.sim.truth import truth_from_coord
+
+    amp = truth_from_coord(read_coord(coord)).amplitudes
     tcr = amp["Cre"] + amp["PCr"]
-    t = {m: amp.get(TRUTH_NAME.get(m, m), 0.0) / tcr * TCR_MM for m in ROW1 + ROW2}
+    t = {m: amp.get(m, amp.get(TRUTH_NAME.get(m, m), 0.0)) / tcr * tcr_mm for m in ROW1 + ROW2}
     for c, (a, b) in COMBOS.items():
         t[c] = t[a] + t[b]
     return t
 
 
-def load(cell_dir: Path, est: str):
+FALLBACK: set = set()
+
+
+def load(cell_dir: Path, est: str, tcr_mm: float):
     """{arm: {metabolite: array of mM over draws}} for one estimator."""
     conc = defaultdict(lambda: defaultdict(dict))
     for r in csv.DictReader((cell_dir / "calibration_fits.csv").open()):
@@ -89,10 +97,21 @@ def load(cell_dir: Path, est: str):
             conc[r["arm"]][int(r["replicate"])][r["metabolite"]] = float(r["conc"])
     out = {}
     for arm, by_rep in conc.items():
-        scale = TCR_MM / by_rep[-1]["Cre+PCr"]
         reps = sorted(k for k in by_rep if k >= 0)
+        ref = by_rep.get(-1, {}).get("Cre+PCr")
+        if ref is None:
+            # The noiseless fit can fail outright (LCModel FATAL TWOREG 4 with a
+            # light background, 2026-10-13); fall back to the draws' own mean tCr.
+            ref = float(np.mean([by_rep[k]["Cre+PCr"] for k in reps if "Cre+PCr" in by_rep[k]]))
+            FALLBACK.add((cell_dir.name, est, arm))
+            print(f"# {cell_dir.name} {est} {arm}: no noiseless fit; scaled on the "
+                  "draws' mean tCr")
+        scale = tcr_mm / ref
         out[arm] = {m: np.array([by_rep[k].get(m, 0.0) for k in reps]) * scale
                     for m in by_rep[reps[0]]}
+        for c, (x, y) in COMBOS.items():
+            if c not in out[arm] and x in out[arm] and y in out[arm]:
+                out[arm][c] = out[arm][x] + out[arm][y]
     return out
 
 
@@ -120,15 +139,38 @@ def choose(est: str) -> dict[str, str]:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--sum", default="sum5x5", choices=["sum3x3", "sum5x5", "sum7x7"])
-    ap.add_argument("--cell", default="t53_lw050_snr8")
+    ap.add_argument("--cell", default="t53_lw050_snr8",
+                    help="A lock-down cell (with its _poly companion).")
+    ap.add_argument("--run-dir", type=Path,
+                    help="Any other calibration run instead of a lock-down cell; its "
+                         "name must end in lw050_snr8 or lw030_snr16.")
+    ap.add_argument("--truth", type=Path, help="The run's truth .COORD (with --run-dir).")
+    ap.add_argument("--tcr-mm", type=float, default=TCR_MM,
+                    help="tCr anchor (mM) for the truth's region.")
     a = ap.parse_args()
 
     best, score = choose(a.sum)
     pick = {"ZF-ECC default": DEFAULT_ARM, **best}
     if best["ZF-ECC"] == DEFAULT_ARM:
         del pick["ZF-ECC default"]
-    T = truth_mm(a.cell)
-    data = {**load(LOCK / a.cell, a.sum), **load(LOCK / f"{a.cell}_poly", a.sum)}
+    if a.run_dir:
+        name = a.run_dir.name
+        cond_key = "_".join(name.split("_")[-2:])
+        T = truth_mm(a.truth, a.tcr_mm)
+        data = load(a.run_dir, a.sum, a.tcr_mm)
+        truth_label = a.truth.stem
+        man = a.run_dir / "calibration_manifest.json"
+        if man.exists():
+            import json
+            donor = json.loads(man.read_text()).get("composite_from")
+            if donor:
+                truth_label += f" metabolites + {Path(donor).stem} background"
+    else:
+        name, cond_key = a.cell, a.cell[4:]
+        T = truth_mm(TRUTH[a.cell[:3]], a.tcr_mm)
+        data = {**load(LOCK / a.cell, a.sum, a.tcr_mm),
+                **load(LOCK / f"{a.cell}_poly", a.sum, a.tcr_mm)}
+        truth_label = TRUTH[a.cell[:3]].stem
     err = {meth: {m: data[arm][m] - T[m] for m in ROW1 + ROW2 if m in data[arm]}
            for meth, arm in pick.items()}
     present = [m for m in ROW1 + ROW2 if T[m] > 0 and m not in COMBOS]
@@ -144,12 +186,12 @@ def main() -> None:
                              bias_mM=round(float(e.mean()), 3),
                              sd_mM=round(float(e.std(ddof=1)), 3),
                              rmse_mM=round(float(np.sqrt((e ** 2).mean())), 3)))
-    stem = f"method_boxplot_{a.cell}_{a.sum}"
+    stem = f"method_boxplot_{name}_{a.sum}"
     with (OUT / f"{stem}.csv").open("w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)
 
     cond = {"lw050_snr8": "0.05 ppm, centre-voxel S/N 8",
-            "lw030_snr16": "0.03 ppm, centre-voxel S/N 16"}[a.cell[4:]]
+            "lw030_snr16": "0.03 ppm, centre-voxel S/N 16"}[cond_key]
     fig, axes = plt.subplots(2, 1, figsize=(15, 8.6))
     for ax, mets in zip(axes, (ROW1, ROW2)):
         ax.axhspan(-band, band, color="#e9ecef", zorder=0)
@@ -189,13 +231,14 @@ def main() -> None:
     fig.legend(handles, labels, ncol=3, fontsize=8.5, frameon=False,
                loc="upper center", bbox_to_anchor=(0.5, 0.975))
     fig.suptitle(f"Accuracy and precision by method — {a.sum.replace('sum', '')} summed "
-                 f"region, {cond}, 100 draws (testcsi53 truth, tCr = {TCR_MM} mM)",
+                 f"region, {cond}, 100 draws ({truth_label} truth, tCr = {a.tcr_mm} mM)",
                  fontsize=11, y=0.995)
-    fig.text(0.01, 0.005, "Box: IQR; whiskers 2.5–97.5 %; dots beyond. Each method uses its "
-             "best coil-combination variant by the lock-down score, plus the ZF-ECC default (per-coil ECC on); score = (lock-down mean |bias| over NAA+NAAG, GPC+Pch, "
-             "MYO, Glu; 2 truths × 2 conditions). Undefined fits kept at the reported "
-             "concentration.", fontsize=7.5, color="#5c6773")
-    fig.tight_layout(rect=(0, 0.02, 1, 0.925))
+    fig.text(0.01, 0.004, "Box: IQR; whiskers 2.5–97.5 %; dots beyond. Each method uses its "
+             "best coil-combination variant by the lock-down score (mean |bias| over "
+             "NAA+NAAG, GPC+Pch, MYO, Glu; 2 truths × 2 conditions), plus the ZF-ECC "
+             "default (per-coil ECC on). Gly+MYO is summed per draw. Undefined fits kept "
+             "at the reported concentration.", fontsize=7.5, color="#5c6773", wrap=True, va="bottom")
+    fig.tight_layout(rect=(0, 0.035, 1, 0.925))
     fig.savefig(OUT / f"{stem}.png", dpi=170)
     print(f"wrote {OUT / stem}.png and .csv; picks {pick}; band {band:.3f} mM")
 

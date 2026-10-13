@@ -176,3 +176,32 @@ def test_sim_region_files_include_a_7x7_inside_the_9x9(tmp_path):
     three = {int(mv) for mv, v in (l.split() for l in paths[3].read_text().splitlines()[1:])
              if float(v) == 1.0}
     assert 42 in three and three <= set(inside)
+
+
+def test_a_failed_lcmodel_fit_is_dropped_not_fatal(tmp_path, monkeypatch):
+    """One FATAL (TWOREG 4 on a noisy voxel, 2026-10-13) aborted a multi-hour run,
+    and the seeded draws made a rerun fail at the same fit. It is dropped and
+    the rest of the run kept."""
+    from types import SimpleNamespace
+
+    import numpy as np
+    from mrs_core.lcmodel.tab import NoConcentrations
+
+    from mrsi_pipeline.sim import calibration as cal
+
+    monkeypatch.setattr(cal, "_process", lambda setup, kind, r, sigma, half: None)
+    monkeypatch.setattr(cal, "estimators", lambda vol, centre, voxels: {
+        "voxel_a": np.zeros(4), "voxel_b": np.zeros(4)})
+
+    def fake_fit(fid, tag, work, **kw):
+        if tag.endswith("voxel_a"):
+            raise NoConcentrations(work / f"{tag}.tab", ["1 FATAL TWOREG 4"])
+        return SimpleNamespace(tag=tag)
+
+    monkeypatch.setattr(cal, "_fit", fake_fit)
+    monkeypatch.setattr(cal, "_to_fit", lambda arm, est, r, tab: (arm, est, r))
+    kind = next(iter(cal.RECON_KINDS))
+    setup = SimpleNamespace(dwell=2e-4, hzppm=127.8, points=4, centre=(0, 0))
+    fits = cal.run_calibration(setup, tmp_path, basis_path=tmp_path / "b.basis", sigma=1.0,
+                               replicates=2, arms=[cal.Arm("x", kind)], workers=2)
+    assert sorted(fits) == [("x", "voxel_b", r) for r in (-1, 0, 1)]

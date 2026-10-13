@@ -41,6 +41,20 @@ PAIRS = {
     "V7": ("testcsi31_8", "testcsi40_14"),
     "V8": ("testcsi32_13", "testcsi37_11"),
 }
+#: The subcortical pairs (TEST_RETEST_SET=subcortical): right and left
+#: hemisphere slabs per session. V2 has no first-session subcortical MRSI
+#: (testcsi27 is cortical only), so V3-V8.
+SUBCORTICAL_PAIRS = {
+    "V3 R": ("testcsi25_4", "testcsi30_4"), "V3 L": ("testcsi25_6", "testcsi30_6"),
+    "V4 R": ("testcsi26_4", "testcsi35_4"), "V4 L": ("testcsi26_6", "testcsi35_6"),
+    "V5 R": ("testcsi28_4", "testcsi39_4"), "V5 L": ("testcsi28_6", "testcsi39_6"),
+    "V6 R": ("testcsi29_5", "testcsi36_4"), "V6 L": ("testcsi29_10", "testcsi36_6"),
+    "V7 R": ("testcsi31_4", "testcsi40_5"), "V7 L": ("testcsi31_6", "testcsi40_7"),
+    "V8 R": ("testcsi32_4", "testcsi37_4"), "V8 L": ("testcsi32_6", "testcsi37_9"),
+}
+if os.environ.get("TEST_RETEST_SET", "cortical") == "subcortical":
+    PAIRS = dict(SUBCORTICAL_PAIRS)
+    WORK = WORK / "subcortical"
 #: Volunteers to leave out, e.g. TEST_RETEST_EXCLUDE=V2: V2's two sessions
 #: (testcsi27, testcsi34_9) have poor prescriptions with heavy out-of-band
 #: lipid, and their ACC voxel sets differ between recons (RH, 2026-10-10).

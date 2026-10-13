@@ -36,6 +36,7 @@ from __future__ import annotations
 import csv
 import json
 import shutil
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
@@ -638,9 +639,20 @@ def run_calibration(setup: Setup, out: Path, *, basis_path: Path, sigma: float,
     fit_pool = ThreadPoolExecutor(max_workers=workers)
 
     def fit_one(arm, est, replicate, fid, work):
+        from mrs_core.lcmodel.tab import NoConcentrations
+
         x = arm.post(fid, setup.dwell) if arm.post else fid
-        tab = _fit(x, f"{arm.name}_{est}", work, basis=basis_path, hzppm=setup.hzppm,
-                   dwell=setup.dwell, points=setup.points, lcmodel=lcmodel)
+        try:
+            tab = _fit(x, f"{arm.name}_{est}", work, basis=basis_path, hzppm=setup.hzppm,
+                       dwell=setup.dwell, points=setup.points, lcmodel=lcmodel)
+        except NoConcentrations as exc:
+            # One LCModel FATAL (e.g. TWOREG 4 on a noisy voxel) used to abort a
+            # whole multi-hour run, and the seeded draws made a rerun fail at the
+            # same fit. It is a failed fit, not a failed experiment: dropped from
+            # the fits table (that draw is missing for that estimator) and counted.
+            print(f"# fit failed, dropped: {arm.name} {est} r{replicate}: {exc}",
+                  file=sys.stderr)
+            return None
         return _to_fit(arm.name, est, replicate, tab)
 
     def one(job) -> list[Fit]:
@@ -651,7 +663,7 @@ def run_calibration(setup: Setup, out: Path, *, basis_path: Path, sigma: float,
         fids = estimators(volume, setup.centre, voxels)
         futures = [fit_pool.submit(fit_one, arm, est, replicate, fid, work)
                    for arm in by_kind[kind] for est, fid in fids.items()]
-        fits = [f.result() for f in futures]
+        fits = [f for f in (fu.result() for fu in futures) if f is not None]
         if not keep_fits:
             shutil.rmtree(work, ignore_errors=True)
         return fits
@@ -881,7 +893,8 @@ def plot_summary(rows: list[dict], path: Path, *, estimator: str = "sum5x5",
 
 
 def write_manifest(path: Path, setup: Setup, *, sigma, snr, replicates, voxels, arms,
-                   basis_path, lcmodel, started, fits, version=None) -> Path:
+                   basis_path, lcmodel, started, fits, version=None,
+                   extra: dict | None = None) -> Path:
     from .. import __version__
 
     path.write_text(json.dumps(dict(
@@ -896,7 +909,7 @@ def write_manifest(path: Path, setup: Setup, *, sigma, snr, replicates, voxels, 
                       for k in sorted({a.recon for a in arms})},
         basis=str(basis_path), lcmodel=str(lcmodel) if lcmodel else None,
         truncate_ms=TRUNCATE_MS, rounding_floor_pct=ROUNDING_FLOOR_PCT,
-        n_fits=len(fits), lcmodel_version=version,
+        n_fits=len(fits), lcmodel_version=version, **(extra or {}),
     ), indent=2, default=str))
     return path
 

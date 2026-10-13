@@ -55,6 +55,12 @@ def build_parser() -> argparse.ArgumentParser:
                               "peak. 0.0 reproduces every run before "
                               "2026-08-08; the default is now 0.06. Pass it "
                               "explicitly whenever two runs must be compared.")
+        sub.add_argument("--composite-from", type=Path, metavar="COORD",
+                         help="Keep --truth's metabolites but take the non-"
+                              "metabolite composite (spline + MM + lipid) from "
+                              "this .COORD, at its own size relative to its "
+                              "metabolites: one metabolite set against several "
+                              "real backgrounds.")
         sub.add_argument("--analytic-composite", action="store_true",
                          help="Replace the .COORD's truncated spline+MM+Lip "
                               "background with a full-band Gaussian-sum fit of "
@@ -240,6 +246,11 @@ def _load(args):
     from .truth import truth_from_coord
 
     truth = truth_from_coord(read_coord(args.truth.expanduser()))
+    if getattr(args, "composite_from", None):
+        from .truth import composite_from
+        truth = composite_from(truth, truth_from_coord(read_coord(
+            args.composite_from.expanduser())))
+        print(f"# composite from {args.composite_from}", file=sys.stderr)
     if getattr(args, "analytic_composite", False):
         from .truth import analytic_composite
         truth = analytic_composite(truth, points=args.points,
@@ -522,7 +533,10 @@ def _calibration(args, truth, basis_path, basis, out) -> int:
         cal.write_manifest(out / "calibration_manifest.json", setup, sigma=sigma, snr=snr,
                            replicates=args.replicates, voxels=args.voxels, arms=arms,
                            basis_path=basis_path, lcmodel=args.lcmodel, started=started,
-                           fits=fits, version=version)
+                           fits=fits, version=version,
+                           extra=dict(truth=str(args.truth),
+                                      composite_from=(str(args.composite_from)
+                                                      if args.composite_from else None)))
         print(f"wrote {fits_csv}", file=sys.stderr)
     rows = cal.summarise(fits, truth_ratio, nominal_fwhm_ppm=args.linewidth)
     if not rows:

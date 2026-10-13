@@ -232,3 +232,42 @@ def test_analytic_composite_refuses_a_bad_fit():
                         composite=rng.normal(0.0, 1.0, ppm.size))
     with pytest.raises(ValueError, match="fits to only"):
         analytic_composite(truth, points=4096, dwell=2e-4, hzppm=127.8, k=2)
+
+
+def test_composite_from_keeps_metabolites_and_the_donors_relative_size():
+    """RH 2026-10-13: one metabolite set against several real backgrounds. Only
+    the composite changes, and it arrives at the donor's own size relative to
+    the donor's metabolites, on the truth's ppm axis."""
+    from mrsi_pipeline.sim.truth import composite_from
+
+    ppm = np.linspace(4.3, 0.1, 400)
+    naa = np.exp(-((ppm - 2.01) / 0.02) ** 2)
+    truth = GroundTruth(ppm=ppm, amplitudes={"NAA": 10.0}, unit_curves={"NAA": naa},
+                        composite=np.full_like(ppm, 0.1))
+    dppm = np.linspace(4.31, 0.09, 437)          # a slightly different axis
+    dnaa = np.exp(-((dppm - 2.01) / 0.02) ** 2)
+    lip = np.exp(-((dppm - 1.3) / 0.1) ** 2)
+    donor = GroundTruth(ppm=dppm, amplitudes={"NAA": 2.0}, unit_curves={"NAA": dnaa},
+                        composite=3.0 * lip)
+    out = composite_from(truth, donor)
+    assert out.amplitudes == truth.amplitudes
+    assert out.unit_curves["NAA"] is truth.unit_curves["NAA"] or np.array_equal(
+        out.unit_curves["NAA"], naa)
+    area = lambda y, x: abs(np.trapezoid(y, x))  # noqa: E731
+    donor_ratio = area(donor.composite, dppm) / area(2.0 * dnaa, dppm)
+    here_ratio = area(out.composite, ppm) / area(10.0 * naa, ppm)
+    assert here_ratio == pytest.approx(donor_ratio, rel=1e-3)
+    assert ppm[out.composite.argmax()] == pytest.approx(1.3, abs=0.02)
+
+
+def test_composite_from_refuses_a_donor_that_does_not_cover_the_window():
+    from mrsi_pipeline.sim.truth import composite_from
+
+    ppm = np.linspace(4.3, 0.1, 50)
+    truth = GroundTruth(ppm=ppm, amplitudes={"NAA": 1.0},
+                        unit_curves={"NAA": np.ones_like(ppm)}, composite=np.ones_like(ppm))
+    dppm = np.linspace(3.0, 0.1, 50)
+    donor = GroundTruth(ppm=dppm, amplitudes={"NAA": 1.0},
+                        unit_curves={"NAA": np.ones_like(dppm)}, composite=np.ones_like(dppm))
+    with pytest.raises(ValueError, match="donor covers"):
+        composite_from(truth, donor)

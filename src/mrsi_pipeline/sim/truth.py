@@ -162,6 +162,42 @@ def with_background(truth: "GroundTruth", background: np.ndarray, *,
                        composite=background, source=truth.source)
 
 
+def composite_from(truth: "GroundTruth", donor: "GroundTruth") -> "GroundTruth":
+    """``truth``'s metabolites with ``donor``'s non-metabolite composite.
+
+    RH (2026-10-13): one fixed metabolite set, several real non-metabolite
+    contributions — spline baseline, MMs and lipids, including whatever
+    spatially out-of-band signal the spline absorbed in the donor's fit — so a
+    bias difference between runs can only come from the background.
+
+    The donor's composite is put on ``truth``'s ppm axis and scaled so its
+    **integrated size relative to the metabolites** is the donor's own: a region
+    whose fit carried twice the background per unit metabolite signal still
+    does. The integral is what the phantom matches on too
+    (:func:`~mrsi_pipeline.sim.phantom._composite_scale`).
+    """
+    if donor.composite is None:
+        raise ValueError("the donor truth carries no composite")
+
+    def metabolite_area(t: "GroundTruth") -> float:
+        total = sum(a * t.unit_curves[m] for m, a in t.amplitudes.items())
+        return abs(float(np.trapezoid(np.real(total), t.ppm)))
+
+    lo, hi = max(truth.ppm.min(), donor.ppm.min()), min(truth.ppm.max(), donor.ppm.max())
+    if lo > truth.ppm.min() + 0.05 or hi < truth.ppm.max() - 0.05:
+        raise ValueError(f"donor covers {donor.ppm.min():.2f}-{donor.ppm.max():.2f} ppm, "
+                         f"truth {truth.ppm.min():.2f}-{truth.ppm.max():.2f}")
+    order = np.argsort(donor.ppm)
+    background = np.interp(truth.ppm, donor.ppm[order], np.real(donor.composite)[order])
+    donor_ratio = (abs(float(np.trapezoid(np.real(donor.composite), donor.ppm)))
+                   / metabolite_area(donor))
+    here = abs(float(np.trapezoid(background, truth.ppm)))
+    if here:
+        background = background * donor_ratio * metabolite_area(truth) / here
+    swapped = with_background(truth, background, match=None)
+    return swapped
+
+
 #: Gaussians used to approximate the measured composite. 10 fits testcsi53's to
 #: 0.64 % rms / 1.79 % max of its peak. Raising it risks the background absorbing
 #: metabolite structure, which is the failure this is meant to avoid.
