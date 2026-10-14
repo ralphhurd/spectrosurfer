@@ -401,6 +401,9 @@ class Setup:
     moving_kspace: np.ndarray | None = None
     deep_jitter_rad: float = 0.0
     global_jitter_rad: float = 0.0
+    #: HSVD water removal before fitting (the recon default). Off leaves the
+    #: residual water in, to separate the water removal's own effect.
+    hsvd: bool = True
 
     @property
     def multicoil(self) -> bool:
@@ -417,7 +420,7 @@ def build_setup(truth: GroundTruth, *, basis, points: int, dwell: float, hzppm: 
                 csf_fraction: np.ndarray | None = None, suppression: str = "default",
                 pool_jitter_rad: float = 0.0, coil_freq_sd_hz: float = 0.0,
                 motion_fraction: np.ndarray | None = None, deep_jitter_rad: float = 0.0,
-                global_jitter_rad: float = 0.0) -> Setup:
+                global_jitter_rad: float = 0.0, hsvd: bool = True) -> Setup:
     """One noiseless phantom with a real eddy transient, per-voxel B0 and residual
     water at :data:`WATER_RATIO`. Built once; every draw and arm reuses it.
 
@@ -495,7 +498,7 @@ def build_setup(truth: GroundTruth, *, basis, points: int, dwell: float, hzppm: 
         ref_common["tissue_fraction"] = 1.0 - csf_fraction
     reference = float(np.abs(build_phantom(truth, water_amplitude=0.0,
                                            **ref_common).kspace).max())
-    meta = dict(linewidth_ppm=linewidth_ppm, matrix=list(matrix), fov_mm=list(fov_mm),
+    meta = dict(linewidth_ppm=linewidth_ppm, hsvd=hsvd, matrix=list(matrix), fov_mm=list(fov_mm),
                 box_mm=list(box_mm), water_ratio=phantom.meta["water_ratio"],
                 b0_sd_hz=b0_sd_hz, eddy_spread_rad=eddy_scale * EDDY_SPREAD_RAD,
                 eddy_common_rad=EDDY_COMMON_RAD if eddy_scale else 0.0,
@@ -521,7 +524,7 @@ def build_setup(truth: GroundTruth, *, basis, points: int, dwell: float, hzppm: 
                  coils=coils, layout=layout, geometry=geometry,
                  pool_kspace=pool, pool_jitter_rad=pool_jitter_rad,
                  moving_kspace=moving, deep_jitter_rad=deep_jitter_rad,
-                 global_jitter_rad=global_jitter_rad)
+                 global_jitter_rad=global_jitter_rad, hsvd=hsvd)
 
 
 def _offdiag(psi: np.ndarray) -> float:
@@ -577,8 +580,10 @@ def draw_volume(setup: Setup, kind: str, replicate: int, sigma: float) -> np.nda
 def _process(setup: Setup, kind: str, replicate: int, sigma: float,
              half: int = 3) -> np.ndarray:
     """Draw noise ``replicate`` (or none for -1), reconstruct, remove water."""
-    return hsvd_region(draw_volume(setup, kind, replicate, sigma), setup.centre,
-                       1.0 / setup.dwell, half=half)
+    volume = draw_volume(setup, kind, replicate, sigma)
+    if not setup.hsvd:
+        return volume
+    return hsvd_region(volume, setup.centre, 1.0 / setup.dwell, half=half)
 
 
 def choose_sigma(setup: Setup, *, basis_path: Path, work: Path, lcmodel=None,

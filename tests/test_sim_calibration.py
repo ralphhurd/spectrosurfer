@@ -205,3 +205,31 @@ def test_a_failed_lcmodel_fit_is_dropped_not_fatal(tmp_path, monkeypatch):
     fits = cal.run_calibration(setup, tmp_path, basis_path=tmp_path / "b.basis", sigma=1.0,
                                replicates=2, arms=[cal.Arm("x", kind)], workers=2)
     assert sorted(fits) == [("x", "voxel_b", r) for r in (-1, 0, 1)]
+
+
+def test_no_hsvd_skips_the_water_removal(monkeypatch):
+    """--no-hsvd: the drawn volume reaches the fit untouched."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from mrsi_pipeline.sim import calibration as cal
+
+    vol = np.ones((4, 4, 8), complex)
+    monkeypatch.setattr(cal, "draw_volume", lambda *a, **k: vol)
+    called = []
+    monkeypatch.setattr(cal, "hsvd_region", lambda v, *a, **k: called.append(1) or v * 0)
+    off = SimpleNamespace(hsvd=False, centre=2, dwell=2e-4)
+    assert cal._process(off, "mc_default", 0, 1.0) is vol and not called
+    on = SimpleNamespace(hsvd=True, centre=2, dwell=2e-4)
+    assert not cal._process(on, "mc_default", 0, 1.0).any() and called
+
+
+def test_cli_parses_no_hsvd():
+    from mrsi_pipeline.sim.cli import build_parser
+
+    a = build_parser().parse_args(["calibration", "--truth", "t.COORD", "--out-dir", "o",
+                                   "--no-hsvd"])
+    assert a.hsvd is False
+    b = build_parser().parse_args(["calibration", "--truth", "t.COORD", "--out-dir", "o"])
+    assert b.hsvd is True

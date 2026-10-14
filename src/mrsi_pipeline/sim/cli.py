@@ -204,6 +204,10 @@ def build_parser() -> argparse.ArgumentParser:
                           "water, and its measured noise covariance. Runs the real "
                           "coil stage (per-coil ECC, prewhitening); default arms "
                           "become the mc_* set. Implies --intravoxel-field.")
+    cal.add_argument("--no-hsvd", dest="hsvd", action="store_false",
+                     help="Skip the HSVD water removal before fitting (the residual "
+                          "water stays in), to isolate its effect. Pass --sigma from "
+                          "the HSVD run so the noise is the same.")
     cal.add_argument("--coil-freq-sd-hz", type=float, default=0.0, metavar="HZ",
                      help="Multi-coil: per-coil frequency disagreement beyond the "
                           "sensitivity weighting (half per channel, half smooth in "
@@ -486,7 +490,7 @@ def _calibration(args, truth, basis_path, basis, out) -> int:
                                 eddy_scale=args.eddy_scale, b0_sd_hz=args.b0_sd_hz,
                                 taper_ppm=args.taper_ppm,
                                 intravoxel_field=args.intravoxel_field or bool(mc),
-                                **mc)
+                                hsvd=args.hsvd, **mc)
         print(f"# phantom: {args.linewidth:g} ppm, water {setup.meta['water_ratio']:.1f}x, "
               f"eddy x{args.eddy_scale:g}, B0 SD {args.b0_sd_hz:g} Hz", file=sys.stderr)
         if args.noise_structure:

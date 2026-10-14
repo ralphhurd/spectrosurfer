@@ -141,9 +141,11 @@ def main() -> None:
     ap.add_argument("--sum", default="sum5x5", choices=["sum3x3", "sum5x5", "sum7x7"])
     ap.add_argument("--cell", default="t53_lw050_snr8",
                     help="A lock-down cell (with its _poly companion).")
+    ap.add_argument("--ylim", type=float, nargs=2, default=(-3.0, 4.0),
+                    help="Common vertical axis (mM) for every figure; beyond is clipped.")
     ap.add_argument("--run-dir", type=Path,
                     help="Any other calibration run instead of a lock-down cell; its "
-                         "name must end in lw050_snr8 or lw030_snr16.")
+                         "name must end in lw<ppm x 1000>_snr<N>.")
     ap.add_argument("--truth", type=Path, help="The run's truth .COORD (with --run-dir).")
     ap.add_argument("--tcr-mm", type=float, default=TCR_MM,
                     help="tCr anchor (mM) for the truth's region.")
@@ -186,12 +188,21 @@ def main() -> None:
                              bias_mM=round(float(e.mean()), 3),
                              sd_mM=round(float(e.std(ddof=1)), 3),
                              rmse_mM=round(float(np.sqrt((e ** 2).mean())), 3)))
-    stem = f"method_boxplot_{name}_{a.sum}"
+    # The run's parent folder too: nohsvd/t53_lw050_snr8 and lockdown's t53_lw050_snr8
+    # share a name and overwrote each other.
+    stem = f"method_boxplot_{a.run_dir.parent.name + '_' if a.run_dir else ''}{name}_{a.sum}"
     with (OUT / f"{stem}.csv").open("w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0])); w.writeheader(); w.writerows(rows)
 
-    cond = {"lw050_snr8": "0.05 ppm, centre-voxel S/N 8",
-            "lw030_snr16": "0.03 ppm, centre-voxel S/N 16"}[cond_key]
+    # The regional fit's own LCModel S/N (default recon), the number that matches
+    # in vivo (RH, 2026-10-13), rather than the center-voxel S/N the noise was set by.
+    run_dir = a.run_dir if a.run_dir else LOCK / a.cell
+    snr = next((float(r["snr"]) for r in csv.DictReader(
+        (run_dir / "calibration_summary.csv").open())
+        if r["arm"] == DEFAULT_ARM and r["estimator"] == a.sum
+        and r["metabolite"] == "NAA+NAAG"), float("nan"))
+    lw = int(cond_key.split("_")[0][2:]) / 1000
+    cond = f"{lw:.2f} ppm, regional-fit LCModel S/N {snr:.0f}"
     fig, axes = plt.subplots(2, 1, figsize=(15, 8.6))
     for ax, mets in zip(axes, (ROW1, ROW2)):
         ax.axhspan(-band, band, color="#e9ecef", zorder=0)
@@ -216,6 +227,7 @@ def main() -> None:
         ax.set_xticklabels([f"{m}\n{T[m]:.2f}" for m in mets], fontsize=8.5)
         ax.set_xlim(-0.6, len(mets) - 0.4)
         ax.set_ylabel("estimate − truth (mM)")
+        ax.set_ylim(*a.ylim)
         ax.spines[["top", "right"]].set_visible(False)
         ax.grid(axis="y", color="#dee2e6", lw=0.6, zorder=0)
     axes[1].set_xlabel("metabolite, with true concentration (mM) — blue: sums; "
@@ -237,7 +249,9 @@ def main() -> None:
              "best coil-combination variant by the lock-down score (mean |bias| over "
              "NAA+NAAG, GPC+Pch, MYO, Glu; 2 truths × 2 conditions), plus the ZF-ECC "
              "default (per-coil ECC on). Gly+MYO is summed per draw. Undefined fits kept "
-             "at the reported concentration.", fontsize=7.5, color="#5c6773", wrap=True, va="bottom")
+             "at the reported concentration. Axis fixed at "
+             f"{a.ylim[0]:g} to {a.ylim[1]:g} mM for every figure; anything beyond is "
+             "clipped.", fontsize=7.5, color="#5c6773", wrap=True, va="bottom")
     fig.tight_layout(rect=(0, 0.035, 1, 0.925))
     fig.savefig(OUT / f"{stem}.png", dpi=170)
     print(f"wrote {OUT / stem}.png and .csv; picks {pick}; band {band:.3f} mM")

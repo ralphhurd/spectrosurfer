@@ -75,6 +75,10 @@ CONFIGS = {
     # across space (order 4), each coil keeping its own frequency; post-ZF the same.
     "fermi_pcpoly4e": ["--ecc-reference", "poly_eddy", "--ecc-per-coil-reference", "poly_eddy",
                        "--ecc-poly-order", "4"],
+    # The simulation's best Coello-style variant (2026-10-13 method box plots):
+    # per-coil and post-ZF polynomial eddy terms at order 2.
+    "fermi_pcpoly2e": ["--ecc-reference", "poly_eddy", "--ecc-per-coil-reference", "poly_eddy",
+                       "--ecc-poly-order", "2"],
     # The same with the frequency smoothed too.
     "fermi_pcpoly4": ["--ecc-reference", "poly", "--ecc-per-coil-reference", "poly",
                       "--ecc-poly-order", "4"],
