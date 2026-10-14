@@ -10,8 +10,9 @@ re-litigated without new data** — several were expensive to establish and one
 Start in plan mode. Ask about functional requirements; use judgement on
 implementation details.
 
-**Open work (2026-09-24):** `--ecc-reference smooth` and joint-fit HSVD
-(`--remove-water`) are now the recon DEFAULTS, pending the LCModel comparison —
+**Open work (2026-09-24; HSVD updated 2026-10-13):** `--ecc-reference smooth` is
+the recon DEFAULT; joint-fit HSVD (`--remove-water`) was the default 2026-09-24 to
+10-13 and is now OFF by default (simulation + V2-V8 test-retest, see the changelog) —
 read
 [`docs/session-notes/2026-09-23-ecc-reference-and-hsvd.md`](docs/session-notes/2026-09-23-ecc-reference-and-hsvd.md)
 before touching `recon/ecc.py` or `recon/water_removal.py`.

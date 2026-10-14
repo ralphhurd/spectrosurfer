@@ -48,26 +48,27 @@ def test_defaults_match_the_measured_recommendation(qtbot):
     assert s["ecc"] is False
     assert s["prewhiten"] is False
 
-    # HSVD residual-water removal (joint fit) and the smooth ECC reference are
-    # ON by default since 2026-09-24.
-    assert s["remove_water"] is True
+    # The smooth ECC reference is the default since 2026-09-24; HSVD residual-water
+    # removal is OFF by default since 2026-10-13.
+    assert s["remove_water"] is False
     assert s["ecc_reference"] == "smooth"
 
 
 def test_remove_water_flag_speaks_both_ways(qtbot):
-    """Default ON in the CLI, so the grid argv must carry the NEGATIVE flag when
-    the box is unchecked; the single-voxel argv (whose CLI default is off) carries
-    --remove-water only when the box is set."""
+    """The grid argv always carries an explicit flag, so a run never depends on
+    the CLI default; the single-voxel argv (CLI default off) carries
+    --remove-water only when the box is set. Unchecked by default (2026-10-13)."""
     tab = ReconTab()
     qtbot.addWidget(tab)
 
-    assert "--remove-water" in tab.build_argv()
-    assert "--remove-water" in tab.build_svs_argv()
-
-    tab.remove_water_check.setChecked(False)
     assert "--no-remove-water" in tab.build_argv()
     assert "--remove-water" not in tab.build_argv()
     assert "--remove-water" not in tab.build_svs_argv()
+
+    tab.remove_water_check.setChecked(True)
+    assert "--remove-water" in tab.build_argv()
+    assert "--no-remove-water" not in tab.build_argv()
+    assert "--remove-water" in tab.build_svs_argv()
 
 
 def test_workers_defaults_to_the_core_count(qtbot):

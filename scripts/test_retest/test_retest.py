@@ -79,6 +79,9 @@ CONFIGS = {
     # per-coil and post-ZF polynomial eddy terms at order 2.
     "fermi_pcpoly2e": ["--ecc-reference", "poly_eddy", "--ecc-per-coil-reference", "poly_eddy",
                        "--ecc-poly-order", "2"],
+    # The default without HSVD water removal (RH, 2026-10-13: the simulation found
+    # HSVD on noisy data leaves a broad negative tail; is the default better off?).
+    "fermi_pcon_nohsvd": ["--no-remove-water"],
     # The same with the frequency smoothed too.
     "fermi_pcpoly4": ["--ecc-reference", "poly", "--ecc-per-coil-reference", "poly",
                       "--ecc-poly-order", "4"],

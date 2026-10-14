@@ -487,13 +487,15 @@ class ReconTab(QWidget):
         form.addRow(self.prewhiten_check)
 
         self.remove_water_check = QCheckBox("Remove residual water (HSVD)")
-        self.remove_water_check.setChecked(True)
+        self.remove_water_check.setChecked(False)
         self.remove_water_check.setToolTip(
             "HSVD residual-water removal: model the water and subtract its full "
             "complex lineshape (absorptive base + dispersive wing) before fitting. "
-            "ON by default since 2026-09-24; uncheck to reproduce earlier runs "
-            "(passes --no-remove-water). Applies to the single-voxel path too "
-            "(after PWS).\n\n"
+            "OFF by default since 2026-10-13: on noisy data it removes a broad "
+            "negative tail with the water, and with it off GABA test-retest "
+            "precision improved 13 % with no loss elsewhere. Check to reproduce "
+            "the 2026-09-24 to 10-13 runs (passes --remove-water). Applies to the "
+            "single-voxel path too (after PWS).\n\n"
             "The water amplitudes are fitted jointly with every other HSVD "
             "component (since 2026-09-23), so real signal near the water -- "
             "NAA at 4.38 ppm -- is no longer subtracted with it. The older "
@@ -983,9 +985,9 @@ class ReconTab(QWidget):
             argv.append("--no-ecc-per-coil")
         if settings.get("ecc_lipid"):
             argv += ["--ecc-lipid-limit", str(settings["ecc_lipid_ratio"])]
-        # Default ON in the CLI, so the box must speak both ways: unchecked has
-        # to pass the negative flag or it would silently mean "on".
-        argv.append("--remove-water" if settings.get("remove_water", True)
+        # The box speaks both ways, so a run never depends on the CLI default
+        # (off since 2026-10-13; on 2026-09-24 to 10-13).
+        argv.append("--remove-water" if settings.get("remove_water", False)
                     else "--no-remove-water")
         argv += ["--ecc-extrapolation", settings["ecc_extrapolation"],
                  "--ecc-reference", settings.get("ecc_reference", "brick"),
@@ -1044,7 +1046,7 @@ class ReconTab(QWidget):
             argv += ["--basis", self.basis_edit.text().strip()]
         if self.svs_ecc_check.isChecked():
             argv.append("--ecc-per-frame")
-        # HSVD water removal box is shared with the grid path (checked by default).
+        # HSVD water removal box is shared with the grid path (unchecked by default).
         if self.remove_water_check.isChecked():
             argv.append("--remove-water")
         argv += self._quality_gate_argv(self.gates())

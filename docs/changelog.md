@@ -5,6 +5,37 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-10-13
+
+⚠️ **Re-baselines MRSI numbers.** HSVD residual-water removal (`--remove-water`)
+is now **off by default** for the MRSI recon and the GUI (the single-voxel path
+was already off). `--remove-water` / the Recon tab box reproduces the
+2026-09-24 to 10-13 runs.
+
+- **Why (RH, 2026-10-13):**
+  - Simulation: fitted on noisy data, HSVD removes a broad negative tail with
+    the water (about −4 % of the NAA peak at 4.1–4.3 ppm at 0.05 ppm, −9 % at
+    0.03 ppm, −1 % at 1 ppm; absent before HSVD). With it off, GABA bias fell
+    about 40 % at 0.05 ppm and Gln/Glx and GSH bias fell slightly; PE moved
+    0.1–0.2 mM more negative; precision was unchanged.
+  - V2–V8 cortical test-retest (`fermi_pcon_nohsvd`): GABA within-subject SD
+    0.87× default [0.83, 0.95] (V3–V8 0.86× [0.82, 0.93]). GSH 1.12×
+    [0.99, 1.24] (n.s.; RH: acceptable, below the GABA-editing penalty without
+    its T2 weighting and low S/N). Everything else ≈ 1. SVS agreement unchanged.
+- **Simulation:** `mrsi-bias calibration --no-hsvd`; `--composite-from COORD`
+  (one metabolite set, another fit's spline + MM + lipid); a failed LCModel fit
+  is dropped, not fatal. The sim's own default is still HSVD on, to stay
+  comparable with the lock-down runs; pass `--no-hsvd` to match the new recon
+  default.
+- **Figures:** `scripts/multicoil/method_boxplot.py` (bias and precision in mM
+  by method, every metabolite, common −3 to 4 mM axis, regional-fit LCModel
+  S/N), `scripts/multicoil/truth_spectra.py` (`--matched`, `--no-hsvd`),
+  `scripts/test_retest/retest_figure.py`.
+- **Test-retest:** `scripts/test_retest/extended.py` scores any metabolite
+  (GABA, GSH, Glu+Gln, …) from the full tables; configs `fermi_pcpoly2e`
+  (Coello order-2 eddy-only: test-retest SD 1.43× [1.19, 1.65], rejected) and
+  `fermi_pcon_nohsvd`; a subcortical pair set (`TEST_RETEST_SET=subcortical`).
+
 ## Unreleased — 2026-10-12
 
 - **`mrsi-web --device {cpu,cuda,auto}`** (default cpu, unchanged): the

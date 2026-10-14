@@ -236,13 +236,16 @@ def build_parser() -> argparse.ArgumentParser:
                          "was not T1/B1-insensitive; expect its numbers to "
                          "differ from any SAGE comparison.")
     rc.add_argument("--remove-water", dest="remove_water",
-                    action=argparse.BooleanOptionalAction, default=True,
+                    action=argparse.BooleanOptionalAction, default=False,
                     help="Model the residual water by HSVD and subtract its full "
                          "complex lineshape (absorptive base + dispersive wing) "
-                         "before fitting. ON by default since 2026-09-24, with the "
-                         "joint amplitude fit (--water-fit), which no longer "
-                         "over-subtracts near the water. --no-remove-water "
-                         "reproduces earlier runs.")
+                         "before fitting, with the joint amplitude fit "
+                         "(--water-fit). OFF by default since 2026-10-13 (RH): "
+                         "fitted on noisy data HSVD removes a broad negative tail "
+                         "with the water (simulation), and on V2-V8 test-retest "
+                         "turning it off improved GABA precision 13 %% with no "
+                         "loss elsewhere and unchanged SVS agreement. "
+                         "--remove-water reproduces the 2026-09-24 to 10-13 runs.")
     rc.add_argument("--water-fit", default=WATER_DEFAULT_FIT,
                     choices=("joint", "kept"),
                     help="How HSVD estimates the water amplitudes. 'joint' "
