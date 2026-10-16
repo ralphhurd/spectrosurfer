@@ -50,16 +50,18 @@ class SessionSpec:
     eddy_scale: float = 1.0
     coil_freq_sd_hz: float = 0.25
     suppression: str = "default"      # multicoil.SUPPRESSION key
+    background_scale: float = 1.0     # x the non-metabolite composite
     oversample: int = 4
     slab_samples: int = 5             # through-slab samples per fine cell
     inplane_samples: int = 3          # per axis, per fine cell
 
 
-def to_ground_truth(t: TissueTruth) -> GroundTruth:
-    """A tissue truth as a phantom truth, its composite continued past the edges."""
+def to_ground_truth(t: TissueTruth, background_scale: float = 1.0) -> GroundTruth:
+    """A tissue truth as a phantom truth, its composite (x ``background_scale``)
+    continued past the window edges."""
     return extend_composite(GroundTruth(ppm=np.asarray(t.ppm), amplitudes=dict(t.mM),
                                         unit_curves=dict(t.unit_curves),
-                                        composite=np.asarray(t.composite)))
+                                        composite=np.asarray(t.composite) * background_scale))
 
 
 def fine_points(geom, factor: int, spec: SessionSpec) -> np.ndarray:

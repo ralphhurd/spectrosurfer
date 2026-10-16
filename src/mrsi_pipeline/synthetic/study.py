@@ -1,27 +1,42 @@
-"""``mrsi-synth-study``: write a synthetic session in the standard study layout.
+"""``mrsi-synth-study``: write a synthetic study in the standard study layout.
 
-One session is a T1 (the placed MNI152 template as DICOM) and a 32-coil cortical
+A session is a T1 (the placed MNI152 template as DICOM) and a 32-coil cortical
 MRSI P-file on an allowlist-rebuilt header, in the layout ``mrsi-segment`` and
-``mrsi-recon`` read::
+``mrsi-recon`` read; the truth sits beside the sessions, never inside them::
 
-    <out>/<session>/9901_2_1.dicom/        T1w 1mm, synthetic DICOM
-    <out>/<session>/9901_8_1_pfile.7/P00001.7
-    <out>/<session>/session_manifest.json  every knob, the truths, the fractions
+    <study>/V01S1/9901_2_1.dicom/          T1w 1mm, synthetic DICOM
+    <study>/V01S1/9901_8_1_pfile.7/P00001.7
+    <study>/V01S1/session_manifest.json    every knob, the truths, the fractions
+    <study>/truth/V01S1_labels.nii.gz      the phantom's own labels, placed
+    <study>/study_manifest.json            pairs, variation, S/N calibration
 
-Every output is byte-scanned for the template's identifiers before the command
-returns (:mod:`.phi`); a hit deletes nothing but fails the build loudly.
+Subcommands:
+
+* ``session`` -- one session.
+* ``retest`` -- N subjects x 2 sessions. Subjects differ by placement; the two
+  sessions of a subject by repositioning (``--rx-sd-mm/--rx-sd-deg``), shim
+  realisation and noise, and optionally by linewidth, S/N or background
+  (``--fwhm-retest``, ``--snr-retest``, ``--background-retest``), so a
+  test-retest difference can be decomposed by cause. ``--snr`` sets the noise
+  from a target regional LCModel S/N by pilot recon (:func:`calibrate_sigma`).
+* ``process`` -- segment (the phantom's labels: identity mode; or FastSurfer on
+  the T1 with ``--fastsurfer``: independent mode) and reconstruct every session.
+
+Every output is byte-scanned for the template's identifiers (:mod:`.phi`).
 """
 from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
-from dataclasses import fields
+from dataclasses import asdict, fields, replace
 from pathlib import Path
 
 import numpy as np
 
 from . import phi
+from .anatomy import rigid_offset
 from .dicom import write_series
 from .labels import classify, flagged_present
 from .mrsi import SessionSpec, fine_points, session_kspace, tissue_fractions, to_ground_truth
@@ -76,71 +91,272 @@ def _labels_and_mask():
     return labels.astype(np.int32), lab_aff, out.reshape(labels.shape)
 
 
+def _date(index: int) -> str:
+    """Synthetic scan dates, one week apart in session order."""
+    from datetime import date, timedelta
+    return (date(2026, 1, 1) + timedelta(weeks=index)).strftime("%Y%m%d")
+
+
 def build_session(out: Path, session: str, template: Path, spec: SessionSpec, *,
-                  basis_path: Path | None = None, placement: np.ndarray | None = None,
-                  offset: np.ndarray | None = None, date: str = "20260101",
-                  time: str = "090000", coil_cache: Path | None = None) -> Path:
-    """Write one session; returns its directory."""
+                  basis_path: Path | None = None, offset: np.ndarray | None = None,
+                  date: str = "20260101", time: str = "090000",
+                  coil_cache: Path | None = None) -> Path:
+    """Write one session (and its truth labels); returns its directory."""
+    import nibabel as nib
+
+    from ..imaging.pfile import read_mrsi_geometry
     from ..recon.cli import _default_basis
     from ..sim.basis import read_basis
-    from ..imaging.pfile import read_mrsi_geometry
 
-    root = Path(out) / session
+    out = Path(out)
+    root = out / session
     root.mkdir(parents=True, exist_ok=True)
-    move = np.load(PLACEMENT) if placement is None else placement
+    move = np.load(PLACEMENT)
     if offset is not None:
         move = offset @ move
     gm_t, wm_t = load_truths()
     labels, lab_aff, mask = _labels_and_mask()
     classes = classify(labels, mask)
     geom = read_mrsi_geometry(template)
-    pts = fine_points(geom, spec.oversample, spec)
-    fractions = tissue_fractions(classes, move @ lab_aff, pts)
+    fractions = tissue_fractions(classes, move @ lab_aff, fine_points(geom, spec.oversample, spec))
 
     basis_path = Path(basis_path or _default_basis()).expanduser()
-    k, meta = session_kspace(template, to_ground_truth(gm_t), to_ground_truth(wm_t),
-                             fractions, spec, basis=read_basis(basis_path),
-                             coil_cache=coil_cache)
+    k, meta = session_kspace(template, to_ground_truth(gm_t, spec.background_scale),
+                             to_ground_truth(wm_t, spec.background_scale), fractions, spec,
+                             basis=read_basis(basis_path), coil_cache=coil_cache)
     pfile = write_session_pfile(template, root / f"{EXAM}_{MRSI_SERIES}_1_pfile.7" / "P00001.7",
                                 k, exam=EXAM, series=MRSI_SERIES, date=date, time=time)
-
     t1, t1_aff = _load_nifti(MNI_T1)
     write_series(t1, move @ t1_aff, root / f"{EXAM}_{T1_SERIES}_1.dicom",
                  series_number=T1_SERIES, study_key=f"synthetic/{session}",
                  study_date=date, study_time=time)
 
-    np.savez_compressed(root / "fine_fractions.npz", **fractions)
+    truth = out / "truth"
+    truth.mkdir(exist_ok=True)
+    nib.save(nib.Nifti1Image(labels, move @ lab_aff), str(truth / f"{session}_labels.nii.gz"))
+    np.savez_compressed(truth / f"{session}_fine_fractions.npz", **fractions)
     manifest = dict(
         session=session, template_role="acquisition parameters only (allowlist header)",
-        placement=move.tolist(), basis=basis_path.name,
+        template_session=TEMPLATE_SESSION, placement=move.tolist(), basis=basis_path.name,
         regions=REGIONS, gm_wm_tcr=tissue_tcr_check(gm_t, wm_t),
         clipped=sorted(set(gm_t.clipped)), flagged_labels=flagged_present(labels),
         gm_mM=gm_t.mM, wm_mM=wm_t.mM, **meta)
     (root / "session_manifest.json").write_text(json.dumps(manifest, indent=1))
 
-    hits = phi.scan([p for p in root.rglob("*") if p.is_file()],
-                    phi.template_identifiers(template))
+    files = [p for d in (root, truth) for p in d.rglob("*") if p.is_file()]
+    hits = phi.scan(files, phi.template_identifiers(template))
     if hits:
         raise RuntimeError("template identifiers found in the output: "
                            + ", ".join(f"{p.name}:{n!r}" for p, n in hits[:5]))
-    print(f"{session}: {pfile.relative_to(out)}  (PHI scan clean)")
+    print(f"{session}: {pfile.relative_to(out)}  (PHI scan clean)", flush=True)
     return root
+
+
+# --- processing ----------------------------------------------------------------
+
+def process_session(study: Path, session: str, out: Path, *, recon_args=(),
+                    fastsurfer: bool = False, workers: int | None = None) -> Path:
+    """Segment and reconstruct one session into ``out``; returns its regional CSV."""
+    from ..cli.segment import main as segment
+    from ..recon.cli import main as recon
+
+    data = Path(study) / session
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    common = ["--data-dir", str(data), "--scan-id", session, "--out-dir", str(out)]
+    seg = common + ["--quiet", "--no-panel-e"]
+    if not fastsurfer:
+        seg += ["--labels", str(Path(study) / "truth" / f"{session}_labels.nii.gz")]
+    if segment(seg):
+        raise RuntimeError(f"{session}: mrsi-segment failed")
+    extra = list(recon_args) + (["--workers", str(workers)] if workers else [])
+    if recon(common + extra):
+        raise RuntimeError(f"{session}: mrsi-recon failed")
+    return out / f"{session}_regional_results_all.csv"
+
+
+def regional_snr(csv_path: Path, roi: str) -> float:
+    import csv
+    for r in csv.DictReader(open(csv_path)):
+        if r["structure"] == roi and r["metabolite"] == "NAA+NAAG":
+            return float(r["snr_af"])
+    raise KeyError(f"{roi} not in {csv_path}")
+
+
+def calibrate_sigma(work: Path, template: Path, spec: SessionSpec, target: float, *,
+                    roi: str = "acc", recon_args=(), rounds: int = 2, **kw) -> dict:
+    """Noise ``sigma_rel`` giving regional LCModel S/N ``target`` in ``roi``.
+
+    LCModel's S/N is close to, but not exactly, inverse in the noise (the
+    residual carries misfit too), so: a pilot at ``spec.sigma_rel``, a step by
+    the ratio, then secant steps on 1/S/N against sigma.
+    """
+    work = Path(work)
+    trail = []
+    sigma = spec.sigma_rel
+    for i in range(rounds + 1):
+        name = f"PILOT{i}"
+        build_session(work / "study", name, template, replace(spec, sigma_rel=sigma), **kw)
+        snr = regional_snr(process_session(work / "study", name, work / "out",
+                                           recon_args=recon_args), roi)
+        trail.append(dict(sigma_rel=sigma, snr=snr))
+        print(f"# S/N pilot {i}: sigma_rel {sigma:.5f} -> {roi} S/N {snr:g} "
+              f"(target {target:g})", flush=True)
+        if i == rounds or abs(snr - target) <= 0.03 * target:
+            break
+        if len(trail) < 2:
+            sigma = sigma * snr / target
+        else:
+            (s0, n0), (s1, n1) = [(t["sigma_rel"], 1 / t["snr"]) for t in trail[-2:]]
+            slope = (n1 - n0) / (s1 - s0) if s1 != s0 else n1 / s1
+            sigma = s1 + (1 / target - n1) / slope
+    best = min(trail, key=lambda t: abs(t["snr"] - target))
+    return dict(target=target, roi=roi, sigma_rel=best["sigma_rel"], achieved=best["snr"],
+                trail=trail)
+
+
+# --- test-retest ---------------------------------------------------------------
+
+def retest_plan(n: int, base: SessionSpec, *, seed: int = 2026, subject_sd_mm: float = 2.0,
+                subject_sd_deg: float = 2.0, rx_sd_mm: float = 2.0, rx_sd_deg: float = 1.5,
+                vary_shim: bool = True, fwhm_retest: float | None = None,
+                snr_ratio_retest: float | None = None,
+                background_retest: float | None = None) -> list[dict]:
+    """Per-session specs and rigid offsets (6 parameters each) for N x 2 sessions."""
+    rng = np.random.default_rng(seed)
+    plan = []
+    for v in range(1, n + 1):
+        subj = dict(shift_mm=rng.normal(0, subject_sd_mm, 3).tolist(),
+                    rot_deg=rng.normal(0, subject_sd_deg, 3).tolist())
+        for s in (1, 2):
+            rx = dict(shift_mm=rng.normal(0, rx_sd_mm, 3).tolist(),
+                      rot_deg=rng.normal(0, rx_sd_deg, 3).tolist())
+            spec = replace(base, seed=1000 * v + s,
+                           shim_seed=(100 * v + s) if vary_shim else base.shim_seed)
+            if s == 2:
+                if fwhm_retest:
+                    spec = replace(spec, linewidth_ppm=fwhm_retest)
+                if snr_ratio_retest:
+                    spec = replace(spec, sigma_rel=spec.sigma_rel / snr_ratio_retest)
+                if background_retest is not None:
+                    spec = replace(spec, background_scale=background_retest)
+            plan.append(dict(session=f"V{v:02d}S{s}", subject=f"V{v:02d}", visit=s,
+                             subject_offset=subj, rx_offset=rx, spec=asdict(spec)))
+    return plan
+
+
+def _offset(entry: dict, centre) -> np.ndarray:
+    a, b = entry["subject_offset"], entry["rx_offset"]
+    return (rigid_offset(b["shift_mm"], b["rot_deg"], centre)
+            @ rigid_offset(a["shift_mm"], a["rot_deg"], centre))
+
+
+def build_retest(out: Path, template: Path, n: int, base: SessionSpec, *, snr: float | None,
+                 snr_roi: str = "acc", recon_args=(), coil_cache=None, basis_path=None,
+                 **plan_kw) -> dict:
+    from ..imaging.pfile import read_mrsi_geometry
+
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    calibration = None
+    if snr:
+        work = out.parent / f"{out.name}_snr_pilot"
+        calibration = calibrate_sigma(work, template, base, snr, roi=snr_roi,
+                                      recon_args=recon_args, coil_cache=coil_cache,
+                                      basis_path=basis_path)
+        base = replace(base, sigma_rel=calibration["sigma_rel"])
+        shutil.rmtree(work, ignore_errors=True)
+    centre = read_mrsi_geometry(template).center
+    plan = retest_plan(n, base, **plan_kw)
+    for i, e in enumerate(plan):
+        build_session(out, e["session"], template, SessionSpec(**e["spec"]),
+                      offset=_offset(e, centre), date=_date(i), coil_cache=coil_cache,
+                      basis_path=basis_path)
+    manifest = dict(kind="synthetic cortical MRSI test-retest", n_subjects=n,
+                    template_session=TEMPLATE_SESSION, base_spec=asdict(base),
+                    variation=plan_kw, snr_calibration=calibration,
+                    recon_args_for_calibration=list(recon_args), sessions=plan)
+    (out / "study_manifest.json").write_text(json.dumps(manifest, indent=1))
+    return manifest
+
+
+# --- CLI -----------------------------------------------------------------------
+
+def _spec_args(p: argparse.ArgumentParser) -> None:
+    g = p.add_argument_group("session knobs")
+    for f in fields(SessionSpec):
+        g.add_argument("--" + f.name.replace("_", "-"), type=type(f.default), default=f.default)
+
+
+def _spec(a) -> SessionSpec:
+    return SessionSpec(**{f.name: getattr(a, f.name) for f in fields(SessionSpec)})
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="mrsi-synth-study", description=__doc__.split("\n")[0])
-    p.add_argument("out", type=Path)
-    p.add_argument("--template", type=Path, required=True,
-                   help="a real cortical MRSI P-file (acquisition parameters, coils, Ψ)")
-    p.add_argument("--session", default="V01S1")
-    p.add_argument("--basis", type=Path)
-    p.add_argument("--coil-cache", type=Path)
-    for f in fields(SessionSpec):
-        p.add_argument("--" + f.name.replace("_", "-"), type=type(f.default), default=f.default)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def common(q):
+        q.add_argument("out", type=Path, help="study directory")
+        q.add_argument("--template", type=Path, required=True,
+                       help="a real cortical MRSI P-file (acquisition parameters, coils, Ψ)")
+        q.add_argument("--basis", type=Path)
+        q.add_argument("--coil-cache", type=Path)
+        _spec_args(q)
+
+    s = sub.add_parser("session", help="one session")
+    common(s)
+    s.add_argument("--session", default="V01S1")
+
+    r = sub.add_parser("retest", help="N subjects x 2 sessions")
+    common(r)
+    r.add_argument("--subjects", type=int, default=8)
+    r.add_argument("--snr", type=float, help="target regional LCModel S/N (sets --sigma-rel)")
+    r.add_argument("--snr-roi", default="acc")
+    r.add_argument("--recon-args", default="--no-ecc-per-coil",
+                   help="mrsi-recon arguments for the S/N pilot (quoted string)")
+    r.add_argument("--plan-seed", type=int, default=2026)
+    r.add_argument("--subject-sd-mm", type=float, default=2.0)
+    r.add_argument("--subject-sd-deg", type=float, default=2.0)
+    r.add_argument("--rx-sd-mm", type=float, default=2.0)
+    r.add_argument("--rx-sd-deg", type=float, default=1.5)
+    r.add_argument("--same-shim", action="store_true", help="one shim realisation for all")
+    r.add_argument("--fwhm-retest", type=float, help="session-2 metabolite linewidth, ppm")
+    r.add_argument("--snr-retest", type=float,
+                   help="session-2 S/N as a fraction of session 1 (e.g. 0.5)")
+    r.add_argument("--background-retest", type=float, help="session-2 background scale")
+
+    q = sub.add_parser("process", help="segment and reconstruct every session")
+    q.add_argument("study", type=Path)
+    q.add_argument("out", type=Path, help="output directory (mrsi-recon --out-dir)")
+    q.add_argument("--recon-args", default="--no-ecc-per-coil")
+    q.add_argument("--fastsurfer", action="store_true",
+                   help="segment the T1 with FastSurfer (independent mode) instead of "
+                        "using the phantom's own labels (identity mode)")
+    q.add_argument("--workers", type=int)
+
     a = p.parse_args(argv)
-    spec = SessionSpec(**{f.name: getattr(a, f.name) for f in fields(SessionSpec)})
-    build_session(a.out.expanduser(), a.session, a.template.expanduser(), spec,
-                  basis_path=a.basis, coil_cache=a.coil_cache)
+    if a.cmd == "session":
+        build_session(a.out.expanduser(), a.session, a.template.expanduser(), _spec(a),
+                      basis_path=a.basis, coil_cache=a.coil_cache)
+    elif a.cmd == "retest":
+        build_retest(a.out.expanduser(), a.template.expanduser(), a.subjects, _spec(a),
+                     snr=a.snr, snr_roi=a.snr_roi, recon_args=a.recon_args.split(),
+                     coil_cache=a.coil_cache, basis_path=a.basis, seed=a.plan_seed,
+                     subject_sd_mm=a.subject_sd_mm, subject_sd_deg=a.subject_sd_deg,
+                     rx_sd_mm=a.rx_sd_mm, rx_sd_deg=a.rx_sd_deg, vary_shim=not a.same_shim,
+                     fwhm_retest=a.fwhm_retest, snr_ratio_retest=a.snr_retest,
+                     background_retest=a.background_retest)
+    else:
+        study = a.study.expanduser()
+        sessions = sorted(d.name for d in study.iterdir() if (d / "session_manifest.json").exists())
+        for name in sessions:
+            if (a.out.expanduser() / f"{name}_regional_results_all.csv").exists():
+                print(f"{name}: done", flush=True)
+                continue
+            process_session(study, name, a.out.expanduser(), recon_args=a.recon_args.split(),
+                            fastsurfer=a.fastsurfer, workers=a.workers)
+            print(f"{name}: processed", flush=True)
     return 0
 
 

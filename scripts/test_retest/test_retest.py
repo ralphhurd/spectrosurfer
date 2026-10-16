@@ -55,6 +55,17 @@ SUBCORTICAL_PAIRS = {
 if os.environ.get("TEST_RETEST_SET", "cortical") == "subcortical":
     PAIRS = dict(SUBCORTICAL_PAIRS)
     WORK = WORK / "subcortical"
+#: TEST_RETEST_SET=synthetic with SYNTH_STUDY=<a mrsi-synth-study retest dir>:
+#: the same settings comparison on the synthetic study's pairs, where the truth
+#: is known (score each config's output with mrsi-synth-score).
+SYNTH_STUDY = None
+if os.environ.get("TEST_RETEST_SET") == "synthetic":
+    SYNTH_STUDY = Path(os.environ["SYNTH_STUDY"]).expanduser()
+    _by = {}
+    for _e in json.loads((SYNTH_STUDY / "study_manifest.json").read_text())["sessions"]:
+        _by.setdefault(_e["subject"], {})[_e["visit"]] = _e["session"]
+    PAIRS = {v: (s[1], s[2]) for v, s in _by.items()}
+    WORK = WORK / f"synthetic_{SYNTH_STUDY.name}"
 #: Volunteers to leave out, e.g. TEST_RETEST_EXCLUDE=V2: V2's two sessions
 #: (testcsi27, testcsi34_9) have poor prescriptions with heavy out-of-band
 #: lipid, and their ACC voxel sets differ between recons (RH, 2026-10-10).
@@ -103,6 +114,16 @@ def run(configs) -> None:
                                           staged_mrsi_pfiles)
     from mrsi_pipeline.recon.cli import main as recon
 
+    if SYNTH_STUDY is not None:
+        from mrsi_pipeline.synthetic.study import process_session
+        for scan in [s for pair in PAIRS.values() for s in pair]:
+            for cfg in configs:
+                if (WORK / cfg / f"{scan}_regional_results.csv").exists():
+                    continue
+                process_session(SYNTH_STUDY, scan, WORK / cfg, recon_args=CONFIGS[cfg],
+                                workers=18)
+                print(f"=== {scan} {cfg} done", flush=True)
+        return
     for scan in [s for pair in PAIRS.values() for s in pair]:
         study = study_of(scan)
         _, staged, _ = resolve_data_dir(DATA_ROOT / study)
