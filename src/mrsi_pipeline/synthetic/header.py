@@ -1,0 +1,153 @@
+"""De-identified GE P-file headers: rebuilt from an allowlist, not scrubbed.
+
+A real P-file header carries subject information in named fields (patient name,
+ID, birth date, hospital, referring physician, UIDs, dates) and, in places the
+header definition does not name, operator text and other free-form bytes. A
+scrubber that blanks the PHI fields it knows about leaves whatever it does not
+know about. This module goes the other way:
+
+1. start from a buffer of zeros the size of the template header (everything up
+   to ``rhr_rdb_hdr_off_data``);
+2. copy in only :data:`ALLOWLIST` -- the fields SpectroSurfer reads to find the
+   data and its geometry, collected from the code (``recon/pfile_data``,
+   ``imaging/pfile``, ``svs/pfile``, ``imaging/discover``, ``io/sources``);
+3. set :data:`SYNTHETIC` identity fields to fixed, obviously synthetic values.
+
+Every other byte stays zero. :func:`check_rebuilt` asserts that, and
+``tests/test_synthetic_header.py`` checks that a recon of the template with its
+header rebuilt matches the original exactly -- i.e. nothing the recon needs was
+dropped.
+
+Field offsets come from spec2nii's ctypes header for the template's revision
+(:func:`mrsi_pipeline.imaging.pfile._read_header`).
+"""
+from __future__ import annotations
+
+import ctypes
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..imaging.pfile import _read_header
+
+#: The fields the code reads (layout, geometry, sequence, discovery). Anything
+#: not listed is zero in a rebuilt header.
+ALLOWLIST: tuple[str, ...] = (
+    # revision and data layout (recon/pfile_data.read_layout, svs/pfile.read_svs_layout)
+    "rhr_rh_rdbm_rev", "rhr_rdb_hdr_off_data", "rhr_rh_frame_size", "rhr_rh_da_yres",
+    "rhr_rh_nframes", "rhr_rh_point_size", "rhr_rh_raw_pass_size", "rhr_xcsi", "rhr_ycsi",
+    "rhr_rh_dab[0]_start_rcv", "rhr_rh_dab[0]_stop_rcv",
+    "rhr_spectral_width", "rhr_rh_user0", "rhr_rh_ps_mps_freq", "rhr_rh_user4",
+    # geometry and sequence (imaging/pfile.read_mrsi_geometry, svs)
+    "rhi_tlhc_R", "rhi_tlhc_A", "rhi_tlhc_S", "rhi_trhc_R", "rhi_trhc_A", "rhi_trhc_S",
+    "rhi_brhc_R", "rhi_brhc_A", "rhi_brhc_S", "rhi_ctr_R", "rhi_ctr_A", "rhi_ctr_S",
+    "rhi_user4", "rhi_user8", "rhi_user9", "rhi_user10", "rhi_user11", "rhi_user12",
+    "rhi_user13", "rhi_user20", "rhi_te", "rhi_tr", "rhi_psdname",
+    # series description: decides cortical vs subcortical (analysis/gates.acquisition_class)
+    "rhs_se_desc",
+)
+
+#: Identity fields set to fixed synthetic values (strings are NUL-padded).
+SYNTHETIC: dict[str, object] = {
+    "rhe_patname": "SYNTH^PHANTOM",
+    "rhe_patid": "SYNTH",
+    "rhe_hospname": "SpectroSurfer synthetic study",
+}
+
+
+@dataclass
+class Field:
+    name: str
+    offset: int
+    size: int
+
+
+def _fields(header) -> dict[str, Field]:
+    cls = type(header)
+    out = {}
+    for name, *_ in cls._fields_:
+        desc = getattr(cls, name)
+        out[name] = Field(name, desc.offset, desc.size)
+    return out
+
+
+def template_header(path: str | Path) -> tuple[bytes, object]:
+    """The raw header bytes (up to the data offset) and the parsed struct."""
+    hdr = _read_header(path)
+    n = int(hdr.rhr_rdb_hdr_off_data)
+    with open(path, "rb") as fh:
+        raw = fh.read(n)
+    if len(raw) != n:
+        raise ValueError(f"{path}: header shorter than its data offset ({len(raw)} < {n})")
+    return raw, hdr
+
+
+def _put(buf: bytearray, f: Field, value, header) -> None:
+    if isinstance(value, str):
+        data = value.encode("ascii")[: f.size - 1]
+        buf[f.offset:f.offset + f.size] = data + b"\x00" * (f.size - len(data))
+        return
+    # numeric: let ctypes pack it with the field's own type and endianness
+    tmp = type(header).from_buffer_copy(bytes(ctypes.sizeof(type(header))))
+    setattr(tmp, f.name, value)
+    if getattr(tmp, f.name) != value:              # ctypes wraps silently on overflow
+        raise ValueError(f"{f.name}={value!r} does not fit its {f.size}-byte field "
+                         f"(stored {getattr(tmp, f.name)!r})")
+    raw = bytes(tmp)
+    buf[f.offset:f.offset + f.size] = raw[f.offset:f.offset + f.size]
+
+
+def rebuild(template: str | Path, *, overrides: dict[str, object] | None = None,
+            keep: tuple[str, ...] = ALLOWLIST) -> bytes:
+    """A header for ``template``'s acquisition carrying none of its other bytes.
+
+    ``overrides`` sets fields after the copy (synthetic exam/series numbers,
+    dates, a series description); it may name any header field.
+    """
+    raw, hdr = template_header(template)
+    fields = _fields(hdr)
+    missing = [k for k in keep if k not in fields]
+    if missing:
+        raise KeyError(f"template header lacks allowlisted fields: {missing}")
+    buf = bytearray(len(raw))
+    for name in keep:
+        f = fields[name]
+        buf[f.offset:f.offset + f.size] = raw[f.offset:f.offset + f.size]
+    for name, value in {**SYNTHETIC, **(overrides or {})}.items():
+        if name not in fields:
+            raise KeyError(f"unknown header field {name!r}")
+        _put(buf, fields[name], value, hdr)
+    return bytes(buf)
+
+
+def allowed_spans(template: str | Path, extra: tuple[str, ...] = ()) -> list[tuple[int, int]]:
+    """Byte spans a rebuilt header may populate: allowlist + synthetic + ``extra``."""
+    _, hdr = template_header(template)
+    fields = _fields(hdr)
+    names = (*ALLOWLIST, *SYNTHETIC, *extra)
+    return sorted((fields[n].offset, fields[n].offset + fields[n].size) for n in names)
+
+
+def check_rebuilt(header: bytes, template: str | Path, extra: tuple[str, ...] = ()) -> None:
+    """Raise unless every byte outside the allowed spans is zero."""
+    spans = allowed_spans(template, extra)
+    allowed = bytearray(len(header))
+    for a, b in spans:
+        allowed[a:b] = b"\x01" * (b - a)
+    stray = [i for i, (v, ok) in enumerate(zip(header, allowed)) if v and not ok]
+    if stray:
+        raise ValueError(f"rebuilt header has {len(stray)} non-zero bytes outside the "
+                         f"allowlist (first at {stray[0]})")
+
+
+def write_rebuilt_copy(template: str | Path, out: str | Path, **kw) -> Path:
+    """The template P-file with its header rebuilt and its data block untouched
+    (the allowlist's bit-identity check: this must recon exactly as the original)."""
+    header = rebuild(template, **kw)
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(template, "rb") as src, open(out, "wb") as dst:
+        src.seek(len(header))
+        dst.write(header)
+        while chunk := src.read(1 << 22):
+            dst.write(chunk)
+    return out

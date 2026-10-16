@@ -271,3 +271,20 @@ def test_composite_from_refuses_a_donor_that_does_not_cover_the_window():
                         unit_curves={"NAA": np.ones_like(dppm)}, composite=np.ones_like(dppm))
     with pytest.raises(ValueError, match="donor covers"):
         composite_from(truth, donor)
+
+
+def test_extend_composite_keeps_the_window_and_decays_to_zero():
+    from mrsi_pipeline.sim.truth import extend_composite
+
+    ppm = np.linspace(4.3, 0.1, 300)
+    t = GroundTruth(ppm=ppm, amplitudes={"NAA": 2.0},
+                    unit_curves={"NAA": np.exp(-((ppm - 2.0) / 0.03) ** 2)},
+                    composite=0.2 + 0.1 * ppm)
+    e = extend_composite(t, 0.4)
+    inside = (e.ppm >= 0.1 - 1e-9) & (e.ppm <= 4.3 + 1e-9)
+    np.testing.assert_allclose(np.sort(e.ppm[inside]), np.sort(ppm))
+    order = np.argsort(ppm)
+    np.testing.assert_allclose(e.composite[inside], t.composite[order])
+    assert e.ppm.min() < 0.1 - 0.39 and e.ppm.max() > 4.3 + 0.39
+    assert abs(e.composite[0]) < 1e-3 and abs(e.composite[-1]) < 1e-3
+    assert not np.any(e.unit_curves["NAA"][~inside])

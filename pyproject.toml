@@ -7,6 +7,8 @@ name = "mrsi-lcmodel-pipeline"
 dynamic = ["version"]
 description = "Join tissue segmentation to LCModel metabolite fits into per-ROI metabolite summaries for MRSI."
 readme = "README.md"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 # Core stays headless-friendly: the CLIs need no GUI toolkit.
 dependencies = [
@@ -59,6 +61,7 @@ mrsi-svs = "mrsi_pipeline.svs.cli:main"
 mrsi-truth = "mrsi_pipeline.sim.build_truth:main"
 mrsi-bias = "mrsi_pipeline.sim.cli:main"
 mrsi-sim-pfile = "mrsi_pipeline.sim.sim_pfile:main"
+mrsi-synth-study = "mrsi_pipeline.synthetic.study:main"
 mrsi-wsupp = "mrsi_pipeline.wsupp.cli:main"
 mrsi-residual-water = "mrsi_pipeline.residual_water:main"
 mrsi-megre = "mrsi_pipeline.imaging.megre_cli:main"

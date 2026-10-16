@@ -162,6 +162,39 @@ def with_background(truth: "GroundTruth", background: np.ndarray, *,
                        composite=background, source=truth.source)
 
 
+#: Width (ppm) over which :func:`extend_composite` rolls the composite to zero.
+EXTEND_PPM = 0.4
+
+
+def extend_composite(truth: "GroundTruth", width: float = EXTEND_PPM) -> "GroundTruth":
+    """``truth`` with its composite continued past both window edges.
+
+    A ``.COORD`` exists only on the fitted window (4.3-0.1 ppm), and its
+    non-metabolite part is still large at the edges (~0.2 of the NAA peak at
+    4.3 ppm in ACC). Rebuilt as an FID, that step rings at both edges (RH,
+    2026-10-15: noiseless-fit residual 0.025 / 0.054 of peak, against 0.002 for
+    the metabolites alone). Here the composite continues past each edge with a
+    raised-cosine decay to zero over ``width`` ppm; window values are untouched
+    and the metabolite curves are zero outside. Any width >= 0.2 ppm gave the
+    same fit (scripts/ideal_ref).
+    """
+    ppm = np.asarray(truth.ppm, float)
+    d = float(np.median(np.abs(np.diff(ppm))))
+    n = max(int(round(width / d)), 1)
+    roll = 0.5 * (1 + np.cos(np.pi * np.arange(1, n + 1) / n))
+    order = np.argsort(ppm)
+    lo = ppm[order[0]] - d * np.arange(1, n + 1)[::-1]
+    hi = ppm[order[-1]] + d * np.arange(1, n + 1)
+    comp = np.asarray(truth.composite, float)[order]
+    new_ppm = np.concatenate([lo, ppm[order], hi])
+    new_comp = np.concatenate([(comp[0] * roll)[::-1], comp, comp[-1] * roll])
+    zeros = np.zeros(n)
+    curves = {k: np.concatenate([zeros, np.asarray(v, float)[order], zeros])
+              for k, v in truth.unit_curves.items()}
+    return GroundTruth(ppm=new_ppm, amplitudes=dict(truth.amplitudes), unit_curves=curves,
+                       composite=new_comp, source=truth.source)
+
+
 def composite_from(truth: "GroundTruth", donor: "GroundTruth") -> "GroundTruth":
     """``truth``'s metabolites with ``donor``'s non-metabolite composite.
 

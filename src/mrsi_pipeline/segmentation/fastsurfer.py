@@ -160,6 +160,28 @@ def find_python(home: Path) -> Path:
     return Path(sys.executable)
 
 
+def is_nifti(path: Path) -> bool:
+    return Path(path).is_file() and Path(path).name.endswith((".nii", ".nii.gz"))
+
+
+def stage_t1(t1: Path, out: Path) -> Path:
+    """The T1 FastSurfer reads: a DICOM series converted (:func:`write_t1_nifti`),
+    or a NIfTI file copied as is (the synthetic study's MNI152 T1, or any T1
+    already converted). The copy keeps the file's own affine untouched."""
+    t1 = Path(t1)
+    if is_nifti(t1):
+        import shutil
+
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if t1.name.endswith(".nii"):
+            import nibabel as nib
+            nib.save(nib.load(t1), out)
+        else:
+            shutil.copyfile(t1, out)
+        return out
+    return write_t1_nifti(t1, out)
+
+
 def write_t1_nifti(t1_dir: Path, out: Path) -> Path:
     """DICOM series -> NIfTI, using our own loader rather than ``dcm2niix``.
 
@@ -279,7 +301,8 @@ def segment(
     timeout: float = DEFAULT_TIMEOUT_S,
     progress=None,
 ) -> SegmentationResult:
-    """Segment ``t1_dir`` into ``out_dir/<scan_id>_seg``. Idempotent.
+    """Segment ``t1_dir`` (a DICOM series, or a ``.nii``/``.nii.gz`` file) into
+    ``out_dir/<scan_id>_seg``. Idempotent.
 
     ``progress`` is called as ``progress(fraction, stage)`` — the same shape the
     recon uses, so the GUI drives both with one bar.
@@ -306,7 +329,7 @@ def segment(
             f"segmentation module."
         )
 
-    nifti = write_t1_nifti(Path(t1_dir), sd / f"{scan_id}_T1.nii.gz")
+    nifti = stage_t1(Path(t1_dir), sd / f"{scan_id}_T1.nii.gz")
     cmd = [
         str(find_python(home)), str(predict),
         "--t1", str(nifti), "--sid", scan_id, "--sd", str(sd),

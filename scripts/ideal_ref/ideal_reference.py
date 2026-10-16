@@ -99,15 +99,25 @@ def key(text: str, name: str) -> str:
     return m.group(1).strip().strip("'") if m else ""
 
 
+#: Omitted from the truth fits (RH, 2026-10-16). With no macromolecule basis
+#: beyond LCModel's MM09-MM20, the wm75 fit used GSSG's 3.76-3.80 and 2.1-2.6 ppm
+#: lines to absorb unmodelled white-matter MM: 0.04-0.06 x tCr in 3 of 5 sessions
+#: (%SD 47-77) and 0.10 x tCr (0.86 mM) in the five-session average -- far above
+#: physiological brain GSSG. Omitted, the spline and MM terms take that signal and
+#: the truth carries none. The simulated fits keep the real control (GSSG in), so
+#: any GSSG they report is the fit's own artefact.
+TRUTH_OMIT = ("GSSG",)
+
+
 def edit(text: str, stem: Path, title: str, *, truth: bool) -> str:
-    """Point a regional control at ``stem``; for a truth fit drop CHCOMB/FCALIB
-    and write the .COORD, as the 2026-10-13 donor truths."""
+    """Point a regional control at ``stem``; for a truth fit drop CHCOMB/FCALIB,
+    omit :data:`TRUTH_OMIT`, and write the .COORD, as the 2026-10-13 donor truths."""
     out = []
     for line in text.splitlines():
         k = line.strip().split("=")[0].strip().upper()
         if truth and (k.startswith("CHCOMB") or k in ("NCOMBI", "FCALIB")):
             continue
-        if k in ("LCOORD", "FILCOO"):
+        if k in ("LCOORD", "FILCOO") or (truth and (k == "NOMIT" or k.startswith("CHOMIT"))):
             continue
         if k == "TITLE":
             line = f" TITLE='{title}'"
@@ -116,6 +126,9 @@ def edit(text: str, stem: Path, title: str, *, truth: bool) -> str:
                 line = f" {f}='{stem}.{ext}'"
         if k == "$END":
             out += [" LCOORD=9", f" FILCOO='{stem}.COORD'"]
+            if truth and TRUTH_OMIT:
+                out.append(f" NOMIT={len(TRUTH_OMIT)}")
+                out += [f" CHOMIT({i})='{m}'" for i, m in enumerate(TRUTH_OMIT, start=1)]
         out.append(line)
     return "\n".join(out) + "\n"
 
