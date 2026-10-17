@@ -52,6 +52,9 @@ class SessionSpec:
     suppression: str = "default"      # multicoil.SUPPRESSION key
     background_scale: float = 1.0     # x the non-metabolite composite
     same_chemistry: str = ""          # "gm" / "wm": both tissues get that truth (spill test)
+    water_scale: float = 1.0          # x tissue residual water (knock-out ladder)
+    csf_pool_scale: float = 1.0       # x the CSF water pool
+    displacement: int = 1             # chemical-shift displacement on (1) / off (0)
     oversample: int = 4
     slab_samples: int = 5             # through-slab samples per fine cell
     inplane_samples: int = 3          # per axis, per fine cell
@@ -128,7 +131,7 @@ def session_kspace(template: Path, gm: GroundTruth, wm: GroundTruth,
     common = dict(matrix=matrix, fov_mm=fov, box_mm=box, points=points, dwell=dwell,
                   hzppm=hzppm, metabolite_ppm=LOCALISATION_PPM, basis=basis,
                   target_ppm=spec.linewidth_ppm, b0_offsets=offsets, eddy_phase=eddy,
-                  oversample=f, taper_ppm=0.0)
+                  oversample=f, taper_ppm=0.0, displacement=bool(spec.displacement))
     gm_frac = fractions[CORTICAL_GM] + fractions[SUBCORTICAL_GM]
     wm_frac, csf_frac = fractions[WM], fractions[CSF]
     dose = SUPPRESSION[spec.suppression]
@@ -137,13 +140,13 @@ def session_kspace(template: Path, gm: GroundTruth, wm: GroundTruth,
     water_amp = WATER_RATIO * 1e6 / unit
     k = single = 0.0
     for truth, frac in ((gm, gm_frac), (wm, wm_frac)):
-        k = k + build_phantom(truth, water_amplitude=water_amp * dose["tissue"],
+        k = k + build_phantom(truth, water_amplitude=water_amp * dose["tissue"] * spec.water_scale,
                               tissue_fraction=frac, coil_sensitivity=sens,
                               coil_offsets_hz=per_coil, **common).kspace
         single = single + build_phantom(truth, tissue_fraction=frac, **common).kspace
     reference = float(np.abs(single).max())
     k = k + csf_pool_kspace(
-        csf_frac, water_amplitude=water_amp, share=dose["csf_share"], matrix=matrix,
+        csf_frac, water_amplitude=water_amp, share=dose["csf_share"] * spec.csf_pool_scale, matrix=matrix,
         fov_mm=fov, box_mm=box, points=points, dwell=dwell,
         gaussian_hz=shared_gaussian_hz(gm, target_ppm=spec.linewidth_ppm, hzppm=hzppm,
                                        points=points, dwell=dwell, basis=basis),
