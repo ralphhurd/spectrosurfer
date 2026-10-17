@@ -318,7 +318,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--snr", type=float, help="target regional LCModel S/N (sets --sigma-rel)")
     r.add_argument("--snr-roi", default="acc")
     r.add_argument("--recon-args", default="--no-ecc-per-coil",
-                   help="mrsi-recon arguments for the S/N pilot (quoted string)")
+                   help="mrsi-recon arguments for the S/N pilot, one quoted string "
+                        "(write --recon-args='...' with '=')")
     r.add_argument("--plan-seed", type=int, default=2026)
     r.add_argument("--subject-sd-mm", type=float, default=2.0)
     r.add_argument("--subject-sd-deg", type=float, default=2.0)
@@ -333,7 +334,10 @@ def main(argv: list[str] | None = None) -> int:
     q = sub.add_parser("process", help="segment and reconstruct every session")
     q.add_argument("study", type=Path)
     q.add_argument("out", type=Path, help="output directory (mrsi-recon --out-dir)")
-    q.add_argument("--recon-args", default="--no-ecc-per-coil")
+    q.add_argument("--recon-args", default="--no-ecc-per-coil",
+                   help="mrsi-recon arguments, one quoted string; write it as "
+                        "--recon-args='--no-ecc-zf ...' (with '=') or a single option is "
+                        "taken for one of ours")
     q.add_argument("--fastsurfer", action="store_true",
                    help="segment the T1 with FastSurfer (independent mode) instead of "
                         "using the phantom's own labels (identity mode)")
