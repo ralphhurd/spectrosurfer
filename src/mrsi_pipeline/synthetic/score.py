@@ -20,7 +20,9 @@ belong to the non-metabolite composite and are not scored.
 
 Outputs ``<out>/synthetic_score.csv`` (one row per session, ROI, metabolite) and
 ``synthetic_summary.csv`` (per ROI and metabolite: mean truth, mean bias, SD of
-the estimates, within-subject SD from the test-retest differences, and the mean
+the estimates, within-subject SD from the test-retest differences d = S2 - S1
+as ``sqrt(mean(d^2) / 2)`` (the in vivo definition, ``scripts/test_retest``), the
+mean d, and the mean
 LCModel-reported SD -- all absolute, in ratio-to-tCr units; and, when the
 pipeline wrote ``conc_mM_est``, the same in mM).
 """
@@ -77,6 +79,12 @@ def score_session(manifest: dict, rows) -> list[dict]:
     return out
 
 
+def _finite_mean(x) -> float:
+    """Mean of the defined values; NaN when every fit was undefined (%SD 999)."""
+    x = np.asarray(x, float)
+    return float(x[np.isfinite(x)].mean()) if np.isfinite(x).any() else np.nan
+
+
 def summarise(rows: list[dict], pairs: dict[str, tuple[str, str]]) -> list[dict]:
     by = defaultdict(dict)
     for r in rows:
@@ -93,9 +101,12 @@ def summarise(rows: list[dict], pairs: dict[str, tuple[str, str]]) -> list[dict]
             truth_ratio=float(np.mean([r["truth_ratio"] for r in d.values()])),
             bias_ratio=float(bias.mean()),
             sd_ratio=float(est.std(ddof=1)) if len(est) > 1 else np.nan,
-            within_subject_sd_ratio=(float(np.std(diffs, ddof=1) / np.sqrt(2))
+            # As scripts/test_retest: sqrt(mean(d^2) / 2), so a systematic
+            # session-2 shift (a retest knob) counts, as it would in vivo.
+            within_subject_sd_ratio=(float(np.sqrt(np.mean(np.square(diffs)) / 2))
                                      if len(diffs) > 1 else np.nan),
-            reported_sd_ratio=float(np.nanmean([r["reported_sd_ratio"] for r in d.values()])),
+            mean_diff_ratio=float(np.mean(diffs)) if diffs else np.nan,
+            reported_sd_ratio=_finite_mean([r["reported_sd_ratio"] for r in d.values()]),
             rmse_ratio=float(np.sqrt((bias ** 2).mean())),
             bias_mM=float(np.nanmean(mm_bias)) if np.isfinite(mm_bias).any() else np.nan,
             snr=float(np.mean([r["snr"] for r in d.values()])),
@@ -144,12 +155,13 @@ def main(argv: list[str] | None = None) -> int:
     _, summary = score(a.study.expanduser(), a.output.expanduser())
     rois, mets = a.rois.split(","), a.metabolites.split(",")
     print(f"{'roi':6s} {'metabolite':10s} {'truth':>6s} {'bias':>7s} {'SD':>6s} "
-          f"{'wsSD':>6s} {'repSD':>6s}  S/N")
+          f"{'wsSD':>6s} {'repSD':>6s} {'S2-S1':>7s}  S/N")
     for s in summary:
         if s["roi"] in rois and s["metabolite"] in mets:
             print(f"{s['roi']:6s} {s['metabolite']:10s} {s['truth_ratio']:6.3f} "
                   f"{s['bias_ratio']:+7.3f} {s['sd_ratio']:6.3f} "
-                  f"{s['within_subject_sd_ratio']:6.3f} {s['reported_sd_ratio']:6.3f}  "
+                  f"{s['within_subject_sd_ratio']:6.3f} {s['reported_sd_ratio']:6.3f} "
+                  f"{s['mean_diff_ratio']:+7.3f}  "
                   f"{s['snr']:.0f}")
     print(f"# wrote {a.output / 'synthetic_score.csv'} and synthetic_summary.csv")
     return 0

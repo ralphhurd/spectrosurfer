@@ -51,6 +51,7 @@ class SessionSpec:
     coil_freq_sd_hz: float = 0.25
     suppression: str = "default"      # multicoil.SUPPRESSION key
     background_scale: float = 1.0     # x the non-metabolite composite
+    same_chemistry: str = ""          # "gm" / "wm": both tissues get that truth (spill test)
     oversample: int = 4
     slab_samples: int = 5             # through-slab samples per fine cell
     inplane_samples: int = 3          # per axis, per fine cell

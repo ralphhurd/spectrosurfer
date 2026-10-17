@@ -115,6 +115,10 @@ def build_session(out: Path, session: str, template: Path, spec: SessionSpec, *,
     if offset is not None:
         move = offset @ move
     gm_t, wm_t = load_truths()
+    if spec.same_chemistry:
+        # The spill test: one chemistry everywhere, so mixing tissues (point
+        # spread, displacement, fraction error) cannot bias a ratio.
+        gm_t = wm_t = {"gm": gm_t, "wm": wm_t}[spec.same_chemistry]
     labels, lab_aff, mask = _labels_and_mask()
     classes = classify(labels, mask)
     geom = read_mrsi_geometry(template)

@@ -49,7 +49,8 @@ def test_summary_within_subject_sd_from_pairs():
     rows = [r for s, v in vals.items() for r in score_session(man(s), [_row(v)])]
     summ = summarise(rows, {"V01": ("V01S1", "V01S2"), "V02": ("V02S1", "V02S2")})[0]
     assert summ["n"] == 4
-    assert summ["within_subject_sd_ratio"] == pytest.approx(np.std([0.1, 0.2], ddof=1) / np.sqrt(2))
+    assert summ["within_subject_sd_ratio"] == pytest.approx(np.sqrt((0.1 ** 2 + 0.2 ** 2) / 2 / 2))
+    assert summ["mean_diff_ratio"] == pytest.approx(0.15)
     truth = roi_truth(GM, WM, 0.6, 0.3, "NAA+NAAG")[0]
     assert summ["bias_ratio"] == pytest.approx(np.mean(list(vals.values())) - truth)
     assert summ["reported_sd_ratio"] == pytest.approx(np.mean([v * 0.05 for v in vals.values()]))
