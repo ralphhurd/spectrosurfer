@@ -71,6 +71,23 @@ def test_remove_water_flag_speaks_both_ways(qtbot):
     assert "--remove-water" in tab.build_svs_argv()
 
 
+def test_gaba_nomm_box_drives_the_gaba_fit_flag(qtbot):
+    """Off by default; the grid argv always names the GABA fit explicitly, and
+    the setting round-trips through settings()/apply_settings()."""
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    assert tab.settings()["gaba_nomm"] is False
+    argv = tab.build_argv()
+    assert argv[argv.index("--gaba-fit") + 1] == "default"
+    tab.gaba_nomm_check.setChecked(True)
+    argv = tab.build_argv()
+    assert argv[argv.index("--gaba-fit") + 1] == "nomm"
+    other = ReconTab()
+    qtbot.addWidget(other)
+    other.apply_settings(tab.settings())
+    assert other.gaba_nomm_check.isChecked()
+
+
 def test_workers_defaults_to_the_core_count(qtbot):
     """Fits scale near-linearly with cores (measured 10.7x on 18), so the
     default should saturate the machine — and the range must be able to reach

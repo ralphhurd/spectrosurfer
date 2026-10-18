@@ -504,6 +504,21 @@ class ReconTab(QWidget):
         )
         form.addRow(self.remove_water_check)
 
+        self.gaba_nomm_check = QCheckBox("Extra GABA fit without MM/lipid basis")
+        self.gaba_nomm_check.setChecked(False)
+        self.gaba_nomm_check.setToolTip(
+            "Also refit every region with LCModel's simulated macromolecule and "
+            "lipid terms omitted, and report that fit's GABA only, in extra "
+            "columns (gaba_nomm_ratio, gaba_nomm_crlb, gaba_nomm_mM_est) beside "
+            "the default fit's. Every other metabolite stays the default fit's "
+            "(passes --gaba-fit nomm).\n\n"
+            "Against ground truth it cuts the GABA overestimate by 60-70 % and "
+            "improved ACC GABA test-retest (within-subject SD 0.029 -> 0.018, "
+            "V2-V8), but it worsens Glu/Gln in grey matter -- so use it when GABA "
+            "is the endpoint, and quote which fit each number comes from. Adds "
+            "one LCModel fit per region.")
+        form.addRow(self.gaba_nomm_check)
+
         self.fermi_check.toggled.connect(self._sync_enabled)
         self.spatial_combo.currentIndexChanged.connect(self._sync_enabled)
         self.ecc_zf_check.toggled.connect(self._sync_enabled)
@@ -881,6 +896,7 @@ class ReconTab(QWidget):
             "ecc_lipid": self.ecc_lipid_check.isChecked(),
             "ecc_lipid_ratio": self.ecc_lipid_ratio.value(),
             "remove_water": self.remove_water_check.isChecked(),
+            "gaba_nomm": self.gaba_nomm_check.isChecked(),
             "workers": self.workers_spin.value(),
             "reuse": self.reuse_check.isChecked(),
         }
@@ -894,6 +910,7 @@ class ReconTab(QWidget):
             "ecc_per_coil": self.ecc_per_coil_check,
             "ecc_lipid": self.ecc_lipid_check,
             "remove_water": self.remove_water_check,
+            "gaba_nomm": self.gaba_nomm_check,
         }
         for key, widget in mapping.items():
             if key in values:
@@ -989,6 +1006,8 @@ class ReconTab(QWidget):
         # (off since 2026-10-13; on 2026-09-24 to 10-13).
         argv.append("--remove-water" if settings.get("remove_water", False)
                     else "--no-remove-water")
+        # Explicit both ways, like HSVD: the run never depends on the CLI default.
+        argv += ["--gaba-fit", "nomm" if settings.get("gaba_nomm", False) else "default"]
         argv += ["--ecc-extrapolation", settings["ecc_extrapolation"],
                  "--ecc-reference", settings.get("ecc_reference", "brick"),
                  "--ecc-poly-order", str(settings.get("ecc_poly_order", 4)),
