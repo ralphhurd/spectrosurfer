@@ -290,6 +290,13 @@ def build_parser() -> argparse.ArgumentParser:
                           "default: the regional .PS is the artefact worth "
                           "looking at, and the diagnostic for whether the "
                           "combination worked (§3.7).")
+    fit.add_argument("--gaba-fit", choices=("default", "nomm"), default="default",
+                     help="nomm: also refit every region with LCModel's simulated "
+                          "MM and lipid terms omitted and report that fit's GABA "
+                          "in extra columns (gaba_nomm_ratio, gaba_nomm_crlb, "
+                          "gaba_nomm_mM_est). Against ground truth it cuts the "
+                          "GABA overestimate by 60-70 %% but worsens Glu/Gln, so "
+                          "only GABA is taken from it (lcmodel/gaba_nomm.py).")
     fit.add_argument("--no-aggregate", action="store_true",
                      help="Stop after writing the study CSV; skip the ROI join.")
     fit.add_argument("--no-spectra-png", dest="spectra_png", action="store_false",
@@ -670,6 +677,12 @@ def main(argv: list[str] | None = None,
                               sw=result.layout.spectral_width,
                               hzppm=result.hzppm, progress=on_region,
                               acq_class=acquisition_class(desc))
+        if fitted is not None and getattr(args, "gaba_fit", "default") == "nomm":
+            from ..lcmodel import gaba_nomm
+            report(joined + _STAGE_REGIONS, "no-MM GABA fits")
+            gaba_nomm.fit_scan(out_root, scan_id, binary=args.lcmodel,
+                               workers=max(1, args.workers or 1))
+            print(f"# {gaba_nomm.merge_scan(out_root, scan_id)}", file=sys.stderr)
         if fitted is not None:
             # ⚠️ The comparison gets the UNNARROWED frame; see _fit_regions.
             _compare_estimators(pipeline, config, noise, fitted[1], out_root,
@@ -1292,6 +1305,9 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
             # is the version that actually produced these numbers.
             "version": next((f.version for f in (fits or []) if f.version), None),
             "basis": str(args.basis or _default_basis()),
+            # --gaba-fit nomm: a second regional fit without the MM/lipid basis,
+            # reported for GABA only (lcmodel/gaba_nomm.py).
+            "gaba_fit": getattr(args, "gaba_fit", "default"),
         },
         "acquisition": {
             "coils": result.layout.n_coils,

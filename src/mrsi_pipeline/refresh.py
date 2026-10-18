@@ -8,6 +8,8 @@ tissue composition and acquisition class. From those this writes, per scan:
 * ``<scan>_regional_results.csv`` — the reporting (Core) metabolites, as before;
 * ``<scan>_regional_results_all.csv`` — every metabolite (what the browser's
   Core / Alternate / All selector reads);
+* in both, the no-MM GABA columns when ``mrsi-recon --gaba-fit nomm`` fitted
+  them (``<scan>_regions/*_nomm.tab``; :mod:`mrsi_pipeline.lcmodel.gaba_nomm`);
 * in both, ``conc_mM_est`` from the session's SVS tCr (cortical scans; see
   :mod:`mrsi_pipeline.quant.anchor`), and the R2*/QSM/SWI columns when
   ``mrsi-megre`` has measured the scan (:mod:`mrsi_pipeline.imaging.inbox`);
@@ -101,6 +103,10 @@ def refresh_scan(out_root: Path, scan_id: str) -> dict:
     core.to_csv(core_path, index=False)
     if not allm.empty:
         allm.to_csv(out_root / f"{scan_id}_regional_results_all.csv", index=False)
+    # No-MM GABA columns (``mrsi-recon --gaba-fit nomm``), from their .tab files,
+    # before the anchor so gaba_nomm_mM_est is rebuilt with conc_mM_est.
+    from .lcmodel.gaba_nomm import merge_scan as merge_gaba_nomm
+    merge_gaba_nomm(out_root, scan_id)
     from .quant.anchor import anchor_scan
     anchor_note = anchor_scan(out_root, scan_id)
     from .imaging.inbox import merge_scan

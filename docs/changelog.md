@@ -5,6 +5,24 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-10-17
+
+- **`mrsi-recon --gaba-fit nomm`** (default `default`, no change): also refits
+  every region with LCModel's simulated MM and lipid terms omitted and reports
+  that fit's **GABA only** in new columns on the GABA rows, `gaba_nomm_ratio`,
+  `gaba_nomm_crlb` and `gaba_nomm_mM_est` (the default fit's anchored scale,
+  rebuilt by `quant.anchor` whenever a study is re-anchored). Files
+  `<scan>_regions/<scan>_<region>_nomm.*`; `mrsi-refresh` re-merges them; the
+  recon manifest records `lcmodel.gaba_fit`. Module `lcmodel/gaba_nomm.py`.
+  - **Why (RH, 2026-10-17):** against ground truth, dropping the MM/lipid basis
+    cut the GABA overestimate 60–70 % (8-subject synthetic study mean |bias|
+    0.035 → 0.013 ratio to tCr; ideal ACC/wm75 six conditions 0.27 → 0.18 and
+    0.52 → 0.41 mM) and in vivo improved ACC GABA test-retest (within-subject
+    SD 0.029 → 0.018, V2–V8). It made Glu/Gln worse in grey matter (synthetic
+    Glu 0.023 → 0.048), so it does not replace the default fit. A split MM20
+    and a measured inversion-nulled MM basis (Landheer 2020) were tested and
+    rejected (`scripts/mm_basis/`).
+
 ## Unreleased — 2026-10-13
 
 ⚠️ **Re-baselines MRSI numbers.** HSVD residual-water removal (`--remove-water`)

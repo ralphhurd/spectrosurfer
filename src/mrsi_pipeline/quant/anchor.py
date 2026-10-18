@@ -286,10 +286,12 @@ def anchor_scan(out_root: Path, scan_id: str) -> str:
     est = estimate(source.drop(columns=[c for c in ANCHOR_COLUMNS if c in source]),
                    te, matched, mean)
     from ..analysis.gates import quality_last
+    from ..lcmodel.gaba_nomm import mm_estimate
     for path, frame in frames.items():
         frame = frame.drop(columns=[c for c in ANCHOR_COLUMNS if c in frame])
-        quality_last(frame.merge(est, on=["structure", "metabolite"], how="left")
-                     ).to_csv(path, index=False)
+        # The no-MM GABA (``--gaba-fit nomm``) on the same anchored scale.
+        frame = mm_estimate(frame.merge(est, on=["structure", "metabolite"], how="left"))
+        quality_last(frame).to_csv(path, index=False)
     # The regional LCModel PDFs show the same scale: each anchored region is refitted
     # with FCALIB so its Conc. column reads conc_af_est; any other region is put back
     # to FCALIB 1 (arbitrary units). Refits only where the factor changes.

@@ -5,7 +5,9 @@ average's, half and a third; at its own FWHM and at 0.05 ppm) run with:
 
 * ``default`` -- LCModel's simulated MM09-MM20 + lipids;
 * ``nomm``    -- every MM and lipid term omitted (``ideal_ref/background_nomm``);
-* ``split4``  -- MM20 split into 2.08 / 2.25 / 1.95 / 3.0 terms.
+* ``split4``  -- MM20 split into 2.08 / 2.25 / 1.95 / 3.0 terms;
+* ``mmexp``   -- the measured inversion-nulled MM basis (``build_mm_basis.py``),
+  rejected on ground-truth bias, shown to tell the story.
 
 Spectra, broadening, noise level and noise draws are identical for the three
 (calibrated once with the default control); only the fitting model changes.
@@ -53,8 +55,9 @@ from mrsi_pipeline.sim.truth import truth_from_coord  # noqa: E402
 
 OUT = Path("~/Desktop/mm_conditions").expanduser()
 MODELS = {"default": "LCModel simulated MM (default)", "nomm": "no MM/lipid basis",
-          "split4": "split MM20"}
-MODEL_COLORS = {"default": "#000000", "nomm": "#0072B2", "split4": "#D55E00"}   # Okabe-Ito
+          "split4": "split MM20", "mmexp": "measured MM, Landheer 2020 (rejected)"}
+MODEL_COLORS = {"default": "#000000", "nomm": "#0072B2", "split4": "#D55E00",
+                "mmexp": "#CC79A7"}                                          # Okabe-Ito
 KEY_METS = ("GABA", "Glu", "Gln", "Glu+Gln", "GSH", "NAA+NAAG", "MYO", "GPC+Pch")
 
 
@@ -120,7 +123,7 @@ def summary_figure(name: str, res: dict) -> Path:
             err = [r["cond"][k]["err"][m] for k in keys]
             mean = [e.mean() for e in err]
             sd = [e.std(ddof=1) for e in err]
-            off = (j - 1) * 0.12
+            off = (j - (len(res) - 1) / 2) * 0.1
             ax.errorbar(x + off, mean, yerr=sd, marker="o", ms=4, lw=1.3, capsize=2,
                         color=MODEL_COLORS[model], label=MODELS[model])
         ax.axhline(0, color="0.6", lw=0.8)
