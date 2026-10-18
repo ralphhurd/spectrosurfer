@@ -4,6 +4,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from mrsi_pipeline.synthetic import phi
 from mrsi_pipeline.synthetic.labels import CLASSES, CORTICAL_GM, NON_BRAIN, WM
@@ -55,3 +56,25 @@ def test_phi_scan_matches_numbers_only_whole(tmp_path):
     assert phi.scan([tmp_path], [b"25844"]) == [(f, b"25844")]
     f.write_bytes(b"xxDOE^JANExx")
     assert phi.scan([tmp_path], [b"DOE^JANE"]) == [(f, b"DOE^JANE")]
+
+
+def test_truth_labels_carry_a_brain_mask_the_segmentation_uses(tmp_path):
+    """truth/<session>/labels.nii.gz + mask.mgz: mrsi-segment's sulcal-CSF step
+    finds the mask by name and counts unlabelled in-mask voxels as CSF."""
+    pytest.importorskip("nibabel")
+    from mrsi_pipeline.segmentation.project import load_label_volume, mark_sulcal_csf
+    from mrsi_pipeline.synthetic.study import truth_labels, write_truth
+
+    labels = np.zeros((6, 6, 4), np.int32)
+    labels[1:3, 1:3] = 2                                   # WM
+    mask = np.zeros_like(labels, np.uint8)
+    mask[1:5, 1:5] = 1                                     # brain: WM + unlabelled
+    affine = np.diag([2.0, 2.0, 2.0, 1.0])
+    d = write_truth(tmp_path, "S1", labels, mask, affine)
+    assert truth_labels(tmp_path, "S1") == d / "labels.nii.gz"
+    lab = load_label_volume(d / "labels.nii.gz")
+    _, n = mark_sulcal_csf(lab, load_label_volume(d / "mask.mgz"))
+    assert n == int(mask.sum() - (labels > 0).sum())       # 64 - 16 = 48
+    # Studies built before the mask keep their flat-layout labels.
+    (tmp_path / "truth" / "OLD_labels.nii.gz").write_bytes(b"")
+    assert truth_labels(tmp_path, "OLD").name == "OLD_labels.nii.gz"

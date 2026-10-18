@@ -7,7 +7,8 @@ MRSI P-file on an allowlist-rebuilt header, in the layout ``mrsi-segment`` and
     <study>/V01S1/9901_2_1.dicom/          T1w 1mm, synthetic DICOM
     <study>/V01S1/9901_8_1_pfile.7/P00001.7
     <study>/V01S1/session_manifest.json    every knob, the truths, the fractions
-    <study>/truth/V01S1_labels.nii.gz      the phantom's own labels, placed
+    <study>/truth/V01S1/labels.nii.gz      the phantom's own labels, placed,
+    <study>/truth/V01S1/mask.mgz           and its brain mask (sulcal CSF)
     <study>/study_manifest.json            pairs, variation, S/N calibration
 
 Subcommands:
@@ -138,10 +139,8 @@ def build_session(out: Path, session: str, template: Path, spec: SessionSpec, *,
                  series_number=T1_SERIES, study_key=f"synthetic/{session}",
                  study_date=date, study_time=time)
 
-    truth = out / "truth"
-    truth.mkdir(exist_ok=True)
-    nib.save(nib.Nifti1Image(labels, move @ lab_aff), str(truth / f"{session}_labels.nii.gz"))
-    np.savez_compressed(truth / f"{session}_fine_fractions.npz", **fractions)
+    truth = write_truth(out, session, labels, mask, move @ lab_aff)
+    np.savez_compressed(truth / "fine_fractions.npz", **fractions)
     manifest = dict(
         session=session, template_role="acquisition parameters only (allowlist header)",
         template_session=TEMPLATE_SESSION, placement=move.tolist(), basis=basis_path.name,
@@ -159,6 +158,40 @@ def build_session(out: Path, session: str, template: Path, spec: SessionSpec, *,
     return root
 
 
+def write_truth(out: Path, session: str, labels: np.ndarray, mask: np.ndarray,
+                affine: np.ndarray) -> Path:
+    """The phantom's own labels and brain mask for ``session``, in its scanner frame:
+    ``<out>/truth/<session>/labels.nii.gz`` and ``mask.mgz`` side by side, the name
+    ``mrsi-segment --labels`` looks for, so unlabelled in-mask voxels count as
+    sulcal CSF exactly as the phantom classed them (``labels.classify``)."""
+    import nibabel as nib
+
+    d = Path(out) / "truth" / session
+    d.mkdir(parents=True, exist_ok=True)
+    nib.save(nib.Nifti1Image(np.asarray(labels, np.int32), affine), str(d / "labels.nii.gz"))
+    nib.save(nib.MGHImage(np.asarray(mask, np.uint8), affine), str(d / "mask.mgz"))
+    return d
+
+
+def truth_labels(study: Path, session: str) -> Path:
+    """A session's truth labels: ``truth/<session>/labels.nii.gz``, or the flat
+    ``truth/<session>_labels.nii.gz`` of studies built before 2026-10-18."""
+    new = Path(study) / "truth" / session / "labels.nii.gz"
+    return new if new.is_file() else Path(study) / "truth" / f"{session}_labels.nii.gz"
+
+
+def rebuild_truth(study: Path) -> list[str]:
+    """Rewrite every session's truth labels + mask from its manifest's placement
+    (no k-space); for studies built before the mask existed."""
+    labels, lab_aff, mask = _labels_and_mask()
+    done = []
+    for man in sorted(Path(study).glob("*/session_manifest.json")):
+        m = json.loads(man.read_text())
+        write_truth(study, m["session"], labels, mask, np.asarray(m["placement"]) @ lab_aff)
+        done.append(m["session"])
+    return done
+
+
 # --- processing ----------------------------------------------------------------
 
 def process_session(study: Path, session: str, out: Path, *, recon_args=(),
@@ -173,7 +206,7 @@ def process_session(study: Path, session: str, out: Path, *, recon_args=(),
     common = ["--data-dir", str(data), "--scan-id", session, "--out-dir", str(out)]
     seg = common + ["--quiet", "--no-panel-e"]
     if not fastsurfer:
-        seg += ["--labels", str(Path(study) / "truth" / f"{session}_labels.nii.gz")]
+        seg += ["--labels", str(truth_labels(study, session))]
     if segment(seg):
         raise RuntimeError(f"{session}: mrsi-segment failed")
     extra = list(recon_args) + (["--workers", str(workers)] if workers else [])
