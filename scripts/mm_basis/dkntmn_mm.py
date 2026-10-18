@@ -109,6 +109,12 @@ def part_gt():
 
 
 GAUSS = {"G2.10": 2.10, "G3.85": 3.85}
+#: Placement controls (RH, 2026-10-18): the same Gaussian away from the NAA
+#: singlet, to test whether the 2.1 ppm Cre/PCr drift is NAA-lineshape coupling.
+GAUSS_EXTRA = {"G2.50": 2.50, "G1.50": 1.50}
+#: Width controls (RH, 2026-10-18: "perhaps 25 Hz is too narrow for non-metabolite
+#: signal around 2 ppm"): name -> (centre ppm, FWHM Hz).
+GAUSS_WIDE = {"G2.10w50": (2.10, 50.0), "G2.10w75": (2.10, 75.0)}
 
 
 def gaussian_fids(region: str) -> dict[str, np.ndarray]:
@@ -140,8 +146,9 @@ def gaussian_fids(region: str) -> dict[str, np.ndarray]:
             best = (r, df, a)
     _, df, a = best
     out = {}
-    for name, centre in GAUSS.items():
-        g = gaussian_background(ppm, hzppm=hzppm, centre_ppm=centre)
+    specs = {**{k: (c, 25.0) for k, c in {**GAUSS, **GAUSS_EXTRA}.items()}, **GAUSS_WIDE}
+    for name, (centre, fwhm) in specs.items():
+        g = gaussian_background(ppm, hzppm=hzppm, centre_ppm=centre, fwhm_hz=fwhm)
         g = g * composite.max() / g.max()                     # peak-matched
         out[name] = a * split.ir.apply(fid(g), df, 0.0, 0.0, dwell, hzppm)
     return out

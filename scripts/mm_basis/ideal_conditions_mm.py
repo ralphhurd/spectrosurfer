@@ -50,18 +50,24 @@ from ideal_mc import anchor_tcr_mm  # noqa: E402
 from ideal_snr import AVG_SNR, fit  # noqa: E402
 from method_boxplot import COMBOS, ROW1, ROW2  # noqa: E402
 from mrs_core.lcmodel.coord import read_coord  # noqa: E402
+from mrs_core.lcmodel.tab import NoConcentrations  # noqa: E402
 
 from mrsi_pipeline.sim.truth import truth_from_coord  # noqa: E402
 
 OUT = Path("~/Desktop/mm_conditions").expanduser()
 MODELS = {"default": "LCModel simulated MM (default)", "nomm": "no MM/lipid basis",
-          "split4": "split MM20", "mmexp": "measured MM, Landheer 2020 (rejected)"}
+          "split4": "split MM20", "mmexp": "measured MM, Landheer 2020 (rejected)",
+          "nogly": "default with Gly omitted"}
 MODEL_COLORS = {"default": "#000000", "nomm": "#0072B2", "split4": "#D55E00",
-                "mmexp": "#CC79A7"}                                          # Okabe-Ito
+                "mmexp": "#CC79A7", "nogly": "#009E73"}                      # Okabe-Ito
 KEY_METS = ("GABA", "Glu", "Gln", "Glu+Gln", "GSH", "NAA+NAAG", "MYO", "GPC+Pch")
 
 
 def control(text: str, model: str) -> str:
+    if model == "nogly":
+        # RH, 2026-10-18: Gly sits under the MYO singlet at 3.55 ppm; omitted, MYO
+        # takes its signal -- compare MYO alone with Gly+MYO from the default fit.
+        return text.replace(" $END", " NOMIT = 1\n CHOMIT(1) = 'Gly'\n $END")
     return background_nomm.no_mm(text) if model == "nomm" else compare_mm.variant(text, model)
 
 
@@ -105,10 +111,18 @@ def region(name: str, draws: int, workers: int, background: str = "own",
             nl, _ = fit(clean, sub / "noiseless", tmpl)
 
             def one(k):
-                return fit(clean + sigma * ic.noise(len(clean), k), sub / f"r{k:03d}", tmpl)
+                try:
+                    return fit(clean + sigma * ic.noise(len(clean), k), sub / f"r{k:03d}", tmpl)
+                except NoConcentrations:
+                    # An LCModel FATAL (e.g. TWOREG 4) on one draw: drop it, as
+                    # the calibration does, and count it.
+                    return None
 
             with ThreadPoolExecutor(max_workers=workers) as pool:
-                res = list(pool.map(one, range(draws)))
+                res = [x for x in pool.map(one, range(draws)) if x is not None]
+            if len(res) < draws:
+                print(f"  {name} {model} {wkey} x{frac:.2f}: {draws - len(res)} failed fits "
+                      f"dropped", flush=True)
             # Pipeline-like: ratio to each fit's own tCr x the anchor tCr.
             est = {m: np.array([c.get(m, 0.0) / c["Cre+PCr"] for c, _ in res]) * tcr_mm
                    for m in truth}
@@ -161,19 +175,24 @@ def main():
     ap.add_argument("--draws", type=int, default=100)
     ap.add_argument("--workers", type=int, default=14)
     ap.add_argument("--ylim", type=float, nargs=2, default=(-3.0, 4.0))
-    ap.add_argument("--background", default="own", choices=("own", "G2.10", "G3.85"),
+    ap.add_argument("--background", default="own", choices=("own", "G2.10", "G3.85", "G2.50", "G1.50", "G2.10w50",
+                             "G2.10w75"),
                     help="the measured non-metabolite background, or a peak-matched "
                          "25 Hz Gaussian at 2.10 / 3.85 ppm in its place")
     ap.add_argument("--models", nargs="+", choices=tuple(MODELS))
+    ap.add_argument("--out", type=Path, help="output folder (default ~/Desktop/mm_conditions)")
     a = ap.parse_args()
     global OUT
+    if a.out:
+        OUT = a.out.expanduser()
     if a.background != "own":
         OUT = OUT / a.background
     OUT.mkdir(parents=True, exist_ok=True)
     rows = []
     out0, names0 = ir.OUT, dict(ir.REGION_NAME)
     bg_label = ("" if a.background == "own" else
-                f" (background: 25 Hz Gaussian at {a.background[1:]} ppm)")
+                f" (background: {a.background.split('w')[1] if 'w' in a.background else 25} Hz "
+                f"Gaussian at {a.background[1:].split('w')[0]} ppm)")
     for name in ("acc", "wm75"):
         res = region(name, a.draws, a.workers, a.background, a.models)
         for model, r in res.items():
