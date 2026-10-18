@@ -85,7 +85,17 @@ DENOMINATOR = "Cre+PCr"
 #: ⚠️ The phantom cannot say whether a **genuinely non-zero** PCho would be
 #: recovered — its truth never contains any. That limit is itself an argument
 #: for the sum, and is why the field reports total choline.
-CORE_METABOLITES = ["NAA", "Gln", "Glu", "GPC+Pch", "MYO"]
+#:
+#: ✅ **``Gly+MYO`` added 2026-10-18** at RH's direction, beside ``MYO``. Gly sits
+#: under the MYO singlet at 3.55 ppm and takes MYO signal as S/N falls and lines
+#: broaden: ideal ACC six conditions, fitted Gly 0.81 -> 1.63 mM (truth 0.54)
+#: while MYO fell 7.19 -> 6.30 (truth 7.94); with no Gly in the white-matter
+#: truth, 0.20-0.68 mM appeared. The sum held at 7.80-8.00 (truth 8.48) with a
+#: smaller SD. Gly's truth is small, so this is the GPC+Pch case (good + nearly
+#: empty), not Glx. Fits made before 2026-10-18 lack the column (a reported sum,
+#: ``lcmodel.control.DEFAULT_COMBINATIONS``) and are reported without it, with
+#: the usual warning, until refitted.
+CORE_METABOLITES = ["NAA", "Gln", "Glu", "GPC+Pch", "MYO", "Gly+MYO"]
 
 #: Tissue-class segmentation files (used for gm/(gm+wm) and QC, not ROIs).
 GM_TOKEN = "gm"

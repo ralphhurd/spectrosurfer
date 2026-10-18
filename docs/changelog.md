@@ -16,6 +16,10 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
   SD, so **use `Gly+MYO` for myo-inositol**. A sum only — no fitted value
   changes, the tables just gain a row (`scripts/mm_basis/ideal_conditions_mm.py`,
   model `nogly`).
+- **`Gly+MYO` joins the core reported set** (`io/config.CORE_METABOLITES`),
+  beside `MYO`. Studies fitted before this change lack the column and are
+  reported without it (with the core-set warning) until they are refitted;
+  `mrsi-refresh` does not refit.
 
 - **`mrsi-recon --gaba-fit nomm`** (default `default`, no change): also refits
   every region with LCModel's simulated MM and lipid terms omitted and reports
