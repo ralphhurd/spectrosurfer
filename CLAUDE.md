@@ -13,7 +13,7 @@ implementation details.
 **Open work (2026-09-24; HSVD updated 2026-10-13):** `--ecc-reference smooth` is
 the recon DEFAULT; joint-fit HSVD (`--remove-water`) was the default 2026-09-24 to
 10-13 and is now OFF by default (simulation + V2-V8 test-retest, see the changelog) —
-read
+per-coil ECC is OFF by default since 2026-10-18 (was on 2026-09 to 10-18). Read
 [`docs/session-notes/2026-09-23-ecc-reference-and-hsvd.md`](docs/session-notes/2026-09-23-ecc-reference-and-hsvd.md)
 before touching `recon/ecc.py` or `recon/water_removal.py`.
 

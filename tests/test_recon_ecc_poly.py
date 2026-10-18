@@ -162,7 +162,9 @@ def test_the_recon_tab_passes_the_per_coil_reference(qtbot):
     argv = tab.build_argv()
     assert argv[argv.index("--ecc-per-coil-reference") + 1] == "auto"
     assert not tab.ecc_poly_order.isEnabled()
-    tab.apply_settings({"ecc_per_coil_reference": "poly_eddy"})
+    # Per-coil ECC is off by default since 2026-10-18; its reference only
+    # matters (and the order box only enables) with it on.
+    tab.apply_settings({"ecc_per_coil": True, "ecc_per_coil_reference": "poly_eddy"})
     argv = tab.build_argv()
     assert argv[argv.index("--ecc-per-coil-reference") + 1] == "poly_eddy"
     assert tab.ecc_poly_order.isEnabled()

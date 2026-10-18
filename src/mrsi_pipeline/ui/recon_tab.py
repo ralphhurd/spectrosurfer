@@ -416,17 +416,17 @@ class ReconTab(QWidget):
         # run, so the labels say so rather than leaving it to be discovered.
         self.ecc_per_coil_check = QCheckBox(
             "ECC per coil, inside the combination (as SAGE does)")
-        self.ecc_per_coil_check.setChecked(True)
+        self.ecc_per_coil_check.setChecked(False)
         self.ecc_per_coil_check.setToolTip(
             "SAGE applies ECC to each channel before combining. Ours combines "
             "first and aligns only each channel's zeroth order, so per-channel "
             "time-dependent phase survives into the sum.\n\n"
             "⚠️ This CHANGES EVERY STUDY, including well-behaved ones — it is "
-            "where testcsi53's caudate goes 4/8 to 6/8. ON by default, here "
-            "AND on the command line, because it wins on spectral quality "
-            "against SAGE. Uncheck it to reproduce a number published before "
-            "that became the default; the run then passes "
-            "--no-ecc-per-coil.")
+            "where testcsi53's caudate goes 4/8 to 6/8. OFF by default since "
+            "2026-10-18, here AND on the command line (no true gain in the "
+            "multi-coil simulations; the ground-truth tests ran with it off). "
+            "Check it to reproduce a number from 2026-09 to 10-18; the run then "
+            "passes --ecc-per-coil.")
         ecc.addRow(self.ecc_per_coil_check)
         ecc.addRow("  per-coil reference", self.per_coil_reference)
 
@@ -996,10 +996,9 @@ class ReconTab(QWidget):
             argv.append("--ecc")
         if settings["prewhiten"]:
             argv.append("--prewhiten")
-        # Emit the NEGATIVE flag when unchecked. Simply omitting it would now
-        # mean "use the default", which is on -- the box would not do anything.
-        if not settings.get("ecc_per_coil"):
-            argv.append("--no-ecc-per-coil")
+        # Explicit both ways (like HSVD), so a run never depends on the CLI
+        # default -- off since 2026-10-18, on before.
+        argv.append("--ecc-per-coil" if settings.get("ecc_per_coil") else "--no-ecc-per-coil")
         if settings.get("ecc_lipid"):
             argv += ["--ecc-lipid-limit", str(settings["ecc_lipid_ratio"])]
         # The box speaks both ways, so a run never depends on the CLI default

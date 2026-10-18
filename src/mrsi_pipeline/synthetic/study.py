@@ -100,8 +100,11 @@ def _date(index: int) -> str:
 def build_session(out: Path, session: str, template: Path, spec: SessionSpec, *,
                   basis_path: Path | None = None, offset: np.ndarray | None = None,
                   date: str = "20260101", time: str = "090000",
-                  coil_cache: Path | None = None) -> Path:
-    """Write one session (and its truth labels); returns its directory."""
+                  coil_cache: Path | None = None, exam: int = EXAM) -> Path:
+    """Write one session (and its truth labels); returns its directory.
+
+    ``exam`` sets the synthetic exam number -- distinct per session when several
+    single-session studies sit side by side (the GUI names outputs by it)."""
     import nibabel as nib
 
     from ..imaging.pfile import read_mrsi_geometry
@@ -128,10 +131,10 @@ def build_session(out: Path, session: str, template: Path, spec: SessionSpec, *,
     k, meta = session_kspace(template, to_ground_truth(gm_t, spec.background_scale),
                              to_ground_truth(wm_t, spec.background_scale), fractions, spec,
                              basis=read_basis(basis_path), coil_cache=coil_cache)
-    pfile = write_session_pfile(template, root / f"{EXAM}_{MRSI_SERIES}_1_pfile.7" / "P00001.7",
-                                k, exam=EXAM, series=MRSI_SERIES, date=date, time=time)
+    pfile = write_session_pfile(template, root / f"{exam}_{MRSI_SERIES}_1_pfile.7" / "P00001.7",
+                                k, exam=exam, series=MRSI_SERIES, date=date, time=time)
     t1, t1_aff = _load_nifti(MNI_T1)
-    write_series(t1, move @ t1_aff, root / f"{EXAM}_{T1_SERIES}_1.dicom",
+    write_series(t1, move @ t1_aff, root / f"{exam}_{T1_SERIES}_1.dicom",
                  series_number=T1_SERIES, study_key=f"synthetic/{session}",
                  study_date=date, study_time=time)
 

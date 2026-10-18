@@ -5,6 +5,21 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-10-18
+
+⚠️ **Re-baselines MRSI numbers.** Per-coil ECC (`--ecc-per-coil`) is now **off by
+default** for the MRSI grid recon and the Recon tab (on since 2026-09; the
+single-voxel path has its own setting and is unchanged). The Recon tab now passes
+`--ecc-per-coil` / `--no-ecc-per-coil` explicitly either way.
+
+- **Why (RH, 2026-10-18):** the multi-coil simulations found no true gain from
+  per-coil ECC (and with ECC at 64 it failed at S/N 16), the ground-truth and
+  synthetic-study tests were all run with it off, and RH chose it as the default.
+- **Reproducing earlier runs:** pass `--ecc-per-coil` (2026-09 to 10-18), plus
+  `--remove-water` for runs before 2026-10-13. `scripts/test_retest/test_retest.py`
+  now pins both flags in every configuration and adds `fermi_pcoff_nohsvd` (the new
+  default).
+
 ## Unreleased — 2026-10-17
 
 - **`Gly+MYO` is a new reported sum** (`lcmodel/control.DEFAULT_COMBINATIONS`;

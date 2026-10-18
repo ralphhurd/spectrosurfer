@@ -108,20 +108,17 @@ def test_the_two_ecc_flags_have_DIFFERENT_defaults(qtbot, tmp_path):
     qtbot.addWidget(tab)
     tab.data_dir_edit.setText(str(tmp_path))
 
-    assert tab.ecc_per_coil_check.isChecked()
+    assert not tab.ecc_per_coil_check.isChecked()      # off since 2026-10-18
     assert not tab.ecc_lipid_check.isChecked()
     argv = tab.build_argv()
-    assert "--no-ecc-per-coil" not in argv
+    assert "--no-ecc-per-coil" in argv and "--ecc-per-coil" not in argv
     assert "--ecc-lipid-limit" not in argv
 
 
-def test_unchecking_per_coil_ecc_passes_the_NEGATIVE_flag(qtbot, tmp_path):
-    """🔑 Omitting the flag would now mean "use the default", which is ON.
-
-    Before per-coil ECC became the default the box worked by ADDING
-    --ecc-per-coil. Left that way the unchecked box would emit nothing and so
-    do nothing -- a control that silently stopped controlling anything.
-    """
+def test_per_coil_box_passes_an_explicit_flag_both_ways(qtbot, tmp_path):
+    """🔑 The default has flipped twice (on 2026-09, off 2026-10-18), so the box
+    never relies on it: checked passes --ecc-per-coil, unchecked
+    --no-ecc-per-coil."""
     from mrsi_pipeline.ui.recon_tab import ReconTab
 
     tab = ReconTab()
@@ -129,6 +126,9 @@ def test_unchecking_per_coil_ecc_passes_the_NEGATIVE_flag(qtbot, tmp_path):
     tab.data_dir_edit.setText(str(tmp_path))
     tab.ecc_per_coil_check.setChecked(False)
     assert "--no-ecc-per-coil" in tab.build_argv()
+    tab.ecc_per_coil_check.setChecked(True)
+    argv = tab.build_argv()
+    assert "--ecc-per-coil" in argv and "--no-ecc-per-coil" not in argv
 
 
 def test_the_lipid_gate_still_offers_0_5_when_switched_on(qtbot, tmp_path):
@@ -164,7 +164,7 @@ def test_single_voxels_does_not_inherit_the_GRID_ecc_settings(qtbot, tmp_path):
 
     Same flag name, different meaning: for SVS the phase comes from the
     ACQUIRED unsuppressed water, for MRSI from residual water, and the two
-    acquisitions are prescribed independently. The grid's box defaults ON, so
+    acquisitions are prescribed independently. When the grid's box is ON,
     inheriting it would silently turn per-coil ECC on for every single-voxel
     run — a setting the user never touched, from a different reference.
 
@@ -177,7 +177,7 @@ def test_single_voxels_does_not_inherit_the_GRID_ecc_settings(qtbot, tmp_path):
     qtbot.addWidget(tab)
     tab.data_dir_edit.setText(str(tmp_path))
 
-    assert tab.ecc_per_coil_check.isChecked()      # the GRID default is on
+    tab.ecc_per_coil_check.setChecked(True)        # the grid box ON ...
     assert not tab.svs_ecc_check.isChecked()       # the SVS default is off
     svs = tab.build_svs_argv()
     assert "--ecc-per-coil" not in svs, "the grid's setting leaked into SVS"

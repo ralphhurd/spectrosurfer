@@ -414,7 +414,7 @@ def test_per_coil_ecc_is_the_default_and_no_flag_turns_it_off():
 
     p = build_parser()
     base = ["--data-dir", "/nonexistent"]      # required, never opened here
-    assert p.parse_args(base).ecc_per_coil is True
+    assert p.parse_args(base).ecc_per_coil is False          # off since 2026-10-18
     assert p.parse_args(base + ["--ecc-per-coil"]).ecc_per_coil is True
     assert p.parse_args(base + ["--no-ecc-per-coil"]).ecc_per_coil is False
 

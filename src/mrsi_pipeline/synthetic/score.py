@@ -137,7 +137,8 @@ def score(study: Path, output: Path) -> tuple[list[dict], list[dict]]:
     if sm.exists():
         subj = defaultdict(dict)
         for e in json.loads(sm.read_text())["sessions"]:
-            subj[e["subject"]][e["visit"]] = e["session"]
+            if "subject" in e and "visit" in e:      # a test-retest study; else no pairs
+                subj[e["subject"]][e["visit"]] = e["session"]
         pairs = {v: (s[1], s[2]) for v, s in subj.items() if 1 in s and 2 in s}
     summary = summarise(rows, pairs)
     _write(output / "synthetic_score.csv", rows)

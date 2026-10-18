@@ -73,32 +73,40 @@ for _v in filter(None, os.environ.get("TEST_RETEST_EXCLUDE", "").split(",")):
     PAIRS.pop(_v.strip(), None)
 
 #: Recon settings compared: name -> extra mrsi-recon arguments.
+#: Recon settings compared: name -> extra mrsi-recon arguments. Per-coil ECC is
+#: OFF by default since 2026-10-18 (it was on before), so every "pcon" entry
+#: passes --ecc-per-coil explicitly and the names keep their meaning.
 CONFIGS = {
-    "fermi_pcon": [],
-    "fermi_pcoff": ["--no-ecc-per-coil"],
-    "ecc64_pcon": ["--spatial", "kirchner", "--b0-source", "ecc"],
-    "ecc64_pcoff": ["--spatial", "kirchner", "--b0-source", "ecc", "--no-ecc-per-coil"],
+    "fermi_pcon": ["--ecc-per-coil", "--remove-water"],
+    "fermi_pcoff": ["--no-ecc-per-coil", "--remove-water"],
+    "ecc64_pcon": ["--spatial", "kirchner", "--b0-source", "ecc", "--ecc-per-coil",
+                   "--remove-water"],
+    "ecc64_pcoff": ["--spatial", "kirchner", "--b0-source", "ecc", "--no-ecc-per-coil",
+                    "--remove-water"],
     # The 2026-10-10 lock-down winner: ECC at 64, smooth reference throughout
     # (no brick anywhere), per-coil ECC off (docs/multicoil-study.md).
     "ecc64s_pcoff": ["--spatial", "kirchner", "--b0-source", "ecc", "--od-ecc-reference",
-                     "smooth", "--no-ecc-per-coil"],
+                     "smooth", "--no-ecc-per-coil", "--remove-water"],
     # The 2026-10-11 polynomial pilot's winner: each coil's eddy terms fitted
     # across space (order 4), each coil keeping its own frequency; post-ZF the same.
-    "fermi_pcpoly4e": ["--ecc-reference", "poly_eddy", "--ecc-per-coil-reference", "poly_eddy",
-                       "--ecc-poly-order", "4"],
+    "fermi_pcpoly4e": ["--ecc-per-coil", "--ecc-reference", "poly_eddy",
+                       "--ecc-per-coil-reference", "poly_eddy", "--ecc-poly-order", "4",
+                       "--remove-water"],
     # The simulation's best Coello-style variant (2026-10-13 method box plots):
     # per-coil and post-ZF polynomial eddy terms at order 2.
-    "fermi_pcpoly2e": ["--ecc-reference", "poly_eddy", "--ecc-per-coil-reference", "poly_eddy",
-                       "--ecc-poly-order", "2"],
-    # The default without HSVD water removal (RH, 2026-10-13: the simulation found
-    # HSVD on noisy data leaves a broad negative tail; is the default better off?).
-    "fermi_pcon_nohsvd": ["--no-remove-water"],
+    "fermi_pcpoly2e": ["--ecc-per-coil", "--ecc-reference", "poly_eddy",
+                       "--ecc-per-coil-reference", "poly_eddy", "--ecc-poly-order", "2",
+                       "--remove-water"],
+    # The default 2026-10-13 to 10-18: per-coil ECC on, HSVD off.
+    "fermi_pcon_nohsvd": ["--ecc-per-coil", "--no-remove-water"],
+    # The default since 2026-10-18: per-coil ECC off, HSVD off.
+    "fermi_pcoff_nohsvd": ["--no-ecc-per-coil", "--no-remove-water"],
     # The same with the frequency smoothed too.
-    "fermi_pcpoly4": ["--ecc-reference", "poly", "--ecc-per-coil-reference", "poly",
-                      "--ecc-poly-order", "4"],
+    "fermi_pcpoly4": ["--ecc-per-coil", "--ecc-reference", "poly", "--ecc-per-coil-reference",
+                      "poly", "--ecc-poly-order", "4", "--remove-water"],
     # Its per-coil-on counterpart: the brick-free version of ecc64_pcon.
     "ecc64s_pcon": ["--spatial", "kirchner", "--b0-source", "ecc", "--od-ecc-reference",
-                    "smooth"],
+                    "smooth", "--ecc-per-coil", "--remove-water"],
 }
 REGIONS = ("acc", "pcc", "supfront", "cmidfront", "rmidfront", "wm75")
 METABOLITES = ("NAA", "Glu", "Gln", "MYO", "GPC+Pch", "Glu+Gln")

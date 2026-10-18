@@ -135,19 +135,15 @@ def build_parser() -> argparse.ArgumentParser:
     # ⚠️ Both spellings share one dest so that scripts and the GUI, which pass
     # the positive flag, keep working now that it names the default.
     rc.add_argument("--ecc-per-coil", dest="ecc_per_coil", action="store_true",
-                    default=True,
+                    default=False,
                     help="Apply ECC to each CHANNEL before combining them, "
-                         "which is where SAGE does it. ON by default: it wins "
-                         "on spectral quality against the SAGE reference. Our "
-                         "combine aligns only each channel's zeroth order, so "
-                         "without this any per-channel time-dependent phase "
-                         "survives into the sum and the channels interfere at "
-                         "later t. On testcsi50 s8 the summed NAA narrows from "
-                         "43.9 to 29.3 Hz while per-voxel linewidth and phase "
-                         "coherence do not move, which is the signature of the "
-                         "channels being made to AGREE. Already the default, "
-                         "so passing it changes nothing; it is accepted to "
-                         "keep older scripts working and to state intent.")
+                         "which is where SAGE does it. OFF by default since "
+                         "2026-10-18 (it was on 2026-09 to 10-18): in the "
+                         "multi-coil simulations it gave no true gain and with "
+                         "ECC at 64 failed at S/N 16, and the synthetic study and "
+                         "ground-truth tests were scored with it off. Pass it to "
+                         "reproduce runs from that period. On testcsi50 s8 it "
+                         "narrows the summed NAA from 43.9 to 29.3 Hz.")
     rc.add_argument("--ecc-per-coil-reference", default="auto",
                     choices=("auto", "brick", "taper", "smooth", "poly", "poly_eddy"),
                     help="Reference for the per-coil ECC stage. 'auto' (default): "
@@ -160,12 +156,9 @@ def build_parser() -> argparse.ArgumentParser:
                          "instead (docs/multicoil-study.md, 2026-10-11).")
     rc.add_argument("--no-ecc-per-coil", dest="ecc_per_coil",
                     action="store_false",
-                    help="Combine the channels first and correct afterwards, "
-                         "as this tool did before per-coil ECC became the "
-                         "default. ⚠️ USE THIS TO REPRODUCE AN OLDER RUN: "
-                         "per-coil ECC moves every study by about 3 percent, "
-                         "so a number published from an earlier version does "
-                         "NOT come back without it.")
+                    help="Combine the channels first and correct afterwards -- "
+                         "the default since 2026-10-18; accepted so scripts that "
+                         "pass it keep working.")
     rc.add_argument("--no-ecc-zf", dest="ecc_zf", action="store_false",
                     help="Disable post-zerofill ECC (on by default). It removes an "
                          "interpolation beat and roughly doubles the "
