@@ -65,7 +65,8 @@ def control(text: str, model: str) -> str:
     return background_nomm.no_mm(text) if model == "nomm" else compare_mm.variant(text, model)
 
 
-def region(name: str, draws: int, workers: int) -> dict:
+def region(name: str, draws: int, workers: int, background: str = "own",
+           models=None) -> dict:
     tmpl0 = ir.control_text(ir.SHOWN[name], name)
     dwell = float(ir.key(tmpl0, "DELTAT"))
     tcr_mm = anchor_tcr_mm(ir.SHOWN[name], name)
@@ -73,8 +74,15 @@ def region(name: str, draws: int, workers: int) -> dict:
     truth = {m: amp.get(m, 0.0) / (amp["Cre"] + amp["PCr"]) * tcr_mm for m in ROW1 + ROW2}
     for c, (a, b) in COMBOS.items():
         truth[c] = truth[a] + truth[b]
-    base = np.load(ir.OUT / f"ideal_{name}_clean_avglw.npy")
-    work = OUT / "work" / name
+    if background == "own":
+        base = np.load(ir.OUT / f"ideal_{name}_clean_avglw.npy")
+    else:
+        # A peak-matched 25 Hz Gaussian in place of the measured background
+        # (dkntmn_mm.gaussian_fids), on the same metabolites.
+        import dkntmn_mm
+        base = (np.load(ir.OUT / f"ideal_{name}_metabolites_only_avglw.npy")
+                + dkntmn_mm.gaussian_fids(name)[background])
+    work = OUT / "work" / (name if background == "own" else f"{name}_{background}")
     work.mkdir(parents=True, exist_ok=True)
     wide, wide_fwhm, _ = ic.broaden_to(base, ic.TARGET_FWHM, tmpl0, dwell, work)
     _, own_tab = fit(base, work / "own_noiseless", tmpl0)
@@ -88,7 +96,7 @@ def region(name: str, draws: int, workers: int) -> dict:
             sigma, _ = ic.calibrate_sigma(clean, AVG_SNR[name] * frac, tmpl0, sub, sigma)
             conditions.append((wkey, frac, clean, fwhm, sigma))
     out = {}
-    for model in MODELS:
+    for model in (models or MODELS):
         tmpl = control(tmpl0, model)
         cond = {}
         for wkey, frac, clean, fwhm, sigma in conditions:
@@ -153,16 +161,25 @@ def main():
     ap.add_argument("--draws", type=int, default=100)
     ap.add_argument("--workers", type=int, default=14)
     ap.add_argument("--ylim", type=float, nargs=2, default=(-3.0, 4.0))
+    ap.add_argument("--background", default="own", choices=("own", "G2.10", "G3.85"),
+                    help="the measured non-metabolite background, or a peak-matched "
+                         "25 Hz Gaussian at 2.10 / 3.85 ppm in its place")
+    ap.add_argument("--models", nargs="+", choices=tuple(MODELS))
     a = ap.parse_args()
+    global OUT
+    if a.background != "own":
+        OUT = OUT / a.background
     OUT.mkdir(parents=True, exist_ok=True)
     rows = []
     out0, names0 = ir.OUT, dict(ir.REGION_NAME)
+    bg_label = ("" if a.background == "own" else
+                f" (background: 25 Hz Gaussian at {a.background[1:]} ppm)")
     for name in ("acc", "wm75"):
-        res = region(name, a.draws, a.workers)
+        res = region(name, a.draws, a.workers, a.background, a.models)
         for model, r in res.items():
             ir.OUT = OUT / model                       # figure() writes under ir.OUT
             ir.OUT.mkdir(exist_ok=True)
-            ir.REGION_NAME[name] = f"{names0[name]}, {MODELS[model]}"
+            ir.REGION_NAME[name] = f"{names0[name]}{bg_label}, {MODELS[model]}"
             print(ic.figure(name, r, tuple(a.ylim)))
             ir.OUT, ir.REGION_NAME[name] = out0, names0[name]
             for k, c in r["cond"].items():
@@ -174,14 +191,16 @@ def main():
                                      bias_mM=round(float(e.mean()), 3),
                                      sd_mM=round(float(e.std(ddof=1)), 3),
                                      noiseless_bias_mM=round(float(c["noiseless"][m]), 3)))
+        ir.REGION_NAME[name] = f"{names0[name]}{bg_label}"
         print(summary_figure(name, res))
+        ir.REGION_NAME[name] = names0[name]
     with open(OUT / "summary.csv", "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)
     print("mean |bias| (mM) over the six conditions, key metabolites:")
     for name in ("acc", "wm75"):
-        for model in MODELS:
+        for model in (a.models or MODELS):
             sel = [x for x in rows if x["region"] == name and x["model"] == model]
             vals = {m: np.mean([abs(x["bias_mM"]) for x in sel if x["metabolite"] == m])
                     for m in KEY_METS}
