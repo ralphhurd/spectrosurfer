@@ -110,6 +110,12 @@ DEFAULT_COMBINATIONS: tuple[str, ...] = (
     "MM14+Lip13a+Lip13b+MM12",
     "MM09+Lip09",
     "MM20+Lip20",
+    # RH, 2026-10-18: Gly sits under the MYO singlet at 3.55 ppm and takes MYO
+    # signal as S/N falls and lines broaden (ideal ACC six conditions: fitted
+    # Gly 0.81 -> 1.63 mM against a truth of 0.54; MYO 7.19 -> 6.30 against
+    # 7.94). The sum is stable (7.80-8.00) and more precise. A reported sum only:
+    # the fit itself is unchanged (scripts/mm_basis/ideal_conditions_mm.py nogly).
+    "Gly+MYO",
 )
 
 

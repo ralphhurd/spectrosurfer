@@ -7,6 +7,16 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-10-17
 
+- **`Gly+MYO` is a new reported sum** (`lcmodel/control.DEFAULT_COMBINATIONS`;
+  RH, 2026-10-18). Gly sits under the MYO singlet at 3.55 ppm and takes MYO
+  signal as S/N falls and lines broaden: in the ideal ACC six-condition
+  simulation fitted Gly rose 0.81 → 1.63 mM (truth 0.54) while MYO fell
+  7.19 → 6.30 (truth 7.94); in white matter, with no Gly in the truth, 0.20–0.68
+  mM of Gly appeared. The sum held at 7.80–8.00 mM (truth 8.48) with a smaller
+  SD, so **use `Gly+MYO` for myo-inositol**. A sum only — no fitted value
+  changes, the tables just gain a row (`scripts/mm_basis/ideal_conditions_mm.py`,
+  model `nogly`).
+
 - **`mrsi-recon --gaba-fit nomm`** (default `default`, no change): also refits
   every region with LCModel's simulated MM and lipid terms omitted and reports
   that fit's **GABA only** in new columns on the GABA rows, `gaba_nomm_ratio`,

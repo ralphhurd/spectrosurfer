@@ -293,9 +293,9 @@ def test_fit_reproduces_the_reference_result(tmp_path):
     assert got.snr == pytest.approx(ref.snr)
     # Declaring NCOMBI adds a reported SUM; it does not change the fit. So every
     # row the reference had must still be there with identical values, and the
-    # only addition is total choline — which is the point of the change.
+    # only additions are total choline and Gly+MYO -- reported sums.
     assert set(ref.metabolites) < set(got.metabolites)
-    assert set(got.metabolites) - set(ref.metabolites) == {"GPC+Pch"}
+    assert set(got.metabolites) - set(ref.metabolites) == {"GPC+Pch", "Gly+MYO"}
     for name, c in got.by_metabolite().items():
         if name not in ref.by_metabolite():
             continue
