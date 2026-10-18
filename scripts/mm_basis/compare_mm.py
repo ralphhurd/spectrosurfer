@@ -3,6 +3,7 @@
 * ``default`` -- LCModel's simulated MM09/MM12/MM14/MM17/MM20 + lipids;
 * ``split4``  -- MM20 split into 2.08 / 2.25 / 1.95 / 3.0 terms
   (``scripts/ideal_ref/mm20_split.py``);
+* ``nomm``    -- every MM and lipid term omitted (``ideal_ref/background_nomm``);
 * ``mmexp``   -- the simulated MMs omitted and the measured Landheer 2020
   prefrontal TE 32 spectrum (``build_mm_basis.py``) in their place; lipids kept.
 
@@ -40,7 +41,7 @@ import mm20_split  # noqa: E402
 OUT = Path("~/Desktop/mm_compare").expanduser()
 MMEXP_BASIS = Path("~/Desktop/synthetic_assets/mm_landheer2020/slaser_30ms_mmexp.basis").expanduser()
 SIM_MM = ("MM09", "MM12", "MM14", "MM17", "MM20")
-VARIANTS = ("default", "split4", "mmexp")
+VARIANTS = ("default", "nomm", "split4", "mmexp")
 METS = ("GABA", "Glu", "Gln", "Glu+Gln", "GSH", "NAA+NAAG", "MYO", "GPC+Pch")
 GUI = Path("~/Desktop/GUI_output").expanduser()
 TR_WORK = Path("~/Desktop/test_retest_work/fermi_pcon_nohsvd").expanduser()
@@ -49,6 +50,9 @@ TR_WORK = Path("~/Desktop/test_retest_work/fermi_pcon_nohsvd").expanduser()
 def variant(text: str, v: str) -> str:
     if v == "default":
         return text
+    if v == "nomm":
+        import background_nomm
+        return background_nomm.no_mm(text)
     if v == "split4":
         sims = mm20_split.VARIANTS["split4"]
         lines = [f" NSIMUL = {max(k for k, _ in sims)}"] + [f" CHSIMU({k}) = '{s}'" for k, s in sims]
