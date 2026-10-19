@@ -91,6 +91,9 @@ p.sub { color: #5a5a5a; font-size: .85rem; margin: .6rem 0 .1rem; }
 tr.flagged td { background: #fff4e0; }
 tbody tr.flagged:hover td { background: #ffe9c2; }
 .flagmark { color: #9a5b00; font-weight: 600; }
+/* Reference comparison: delta beyond the estimate's own SD (quant/reference.py). */
+td.exceeds, span.exceeds { background: #ffe0b2; font-weight: 600; }
+form.reference { margin: .6em 0; display: flex; flex-wrap: wrap; gap: .4em; align-items: center; }
 .hint { color: #5c6773; font-size: .88rem; }
 .error { color: #b83227; }
 form.mset { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem;

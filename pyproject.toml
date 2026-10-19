@@ -14,6 +14,8 @@ requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.24",
     "pandas>=2.0",
+    # The reference comparison's highlighted .xlsx (quant/reference.py).
+    "openpyxl>=3.1",
     # Shared recon / LCModel core (ECC, HSVD, PWS, alignment, .RAW/.tab/.coord,
     # the runner). A sibling checkout: ../mrs-core here and on svid3.
     "mrs-core",
@@ -63,6 +65,7 @@ mrsi-bias = "mrsi_pipeline.sim.cli:main"
 mrsi-sim-pfile = "mrsi_pipeline.sim.sim_pfile:main"
 mrsi-synth-study = "mrsi_pipeline.synthetic.study:main"
 mrsi-synth-score = "mrsi_pipeline.synthetic.score:main"
+mrsi-reference = "mrsi_pipeline.quant.reference:main"
 mrsi-wsupp = "mrsi_pipeline.wsupp.cli:main"
 mrsi-residual-water = "mrsi_pipeline.residual_water:main"
 mrsi-megre = "mrsi_pipeline.imaging.megre_cli:main"

@@ -146,8 +146,20 @@ class ReconTab(QWidget):
         self.progress.setFormat("%p%")
         self.progress.setMaximumWidth(220)
         self.status = QLabel("")
+        # RH, 2026-10-19: compare the study's regional mM with a reference (ideal
+        # sim truth, another scan, or a CSV); delta beyond the estimate's own SD
+        # is highlighted here and in <scan>_regional_results[_all].xlsx.
+        self.ref_btn = QPushButton("Reference…")
+        self.ref_btn.setToolTip(
+            "Compare this study's regional mM (conc_mM_est) with a reference: the "
+            "ideal sim truth, another scan's results, or a CSV of structure, "
+            "metabolite, mM. Adds ref_mM, delta_mM, sd_mM and exceeds_sd "
+            "to the regional tables, writes a highlighted .xlsx, and is kept up to "
+            "date on every later fit (mrsi-reference does the same from a terminal).")
+        self.ref_btn.clicked.connect(self.choose_reference)
         actions.addWidget(self.run_btn)
         actions.addWidget(self.svs_btn)
+        actions.addWidget(self.ref_btn)
         actions.addWidget(self.svs_ecc_check)
         actions.addWidget(self.progress)
         actions.addWidget(self.status, stretch=1)
@@ -159,6 +171,10 @@ class ReconTab(QWidget):
             "Recon progress, QC and the per-ROI summary appear here."
         )
         root.addWidget(self.log, stretch=1)
+        from .reference_panel import ReferencePanel
+        self.reference_panel = ReferencePanel()
+        self.reference_panel.setVisible(False)
+        root.addWidget(self.reference_panel, stretch=1)
 
     def _inputs_box(self) -> QGroupBox:
         box = QGroupBox("Inputs")
@@ -1211,6 +1227,7 @@ class ReconTab(QWidget):
             self.status.setText(
                 f"Done — {self._jobs_total} acquisition"
                 f"{'s' if self._jobs_total != 1 else ''} fitted.")
+            self.refresh_reference()
             self.run_finished.emit(0)
             return
         kind, argv, ident, sid = self._jobs[0]
@@ -1351,7 +1368,51 @@ class ReconTab(QWidget):
             return
         self.progress.setValue(100 if code == 0 else self.progress.value())
         self.status.setText("Done." if code == 0 else f"Failed (exit {code}).")
+        self.refresh_reference()          # the recon's anchor step re-applied it
         self.run_finished.emit(code)
+
+    # --- reference comparison ------------------------------------------------
+
+    def study_scans(self) -> list[str]:
+        """This study's MRSI scans with regional results in the output root."""
+        from ..io.config import detect_scan_id
+        from ..quant.reference import study_scans
+        root = self.output_root()
+        if not root:
+            return []
+        base = self.scan_id_edit.text().strip()
+        data_dir = self.data_dir_edit.text().strip()
+        if not base and data_dir:
+            base = detect_scan_id(Path(data_dir).expanduser()) or Path(data_dir).name
+        return study_scans(root, base) if base else []
+
+    def choose_reference(self) -> None:
+        from ..quant.reference import apply_reference, clear_reference, current
+        from .reference_panel import ReferenceDialog
+        root, scans = self.output_root(), self.study_scans()
+        if not root or not scans:
+            QMessageBox.information(self, "Reference", "Fit this study first: no regional "
+                                    "results for it in the output folder.")
+            return
+        dlg = ReferenceDialog(root, self, current=current(root, scans[0]))
+        if not dlg.exec():
+            return
+        ref = dlg.choice()
+        if ref is None:
+            QMessageBox.warning(self, "Reference", "Choose a scan or a table.")
+            return
+        notes = []
+        for scan in scans:
+            try:
+                notes.append(clear_reference(root, scan) if ref == "clear"
+                             else apply_reference(root, scan, ref))
+            except Exception as exc:  # noqa: BLE001 -- report, keep the tab usable
+                notes.append(f"{scan}: {exc}")
+        self.log.appendPlainText("\n".join(f"# {n}" for n in notes))
+        self.refresh_reference()
+
+    def refresh_reference(self) -> None:
+        self.reference_panel.load(self.output_root(), self.study_scans())
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt naming
         """Refresh the gate summary: they may have changed on the other tab."""

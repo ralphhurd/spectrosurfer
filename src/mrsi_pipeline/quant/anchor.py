@@ -301,6 +301,10 @@ def anchor_scan(out_root: Path, scan_id: str) -> str:
         v = float(rows["conc_af_est"].iloc[0]) if len(rows) else math.nan
         targets[region] = v if math.isfinite(v) else None
     recalibrate_region_pdfs(out_root, scan_id, targets)
+    # A stored reference comparison (quant/reference.py) follows conc_mM_est.
+    from .reference import apply_reference, current
+    if current(out_root, scan_id) is not None:
+        apply_reference(out_root, scan_id)
     if not cls.startswith("cortical"):
         return f"{scan_id}: no SVS anchor ({cls or 'unclassified'} scan; cortical only)"
     if mean is None:

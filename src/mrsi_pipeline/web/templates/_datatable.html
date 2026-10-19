@@ -10,7 +10,8 @@ gate (FWHM / S/N for this acquisition class); their values are shown, not blanke
       {% for row in rows %}
       {% set flagged = fc is not none and row[fc] == "False" %}
       <tr{% if flagged %} class="flagged" title="{{ row[nc] if nc is not none else 'flagged' }}"{% endif %}>
-        {% for cell in row %}<td>{% if flagged and loop.index0 == nc %}<span class="flagmark">⚑</span> {% endif %}{{ cell }}</td>{% endfor %}
+        {% set ri = loop.index0 %}
+        {% for cell in row %}<td{% if hi_cells is defined and (ri, loop.index0) in hi_cells %} class="exceeds"{% endif %}>{% if flagged and loop.index0 == nc %}<span class="flagmark">⚑</span> {% endif %}{{ cell }}</td>{% endfor %}
       </tr>
       {% endfor %}
     </tbody>

@@ -257,3 +257,21 @@ def test_no_mm_gaba_fit_is_recalibrated_with_the_default_fit(tmp_path, monkeypat
     assert runs["t_8_acc_nomm.tab"][0] == pytest.approx(0.6)
     assert runs["t_8_acc_nomm.tab"][1] == str(reg / "t_8_acc.RAW")
     assert "FCALIB" in (reg / "t_8_acc_nomm.CONTROL").read_text()
+
+
+def test_a_stored_reference_follows_re_anchoring(tmp_path):
+    """quant/reference: once set, anchor_scan re-applies it, so delta_mM tracks
+    conc_mM_est when a scan is re-anchored."""
+    from mrsi_pipeline.quant import reference as R
+    _svs(tmp_path)
+    _mrsi(tmp_path)
+    anchor_scan(tmp_path, "t_8")
+    est = pd.read_csv(tmp_path / "t_8_regional_results_all.csv")
+    pd.DataFrame({"structure": est["structure"], "metabolite": est["metabolite"],
+                  "mM": est["conc_mM_est"] - 0.5}).to_csv(tmp_path / "ref.csv", index=False)
+    R.apply_reference(tmp_path, "t_8", {"kind": "table", "path": str(tmp_path / "ref.csv")})
+    # Anchoring again rewrites the tables; the comparison must survive.
+    anchor_scan(tmp_path, "t_8")
+    out = pd.read_csv(tmp_path / "t_8_regional_results_all.csv")
+    rows = out[out["conc_mM_est"].notna()]
+    assert len(rows) and (rows["delta_mM"].round(2) == 0.5).all()

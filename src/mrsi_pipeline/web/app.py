@@ -17,7 +17,7 @@ from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Query, Request
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse,
-                               Response, StreamingResponse)
+                               RedirectResponse, Response, StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -100,7 +100,7 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
         )
 
     @app.get("/study/{base}", response_class=HTMLResponse)
-    def study(request: Request, base: str):
+    def study(request: Request, base: str, ref: str = ""):
         view = discovery.find_study(data_root, output_root, base)
         if view is None:
             raise HTTPException(status_code=404, detail="study not found")
@@ -141,9 +141,16 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
         if svs_thumbs:
             rows.append({"label": "SVS", "thumbs": svs_thumbs})
         from .jobs import labels_path
+        from ..quant import reference as _ref
+        current = next((_ref.current(output_root, m["scan"]) for m in mrsi
+                        if _ref.current(output_root, m["scan"])), None)
         return templates.TemplateResponse(
             request, "study.html",
             {"s": view,
+             "ref_scans": _reference_scans(),
+             "ref_tables": _reference_tables(),
+             "ref_current": _ref.label(current) if current else None,
+             "ref_message": ref,
              "gallery": rows,
              "mrsi": mrsi,
              "svs_voxels": voxels,
@@ -160,6 +167,49 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
              "busy_with": next((j.title for j in jm.active()
                                 if j.base != base and j.state == "running"), None)},
         )
+
+    # --- reference comparison (quant/reference.py) ------------------------
+    def _reference_scans() -> list[str]:
+        return sorted(p.name[: -len("_regional_results_all.csv")]
+                      for p in output_root.glob("*_regional_results_all.csv"))
+
+    def _reference_tables() -> list[str]:
+        """CSVs in <output_root>/references/ -- the only tables the web may use."""
+        d = output_root / "references"
+        return sorted(p.name for p in d.glob("*.csv")) if d.is_dir() else []
+
+    @app.post("/reference/{base}")
+    def set_reference(base: str, kind: str = Form(...), scan: str = Form(default=""),
+                      table: str = Form(default="")):
+        """Apply (or clear) a reference for every MRSI scan of ``base``."""
+        from ..quant import reference as _ref
+        scans = _ref.study_scans(output_root, base)
+        if not scans:
+            raise HTTPException(status_code=404, detail="no regional results for this study")
+        if kind == "truth":
+            choice = {"kind": "truth"}
+        elif kind == "scan":
+            if scan not in _reference_scans():
+                raise HTTPException(status_code=400, detail="unknown reference scan")
+            choice = {"kind": "scan", "scan": scan}
+        elif kind == "table":
+            # A bare name from the references folder, never a client-supplied path.
+            if table not in _reference_tables() or Path(table).name != table:
+                raise HTTPException(status_code=400, detail="unknown reference table")
+            choice = {"kind": "table", "path": str(output_root / "references" / table)}
+        elif kind == "clear":
+            choice = None
+        else:
+            raise HTTPException(status_code=400, detail="unknown reference kind")
+        notes = []
+        for s in scans:
+            try:
+                notes.append(_ref.clear_reference(output_root, s) if choice is None
+                             else _ref.apply_reference(output_root, s, choice))
+            except Exception as exc:  # noqa: BLE001 -- show it on the page
+                notes.append(f"{s}: {exc}")
+        return RedirectResponse(f"/study/{quote(base)}?ref={quote(' | '.join(notes))}",
+                                status_code=303)
 
     # --- compute (Phase 2) -------------------------------------------------
     @app.post("/jobs/segment")
@@ -273,12 +323,22 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
         if got is None:
             raise HTTPException(status_code=404, detail="no regional results")
         header, rows, source, error, note = got
+        # Reference comparison: the delta cells beyond the estimate's own SD.
+        # (A list, not set(): this route's ``set`` query parameter shadows it.)
+        hi = []
+        if "exceeds_sd" in header:
+            fx = header.index("exceeds_sd")
+            cols = [header.index("delta_mM")] if "delta_mM" in header else []
+            hi = [(i, c) for i, row in enumerate(rows) if str(row[fx]) == "True" for c in cols]
+        xlsx = output_root / f"{scan_id}_regional_results_all.xlsx"
         return templates.TemplateResponse(
             request, "regional.html",
             {"title": f"Regional results — {scan_id}", "scan": scan_id,
              "header": header, "rows": rows, "mset": mset, "alt": alt,
              "error": error, "note": note, "csv": rel(source),
              "back": back or scan_id,
+             "hi_cells": hi,
+             "xlsx": rel(xlsx) if xlsx.is_file() else None,
              "flag_col": header.index("quality_pass") if "quality_pass" in header else None,
              "note_col": header.index("quality_note") if "quality_note" in header else None},
         )

@@ -63,6 +63,23 @@
   </p>
   {% endfor %}
   {% else %}<p class="empty">No MRSI fits.</p>{% endif %}
+  {% if mrsi %}
+  <form class="reference" method="post" action="/reference/{{ s.base|urlencode }}">
+    <span class="lbl">Reference:</span>
+    <select name="kind" onchange="this.form.scan.disabled = this.value !== 'scan'; this.form.table.disabled = this.value !== 'table';">
+      <option value="truth">ideal sim truth</option>
+      <option value="scan">another scan</option>
+      <option value="table"{% if not ref_tables %} disabled{% endif %}>reference table</option>
+      <option value="clear">clear</option>
+    </select>
+    <select name="scan" disabled>{% for sc in ref_scans %}<option>{{ sc }}</option>{% endfor %}</select>
+    <select name="table" disabled title="CSVs (structure, metabolite, mM) in the output folder's references/">{% for t in ref_tables %}<option>{{ t }}</option>{% endfor %}</select>
+    <button type="submit">Apply</button>
+    <span class="hint">{% if ref_current %}current: <strong>{{ ref_current }}</strong> — {% endif %}adds delta mM to the regional
+      tables; cells beyond the estimate's own SD are highlighted (and in the .xlsx)</span>
+  </form>
+  {% if ref_message %}<p class="hint">{{ ref_message }}</p>{% endif %}
+  {% endif %}
 </section>
 
 <section>

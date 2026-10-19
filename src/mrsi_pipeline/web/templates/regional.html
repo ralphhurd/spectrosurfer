@@ -3,7 +3,10 @@
 {% block subtitle %}regional results{% endblock %}
 {% block content %}
 <p><a href="/study/{{ back }}">← {{ back }}</a>
-   · <a class="dl" href="/file?path={{ csv|urlencode }}&download=true">⬇ full table</a></p>
+   · <a class="dl" href="/file?path={{ csv|urlencode }}&download=true">⬇ full table</a>
+   {% if xlsx %}· <a class="dl" href="/file?path={{ xlsx|urlencode }}&download=true">⬇ .xlsx (highlighted)</a>{% endif %}</p>
+{% if hi_cells %}<p class="hint"><span class="exceeds">highlighted</span> delta cells exceed the
+estimate's own SD (conc_mM_est × %SD / 100) against the reference.</p>{% endif %}
 <h2>{{ title }}</h2>
 <form class="mset" method="get" action="/regional/{{ scan }}">
   <input type="hidden" name="back" value="{{ back }}">
