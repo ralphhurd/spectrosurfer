@@ -158,4 +158,5 @@ def mm_estimate(frame):
     ratio = frame["ratio_af"].astype(float)
     factor = np.where(ratio > 0, frame["conc_mM_est"].astype(float) / ratio.where(ratio > 0),
                       np.nan)
-    return frame.assign(**{MM_COLUMN: frame["gaba_nomm_ratio"].astype(float) * factor})
+    # Rounded as conc_mM_est is (2 decimals).
+    return frame.assign(**{MM_COLUMN: (frame["gaba_nomm_ratio"].astype(float) * factor).round(2)})

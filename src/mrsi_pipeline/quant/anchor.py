@@ -340,10 +340,12 @@ def _control_fcalib(text: str) -> float:
 
 
 def edit_control(text: str, fcalib: float, regions_dir: Path, stem: str,
-                 basis: Path | None = None) -> str:
+                 basis: Path | None = None, raw_stem: str | None = None) -> str:
     """The ``.CONTROL`` text with ``FCALIB`` set, the title noted, and file paths
     pointed at ``regions_dir`` (outputs synced between machines keep the other
-    machine's absolute paths). ``fcalib == 1`` removes both FCALIB and the note."""
+    machine's absolute paths). ``fcalib == 1`` removes both FCALIB and the note.
+    ``raw_stem`` names the ``.RAW`` when it differs from the outputs' stem (the
+    no-MM GABA fit refits the region's own RAW)."""
     lines = [ln for ln in text.splitlines() if not re.match(r"^\s*FCALIB\s*=", ln)]
     out = []
     for ln in lines:
@@ -351,7 +353,8 @@ def edit_control(text: str, fcalib: float, regions_dir: Path, stem: str,
         if m:
             ext = {"FILRAW": ".RAW", "FILPS": ".PS", "FILTAB": ".tab", "FILCSV": ".csv",
                    "FILCOO": ".COORD"}[m.group(2)]
-            ln = f"{m.group(1)}{m.group(2)}='{regions_dir / (stem + ext)}'"
+            base = (raw_stem or stem) if m.group(2) == "FILRAW" else stem
+            ln = f"{m.group(1)}{m.group(2)}='{regions_dir / (base + ext)}'"
         elif re.match(r"^\s*FILBAS\s*=", ln) and basis is not None:
             ln = f" FILBAS='{basis}'"
         elif re.match(r"^\s*TITLE\s*=", ln):
@@ -404,36 +407,52 @@ def recalibrate_region_pdfs(out_root: Path, scan_id: str, targets: dict[str, flo
     done = []
     for region, target in targets.items():
         stem = f"{scan_id}_{region}"
-        ctl, tab = regions_dir / f"{stem}.CONTROL", regions_dir / f"{stem}.tab"
-        if not (ctl.is_file() and tab.is_file() and (regions_dir / f"{stem}.RAW").is_file()):
-            continue
-        text = ctl.read_text()
-        old = _control_fcalib(text)
-        if target is None:
-            new = 1.0
-        else:
-            entry = parse_tab(tab).by_metabolite().get(TCR)
-            raw = entry.concentration / old if entry is not None and old > 0 else math.nan
-            if not (math.isfinite(raw) and raw > 0):
-                continue
-            new = target / raw
-        if abs(new / old - 1.0) <= _REL_TOL:
-            continue
-        m = re.search(r"FILBAS\s*=\s*'([^']+)'", text)
-        basis = None
-        if m and not Path(m.group(1)).exists():
-            from ..recon.cli import _default_basis
-            basis = _default_basis()
-        new_text = edit_control(text, new, regions_dir, stem, basis)
-        _run_lcmodel(new_text, binary)
-        ctl.write_text(new_text)
-        ps = regions_dir / f"{stem}.PS"
-        if ps.is_file():
-            try:
-                from ..lcmodel.plots import ps_to_pdf, ps_to_png
-                ps_to_png(ps, regions_dir / f"{stem}.png")
-                ps_to_pdf(ps, regions_dir / f"{stem}.pdf")
-            except Exception:  # noqa: BLE001 -- the fit is the deliverable
-                pass
-        done.append(region)
+        if _recalibrate_one(regions_dir, stem, target, binary):
+            done.append(region)
+        # The no-MM GABA fit (``--gaba-fit nomm``) on the same scale, so its PDF's
+        # Conc. column reads the same estimated mM as the default fit's.
+        from ..lcmodel.gaba_nomm import SUFFIX
+        _recalibrate_one(regions_dir, stem + SUFFIX, target, binary)
     return done
+
+
+def _recalibrate_one(regions_dir: Path, stem: str, target: float | None, binary: Path) -> bool:
+    """Refit one regional control with FCALIB for ``target``; True if refitted."""
+    from ..lcmodel.tab import parse_tab
+
+    from ..lcmodel.gaba_nomm import SUFFIX
+
+    raw_stem = stem[:-len(SUFFIX)] if stem.endswith(SUFFIX) else stem
+    ctl, tab = regions_dir / f"{stem}.CONTROL", regions_dir / f"{stem}.tab"
+    if not (ctl.is_file() and tab.is_file() and (regions_dir / f"{raw_stem}.RAW").is_file()):
+        return False
+    text = ctl.read_text()
+    old = _control_fcalib(text)
+    if target is None:
+        new = 1.0
+    else:
+        entry = parse_tab(tab).by_metabolite().get(TCR)
+        raw = entry.concentration / old if entry is not None and old > 0 else math.nan
+        if not (math.isfinite(raw) and raw > 0):
+            return False
+        new = target / raw
+    if abs(new / old - 1.0) <= _REL_TOL:
+        return False
+    m = re.search(r"FILBAS\s*=\s*'([^']+)'", text)
+    basis = None
+    if m and not Path(m.group(1)).exists():
+        from ..recon.cli import _default_basis
+        basis = _default_basis()
+    new_text = edit_control(text, new, regions_dir, stem, basis, raw_stem=raw_stem)
+    _run_lcmodel(new_text, binary)
+    ctl.write_text(new_text)
+    ps = regions_dir / f"{stem}.PS"
+    if ps.is_file():
+        try:
+            from ..lcmodel.plots import ps_to_pdf, ps_to_png
+            ps_to_png(ps, regions_dir / f"{stem}.png")
+            ps_to_pdf(ps, regions_dir / f"{stem}.pdf")
+        except Exception:  # noqa: BLE001 -- the fit is the deliverable
+            pass
+    return True
+

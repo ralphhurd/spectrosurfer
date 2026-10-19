@@ -2,6 +2,7 @@
 
 import json
 import math
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -216,3 +217,43 @@ def test_recalibration_targets_the_raw_amplitude_and_is_idempotent(tmp_path, mon
     # no anchor any more -> back to arbitrary units
     assert A.recalibrate_region_pdfs(tmp_path, "t_8", {"acc": None}, binary=binary) == ["acc"]
     assert "FCALIB" not in (reg / "t_8_acc.CONTROL").read_text()
+
+
+def test_no_mm_gaba_fit_is_recalibrated_with_the_default_fit(tmp_path, monkeypatch):
+    """--gaba-fit nomm: the region's _nomm control gets FCALIB for the same target
+    (from ITS OWN raw tCr), keeps fitting the region's RAW, and writes its own
+    outputs -- so both PDFs read the same estimated-mM scale."""
+    import re as _re
+
+    import mrsi_pipeline.quant.anchor as A
+    reg = tmp_path / "t_8_regions"
+    reg.mkdir()
+    (reg / "t_8_acc.RAW").write_text("")
+    (reg / "t_8_acc.CONTROL").write_text(CONTROL)
+    nomm = CONTROL.replace("t_8_acc.PS", "t_8_acc_nomm.PS").replace("t_8_acc.tab", "t_8_acc_nomm.tab")
+    (reg / "t_8_acc_nomm.CONTROL").write_text(nomm)
+    raw = {"t_8_acc.tab": 12.0, "t_8_acc_nomm.tab": 15.0}
+
+    def tab_text(raw_tcr, fcalib):
+        return (" LCModel (Version 6.3-1N)\n title\n\n$$CONC 2 lines\n"
+                "    Conc.  %SD /Cre+PC  Metabolite\n"
+                f" {raw_tcr * fcalib:.4E}   2%   1.000 Cre+PCr\n"
+                "$$MISC  1 lines\n  FWHM = 0.030 ppm    S/N =  40\n")
+
+    for name, r in raw.items():
+        (reg / name).write_text(tab_text(r, 1.0))
+    runs = {}
+
+    def fake_run(text, binary):
+        tab = Path(_re.search(r"FILTAB='([^']+)'", text).group(1))
+        runs[tab.name] = (A._control_fcalib(text), _re.search(r"FILRAW='([^']+)'", text).group(1))
+        tab.write_text(tab_text(raw[tab.name], runs[tab.name][0]))
+
+    binary = tmp_path / "LCModel"
+    binary.write_text("")
+    monkeypatch.setattr(A, "_run_lcmodel", fake_run)
+    assert A.recalibrate_region_pdfs(tmp_path, "t_8", {"acc": 9.0}, binary=binary) == ["acc"]
+    assert runs["t_8_acc.tab"][0] == pytest.approx(0.75)
+    assert runs["t_8_acc_nomm.tab"][0] == pytest.approx(0.6)
+    assert runs["t_8_acc_nomm.tab"][1] == str(reg / "t_8_acc.RAW")
+    assert "FCALIB" in (reg / "t_8_acc_nomm.CONTROL").read_text()

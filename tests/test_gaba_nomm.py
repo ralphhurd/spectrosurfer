@@ -75,6 +75,6 @@ def test_mm_estimate_uses_the_default_fits_anchored_scale():
     frame = pd.DataFrame({"metabolite": ["GABA", "NAA"], "ratio_af": [0.10, 1.2],
                           "conc_mM_est": [0.95, 11.4], "gaba_nomm_ratio": [0.08, float("nan")]})
     out = gaba_nomm.mm_estimate(frame)
-    assert out.loc[0, "gaba_nomm_mM_est"] == pytest.approx(0.08 * 9.5)
+    assert out.loc[0, "gaba_nomm_mM_est"] == pytest.approx(round(0.08 * 9.5, 2))
     assert math.isnan(out.loc[1, "gaba_nomm_mM_est"])
     assert "gaba_nomm_mM_est" not in gaba_nomm.mm_estimate(frame.drop(columns="gaba_nomm_ratio"))
