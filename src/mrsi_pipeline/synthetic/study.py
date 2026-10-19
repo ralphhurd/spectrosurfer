@@ -192,6 +192,65 @@ def rebuild_truth(study: Path) -> list[str]:
     return done
 
 
+def build_multiseries(out: Path, study: str, template: Path,
+                      series: list[tuple[int, SessionSpec, str]], *, exam: int = EXAM,
+                      basis_path: Path | None = None, coil_cache: Path | None = None,
+                      date: str = "20260101") -> Path:
+    """One study holding several MRSI series of the same anatomy, as a real exam.
+
+    ``series`` is ``[(series_number, spec, label)]``; each becomes
+    ``<exam>_<series>_1_pfile.7/P<series>.7`` with the template's description plus
+    ``label``. One T1 (series 2), one set of truth labels + mask
+    (``<out>/truth/<study>/``), and one manifest per scan
+    (``truth/<study>/<study>_<series>_session_manifest.json``: the scan id the
+    GUI gives a multi-series study), which ``mrsi-synth-score`` reads.
+    """
+    from ..imaging.pfile import read_mrsi_geometry
+    from ..recon.cli import _default_basis
+    from ..sim.basis import read_basis
+    from .header import template_header
+
+    out = Path(out)
+    root = out / study
+    root.mkdir(parents=True, exist_ok=True)
+    move = np.load(PLACEMENT)
+    gm_t, wm_t = load_truths()
+    labels, lab_aff, mask = _labels_and_mask()
+    classes = classify(labels, mask)
+    geom = read_mrsi_geometry(template)
+    basis_path = Path(basis_path or _default_basis()).expanduser()
+    basis = read_basis(basis_path)
+    truth = write_truth(out, study, labels, mask, move @ lab_aff)
+    _, hdr = template_header(template)
+    desc0 = bytes(hdr.rhs_se_desc).split(b"\0")[0].decode(errors="replace").strip()
+    t1, t1_aff = _load_nifti(MNI_T1)
+    write_series(t1, move @ t1_aff, root / f"{exam}_{T1_SERIES}_1.dicom", series_number=T1_SERIES,
+                 study_key=f"synthetic/{study}", study_date=date)
+    for number, spec, label in series:
+        fractions = tissue_fractions(classes, move @ lab_aff,
+                                     fine_points(geom, spec.oversample, spec))
+        k, meta = session_kspace(template, to_ground_truth(gm_t, spec.background_scale),
+                                 to_ground_truth(wm_t, spec.background_scale), fractions, spec,
+                                 basis=basis, coil_cache=coil_cache)
+        write_session_pfile(template, root / f"{exam}_{number}_1_pfile.7" / f"P{number:05d}.7", k,
+                            exam=exam, series=number, date=date, time=f"{(9 + number) % 24:02d}0000",
+                            description=f"{desc0} {label}")
+        scan = f"{study}_{number}"
+        (truth / f"{scan}_session_manifest.json").write_text(json.dumps(dict(
+            session=scan, series=number, label=label, placement=move.tolist(),
+            template_session=TEMPLATE_SESSION, basis=basis_path.name, regions=REGIONS,
+            gm_wm_tcr=tissue_tcr_check(gm_t, wm_t), gm_mM=gm_t.mM, wm_mM=wm_t.mM, **meta),
+            indent=1))
+        print(f"{scan}: series {number} '{desc0} {label}'", flush=True)
+    files = [p for d in (root, truth) for p in d.rglob("*") if p.is_file()]
+    hits = phi.scan(files, phi.template_identifiers(template))
+    if hits:
+        raise RuntimeError("template identifiers found in the output: "
+                           + ", ".join(f"{p.name}:{n!r}" for p, n in hits[:5]))
+    print(f"{study}: {len(series)} MRSI series (PHI scan clean)", flush=True)
+    return root
+
+
 # --- processing ----------------------------------------------------------------
 
 def process_session(study: Path, session: str, out: Path, *, recon_args=(),

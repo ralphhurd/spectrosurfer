@@ -124,7 +124,10 @@ def _write(path: Path, rows: list[dict]) -> None:
 def score(study: Path, output: Path) -> tuple[list[dict], list[dict]]:
     study, output = Path(study), Path(output)
     rows, sessions = [], {}
-    for man in sorted(study.glob("*/session_manifest.json")):
+    # One session per folder (<session>/session_manifest.json), or several series
+    # of one study (truth/<study>/<scan>_session_manifest.json).
+    for man in sorted([*study.glob("*/session_manifest.json"),
+                       *study.glob("truth/*/*_session_manifest.json")]):
         m = json.loads(man.read_text())
         res = output / f"{m['session']}_regional_results_all.csv"
         if not res.exists():

@@ -167,7 +167,8 @@ def ge_datetime(date: str, time: str) -> dict[str, str]:
 
 
 def write_session_pfile(template: Path, out: Path, kspace: np.ndarray, *,
-                        exam: int, series: int, date: str, time: str) -> Path:
+                        exam: int, series: int, date: str, time: str,
+                        description: str | None = None) -> Path:
     """``kspace`` onto ``template``'s acquisition with a rebuilt, synthetic header.
 
     ``date``/``time`` are ``YYYYMMDD``/``HHMMSS``.
@@ -178,8 +179,9 @@ def write_session_pfile(template: Path, out: Path, kspace: np.ndarray, *,
     # checks the layout against the size, then writes its own data block.
     tmp = out.with_suffix(".tmpl")
     with tmp.open("wb") as fh:
+        extra = {"rhs_se_desc": description} if description else {}
         fh.write(rebuild(template, overrides={"rhe_ex_no": exam, "rhs_se_no": series,
-                                              **ge_datetime(date, time)}))
+                                              **ge_datetime(date, time), **extra}))
         fh.truncate(Path(template).stat().st_size)
     try:
         write_pfile(tmp, out, list(kspace))

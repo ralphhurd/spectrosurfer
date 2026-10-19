@@ -130,3 +130,43 @@ def write_pfile(
         )
     return WrittenPfile(path=out_path, layout=layout, n_coils=written,
                         scale=float(scale or 1.0), clipped=clipped)
+
+
+def write_svs_pfile(template: str | Path, out_path: str | Path, coil_frames, *,
+                    peak_counts: float = DEFAULT_PEAK_COUNTS,
+                    scale: float | None = None) -> Path:
+    """Write single-voxel frames into a copy of an SVS ``template``'s header.
+
+    ``coil_frames`` is a sequence of ``(water, metab)`` per coil, each
+    ``(n_frames, points)`` complex, matching the template's layout
+    (:func:`mrsi_pipeline.svs.pfile.read_svs_layout`: per coil a zero padding
+    frame, then ``n_water`` unsuppressed water frames, then ``n_average``
+    suppressed frames, little-endian int32 real/imaginary pairs). One scale for
+    every coil, from the largest water frame (water dominates by ~40x), so the
+    relative coil amplitudes survive and nothing clips.
+    """
+    from ..svs.pfile import read_svs_layout
+
+    template, out_path = Path(template), Path(out_path)
+    layout = read_svs_layout(template)
+    coil_frames = list(coil_frames)
+    if len(coil_frames) != layout.n_coils:
+        raise ValueError(f"{len(coil_frames)} coils given, the template has {layout.n_coils}")
+    header = template.open("rb").read(layout.offset)
+    if scale is None:
+        peak = max(float(np.abs(w).max()) for w, _ in coil_frames)
+        scale = peak_counts / peak if peak > 0 else 1.0
+    limit = np.iinfo(np.int32).max
+    with out_path.open("wb") as fh:
+        fh.write(header)
+        for water, metab in coil_frames:
+            if water.shape != (layout.n_water, layout.points) or \
+                    metab.shape != (layout.n_average, layout.points):
+                raise ValueError(f"frames {water.shape} + {metab.shape} do not match the "
+                                 f"template's {layout.n_water} + {layout.n_average} x {layout.points}")
+            fh.write(np.zeros(layout.points * 2, dtype="<i4").tobytes())
+            frames = np.vstack([water, metab]) * scale
+            inter = np.empty(frames.shape[:1] + (layout.points * 2,), dtype=np.float64)
+            inter[:, 0::2], inter[:, 1::2] = frames.real, frames.imag
+            fh.write(np.rint(np.clip(inter, -limit, limit)).astype("<i4").tobytes())
+    return out_path
