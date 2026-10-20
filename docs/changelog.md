@@ -5,6 +5,24 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-10-20
+
+**GE `slaser_cni` single voxels** (ACDC exam 34502, series 25/26) now read. The
+scanner sums the averages into `rh_nframes` frames of `rhi_nex` each (2 x 32 =
+`rhi_user4` 64) and stores **no unsuppressed water reference**; the reader had
+taken the PRESS layout (water frames, then single averages) and refused the
+file ("-62 water frames"). The new layout is recognised only when the header's
+frame, NEX and average counts agree (`SVSLayout.pre_averaged`), and is
+reconstructed like SPF (`reconstruct_preaveraged`): ECC per frame from residual
+water, then t=0-aligned, |s|^2-weighted coil combination. No PWS and no water
+scaling, so ratios to tCr only (as a Siemens voxel without a reference).
+
+- P-file exam numbers are read **unsigned** (`rhe_ex_no` is an unsigned short on
+  the scanner; exam 34502 read as -31034 and did not match its DICOM StudyID),
+  also in the PHI scan.
+- Scanner-export staging is **rebuilt fresh** each run (it is only symlinks); a
+  stale staged folder from an earlier run had been discovered as a second voxel.
+
 ## Unreleased — 2026-10-18
 
 ⚠️ **Re-baselines MRSI numbers.** Per-coil ECC (`--ecc-per-coil`) is now **off by

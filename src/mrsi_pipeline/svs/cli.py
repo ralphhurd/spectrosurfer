@@ -44,7 +44,7 @@ from .compose import (CSF_WARN_FRACTION, compose, coverage_note, volume_ml,
 from .pfile import NotSingleVoxel, read_svs_layout
 from ..cli.help_format import NoHyphenBreakRawDescription
 from .recon import (DEFAULT_TARGET_RESIDUAL, PWS_LINESHAPE_WARN, SVSResult,
-                    reconstruct_pfile, reconstruct_spf)
+                    reconstruct_pfile, reconstruct_preaveraged, reconstruct_spf)
 
 #: ``<exam>_<series>_<n>...pfile.7`` — exam, series, and the pass number ``n``.
 _SERIES_RE = re.compile(r"^(\d+)_(\d+)_(\d+)")
@@ -521,6 +521,27 @@ def run(args: argparse.Namespace) -> int:
                 print(f"wrote {path}  "
                       f"({', '.join(f'{k} {v:.0%}' for k, v in top)})",
                       file=sys.stderr)
+            continue
+        layout = read_svs_layout(pfile)
+        if layout.pre_averaged:
+            # On-scanner averaged (slaser_cni): no water reference, so no PWS and
+            # no water scaling -- ECC from residual water, ratios to tCr only.
+            result = reconstruct_preaveraged(pfile, ecc=not args.no_ecc, layout=layout)
+            print(f"# svs{series}: {result.n_coils} coils, {result.n_average} averages "
+                  f"summed on the scanner into {layout.frames_per_coil - 1} frames, "
+                  f"{volume_ml(geom):.2f} mL; no water reference exported, so ECC "
+                  f"from residual water and no PWS or water scaling (ratios to tCr "
+                  f"only)", file=sys.stderr)
+            result = _remove_water(result, args)
+            results[series] = result
+            geometries[series] = geom
+            combos.append(_combination(series, result, kind))
+            if labels is not None:
+                composition = compose(comp_labels, geom, sample_mm=args.sample_mm)
+                path = write_composition(
+                    out_dir / f"{scan_id}_svs{series}_composition.csv",
+                    composition, geom, sample_mm=args.sample_mm)
+                print(f"wrote {path}", file=sys.stderr)
             continue
         result = reconstruct_pfile(
             pfile, ecc=not args.no_ecc,

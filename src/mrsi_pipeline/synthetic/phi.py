@@ -32,7 +32,7 @@ def template_identifiers(template: str | Path) -> list[bytes]:
             continue
         if len(raw) >= MIN_LENGTH and raw.strip(b"0 "):
             out.add(raw)
-    ex = int(getattr(hdr, "rhe_ex_no", 0))
+    ex = int(getattr(hdr, "rhe_ex_no", 0)) & 0xFFFF     # unsigned on the scanner
     if ex:
         out.add(str(ex).encode())
     return sorted(out)

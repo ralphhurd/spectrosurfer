@@ -99,7 +99,9 @@ def _pfile_exam_series(path: Path) -> tuple[int, int]:
     from ..svs.pfile import _read_header
 
     h = _read_header(path)
-    return int(h.rhe_ex_no), int(h.rhs_se_no)
+    # GE's exam number is an unsigned short; the header struct reads it signed, so
+    # exam 34502 came back as -31034 and never matched its DICOM StudyID.
+    return int(h.rhe_ex_no) & 0xFFFF, int(h.rhs_se_no)
 
 
 def _dicom_series(dicom_dir: Path) -> tuple[int, str, str] | None:
@@ -265,7 +267,10 @@ def resolve_study(root: str | Path, *, cache: Path = DEFAULT_CACHE,
     if _raw_pfiles(root):
         label = root.name
         out = cache / label
-        if force and out.exists():
+        # Always restaged: it is only symlinks, so cheap, and a stale entry from an
+        # earlier run (e.g. one named from a misread header) would otherwise be
+        # discovered beside the fresh one as a second voxel.
+        if out.exists():
             shutil.rmtree(out)
         out.mkdir(parents=True, exist_ok=True)
         exam = _stage_scanner_export(root, out, notes)

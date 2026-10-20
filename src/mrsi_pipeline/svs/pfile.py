@@ -116,6 +116,11 @@ class SVSLayout:
     n_average: int  # suppressed frames, the rest
     spectral_width: float = 5000.0
     hzppm: float = 127.765093
+    #: The frames are on-scanner NEX sums of suppressed averages, with no
+    #: unsuppressed water reference in the file (``slaser_cni``; see
+    #: :func:`read_svs_layout`). ``n_water`` is 0 and ``n_average`` counts the
+    #: averages the frames hold, not the frames.
+    pre_averaged: bool = False
 
     @property
     def bytes_per_coil(self) -> int:
@@ -154,7 +159,19 @@ def read_svs_layout(path: str | Path) -> SVSLayout:
 
     n_average = int(_first_present(hdr, "rhi_user4", "rhr_rh_user4"))
     n_water = frames - 1 - n_average
-    if n_water < 1 or n_average < 1:
+    pre_averaged = False
+    if n_water < 1 and n_average >= 1:
+        # 🔑 slaser_cni (measured on ACDC 34502 series 25/26): the scanner sums
+        # the averages into rh_nframes frames of rhi_nex each -- 2 frames x 32 NEX
+        # = rhi_user4 = 64 -- and stores no unsuppressed water reference. Both
+        # frames are suppressed (metabolites well above baseline, residual water
+        # ~200x below unsuppressed brain water). Believed only when the header
+        # agrees with itself, so a misread boundary is still refused below.
+        n_frames = int(_first_present(hdr, "rhr_rh_nframes", "rh_nframes"))
+        nex = float(_first_present(hdr, "rhi_nex", "rhr_rh_nex"))
+        if frames - 1 == n_frames >= 1 and nex > 0 and n_frames * nex == n_average:
+            pre_averaged, n_water = True, 0
+    if not pre_averaged and (n_water < 1 or n_average < 1):
         raise ValueError(
             f"{path.name}: {frames} frames with {n_average} suppressed averages "
             f"leaves {n_water} water frames. The frame split has been misread."
@@ -165,6 +182,7 @@ def read_svs_layout(path: str | Path) -> SVSLayout:
         n_water=n_water, n_average=n_average,
         spectral_width=_first_present(hdr, "rhr_spectral_width", "rhr_rh_user0"),
         hzppm=_center_frequency_mhz(hdr),
+        pre_averaged=pre_averaged,
     )
     actual = path.stat().st_size
     if actual != layout.expected_size():

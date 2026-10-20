@@ -431,10 +431,52 @@ def reconstruct_spf(path: str | Path, *, ecc: bool = True) -> SVSResult:
     )
 
 
+def reconstruct_preaveraged(path: str | Path, *, ecc: bool = True,
+                            layout: SVSLayout | None = None) -> SVSResult:
+    """Reconstruct a single voxel the scanner has already averaged (``slaser_cni``).
+
+    The file holds ``rh_nframes`` frames per coil, each the on-scanner sum of
+    ``rhi_nex`` suppressed averages, and **no unsuppressed water reference** (see
+    :func:`~mrsi_pipeline.svs.pfile.read_svs_layout`). So it is reconstructed like
+    SPF: ECC per frame from its own residual water -- as MRSI does -- then the
+    frames averaged and the coils combined by t=0 alignment and |s|^2 weights.
+    Without a reference there is no PWS, no lineshape ratio and no water scaling:
+    ``water`` is empty and those diagnostics stay NaN/None, and the voxel reports
+    ratios to tCr only (as a Siemens voxel without an exported reference does).
+    """
+    path = Path(path)
+    layout = layout or read_svs_layout(path)
+    if not layout.pre_averaged:
+        raise ValueError(f"{path.name}: not an on-scanner averaged single voxel")
+    total, weight_sum = None, 0.0
+    for coil in range(layout.n_coils):
+        frames = read_coil_frames(path, coil, layout)
+        if ecc:
+            frames = frames * np.exp(-1j * ecc_phase(frames, layout.spectral_width))
+        fid = frames.mean(axis=0)
+        w = float(np.abs(fid[0]))
+        if w == 0:
+            continue
+        contribution = fid * np.exp(-1j * np.angle(fid[0])) * w ** 2
+        total = contribution if total is None else total + contribution
+        weight_sum += w ** 2
+    if total is None or weight_sum == 0:
+        raise ValueError(f"{path.name}: no usable coil data")
+    return SVSResult(
+        fid=(total / weight_sum).astype(np.complex128),
+        water=np.zeros(0, dtype=np.complex128),
+        n_coils=layout.n_coils, n_water=0, n_average=layout.n_average,
+        spectral_width=layout.spectral_width, hzppm=layout.hzppm,
+        ecc_applied=ecc, ecc_per_coil=ecc,
+    )
+
+
 def reconstruct_pfile(path: str | Path, **kwargs) -> SVSResult:
     """Reconstruct a single-voxel P-file straight from disk."""
     path = Path(path)
     layout = read_svs_layout(path)
+    if layout.pre_averaged:
+        return reconstruct_preaveraged(path, ecc=kwargs.get("ecc", True), layout=layout)
     return reconstruct(
         iter_coil_pairs(path, layout),
         spectral_width=layout.spectral_width, hzppm=layout.hzppm,

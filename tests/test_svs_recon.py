@@ -651,3 +651,55 @@ def test_duplicate_series_are_named_per_acquisition():
     # a base series number reaches every acquisition of it; a full id, just one
     assert _base_series("3_1") == 3 and _base_series("3") == 3
     assert _base_series("P58880") == 0
+
+
+# --- on-scanner averaged single voxel (slaser_cni, no water reference) ------
+
+_ACDC = Path(os.environ.get("MRSI_ACDC_TEST_DATA", "/Users/ralphh/Desktop/MRS_data/ACDC"))
+
+
+def _acdc(series: int) -> Path | None:
+    found = sorted((_ACDC / f"34502_{series}_1_pfile.7").glob("P*.7"))
+    return found[0] if found else None
+
+
+@pytest.mark.skipif(_acdc(26) is None, reason=f"slaser_cni data not under {_ACDC}")
+def test_pre_averaged_layout_is_read_from_a_self_consistent_header():
+    """2 frames x 32 NEX = user4 64: averaged on the scanner, no water frames."""
+    from mrsi_pipeline.svs.pfile import read_svs_layout
+
+    layout = read_svs_layout(_acdc(26))
+    assert layout.pre_averaged
+    assert (layout.n_water, layout.n_average, layout.n_coils) == (0, 64, 46)
+    assert layout.frames_per_coil == 3                     # padding + 2 NEX sums
+
+
+@pytest.mark.skipif(_acdc(26) is None, reason=f"slaser_cni data not under {_ACDC}")
+def test_pre_averaged_reconstruction_puts_naa_above_the_noise():
+    from mrsi_pipeline.svs.recon import reconstruct_pfile
+
+    r = reconstruct_pfile(_acdc(26))
+    assert r.n_water == 0 and r.water.size == 0 and r.ecc_applied
+    spec = np.fft.fftshift(np.fft.fft(r.fid))
+    freq = np.fft.fftshift(np.fft.fftfreq(r.points, 1 / r.spectral_width))
+    hz = lambda ppm: -(ppm - 4.68) * r.hzppm               # recon convention: f = -(ppm - 4.68) hzppm
+    naa = np.abs(spec[np.abs(freq - hz(2.01)) < 4]).max()
+    empty = np.abs(spec[(freq > hz(-1.0)) & (freq < hz(-2.0))]).max()   # no metabolites here
+    assert naa > 5 * empty
+
+
+def test_a_misread_split_is_still_refused_when_the_header_disagrees(monkeypatch, tmp_path):
+    """Too few frames for user4, but nframes x nex does not add up: refuse."""
+    from types import SimpleNamespace
+
+    from mrsi_pipeline.svs import pfile as P
+
+    hdr = SimpleNamespace(rhr_xcsi=1, rhr_ycsi=1, rhr_rdb_hdr_off_data=0,
+                          rhr_rh_frame_size=8, rhr_rh_da_yres=3,
+                          **{"rhr_rh_dab[0]_start_rcv": 0, "rhr_rh_dab[0]_stop_rcv": 0},
+                          rhi_user4=64, rhr_rh_nframes=2, rhi_nex=16)
+    monkeypatch.setattr(P, "_read_header", lambda p: hdr)
+    f = tmp_path / "P1.7"
+    f.write_bytes(b"\0" * (3 * 8 * 8))
+    with pytest.raises(ValueError, match="frame split has been misread"):
+        P.read_svs_layout(f)

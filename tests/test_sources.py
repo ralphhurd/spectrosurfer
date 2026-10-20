@@ -284,3 +284,21 @@ def test_completed_fits_lists_one_acquisition_once(tmp_path):
         os.utime(m, (age, age))
     assert completed_fits(tmp_path, base="t53") == ["t53", "t53_7"]
     assert completed_fits(tmp_path, base="t5") == ["t5"]
+
+
+def test_scanner_export_is_restaged_fresh(tmp_path, monkeypatch):
+    """A stale staged entry (e.g. named from a misread header) must not survive
+    into the next run, where it would be discovered as a second voxel."""
+    from mrsi_pipeline.io import sources as S
+
+    root = tmp_path / "34502_26_1_pfile.7"
+    root.mkdir()
+    (root / "P54272.7").write_bytes(b"x")
+    cache = tmp_path / "cache"
+    stale = cache / root.name / "-31034_26_1_pfile.7"
+    stale.mkdir(parents=True)
+    (stale / "P54272.7").symlink_to(root / "P54272.7")
+    monkeypatch.setattr(S, "_pfile_exam_series", lambda p: (34502, 26))
+    s = S.resolve_study(root, cache=cache)
+    assert sorted(p.name for p in s.data_dir.iterdir()) == ["34502_26_1_pfile.7"]
+    assert (root / "P54272.7").exists()                 # the source is untouched
