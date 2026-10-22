@@ -96,3 +96,29 @@ def test_study_scans_selects_a_studys_mrsi_scans(tmp_path):
     for s in ("sim_8", "sim_10", "simother_8", "sim"):
         (tmp_path / f"{s}_regional_results.csv").write_text("structure,metabolite\n")
     assert sorted(R.study_scans(tmp_path, "sim")) == ["sim", "sim_10", "sim_8"]
+
+
+def test_truth_dir_is_found_beside_the_sims_or_from_the_environment(tmp_path, monkeypatch):
+    from mrsi_pipeline.synthetic import study as S
+
+    server = tmp_path / "MRS_data" / "mrsi_sims" / "truth" / "ideal"
+    server.mkdir(parents=True)
+    (server / "ideal_acc.COORD").write_text("")
+    monkeypatch.delenv("MRSI_TRUTH_DIR", raising=False)
+    monkeypatch.setattr(S, "TRUTH_DIR_CANDIDATES", (tmp_path / "Desktop" / "truth", server))
+    assert S.default_truth_dir() == server               # the Mac's copy is absent
+    monkeypatch.setenv("MRSI_TRUTH_DIR", str(tmp_path / "elsewhere"))
+    assert S.default_truth_dir() == tmp_path / "elsewhere"
+
+
+def test_an_unresolvable_stored_reference_does_not_fail_the_anchor(tmp_path, monkeypatch, capsys):
+    """A finished fit keeps its results when its reference cannot be computed."""
+    from mrsi_pipeline.quant import anchor as A
+    from mrsi_pipeline.quant import reference as R
+
+    def boom(*a, **k):
+        raise FileNotFoundError("no ideal_acc.COORD")
+    monkeypatch.setattr(R, "current", lambda root, scan: {"kind": "truth"})
+    monkeypatch.setattr(R, "apply_reference", boom)
+    A._reapply_reference(tmp_path, "sim_x_8")              # does not raise
+    assert "stored reference not re-applied" in capsys.readouterr().err

@@ -55,7 +55,27 @@ MNI_LABELS = ASSETS / "fastsurfer" / "mni152_seg" / "mni152" / "mri" / "aparc.DK
 #: prescription that takes in scalp.
 TEMPLATE_SESSION = "testcsi35"
 PLACEMENT = ASSETS / f"mni_to_{TEMPLATE_SESSION}.npy"
-TRUTH_DIR = Path("~/Desktop/truth").expanduser()
+#: Where the ideal truths (``ideal_acc.COORD``, ``ideal_wm75.COORD``) are looked
+#: for: the Mac keeps them in ~/Desktop/truth, a server beside the simulated
+#: studies (``MRS_data/mrsi_sims/truth/ideal``). ``$MRSI_TRUTH_DIR`` overrides.
+TRUTH_DIR_CANDIDATES = (Path("~/Desktop/truth").expanduser(),
+                        Path("~/MRS_data/mrsi_sims/truth/ideal").expanduser())
+
+
+def default_truth_dir() -> Path:
+    """``$MRSI_TRUTH_DIR``, else the first candidate holding the ideal truths."""
+    import os
+
+    env = os.environ.get("MRSI_TRUTH_DIR")
+    if env:
+        return Path(env).expanduser()
+    for d in TRUTH_DIR_CANDIDATES:
+        if (d / "ideal_acc.COORD").is_file():
+            return d
+    return TRUTH_DIR_CANDIDATES[0]
+
+
+TRUTH_DIR = default_truth_dir()
 
 #: The ideal truths' regions (five-session means, ``scripts/ideal_ref``): grey
 #: share of tissue gm / (gm + wm), and tCr in mM per tissue volume.
@@ -65,8 +85,9 @@ REGIONS = {"acc": dict(grey_share=0.704, tcr_mm=9.89),
 EXAM, T1_SERIES, MRSI_SERIES = 9901, 2, 8
 
 
-def load_truths(truth_dir: Path = TRUTH_DIR):
+def load_truths(truth_dir: Path | None = None):
     """Unmixed pure-GM and pure-WM truths from the ideal ACC and wm75 truths."""
+    truth_dir = Path(truth_dir) if truth_dir is not None else default_truth_dir()
     acc = region_truth(truth_dir / "ideal_acc.COORD", REGIONS["acc"]["tcr_mm"])
     wm75 = region_truth(truth_dir / "ideal_wm75.COORD", REGIONS["wm75"]["tcr_mm"])
     return unmix(acc, REGIONS["acc"]["grey_share"], wm75, REGIONS["wm75"]["grey_share"])

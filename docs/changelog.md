@@ -15,6 +15,13 @@ beside them) count as its segmentation: fits project them and the single-voxel
 step gets them (``--labels``); Segment is replaced by a note, and a segment
 request for a sim is refused.
 
+- The ideal truths are found on a server too: ``default_truth_dir()`` takes
+  ``$MRSI_TRUTH_DIR``, else ``~/Desktop/truth``, else
+  ``~/MRS_data/mrsi_sims/truth/ideal``. A stored "ideal sim truth" reference had
+  failed a browser fit on svid3, where the Desktop path does not exist.
+- Re-applying a stored reference after a fit is **no longer fatal**: one that cannot
+  be resolved logs a warning and the fit keeps its results.
+
 ## Unreleased — 2026-10-20
 
 **GE `slaser_cni` single voxels** (ACDC exam 34502, series 25/26) now read. The

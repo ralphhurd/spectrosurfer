@@ -58,6 +58,7 @@ import math
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -264,6 +265,22 @@ def mrsi_te_ms(out_root: Path, scan_id: str) -> float:
         return math.nan
 
 
+def _reapply_reference(out_root: Path, scan_id: str) -> None:
+    """Re-apply a stored reference comparison (quant/reference.py) so it follows
+    ``conc_mM_est``. One that cannot be resolved here -- e.g. the ideal sim truth
+    on a server without its truth files -- must not fail a fit that has finished:
+    the comparison is an add-on to the results, so say why and keep them."""
+    from .reference import apply_reference, current
+    if current(out_root, scan_id) is None:
+        return
+    try:
+        apply_reference(out_root, scan_id)
+    except Exception as exc:          # noqa: BLE001 -- reported, never fatal
+        print(f"# WARNING {scan_id}: stored reference not re-applied "
+              f"({type(exc).__name__}: {exc}); its comparison columns are missing "
+              f"or stale", file=sys.stderr)
+
+
 def anchor_scan(out_root: Path, scan_id: str) -> str:
     """(Re)write the anchor columns of one MRSI scan's regional tables.
 
@@ -302,9 +319,7 @@ def anchor_scan(out_root: Path, scan_id: str) -> str:
         targets[region] = v if math.isfinite(v) else None
     recalibrate_region_pdfs(out_root, scan_id, targets)
     # A stored reference comparison (quant/reference.py) follows conc_mM_est.
-    from .reference import apply_reference, current
-    if current(out_root, scan_id) is not None:
-        apply_reference(out_root, scan_id)
+    _reapply_reference(out_root, scan_id)
     if not cls.startswith("cortical"):
         return f"{scan_id}: no SVS anchor ({cls or 'unclassified'} scan; cortical only)"
     if mean is None:
