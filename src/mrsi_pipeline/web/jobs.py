@@ -25,8 +25,26 @@ from pathlib import Path
 from ..segmentation.fastsurfer import SEG_RELPATH
 
 
-def labels_path(output_root: Path, base: str) -> Path | None:
-    """The study's cached labelled volume, if it has been segmented."""
+def truth_labels(study_dir: Path | None, base: str) -> Path | None:
+    """A simulated study's ground-truth labels, if ``study_dir`` is one.
+
+    The simulations keep their truth beside the studies, never inside them
+    (``mrsi_sims/truth/<study>/labels.nii.gz``, with ``mask.mgz`` beside it for
+    the sulcal CSF; see ``synthetic/study.py``). For a sim those labels ARE the
+    segmentation -- FastSurfer on the synthetic T1 would only approximate them.
+    """
+    if study_dir is None:
+        return None
+    p = Path(study_dir).parent / "truth" / base / "labels.nii.gz"
+    return p if p.is_file() else None
+
+
+def labels_path(output_root: Path, base: str, study_dir: Path | None = None) -> Path | None:
+    """The study's labelled volume: a sim's ground truth, else the cached
+    FastSurfer segmentation, if either exists."""
+    truth = truth_labels(study_dir, base)
+    if truth is not None:
+        return truth
     p = Path(output_root) / f"{base}_seg" / base / SEG_RELPATH
     return p if p.is_file() else None
 
@@ -74,7 +92,7 @@ def fit_steps(base: str, study_dir: Path, out_root: Path,
     exactly as the desktop does.
     """
     steps: list[Step] = []
-    labels = labels_path(out_root, base)
+    labels = labels_path(out_root, base, study_dir)
     if idents:
         from ..io.sources import acquisition_scan_id, resolve_data_dir, staged_mrsi_pfiles
 
@@ -103,6 +121,8 @@ def fit_steps(base: str, study_dir: Path, out_root: Path,
         argv = ["--data-dir", str(study_dir), "--out-dir", str(out_root)]
         if labels is None:  # no tissue fractions → tCr ratios only
             argv.append("--no-water-scale")
+        else:               # named explicitly: a sim's truth is not in the seg cache
+            argv += ["--labels", str(labels)]
         steps.append(Step("single-voxel fit", "mrsi-svs", argv))
     return steps
 

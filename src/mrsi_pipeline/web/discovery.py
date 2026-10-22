@@ -108,6 +108,18 @@ def list_studies(data_root: str | Path | None, output_root: str | Path) -> list[
                     base=s.label, label=s.label, exam=s.exam, layout=s.layout,
                     n_sources=s.n_pfiles, source=sub))
             elif s.layout in ("siemens", "unknown"):
+                # A container of studies one level down (``mrsi_sims/sim_cortical``,
+                # the simulated studies): each standard / scanner-export child is
+                # its own study, reachable to compute like a top-level one.
+                if s.layout == "unknown":
+                    for child in sorted(sub.iterdir()):
+                        if not child.is_dir() or child.name in views:
+                            continue
+                        cs = detect_study(child)
+                        if cs.layout in ("scanner_export", "standard"):
+                            views.setdefault(cs.label, StudyView(
+                                base=cs.label, label=cs.label, exam=cs.exam,
+                                layout=cs.layout, n_sources=cs.n_pfiles, source=child))
                 # Siemens sessions: the folder itself, or sessions a few levels
                 # down (``Siemens piglet PRESS/No-Surgery``), one entry each.
                 for child in find_siemens_sessions(sub):

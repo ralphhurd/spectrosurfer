@@ -206,3 +206,55 @@ def test_server_workers_reach_browser_recon_fits(tmp_path, monkeypatch):
     assert recon.argv[recon.argv.index("--workers") + 1] == "18"
     default = jobs.fit_steps("demo", tmp_path / "study", tmp_path / "out", ["8_1"], False)
     assert "--workers" not in [s for s in default if s.program == "mrsi-recon"][0].argv
+
+
+def test_studies_in_a_container_folder_can_be_computed(tmp_path):
+    # The simulated studies live one level down (MRS_data/mrsi_sims/sim_cortical,
+    # beside truth/ and a README). The container itself is no study, so before
+    # 2026-10-22 sim_cortical was output-only: listed, but no Compute section.
+    data = tmp_path / "MRS_data"
+    sim = data / "mrsi_sims" / "sim_demo"
+    for series in (8, 15):
+        d = sim / f"9901_{series}_1_pfile.7"
+        d.mkdir(parents=True)
+        (d / "P09901.7").write_bytes(b"")
+    (data / "mrsi_sims" / "truth" / "sim_demo").mkdir(parents=True)
+    (data / "mrsi_sims" / "README.md").write_text("sims")
+    out = tmp_path / "out"; out.mkdir()
+    with TestClient(create_app(data, out)) as c:
+        assert "sim_demo" in c.get("/").text
+        assert 'class="compute"' in c.get("/study/sim_demo").text
+    from mrsi_pipeline.web import discovery
+    view = discovery.find_study(data, out, "sim_demo")
+    assert view.source == sim and view.layout == "standard"
+    assert discovery.find_study(data, out, "truth") is None      # not a study
+
+
+def test_a_sim_is_fitted_on_its_ground_truth_labels(tmp_path, monkeypatch):
+    """truth/<study>/labels.nii.gz is a sim's segmentation: no FastSurfer, and
+    both the projection and the single-voxel step get those labels."""
+    from mrsi_pipeline.web import jobs as J
+
+    data = tmp_path / "MRS_data"
+    sim = data / "mrsi_sims" / "sim_demo"
+    d = sim / "9901_8_1_pfile.7"; d.mkdir(parents=True)
+    (d / "P09901.7").write_bytes(b"")
+    truth = data / "mrsi_sims" / "truth" / "sim_demo"; truth.mkdir(parents=True)
+    (truth / "labels.nii.gz").write_bytes(b"")
+    out = tmp_path / "out"; out.mkdir()
+
+    assert J.labels_path(out, "sim_demo", sim) == truth / "labels.nii.gz"
+    assert J.labels_path(out, "sim_demo") is None          # not without the source
+    with TestClient(create_app(data, out)) as c:
+        page = c.get("/study/sim_demo").text
+        assert "ground-truth labels" in page and 'data-action="segment"' not in page
+        assert c.post("/jobs/segment", data={"base": "sim_demo"}).status_code == 400
+
+    import mrsi_pipeline.io.sources as S
+    monkeypatch.setattr(S, "resolve_data_dir", lambda p: (None, p, None))
+    monkeypatch.setattr(S, "staged_mrsi_pfiles", lambda p: [("8", p / "9901_8_1_pfile.7" / "P09901.7")])
+    steps = J.fit_steps("sim_demo", sim, out, ["8"], True)
+    project = next(s for s in steps if s.label.startswith("project"))
+    assert str(truth / "labels.nii.gz") in project.argv
+    svs = next(s for s in steps if s.label == "single-voxel fit")
+    assert "--no-water-scale" not in svs.argv and str(truth / "labels.nii.gz") in svs.argv

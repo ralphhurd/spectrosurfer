@@ -140,7 +140,7 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
         svs_thumbs = [(f"svs{v['ident']}", v["thumb"]) for v in voxels if v["thumb"]]
         if svs_thumbs:
             rows.append({"label": "SVS", "thumbs": svs_thumbs})
-        from .jobs import labels_path
+        from .jobs import labels_path, truth_labels
         from ..quant import reference as _ref
         current = next((_ref.current(output_root, m["scan"]) for m in mrsi
                         if _ref.current(output_root, m["scan"])), None)
@@ -157,7 +157,9 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
              "has_svs_csv": (output_root / f"{base}_svs_results.csv").is_file(),
              "can_compute": study_dir(base) is not None,
              "acquisitions": acquisitions(base),
-             "segmented": labels_path(output_root, base) is not None,
+             "segmented": labels_path(output_root, base, study_dir(base)) is not None,
+             # A simulated study is "segmented" by its ground-truth labels.
+             "truth_labels": truth_labels(study_dir(base), base) is not None,
              "jobs": [j.snapshot() for j in jm.recent() if j.base == base],
              # A job for this study still queued/running: the page re-attaches to it
              # (so leaving and coming back doesn't lose it), and one for another
@@ -217,6 +219,10 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
         sdir = study_dir(base)
         if sdir is None:
             raise HTTPException(status_code=400, detail="raw study not on the server")
+        from .jobs import truth_labels
+        if truth_labels(sdir, base) is not None:
+            raise HTTPException(status_code=400,
+                                detail="simulated study: fits use its ground-truth labels")
         verb = "Re-segment" if resegment else "Segment"
         job = Job(id=jm.new_id(), kind="segment", base=base,
                   title=f"{verb} {base} (FastSurfer, {device})",

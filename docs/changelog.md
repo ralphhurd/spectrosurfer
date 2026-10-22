@@ -5,6 +5,16 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-10-22
+
+**Compute in the browser for the simulated studies.** A study one level inside a
+container folder (``MRS_data/mrsi_sims/sim_cortical``) is now discovered with its
+raw source, so the study page offers Compute instead of listing it output-only.
+A sim's ground-truth labels (``<container>/truth/<study>/labels.nii.gz``, mask
+beside them) count as its segmentation: fits project them and the single-voxel
+step gets them (``--labels``); Segment is replaced by a note, and a segment
+request for a sim is refused.
+
 ## Unreleased — 2026-10-20
 
 **GE `slaser_cni` single voxels** (ACDC exam 34502, series 25/26) now read. The
