@@ -9,6 +9,10 @@ none of it may be committed. `.gitignore` already blocks `*.png`, `*.docx` and
 
 **Only the seven matched volunteers (V2–V8) may appear.** `_common.PERMITTED`
 lists their sessions. The examples are testcsi35 (V4) and testcsi39 (V5).
+The simulated study `sim_cortical` (`_common.SIMS`, synthetic, no subject) is the
+example for the reference comparison and the simulated-studies section; its
+outputs must carry the ideal-sim-truth reference (`mrsi-reference --scan
+sim_cortical --truth`).
 
 ## Inputs
 

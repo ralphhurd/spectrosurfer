@@ -1,4 +1,6 @@
-"""SpectroSurfer manual, first-time-user edition (2026-10-06), on RH's draft styles.
+"""SpectroSurfer manual, first-time-user edition (2026-10-06; updated 2026-10-22 for
+the simulated studies, the reference comparison and the defaults since), on RH's
+draft styles.
 
 Usage: build_manual.py OUT.docx. Run the other scripts first (README.md).
 Examples are testcsi35 (V4) and testcsi39 (V5), two of the seven matched
@@ -12,7 +14,7 @@ import docbuild
 from docbuild import bullets, code, h1, h2, image, para, table, runs
 
 from docbuild import new_document
-from _common import ANCHOR as A, PANELS as P, PANELS39 as P39, SHOTS as S
+from _common import ANCHOR as A, PANELS as P, PANELS39 as P39, ROOT_OUT, SHOTS as S
 
 LOGO = Path(__file__).resolve().parents[2] / "docs/assets/logo/spectrosurfer_logo.png"
 N = json.loads((A / "anchor_numbers.json").read_text())
@@ -33,11 +35,35 @@ for text, size, color, bold in (
          "bias-reduced LCModel fitting and spectroscopy-centred multiparametric analysis.",
          11, "444444", False),
         ("Version 0.10.0 · October 2026", 10, "777777", False),
-        ("Examples: testcsi35 and testcsi39, volunteer studies shown with permission.", 9, "777777", False)):
+        ("Examples: testcsi35 and testcsi39, volunteer studies shown with permission, and "
+         "the simulated study sim_cortical.", 9, "777777", False),
+        ("Updated 22 October 2026", 9, "777777", False)):
     q = doc.add_paragraph(); q.alignment = WD_ALIGN_PARAGRAPH.CENTER
     r = q.add_run(text); r.font.size = Pt(size); r.bold = bold
     if color:
         r.font.color.rgb = RGBColor.from_string(color)
+
+# ---------------------------------------------------------------- what's new
+h1(doc, "What's new in this edition", page_break=True)
+para(doc, "Changes since the 6 October 2026 manual:")
+bullets(doc, [
+    "**Comparing with a reference** (section 13) — a **Reference…** button on Recon + fit "
+    "and a Reference row in the browser add `ref_mM`, `delta_mM` and `sd_mM` to the "
+    "regional tables, with the cells beyond the estimate's own SD highlighted, also in an "
+    "`.xlsx` copy.",
+    "**Simulated studies** (section 14) — `MRS_data/mrsi_sims/sim_cortical`, a synthetic "
+    "cortical study with known truth at six S/N and linewidth conditions and an SVS anchor. "
+    "It is fitted on its ground-truth labels, in the desktop app or from the browser.",
+    "**Two recon defaults are now off**: ECC per coil and HSVD residual-water removal "
+    "(section 6.2). Both re-baseline MRSI numbers; the boxes reproduce earlier runs.",
+    "**Gly+MYO** joins the Core metabolites (section 7.1). Use it for myo-inositol.",
+    "**Optional no-MM GABA fit** (section 6.7) — an extra GABA estimate per region, reported "
+    "beside the default.",
+    "**GE slaser_cni single voxels**, which the scanner averages and stores without a water "
+    "reference, are read and fitted as tCr ratios (section 8.8).",
+    "**B0 map for the figures** — the map acquired just before each MRSI, not the finest "
+    "(section 10).",
+])
 
 # ---------------------------------------------------------------- 1
 h1(doc, "1. Overview", page_break=True)
@@ -47,7 +73,7 @@ para(doc, "SpectroSurfer reconstructs and analyses MR studies that contain spect
      "ideally, a high-resolution **B0 phase map**. Other quantitative scans in the study "
      "(the multi-echo GRE, for R2*, QSM and SWI) are measured inside every voxel and "
      "region as well.")
-para(doc, "The desktop application has four tabs, in the order a study moves through them:")
+para(doc, "The desktop application has four tabs; in the order a study moves through them:")
 bullets(doc, [
     "**1 · Anatomy** — FastSurfer segmentation of the T1, once per study.",
     "**2 · Recon + fit** — reconstructs every MRSI and single-voxel acquisition and "
@@ -78,6 +104,8 @@ bullets(doc, [
     "**A standard layout** — `<exam>_<series>_<n>_pfile.7/` and `<exam>_<series>_<n>.dicom/` "
     "folders.",
     "**A Siemens single-voxel session** — MRS DICOM plus the session's T1 (Appendix A5).",
+    "**A folder of studies** — e.g. `mrsi_sims/`, which holds the simulated studies beside "
+    "their truth: each study inside it is found on its own (section 14).",
 ])
 para(doc, "The study folder is **read-only** to SpectroSurfer: nothing is written into it, "
      "so it can sit on archive storage. Everything the software derives goes to one "
@@ -154,7 +182,8 @@ para(doc, "This tab turns raw MRSI (a GE P-file) into LCModel fits: coil combina
      "residual-water removal, then one fit per sub-voxel plus regional "
      "(average-then-fit) spectra. The **Single voxels** button does the same for every "
      "single-voxel series (SVS and SPF) in the study. Both run the same code as the "
-     "command-line tools `mrsi-recon` and `mrsi-svs`.")
+     "command-line tools `mrsi-recon` and `mrsi-svs`. **Reference…** compares the "
+     "study's regional mM with a reference (section 13).")
 image(doc, S / "gui_recon.png", 6.0,
       "Recon + fit on testcsi35: a Flywheel download with 15 P-files, three of them MRSI "
       "(series 4, 6 and 8) under Series to fit; the other 12 are single voxels.")
@@ -174,16 +203,18 @@ table(doc, [
     ["setting", "default", "why"],
     ["Fermi k-space filter", "on, 75 % / 40 %", "the SNR-versus-blur trade: point-spread "
      "FWHM 1.47 acquired voxels against 1.19 unfiltered"],
-    ["ECC per coil, inside the combination", "on", "corrects each channel before "
-     "combining, as GE SAGE does; per-channel time-dependent phase would otherwise "
-     "survive into the sum"],
+    ["ECC per coil, inside the combination", "off (since 18 Oct)", "the multi-coil "
+     "simulations found no true gain from it, and the ground-truth and synthetic tests "
+     "ran without it; tick the box to reproduce runs from September to 18 October"],
     ["Eddy-current correction after zero-filling", "on", "a noise correction: neighbouring "
      "sub-voxels share noise after zero-fill, and the per-voxel phase breaks that "
      "correlation (adjacent-voxel correlation 0.76 → 0.29)"],
     ["Water reference", "smooth (taper + phase model)", "a raised-cosine low-pass and a "
      "smooth per-voxel phase model; it adds no sidebands"],
-    ["Remove residual water (HSVD)", "on", "water fitted jointly with every component, so "
-     "nearby signal (NAA at 4.38 ppm) is not removed with it"],
+    ["Remove residual water (HSVD)", "off (since 13 Oct)", "on noisy data it takes a broad "
+     "negative tail with the water (−4 to −9 % of the NAA peak near 4.1–4.3 ppm); with it "
+     "off, GABA bias fell about 40 % in simulation and GABA test-retest SD fell to 0.87× "
+     "(V2–V8). Tick it to reproduce runs from 24 September to 13 October"],
     ["ECC on the acquired grid", "off", "measured inert, and slightly harmful"],
     ["Prewhitened coil combination", "off", "it pre-empts the ECC gain rather than adding "
      "to it (effective N 8.3 against 10.2)"],
@@ -191,7 +222,12 @@ table(doc, [
      "hurts where it is inside the voxel"],
     ["Reuse fits already on disk", "off", "a reused fit carries the settings it was made "
      "with; turn on only to resume an interrupted run"],
+    ["Extra GABA fit without MM/lipid basis", "off", "an extra estimate, reported beside "
+     "the default (section 6.7)"],
 ], widths=[1.9, 1.3, 3.3])
+para(doc, "⚠ Two defaults changed in October (ECC per coil and HSVD, both now off), so MRSI "
+     "results fitted before then differ slightly from a refit. The recon manifest records "
+     "which settings each fit used.")
 para(doc, "Every setting that produced a result is written to "
      "`<scan>_recon_manifest.json`, with the software version, so any number or figure "
      "can be traced back to the run that made it.")
@@ -230,6 +266,16 @@ para(doc, "Occasionally LCModel abandons one sub-voxel's fit and says so in its 
 h2(doc, "6.6 From the browser")
 para(doc, "Segmentation and fitting can also be started from the browser (section 11.4), "
      "with the defaults above.")
+h2(doc, "6.7 Optional: GABA without the MM/lipid basis")
+para(doc, "**Extra GABA fit without MM/lipid basis** (`mrsi-recon --gaba-fit nomm`) refits "
+     "every region with LCModel's simulated macromolecule and lipid terms left out and "
+     "reports that fit's **GABA only**, beside the default, in `gaba_nomm_ratio`, "
+     "`gaba_nomm_crlb` and `gaba_nomm_mM_est` on the GABA rows. The fits are "
+     "`<scan>_regions/<scan>_<region>_nomm.*`, and anchoring scales their PDFs too.")
+para(doc, "Against ground truth it cut the GABA overestimate by 60–70 %, and in vivo it "
+     "improved ACC GABA test-retest (within-subject SD 0.029 → 0.018 as a ratio to tCr, "
+     "V2–V8). It made Glu and Gln worse in grey matter, so it is an extra estimate for "
+     "GABA studies, not a replacement for the default fit.")
 
 # ---------------------------------------------------------------- 7
 h1(doc, "7. Results — per-ROI metabolite ratios", page_break=True)
@@ -237,12 +283,13 @@ para(doc, "Choose the study; when it has several MRSI fits, the **Completed fit*
      "pull-down picks one. Choose a metabolite set and the gates, then **Run**. The "
      "LCModel table and the tissue files are found in the output root.")
 image(doc, S / "gui39_results.png", 6.0,
-      "Results on testcsi39_8 (cortical MRSI, 16 × 16): 5 metabolites × 6 structures; "
+      "Results on testcsi39_8 (cortical MRSI, 16 × 16): 5 metabolites × 6 structures (it "
+      "was fitted before Gly+MYO joined the Core set); "
       "the interpolation factor (2) is read from the P-file, so n_independent = "
       "effective_voxels / 4.")
 h2(doc, "7.1 Metabolite set")
 bullets(doc, [
-    "**Core** — NAA, Gln, Glu, GPC+Pch and MYO, as ratios to Cre+PCr.",
+    "**Core** — NAA, Gln, Glu, GPC+Pch, MYO and Gly+MYO, as ratios to Cre+PCr.",
     "**Alt** — your own comma-separated list, case-insensitive (e.g. `Lac, NAA+NAAG`). "
     "A name that is not in the table is an error, not a silent omission.",
     "**All** — every metabolite in the table except the Cre+PCr denominator.",
@@ -250,6 +297,12 @@ bullets(doc, [
 para(doc, "Choline is reported as the sum GPC+Pch, and glutamate as Glu rather than Glx: "
      "PCho fits to zero in these spectra, so the sum only re-absorbs leakage, whereas "
      "Gln is poorly determined and would add its own error to a Glx sum.")
+para(doc, "**Use Gly+MYO for myo-inositol.** Glycine sits under the MYO singlet at 3.55 ppm "
+     "and takes MYO's signal as S/N falls and lines broaden: in the six-condition "
+     "simulation fitted Gly rose up to three times its truth while MYO fell up to 20 %, and in "
+     "white matter, with no glycine in the truth, Gly appeared anyway. The sum held within "
+     "6–8 % of the truth with a smaller SD. A study fitted before 17 October has no "
+     "Gly+MYO row until it is refitted.")
 h2(doc, "7.2 Gates (defaults shown)")
 bullets(doc, [
     "**tissue% > 0.1** — a sub-voxel counts toward a structure when its fraction exceeds "
@@ -305,7 +358,7 @@ uv run mrsi-svs --data-dir ~/Desktop/MRS_data/cni/spectrowips/testcsi35 \\
 para(doc, "Voxels are recognised by the P-file's 1 × 1 acquisition matrix, not by name. "
      "testcsi35 has 12: ACC, PCC, left and right DLPFC, basal ganglia, insula and "
      "thalamus.")
-h2(doc, "8.1 SPF (sensitive-point) acquisitions")
+h2(doc, "8.1 SPF (sensitive point filtered) acquisitions")
 para(doc, "An SPF or SIAM acquisition looks like MRSI (it is phase encoded, typically "
      "8 × 8) but its PRESS box is smaller than one acquired voxel. The software "
      "recognises this from the geometry and fits it as a single voxel, labelled "
@@ -316,7 +369,7 @@ h2(doc, "8.2 What the reconstruction does")
 bullets(doc, [
     "**Coil combination from the water reference** — each channel's phase and weight come "
     "from the unsuppressed water, about 40× larger than the metabolite signal.",
-    "**Eddy-current correction, referenced coherently** — the phase is taken from the "
+    "**Eddy-current correction referenced coherently** — the phase is taken from the "
     "acquired water and the same phase is applied to the metabolite and water frames.",
     "**Pure water subtraction (PWS)** — the reference minus the suppressed spectrum is "
     "water only (the metabolites cancel), so subtracting a scaled copy removes the water "
@@ -394,6 +447,15 @@ code(doc, """
 <scan>_svs_voxels.csv             one row per voxel: series, TE, class
 <exam>_figures/<exam>_svs<N>_box.png, _seg.png, _megre.png
 """)
+h2(doc, "8.8 Voxels averaged on the scanner, without a water reference")
+para(doc, "Some sequences (GE `slaser_cni`) sum the averages on the scanner and store no "
+     "unsuppressed water reference: the P-file holds a few frames, each the sum of many "
+     "averages (2 × 32 = 64 for the ACDC study). These are recognised only when the "
+     "header's frame, NEX and average counts agree, and are reconstructed like SPF: "
+     "eddy-current correction from each frame's residual water, then the same coil "
+     "combination. With no reference there is no pure water subtraction and no water "
+     "scaling, so the voxel reports **ratios to tCr only** and cannot anchor MRSI in mM. "
+     "The run says so in its log.")
 
 # ---------------------------------------------------------------- 9
 h1(doc, "9. Estimated mM for cortical MRSI (SVS tCr anchor)", page_break=True)
@@ -426,7 +488,7 @@ bullets(doc, [
     "under 3 %).",
     "Every other cortical region, and acc without a usable ACC voxel, uses the **mean** of "
     "the session's quality-passing cortical single voxels.",
-    "Only voxels at the MRSI's TE count. Subcortical MRSI is not anchored.",
+    "Only SVS at the MRSI's TE count. Subcortical MRSI is not anchored due to poor SVS.",
 ])
 h2(doc, "9.2 The tissue correction")
 para(doc, "tCr is higher in grey matter. The MRSI sub-voxels themselves give a GM/WM tCr "
@@ -446,7 +508,8 @@ bullets(doc, [
     "**Accuracy** — against a single voxel in the same place, about ±5–10 % for acc and "
     "±10 % elsewhere.",
     "**Kept current** — `mrsi-recon`, `mrsi-svs` and `mrsi-refresh` re-apply the anchor "
-    "whenever its inputs change.",
+    "whenever its inputs change, together with any reference comparison (section 13). "
+    "The no-MM GABA fits (section 6.7) are scaled the same way.",
 ])
 para(doc, "⚠ The T2 values are literature estimates, not measured for the scan "
      "(`mrsi_pipeline/quant/relaxation.py`).")
@@ -459,18 +522,26 @@ para(doc, "The exam number and scan id fill in from the study. When the study ha
      "section are testcsi39's 16 × 16 MRSI (series 8, a 160 mm axial grid), whose "
      "session has a high-resolution B0 map.")
 image(doc, S / "gui39_figures_D.png", 6.0, "Figures tab on testcsi39_8: inputs discovered, "
-      "with the 128 × 128 HOSpatch B0 map chosen under Phase series; panel D shown.")
-para(doc, "**Which B0 map.** A session can hold several, and they are not equivalent: "
-     "testcsi39 has one 128 × 128 HOSpatch map (3.3 mm) and fifteen 64 × 64 HOS maps "
-     "(6.6 mm). The map is chosen by resolution — finest in-plane first, then thinnest "
-     "slice, the latest only as a tie-break — and **Phase series** lists every map with its "
-     "matrix and slice thickness so the choice is visible. A session with only the coarse "
-     "maps gives a coarse panel B; do not read its gradients as the final shim.")
+      "with 25953_7_6, the last HOS map before MRSI 8, chosen under Phase series; panel D "
+      "shown.")
+para(doc, "**Which B0 map.** A session can hold several, and they are not equivalent: they "
+     "are shim iterations, each recording the field at its own shim state. testcsi39 has "
+     "fifteen 64 × 64 HOS maps (6.6 mm), twelve of them in the shim runs before its three "
+     "MRSI, and one 128 × 128 HOSpatch map (3.3 mm) eighteen minutes after MRSI 8. The "
+     "figure uses "
+     "the **last map acquired before the MRSI**: against each MRSI's own residual-water "
+     "frequency only that map correlates with a consistent sign (r +0.38 to +0.47), while "
+     "the finer map taken afterwards gives −0.27. The finest map is used only when the "
+     "times are missing or no map precedes the MRSI. **Phase series** lists every map with "
+     "its matrix and slice thickness, so you can choose another. Even the last map is most "
+     "likely the input to a final shim correction, so read panel B as the closest record of "
+     "the field, not an exact one.")
 h2(doc, "10.1 The panels")
 image(doc, P39 / "panelA.png", 5.6, "**Panel A — prescription localizers.** Sagittal and "
       "MRSI-plane T1 with the PRESS box (yellow).")
 image(doc, P39 / "panelB.png", 5.6, "**Panel B — B0 phase map** in Hz (16-colour LUT, "
-      "±219 Hz), masked to brain, on the same two views: the 128 × 128 HOSpatch map.")
+      "±219 Hz), masked to brain, on the same two views: the last 64 × 64 HOS map before "
+      "MRSI 8.")
 image(doc, P39 / "panelC.png", 5.6, "**Panel C — the analysed sub-voxel spectra**, one per "
       "sub-voxel, laid out as the grid sits. Each is divided by its own noise SD, so the "
       "shared axis compares S/N across the grid. Drawn by the recon, from the spectra "
@@ -501,8 +572,8 @@ bullets(doc, [
     "macro boxes (off).",
     "**Brain-mask fraction** — hides out-of-brain phase in panel B.",
     "**Phase range ±Hz, FOV oblique / orthogonal, Phase series** — LUT range, fields of "
-    "view, and which B0 map to use. With several maps the finest in-plane resolution is "
-    "chosen first; the list shows each map's matrix and slice thickness.",
+    "view, and which B0 map to use. With several maps the last one before the MRSI is "
+    "chosen; the list shows each map's matrix and slice thickness.",
     "**Phase stats** — B0 statistics per voxel, sampled over its full 3-D volume.",
 ])
 h2(doc, "10.4 Export")
@@ -536,12 +607,14 @@ image(doc, S / "web_index.png", 6.0, "The study list: one row per study, with it
 para(doc, "A study appears when it has been fitted or when its raw data is under the data "
      "root. **Source** says how the raw data is laid out (flywheel, scanner_export, "
      "standard, siemens); **output-only** means it was fitted elsewhere and synced in. "
-     "Click a study to open its page.")
+     "Studies inside a folder of studies, like the simulated `sim_cortical`, are listed by "
+     "their own name. Click a study to open its page.")
 h2(doc, "11.3 A study page")
 image(doc, S / "web_study_top.png", 6.0, "The top of testcsi35's page: the way back, the "
       "zip of everything, and the Compute section.")
 para(doc, "**MRSI fits** — one line per fitted acquisition:")
-image(doc, S / "web_study_mrsi.png", 6.4, "testcsi35's three MRSI fits.")
+image(doc, S / "web_study_mrsi.png", 6.4, "testcsi35's three MRSI fits, with the "
+      "Reference row beneath them (section 13).")
 table(doc, [
     ["link", "opens"],
     ["testcsi35_8 (the scan id)", "the per-sub-voxel LCModel table (11.6)"],
@@ -575,6 +648,8 @@ bullets(doc, [
     "fits get tissue regions.",
     "**Fit single-voxel** — every single voxel in the study (SVS and SPF). A Siemens "
     "session has only this button; its results are tCr ratios.",
+    "**A simulated study** has no Segment button: its fits use its ground-truth labels "
+    "(section 14.3).",
 ])
 para(doc, "One job runs at a time; further requests queue. The log streams on the page "
      "while a job runs, earlier jobs are listed under **Recent jobs**, and when a job "
@@ -648,6 +723,9 @@ table(doc, [
     ["mrsi-refresh", "rebuild the regional tables from the fits on disk, no refit"],
     ["mrsi-prescribe", "the ACC slab prescription at the scanner (Appendix A1)"],
     ["mrsi-web", "the browser (section 11)"],
+    ["mrsi-reference", "compare regional mM with a reference (section 13)"],
+    ["mrsi-synth-study", "build and process synthetic studies (section 14)"],
+    ["mrsi-synth-score", "score a processed synthetic study against its truth"],
 ], widths=[1.6, 4.9])
 para(doc, "Every command takes `--help`. The scan id and exam are found from the study when "
      "not given.")
@@ -674,6 +752,137 @@ para(doc, "⚠ Keep this order: the recon projects the segmentation, and the sin
      "not an error, so read the output. Segmentation is cached, so a second pass is quick.")
 para(doc, "⚠ Two studies with the same scan id overwrite each other in one output folder.")
 
+# ---------------------------------------------------------------- 13
+def _exceed(scan):
+    """(values beyond their SD, values compared) in a sim scan's full regional table."""
+    import csv
+    rows = list(csv.DictReader((ROOT_OUT / f"{scan}_regional_results_all.csv").open()))
+    cmp = [r for r in rows if r.get("delta_mM") not in (None, "")]
+    return sum(r.get("exceeds_sd") == "True" for r in cmp), len(cmp)
+
+
+EX_HI, EX_LO = _exceed("sim_cortical_8"), _exceed("sim_cortical_10")
+h1(doc, "13. Comparing with a reference", page_break=True)
+para(doc, "A study's regional mM can be compared with a reference. Every regional row gains "
+     "the reference value and the difference, and the cells where the difference is "
+     "larger than the estimate's own uncertainty are **highlighted**: on the Recon + fit "
+     "tab, in the browser, and in an `.xlsx` copy of each regional table.")
+h2(doc, "13.1 Choosing a reference")
+image(doc, S / "gui_reference_dialog.png", 4.6, "**Reference…** on the Recon + fit tab.")
+bullets(doc, [
+    "**Ideal sim truth** — the averaged-spectrum truth the simulated studies are built from "
+    "(section 14): pure grey and white matter, mixed by each region's own `gm_frac` and "
+    "`wm_frac`, in mM per tissue volume like `conc_mM_est`.",
+    "**Another scan in the output folder** — its `conc_mM_est`, matched by structure and "
+    "metabolite: for example a control, or the same subject's first session.",
+    "**A reference table** — a CSV with columns `structure, metabolite, mM` (plus an "
+    "optional `label`), e.g. literature or group values.",
+    "**Clear the reference** — removes the columns and the `.xlsx`.",
+])
+para(doc, "The reference applies to every MRSI scan of the study. In the browser it is the "
+     "**Reference** row under MRSI fits; there, reference tables must sit in the output "
+     "folder's `references/` folder, because the browser never reads an arbitrary path on "
+     "the server. From the command line:")
+code(doc, """
+uv run mrsi-reference --scan sim_cortical --truth
+uv run mrsi-reference --scan testcsi35 --ref-scan testcsi36_8
+uv run mrsi-reference --scan testcsi35 --table ~/refs/controls.csv
+uv run mrsi-reference --scan testcsi35 --clear
+""")
+image(doc, S / "web_sim_reference.png", 6.4, "The browser's Reference row on sim_cortical, "
+      "under its six MRSI fits; the current reference is named beside it.")
+h2(doc, "13.2 What is added")
+table(doc, [
+    ["column", "meaning"],
+    ["ref_mM", "the reference value for that region and metabolite"],
+    ["delta_mM", "conc_mM_est − ref_mM"],
+    ["sd_mM", "the estimate's own SD, conc_mM_est × %SD / 100 (blank when %SD is 999)"],
+    ["exceeds_sd", "|delta_mM| > sd_mM: the highlighted cells"],
+    ["reference", "what the reference was"],
+    ["gaba_nomm_delta_mM, gaba_nomm_exceeds_sd", "the same for the no-MM GABA (section 6.7)"],
+], widths=[2.6, 3.9])
+para(doc, "Rows without `conc_mM_est` (no single-voxel anchor yet) or without a reference "
+     "value are left blank: fit the single voxels first. The highlighted copies are "
+     "`<scan>_regional_results.xlsx` and `<scan>_regional_results_all.xlsx`.")
+h2(doc, "13.3 Reading it")
+image(doc, S / "gui_sim_reference.png", 6.0, "The Reference panel at the foot of Recon + "
+      f"fit: sim_cortical_8 against the ideal sim truth, {EX_HI[0]} of {EX_HI[1]} values "
+      "beyond their SD.")
+image(doc, S / "web_sim_regional_ref.png", 6.0, "The same comparison in the browser's "
+      "regional table (some columns hidden for the page). Amber rows failed the spectral-"
+      "quality gate (section 6.4); their exceeding cells are shown in bold.")
+para(doc, "⚠ **Beyond its SD is a statement about this fit's precision, not a significance "
+     "test.** The SD is LCModel's own (Cramér–Rao) estimate, so at high S/N even a small "
+     "bias exceeds it, and at low S/N a large one may not: in sim_cortical, "
+     f"{EX_HI[0]} of {EX_HI[1]} values exceed their SD at full S/N (series 8) and "
+     f"{EX_LO[0]} of {EX_LO[1]} at a third of it (series 10). Read the size of "
+     "`delta_mM` first, and compare across subjects with the subjects' own spread.")
+h2(doc, "13.4 It stays current")
+para(doc, "The choice is stored with each scan (`<scan>_reference.json`) and re-applied "
+     "whenever the scan is re-anchored, by a recon, a single-voxel run or `mrsi-refresh`, so "
+     "the differences follow `conc_mM_est`. A reference that cannot be computed where the "
+     "fit runs (the ideal sim truth on a server without its truth files, say) leaves a "
+     "warning in the log; the fit keeps its results.")
+
+# ---------------------------------------------------------------- 14
+h1(doc, "14. Simulated studies", page_break=True)
+para(doc, "`MRS_data/mrsi_sims` holds synthetic studies with a known truth, for measuring "
+     "accuracy and precision with the same software that fits real data. Each is built "
+     "from the MNI152 template placed in testcsi35's scanner frame, with a tissue-resolved "
+     "truth (pure grey and white matter, unmixed from the ideal ACC and wm75 truths) and "
+     "testcsi35's acquisitions on rebuilt headers that carry no subject information. They "
+     "are synthetic, so they can be shown and shared freely.")
+h2(doc, "14.1 sim_cortical")
+para(doc, "One study, exam 9901, scan ids `sim_cortical_<series>`:")
+table(doc, [
+    ["series", "acquisition", "ACC FWHM (ppm)", "ACC S/N"],
+    ["2", "T1w 1 mm (synthetic DICOM)", "", ""],
+    ["8", "MRSI, five-session S/N, own linewidth", "0.033", "70"],
+    ["9", "MRSI, half the S/N", "0.029", "35"],
+    ["10", "MRSI, a third of the S/N", "0.029", "22"],
+    ["11", "MRSI, full S/N, broadened to 0.050 ppm", "0.048", "64"],
+    ["12", "MRSI, half the S/N, 0.050 ppm", "0.053", "35"],
+    ["13", "MRSI, a third of the S/N, 0.050 ppm", "0.048", "20"],
+    ["15", "SV ACC sLASER 30: the tCr anchor (32 coils, 8 water + 64 averages)", "0.024",
+     "39"],
+], widths=[0.7, 3.6, 1.2, 1.0])
+para(doc, "The six MRSI series are the six accuracy and precision conditions. The single "
+     "voxel is testcsi35's own ACC prescription; its water amplitude is calibrated so its "
+     "water-scaled tCr equals the truth, so the anchor carries the truth's mM scale into "
+     "`conc_mM_est`. It is not itself a test of water scaling.")
+h2(doc, "14.2 The truth")
+code(doc, """
+mrsi_sims/sim_cortical/                 the study (raw data, as from a scanner)
+mrsi_sims/truth/sim_cortical/           labels.nii.gz  the phantom's own labels
+                                        mask.mgz       its brain mask (sulcal CSF)
+                                        *_session_manifest.json   every knob, per series
+mrsi_sims/study_manifest.json           the study's settings
+~/Desktop/truth/ideal_{acc,wm75}.COORD  the ideal truths (truth/ideal/ on a server)
+""")
+h2(doc, "14.3 Fitting a simulated study")
+bullets(doc, [
+    "**Desktop** — on **Anatomy**, put `truth/sim_cortical/labels.nii.gz` under **Labelled "
+    "volume**: that skips FastSurfer and uses the truth as the segmentation (its "
+    "`mask.mgz` is found beside it). Then **Reconstruct & fit** and **Single voxels** as "
+    "for any study.",
+    "**Browser** — the study's Compute section says it uses the ground-truth labels, and "
+    "there is no Segment button. **Fit selected** projects the truth labels onto each grid "
+    "and fits; **Fit single-voxel** fits the anchor.",
+    "**Command line** — `mrsi-segment --labels .../truth/sim_cortical/labels.nii.gz`, then "
+    "`mrsi-recon` and `mrsi-svs --labels ...`.",
+])
+image(doc, S / "web_sim_compute.png", 6.0, "Compute on sim_cortical: no segmentation step, "
+      "and all six MRSI series offered.")
+para(doc, "⚠ A refit replaces the `sim_cortical_<series>` outputs: back them up first if the "
+     "current ones should be kept.")
+h2(doc, "14.4 Scoring against the truth")
+para(doc, "Set the reference to **ideal sim truth** (section 13) to see, region by region, how "
+     "far each estimate is from the truth and whether that is beyond its own SD. For the "
+     "accuracy and precision tables across series, run:")
+code(doc, """
+uv run mrsi-synth-score ~/Desktop/MRS_data/mrsi_sims ~/Desktop/GUI_output
+""")
+
 # ---------------------------------------------------------------- Appendix
 h1(doc, "Appendix", page_break=True)
 h2(doc, "A1. Prescribing the ACC slab (mrsi-prescribe)")
@@ -691,7 +900,7 @@ para(doc, "From the \"FSPGR ME QSM 1x1x1.6\" series (12 echoes, TE 2.9–37 ms),
      "them in every single voxel and MRSI region, on the same 1 mm lattice as the tissue "
      "composition:")
 bullets(doc, [
-    "**R2*, T2*** — log-linear fit of magnitude against TE, weighted by signal.",
+    "**R2∗, T2∗** — log-linear fit of magnitude against TE, weighted by signal.",
     "**QSM (ppb)** — field from consecutive-echo phase, V-SHARP background removal, "
     "early-stopped LSQR inversion, referenced to the lateral ventricles. ⚠ It reads about "
     "30 % low in absolute ppb: use it for comparisons within the pipeline.",

@@ -11,7 +11,7 @@ The GRE map folders (``<study>_megre/``) and backups are skipped.
 import shutil
 import subprocess
 
-from _common import DATA_ROOT, GUI_OUTPUT, PERMITTED, ROOT_DATA, ROOT_OUT
+from _common import DATA_ROOT, GUI_OUTPUT, PERMITTED, ROOT_DATA, ROOT_OUT, SIMS, SIMS_ROOT
 
 for d in (ROOT_DATA, ROOT_OUT):
     if d.exists():
@@ -20,8 +20,14 @@ for d in (ROOT_DATA, ROOT_OUT):
 
 for study in PERMITTED:
     (ROOT_DATA / study).symlink_to(DATA_ROOT / study)
+# The sims keep their container layout (mrsi_sims/<study> beside truth/), which is
+# how the browser finds them and their ground-truth labels.
+(ROOT_DATA / SIMS_ROOT.name).mkdir()
+for name in (*SIMS, "truth", "README.md"):
+    (ROOT_DATA / SIMS_ROOT.name / name).symlink_to(SIMS_ROOT / name)
 
-prefixes = [f"{s}_" for s in PERMITTED] + [f"{e}_figures" for e in PERMITTED.values()]
+prefixes = ([f"{s}_" for s in (*PERMITTED, *SIMS)]
+            + [f"{e}_figures" for e in (*PERMITTED.values(), *SIMS.values())])
 n = 0
 for entry in sorted(GUI_OUTPUT.iterdir()):
     name = entry.name
@@ -31,4 +37,5 @@ for entry in sorted(GUI_OUTPUT.iterdir()):
         continue
     subprocess.run(["cp", "-c", "-R", str(entry), str(ROOT_OUT / name)], check=True)
     n += 1
-print(f"{len(PERMITTED)} studies linked under {ROOT_DATA}; {n} output entries cloned to {ROOT_OUT}")
+print(f"{len(PERMITTED)} studies + {len(SIMS)} sim linked under {ROOT_DATA}; "
+      f"{n} output entries cloned to {ROOT_OUT}")

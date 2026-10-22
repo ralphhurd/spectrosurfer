@@ -52,4 +52,24 @@ with sync_playwright() as p:
     go("/results/testcsi35_8"); shot("web_results_subvoxel", 700)
     go("/svs/testcsi35"); shot("web_svs_results", 760)
     go("/table?path=testcsi35_svs15_composition.csv&back=testcsi35"); shot("web_composition", 640)
+
+    # The simulated study: Compute on its ground-truth labels, the Reference form,
+    # and a regional table compared with the ideal sim truth.
+    go("/study/sim_cortical")
+    page.locator("section.compute").screenshot(path=OUT / "web_sim_compute.png"); print("web_sim_compute")
+    fits = page.locator("section", has=page.locator("form.reference")).first
+    fits.scroll_into_view_if_needed()
+    fits.screenshot(path=OUT / "web_sim_reference.png"); print("web_sim_reference")
+    # The table is wider than a page: keep the columns the comparison is read from.
+    KEEP = ["structure", "metabolite", "ratio_af", "crlb_af", "conc_mM_est", "ref_mM",
+            "delta_mM", "sd_mM", "exceeds_sd", "quality_pass"]
+    go("/regional/sim_cortical_8?back=sim_cortical")
+    page.evaluate("""keep => {
+      const t = document.querySelector('table'); if (!t) return;
+      const heads = [...t.querySelectorAll('thead th, tr:first-child th')].map(h => h.textContent.trim());
+      const hide = heads.map((h, i) => keep.includes(h) ? -1 : i).filter(i => i >= 0);
+      for (const row of t.querySelectorAll('tr'))
+        hide.forEach(i => { const c = row.children[i]; if (c) c.style.display = 'none'; });
+    }""", KEEP)
+    shot("web_sim_regional_ref", 1000)
     browser.close()

@@ -25,6 +25,11 @@ PERMITTED = {
     "testcsi39": "25953", "testcsi40": "25986",
 }
 
+#: The simulated studies (synthetic: no subject, no permission needed) and their
+#: container under the data root, with the ground truth beside them in truth/.
+SIMS_ROOT = Path.home() / "Desktop/MRS_data/mrsi_sims"
+SIMS = {"sim_cortical": "9901"}
+
 #: The permitted-only roots made by make_roots.py, for the screenshots.
 ROOT_DATA, ROOT_OUT = WORK / "data", WORK / "out"
 SHOTS, PANELS, PANELS39, ANCHOR = (WORK / n for n in ("shots", "panels", "panels39", "anchor"))

@@ -7,7 +7,7 @@ import sys
 
 from PySide6.QtWidgets import QApplication, QLabel
 
-from _common import DATA_ROOT, GUI_OUTPUT, ROOT_OUT, SHOTS, SHOWN_OUT, pump, unfocusable
+from _common import DATA_ROOT, GUI_OUTPUT, ROOT_OUT, SHOTS, SHOWN_OUT, SIMS_ROOT, pump, unfocusable
 from mrsi_pipeline import APP_NAME
 from mrsi_pipeline.ui.app import AppWindow, app_icon
 
@@ -59,4 +59,20 @@ for _ in range(240):
 names = [img.fig_tabs.tabText(i) for i in range(img.fig_tabs.count())]
 if "Panel D" in names:
     img.fig_tabs.setCurrentIndex(names.index("Panel D")); grab("gui39_figures_D", 3)
+
+# The simulated study on Recon + fit, with its stored reference (ideal sim truth)
+# shown in the Reference panel, and the Reference dialog itself.
+win.recon.data_dir_edit.setText(str(SIMS_ROOT / "sim_cortical")); pump(app, 3)
+win.recon.refresh_reference(); pump(app, 1)
+panel = win.recon.reference_panel
+if panel.scan.findText("sim_cortical_8") >= 0:
+    panel.scan.setCurrentText("sim_cortical_8"); pump(app, 0.5)
+win.resize(1100, 1300); pump(app, 1)        # room for the comparison table
+print("reference panel:", panel.status.text())
+grab("gui_sim_reference", 1)
+from mrsi_pipeline.ui.reference_panel import ReferenceDialog
+dlg = ReferenceDialog(ROOT_OUT, win, current={"kind": "truth"})
+unfocusable(dlg); dlg.show(); pump(app, 0.5)
+dlg.grab().save(str(SHOTS / "gui_reference_dialog.png")); print("saved gui_reference_dialog")
+dlg.close()
 win.close()
