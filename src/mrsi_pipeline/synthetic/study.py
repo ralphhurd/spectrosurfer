@@ -82,6 +82,22 @@ TRUTH_DIR = default_truth_dir()
 REGIONS = {"acc": dict(grey_share=0.704, tcr_mm=9.89),
            "wm75": dict(grey_share=0.060, tcr_mm=8.36)}
 
+#: The subcortical (left basal-ganglia slab) truths, RH 2026-10-23: putamen and the
+#: slab's own wm75, five-session means (``scripts/ideal_ref/ideal_reference.py --set
+#: subcort``; tCr from ``scripts/ideal_ref/subcort_tcr.py``, anchor style).
+#: Grey shares gm / (gm + wm) are the five sessions' regional means. tCr: the
+#: three water-referenced L-BG voxels' WM-equivalent mean (GM/WM 1.3) carried to
+#: each region's mix -- 10.61 mM put, 8.82 mM slab wm75 -- then corrected for the
+#: putamen's shorter water T2, bounded by its R2* excess over ACC (RH, 2026-10-23:
+#: 10.0 mM, the k = 0.5 middle of the 9.4-10.2 band; ``subcort_tcr.py``), the
+#: same factor (10.0 / 10.61) for the slab wm75, which comes from the same voxels:
+#: 8.31 mM (the cortical wm75: 8.36).
+SUBCORT_REGIONS = {"put": dict(grey_share=0.835, tcr_mm=10.0, coord="ideal_put.COORD"),
+                   "wm75": dict(grey_share=0.132, tcr_mm=8.31, coord="ideal_wm75_subslab.COORD")}
+#: Truth sets: ``cortical`` (GM, WM) and ``subcort`` (cortical GM from the ACC set;
+#: subcortical GM and WM unmixed from the slab's putamen and wm75).
+TRUTH_SETS = ("cortical", "subcort")
+
 EXAM, T1_SERIES, MRSI_SERIES = 9901, 2, 8
 
 
@@ -91,6 +107,33 @@ def load_truths(truth_dir: Path | None = None):
     acc = region_truth(truth_dir / "ideal_acc.COORD", REGIONS["acc"]["tcr_mm"])
     wm75 = region_truth(truth_dir / "ideal_wm75.COORD", REGIONS["wm75"]["tcr_mm"])
     return unmix(acc, REGIONS["acc"]["grey_share"], wm75, REGIONS["wm75"]["grey_share"])
+
+
+def load_truth_set(name: str = "cortical", truth_dir: Path | None = None) -> dict:
+    """``{"gm", "wm", "sub"}`` tissue truths of a set (``sub`` None for ``cortical``).
+
+    ``subcort``: GM is the cortical set's (the slab's insula and any cortex), and
+    the putamen and slab-wm75 truths unmix into subcortical GM and the slab's WM,
+    which replaces the cortical slab's WM throughout the study."""
+    gm, wm = load_truths(truth_dir)
+    if name == "cortical":
+        return dict(gm=gm, wm=wm, sub=None)
+    if name != "subcort":
+        raise ValueError(f"truth set must be one of {TRUTH_SETS}, not {name!r}")
+    truth_dir = Path(truth_dir) if truth_dir is not None else default_truth_dir()
+    put, w75 = SUBCORT_REGIONS["put"], SUBCORT_REGIONS["wm75"]
+    if None in (put["grey_share"], put["tcr_mm"], w75["grey_share"], w75["tcr_mm"]):
+        raise ValueError("SUBCORT_REGIONS is not filled in (run scripts/ideal_ref first)")
+    sub, wm_slab = unmix(region_truth(truth_dir / put["coord"], put["tcr_mm"]), put["grey_share"],
+                         region_truth(truth_dir / w75["coord"], w75["tcr_mm"]), w75["grey_share"])
+    return dict(gm=gm, wm=wm_slab, sub=sub)
+
+
+def set_regions(name: str) -> dict:
+    """The regions (grey share, tCr) behind a truth set, for the manifests."""
+    if name == "cortical":
+        return REGIONS
+    return {**REGIONS, "put": SUBCORT_REGIONS["put"], "wm75_subslab": SUBCORT_REGIONS["wm75"]}
 
 
 def _load_nifti(path: Path):
@@ -122,7 +165,8 @@ def _date(index: int) -> str:
 def build_session(out: Path, session: str, template: Path, spec: SessionSpec, *,
                   basis_path: Path | None = None, offset: np.ndarray | None = None,
                   date: str = "20260101", time: str = "090000",
-                  coil_cache: Path | None = None, exam: int = EXAM) -> Path:
+                  coil_cache: Path | None = None, exam: int = EXAM,
+                  truth_set: str = "cortical") -> Path:
     """Write one session (and its truth labels); returns its directory.
 
     ``exam`` sets the synthetic exam number -- distinct per session when several
@@ -139,7 +183,8 @@ def build_session(out: Path, session: str, template: Path, spec: SessionSpec, *,
     move = np.load(PLACEMENT)
     if offset is not None:
         move = offset @ move
-    gm_t, wm_t = load_truths()
+    truths = load_truth_set(truth_set)
+    gm_t, wm_t, sub_t = truths["gm"], truths["wm"], truths["sub"]
     if spec.same_chemistry:
         # The spill test: one chemistry everywhere, so mixing tissues (point
         # spread, displacement, fraction error) cannot bias a ratio.
@@ -152,7 +197,9 @@ def build_session(out: Path, session: str, template: Path, spec: SessionSpec, *,
     basis_path = Path(basis_path or _default_basis()).expanduser()
     k, meta = session_kspace(template, to_ground_truth(gm_t, spec.background_scale),
                              to_ground_truth(wm_t, spec.background_scale), fractions, spec,
-                             basis=read_basis(basis_path), coil_cache=coil_cache)
+                             basis=read_basis(basis_path), coil_cache=coil_cache,
+                             sub=(to_ground_truth(sub_t, spec.background_scale)
+                                  if sub_t is not None and not spec.same_chemistry else None))
     pfile = write_session_pfile(template, root / f"{exam}_{MRSI_SERIES}_1_pfile.7" / "P00001.7",
                                 k, exam=exam, series=MRSI_SERIES, date=date, time=time)
     t1, t1_aff = _load_nifti(MNI_T1)
@@ -165,9 +212,12 @@ def build_session(out: Path, session: str, template: Path, spec: SessionSpec, *,
     manifest = dict(
         session=session, template_role="acquisition parameters only (allowlist header)",
         template_session=TEMPLATE_SESSION, placement=move.tolist(), basis=basis_path.name,
-        regions=REGIONS, gm_wm_tcr=tissue_tcr_check(gm_t, wm_t),
+        regions=set_regions(truth_set), truth_set=truth_set,
+        gm_wm_tcr=tissue_tcr_check(gm_t, wm_t),
         clipped=sorted(set(gm_t.clipped)), flagged_labels=flagged_present(labels),
-        gm_mM=gm_t.mM, wm_mM=wm_t.mM, **meta)
+        gm_mM=gm_t.mM, wm_mM=wm_t.mM,
+        **({"sub_mM": sub_t.mM} if sub_t is not None and not spec.same_chemistry else {}),
+        **meta)
     (root / "session_manifest.json").write_text(json.dumps(manifest, indent=1))
 
     files = [p for d in (root, truth) for p in d.rglob("*") if p.is_file()]
@@ -216,7 +266,7 @@ def rebuild_truth(study: Path) -> list[str]:
 def build_multiseries(out: Path, study: str, template: Path,
                       series: list[tuple[int, SessionSpec, str]], *, exam: int = EXAM,
                       basis_path: Path | None = None, coil_cache: Path | None = None,
-                      date: str = "20260101") -> Path:
+                      date: str = "20260101", truth_set: str = "cortical") -> Path:
     """One study holding several MRSI series of the same anatomy, as a real exam.
 
     ``series`` is ``[(series_number, spec, label)]``; each becomes
@@ -225,6 +275,7 @@ def build_multiseries(out: Path, study: str, template: Path,
     (``<out>/truth/<study>/``), and one manifest per scan
     (``truth/<study>/<study>_<series>_session_manifest.json``: the scan id the
     GUI gives a multi-series study), which ``mrsi-synth-score`` reads.
+    ``truth_set`` picks the chemistry (:func:`load_truth_set`).
     """
     from ..imaging.pfile import read_mrsi_geometry
     from ..recon.cli import _default_basis
@@ -235,7 +286,8 @@ def build_multiseries(out: Path, study: str, template: Path,
     root = out / study
     root.mkdir(parents=True, exist_ok=True)
     move = np.load(PLACEMENT)
-    gm_t, wm_t = load_truths()
+    truths = load_truth_set(truth_set)
+    gm_t, wm_t, sub_t = truths["gm"], truths["wm"], truths["sub"]
     labels, lab_aff, mask = _labels_and_mask()
     classes = classify(labels, mask)
     geom = read_mrsi_geometry(template)
@@ -252,15 +304,20 @@ def build_multiseries(out: Path, study: str, template: Path,
                                      fine_points(geom, spec.oversample, spec))
         k, meta = session_kspace(template, to_ground_truth(gm_t, spec.background_scale),
                                  to_ground_truth(wm_t, spec.background_scale), fractions, spec,
-                                 basis=basis, coil_cache=coil_cache)
+                                 basis=basis, coil_cache=coil_cache,
+                                 sub=(to_ground_truth(sub_t, spec.background_scale)
+                                      if sub_t is not None else None))
         write_session_pfile(template, root / f"{exam}_{number}_1_pfile.7" / f"P{number:05d}.7", k,
                             exam=exam, series=number, date=date, time=f"{(9 + number) % 24:02d}0000",
                             description=f"{desc0} {label}")
         scan = f"{study}_{number}"
         (truth / f"{scan}_session_manifest.json").write_text(json.dumps(dict(
             session=scan, series=number, label=label, placement=move.tolist(),
-            template_session=TEMPLATE_SESSION, basis=basis_path.name, regions=REGIONS,
-            gm_wm_tcr=tissue_tcr_check(gm_t, wm_t), gm_mM=gm_t.mM, wm_mM=wm_t.mM, **meta),
+            template_session=TEMPLATE_SESSION, basis=basis_path.name,
+            regions=set_regions(truth_set), truth_set=truth_set,
+            gm_wm_tcr=tissue_tcr_check(gm_t, wm_t), gm_mM=gm_t.mM, wm_mM=wm_t.mM,
+            **({"sub_mM": sub_t.mM, "clipped": sorted(set(sub_t.clipped))}
+               if sub_t is not None else {}), **meta),
             indent=1))
         print(f"{scan}: series {number} '{desc0} {label}'", flush=True)
     files = [p for d in (root, truth) for p in d.rglob("*") if p.is_file()]

@@ -14,6 +14,11 @@ which then shows up as bias -- as it would in vivo. Neither mode models the
 point-spread and chemical-shift displacement of neighbouring tissue into the ROI
 (the phantom does); that is part of what is being measured.
 
+A study with a subcortical-GM truth (``sub_mM`` in its manifest: the putamen
+study, 2026-10-23) scores the subcortical structures (:data:`SUBCORTICAL_ROIS`)
+against ``sub_mM`` in place of ``gm_mM``: their grey matter is subcortical. Every
+subcortical GM label carries that one (putamen-derived) chemistry.
+
 Metabolites the truth leaves out (PCh, Crn, GSSG ...) are scored at truth 0:
 an absent metabolite reported above zero is a finding. Lipids, MM and -CrCH2
 belong to the non-metabolite composite and are not scored.
@@ -38,6 +43,8 @@ from pathlib import Path
 import numpy as np
 
 NOT_SCORED = ("Lip", "MM", "-CrCH2")
+#: Regional structures whose grey matter is subcortical GM.
+SUBCORTICAL_ROIS = ("put", "pal", "caud", "thal", "nacc")
 #: Pipeline name -> truth name, where they differ.
 ALIASES = {"Pch": "PCh"}
 
@@ -57,6 +64,14 @@ def roi_truth(gm: dict, wm: dict, g: float, w: float, name: str) -> tuple[float,
     return m / (g * tcr(gm) + w * tcr(wm)), m / (g + w)
 
 
+def grey_truth(manifest: dict, roi: str) -> dict:
+    """The grey-matter truth an ROI is scored against: ``sub_mM`` for a subcortical
+    structure when the study has one, else ``gm_mM``."""
+    if manifest.get("sub_mM") and roi in SUBCORTICAL_ROIS:
+        return manifest["sub_mM"]
+    return manifest["gm_mM"]
+
+
 def score_session(manifest: dict, rows) -> list[dict]:
     out = []
     for r in rows:
@@ -66,7 +81,8 @@ def score_session(manifest: dict, rows) -> list[dict]:
         g, w = float(r["gm_frac"]), float(r["wm_frac"])
         if g + w <= 0:
             continue
-        t_ratio, t_mm = roi_truth(manifest["gm_mM"], manifest["wm_mM"], g, w, name)
+        t_ratio, t_mm = roi_truth(grey_truth(manifest, r["structure"]), manifest["wm_mM"],
+                                  g, w, name)
         est = float(r["ratio_af"])
         crlb = float(r["crlb_af"])
         mm = r.get("conc_mM_est") or ""
@@ -139,7 +155,7 @@ def score(study: Path, output: Path) -> tuple[list[dict], list[dict]]:
     sm = study / "study_manifest.json"
     if sm.exists():
         subj = defaultdict(dict)
-        for e in json.loads(sm.read_text())["sessions"]:
+        for e in json.loads(sm.read_text()).get("sessions", []):  # a multi-series study has none
             if "subject" in e and "visit" in e:      # a test-retest study; else no pairs
                 subj[e["subject"]][e["visit"]] = e["session"]
         pairs = {v: (s[1], s[2]) for v, s in subj.items() if 1 in s and 2 in s}

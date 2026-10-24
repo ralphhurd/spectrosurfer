@@ -32,7 +32,13 @@ hid it). On held-out SVS voxels the tissue-corrected session mean cut the tCr RM
 error from 12.5 % to 9.0 % (``GUI_output/tcr_anchor_check/tissue_anchor_test.md``).
 
 Cortical MRSI only for now: the subcortical single voxels are the problem the
-focal subcortical MRSI was acquired to get around. The raw MRSI tCr amplitude is
+focal subcortical MRSI was acquired to get around. **Simulated subcortical
+studies** (RH, 2026-10-23) are the exception: a subcortical scan whose series
+description marks it simulated (the word ``sim``, which the synthetic builders
+add and no scanner protocol here uses) is anchored from the session's simulated
+subcortical voxels the same way (``put`` matched at >= 25 %, else their mean;
+voxel tissue factor from its gm/wm, subcortical GM being part of gm). In vivo
+subcortical scans stay unanchored. The raw MRSI tCr amplitude is
 NOT usable as an anchor: coil receive sensitivity dominates it (lateral regions read
 1.3-1.8x acc; ``amp_test.md``).
 
@@ -74,6 +80,8 @@ TCR = "Cre+PCr"
 #: called. Across the 17 local studies the ACC voxels are 27-39 % ``acc`` and every
 #: other voxel is under 3 %.
 MATCHED_REGIONS = ("acc",)
+#: The same, for an anchored (simulated) subcortical scan.
+SUBCORTICAL_MATCHED_REGIONS = ("put",)
 MATCH_MIN_FRACTION = 0.25
 ANCHOR_COLUMNS = ("conc_af_est", "conc_mM_est", "conc_mM_source", "anchor", "anchor_tCr_mM")
 #: TE (ms) within which an SVS voxel counts as matching the MRSI acquisition.
@@ -136,11 +144,25 @@ def write_svs_voxels(out_root: Path, study: str, geometries: dict, classes: dict
     return path
 
 
-def session_anchors(out_root: Path, study: str, te_ms: float
+def simulated(series_desc) -> bool:
+    """A synthetic acquisition: its description holds the word ``sim``."""
+    return "sim" in re.split(r"[^a-z]+", str(series_desc or "").lower())
+
+
+def mrsi_series_desc(out_root: Path, scan_id: str) -> str:
+    path = Path(out_root) / f"{scan_id}_recon_manifest.json"
+    try:
+        return str(json.loads(path.read_text())["quality_gate"].get("series_desc") or "")
+    except (OSError, KeyError, ValueError, TypeError, AttributeError):
+        return ""
+
+
+def session_anchors(out_root: Path, study: str, te_ms: float, acq: str = "cortical"
                     ) -> tuple[dict[str, Anchor], Anchor | None]:
     """``({region: matched anchor}, session-mean anchor)`` for one study.
 
-    Only quality-passing, water-scaled cortical voxels at the MRSI's TE count.
+    Only quality-passing, water-scaled cortical voxels at the MRSI's TE count;
+    with ``acq="subcortical"``, only simulated subcortical ones (see the module).
     """
     results = Path(out_root) / f"{study}_svs_results.csv"
     voxels = svs_voxels_path(out_root, study)
@@ -155,14 +177,17 @@ def session_anchors(out_root: Path, study: str, te_ms: float
         if s not in info.index or not _passes(row.get("quality_pass", True)):
             continue
         v = info.loc[s]
-        if v["acquisition_class"] != "cortical" or abs(float(v["te_ms"]) - te_ms) > TE_TOLERANCE_MS:
+        if v["acquisition_class"] != acq or abs(float(v["te_ms"]) - te_ms) > TE_TOLERANCE_MS:
+            continue
+        if acq != "cortical" and not simulated(v["series_desc"]):
             continue
         if not (math.isfinite(row.get("conc_af", math.nan))
                 and math.isfinite(row.get("conc_mM_af", math.nan))):
             continue
-        f = tissue_factor(region_fraction(out_root, study, s, "gm"),
-                          region_fraction(out_root, study, s, "wm")
-                          + region_fraction(out_root, study, s, "subcort"))
+        wm = region_fraction(out_root, study, s, "wm")
+        if acq == "cortical":           # as since 2026-09-29 (subcort ~0 in a cortical box)
+            wm += region_fraction(out_root, study, s, "subcort")
+        f = tissue_factor(region_fraction(out_root, study, s, "gm"), wm)
         if not math.isfinite(f):         # no composition: its tissue mix is unknown
             continue
         usable.append((s, str(v["series_desc"]), float(row["conc_af"]) / f,
@@ -170,7 +195,7 @@ def session_anchors(out_root: Path, study: str, te_ms: float
     if not usable:
         return {}, None
     matched = {}
-    for region in MATCHED_REGIONS:
+    for region in (MATCHED_REGIONS if acq == "cortical" else SUBCORTICAL_MATCHED_REGIONS):
         fracs = [(region_fraction(out_root, study, u[0], region), u) for u in usable]
         fracs = [(f, u) for f, u in fracs if f >= MATCH_MIN_FRACTION]
         if fracs:
@@ -178,7 +203,7 @@ def session_anchors(out_root: Path, study: str, te_ms: float
             matched[region] = Anchor(f"{hit[0]} {hit[1]} ({f:.0%} {region}, matched; "
                                      f"GM/WM {GM_WM_TCR_RATIO:g})", hit[2], hit[3])
     n = len(usable)
-    mean = Anchor(f"session mean of {n} cortical SVS (GM/WM {GM_WM_TCR_RATIO:g})",
+    mean = Anchor(f"session mean of {n} {acq} SVS (GM/WM {GM_WM_TCR_RATIO:g})",
                   sum(u[2] for u in usable) / n, sum(u[3] for u in usable) / n)
     return matched, mean
 
@@ -298,8 +323,11 @@ def anchor_scan(out_root: Path, scan_id: str) -> str:
     cls = str(source["quality_class"].iloc[0]) if "quality_class" in source and len(source) else ""
     te = mrsi_te_ms(out_root, scan_id)
     matched, mean = ({}, None)
-    if cls.startswith("cortical"):
-        matched, mean = session_anchors(out_root, study_of(scan_id, out_root), te)
+    acq = ("cortical" if cls.startswith("cortical") else "subcortical"
+           if cls.startswith("subcortical") and simulated(mrsi_series_desc(out_root, scan_id))
+           else None)
+    if acq:
+        matched, mean = session_anchors(out_root, study_of(scan_id, out_root), te, acq)
     est = estimate(source.drop(columns=[c for c in ANCHOR_COLUMNS if c in source]),
                    te, matched, mean)
     from ..analysis.gates import quality_last
@@ -320,7 +348,7 @@ def anchor_scan(out_root: Path, scan_id: str) -> str:
     recalibrate_region_pdfs(out_root, scan_id, targets)
     # A stored reference comparison (quant/reference.py) follows conc_mM_est.
     _reapply_reference(out_root, scan_id)
-    if not cls.startswith("cortical"):
+    if acq is None:
         return f"{scan_id}: no SVS anchor ({cls or 'unclassified'} scan; cortical only)"
     if mean is None:
         study = study_of(scan_id, out_root)
@@ -329,7 +357,7 @@ def anchor_scan(out_root: Path, scan_id: str) -> str:
         elif not math.isfinite(te):
             why = "no TE in the recon manifest"
         else:
-            why = "no quality-passing cortical SVS at this TE"
+            why = f"no quality-passing {acq} SVS at this TE"
         return f"{scan_id}: no SVS anchor ({why})"
     used = ", ".join(f"{r} <- {a.label}" for r, a in matched.items())
     return f"{scan_id}: conc_mM_est from {used + '; ' if used else ''}others <- {mean.label}"

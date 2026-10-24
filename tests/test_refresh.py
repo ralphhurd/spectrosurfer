@@ -81,3 +81,26 @@ def test_cli_refreshes_every_scan(tmp_path, capsys):
     _scan(tmp_path)
     assert main(["--output-root", str(tmp_path)]) == 0
     assert "t_8: 2 regions, 3 metabolites" in capsys.readouterr().out
+
+
+def test_a_core_sum_added_later_enters_the_core_table(tmp_path):
+    """Gly+MYO joined the Core set after older scans were fitted; once their fits
+    carry it, the refreshed core table gains it after MYO, as a fresh fit has it."""
+    regions = tmp_path / "t_4_regions"
+    regions.mkdir()
+    tab = (" LCModel (Version 6.3-1N)\n title\n\n$$CONC 4 lines\n"
+           "    Conc.  %SD /Cre+PC  Metabolite\n"
+           " 1.00E+01   4%   1.500 NAA\n 5.00E+00   5%   0.700 MYO\n"
+           " 6.00E+00   4%   0.840 Gly+MYO\n"
+           "$$MISC  1 lines\n  FWHM = 0.05 ppm    S/N =  20\n")
+    (regions / "t_4_put.tab").write_text(tab)
+    pd.DataFrame([{"structure": "put", "metabolite": m, "ratio_af": r, "crlb_af": 4.0,
+                   "fwhm_af": 0.05, "snr_af": 20.0, "n_voxels": 10, "effective_voxels": 6.0,
+                   "gm_frac": 0.8, "wm_frac": 0.2, "csf_frac": 0.0,
+                   "quality_class": "subcortical", "quality_pass": True, "quality_note": ""}
+                  for m, r in (("NAA", 1.5), ("MYO", 0.7))]
+                 ).to_csv(tmp_path / "t_4_regional_results.csv", index=False)
+    refresh_scan(tmp_path, "t_4")
+    core = pd.read_csv(tmp_path / "t_4_regional_results.csv")
+    assert list(core.metabolite) == ["NAA", "MYO", "Gly+MYO"]
+    assert core.set_index("metabolite").loc["Gly+MYO", "ratio_af"] == pytest.approx(0.84)

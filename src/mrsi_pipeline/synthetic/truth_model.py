@@ -82,6 +82,19 @@ def remix(gm: TissueTruth, wm: TissueTruth, g: float) -> TissueTruth:
     return TissueTruth(gm.ppm, mM, g * gm.composite + (1 - g) * wm.composite, gm.unit_curves)
 
 
+def remix_parts(parts: list[tuple[TissueTruth, float]]) -> TissueTruth:
+    """The mixture of several tissue truths by weight (normalised to their sum):
+    the three-tissue (cortical GM, subcortical GM, WM) form of :func:`remix`."""
+    tot = sum(w for _t, w in parts)
+    parts = [(t, w / tot) for t, w in parts if w > 0]
+    names = set().union(*(t.mM for t, _ in parts))
+    mM = {n: sum(w * t.mM.get(n, 0.0) for t, w in parts) for n in names}
+    first = parts[0][0]
+    comp = sum(w * _on(first.ppm, t.ppm, t.composite) for t, w in parts)
+    curves = {k: v for t, _ in reversed(parts) for k, v in t.unit_curves.items()}
+    return TissueTruth(first.ppm, mM, comp, curves)
+
+
 def tissue_tcr_check(gm: TissueTruth, wm: TissueTruth) -> float:
     """GM/WM tCr of the unmixed pair (the anchor rule assumes 1.3)."""
     t = lambda x: x.mM.get("Cre", 0.0) + x.mM.get("PCr", 0.0)  # noqa: E731

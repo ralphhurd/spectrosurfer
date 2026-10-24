@@ -6,6 +6,8 @@ transient, coil sensitivity and per-coil frequency set:
 
 * the pure-GM truth, weighted point by point by the grey fraction;
 * the pure-WM truth, weighted by the white fraction;
+* optionally a subcortical-GM truth (the putamen study, 2026-10-23) on the
+  subcortical-GM fraction, the GM truth then keeping only cortical GM;
 * the CSF water pool on the CSF fraction (tissue water rides with GM and WM).
 
 Coil-correlated noise (``multicoil.coil_noise``, the template's Ψ) is added once
@@ -100,8 +102,12 @@ def tissue_fractions(classes: np.ndarray, affine: np.ndarray, points: np.ndarray
 
 def session_kspace(template: Path, gm: GroundTruth, wm: GroundTruth,
                    fractions: dict[str, np.ndarray], spec: SessionSpec, *, basis,
-                   coil_cache: Path | None = None) -> tuple[np.ndarray, dict]:
+                   coil_cache: Path | None = None, sub: GroundTruth | None = None
+                   ) -> tuple[np.ndarray, dict]:
     """``(n_coils, nx, ny, points)`` k-space of one session, and its metadata.
+
+    ``sub``: a subcortical-GM truth built on the subcortical-GM fraction; without
+    it (every study before 2026-10-23) subcortical GM carries the GM truth.
 
     Residual water follows ``sim/calibration.build_setup``: tissue water at
     :data:`~mrsi_pipeline.sim.calibration.WATER_RATIO` (x the suppression's
@@ -132,14 +138,18 @@ def session_kspace(template: Path, gm: GroundTruth, wm: GroundTruth,
                   hzppm=hzppm, metabolite_ppm=LOCALISATION_PPM, basis=basis,
                   target_ppm=spec.linewidth_ppm, b0_offsets=offsets, eddy_phase=eddy,
                   oversample=f, taper_ppm=0.0, displacement=bool(spec.displacement))
-    gm_frac = fractions[CORTICAL_GM] + fractions[SUBCORTICAL_GM]
-    wm_frac, csf_frac = fractions[WM], fractions[CSF]
+    if sub is None:
+        builds = ((gm, fractions[CORTICAL_GM] + fractions[SUBCORTICAL_GM]), (wm, fractions[WM]))
+    else:
+        builds = ((gm, fractions[CORTICAL_GM]), (sub, fractions[SUBCORTICAL_GM]),
+                  (wm, fractions[WM]))
+    csf_frac = fractions[CSF]
     dose = SUPPRESSION[spec.suppression]
     # Water amplitude against the GM truth's metabolite peak, as build_setup.
     unit = build_phantom(gm, water_amplitude=1e6, **common).meta["water_ratio"]
     water_amp = WATER_RATIO * 1e6 / unit
     k = single = 0.0
-    for truth, frac in ((gm, gm_frac), (wm, wm_frac)):
+    for truth, frac in builds:
         k = k + build_phantom(truth, water_amplitude=water_amp * dose["tissue"] * spec.water_scale,
                               tissue_fraction=frac, coil_sensitivity=sens,
                               coil_offsets_hz=per_coil, **common).kspace

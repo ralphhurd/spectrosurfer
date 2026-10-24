@@ -66,16 +66,28 @@ def label(ref: dict) -> str:
 def reference_values(ref: dict, frame: pd.DataFrame, out_root: Path) -> pd.Series:
     """The reference mM for every row of ``frame`` (NaN where there is none)."""
     if ref["kind"] == "truth":
-        from ..synthetic.score import roi_truth, scored
-        from ..synthetic.study import load_truths
-        gm, wm = load_truths()
+        from ..synthetic.score import grey_truth, roi_truth, scored
+        from ..synthetic.study import load_truth_set
+        # The subcortical set for a subcortical scan (``set`` overrides), the
+        # cortical one otherwise -- as the simulated studies were built.
+        cls = str(frame["quality_class"].iloc[0]) if "quality_class" in frame and len(frame) else ""
+        name = ref.get("set") or ("subcort" if cls.startswith("subcortical") else "cortical")
+        try:
+            t = load_truth_set(name)
+        except (ValueError, FileNotFoundError):
+            if ref.get("set"):
+                raise
+            t = load_truth_set("cortical")
+        man = dict(gm_mM=t["gm"].mM, wm_mM=t["wm"].mM,
+                   sub_mM=t["sub"].mM if t["sub"] is not None else None)
 
         def one(r):
             g, w = float(r.get("gm_frac", np.nan)), float(r.get("wm_frac", np.nan))
             if not (scored(str(r["metabolite"])) and math.isfinite(g) and math.isfinite(w)
                     and g + w > 0):
                 return np.nan
-            return roi_truth(gm.mM, wm.mM, g, w, str(r["metabolite"]))[1]
+            return roi_truth(grey_truth(man, str(r["structure"])), man["wm_mM"], g, w,
+                             str(r["metabolite"]))[1]
         return frame.apply(one, axis=1).astype(float)
     if ref["kind"] == "scan":
         src = Path(out_root) / f"{ref['scan']}_regional_results_all.csv"

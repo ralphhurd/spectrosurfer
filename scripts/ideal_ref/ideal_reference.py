@@ -26,10 +26,17 @@ it twice.
 Outputs (subject-derived) go to ~/Desktop/ideal_ref; the two truths are copied
 to ~/Desktop/truth/ideal_{acc,wm75}.COORD for mrsi-bias.
 
-    uv run python scripts/ideal_ref/ideal_reference.py
+**Subcortical set** (``--set subcort``, RH 2026-10-23): the putamen and wm75 regions
+of the left basal-ganglia slab of testcsi26_6, 28_6, 29_10, 35_6 and 39_6, averaged
+and fitted the same way, into ~/Desktop/ideal_ref/subcort; the truths are copied to
+~/Desktop/truth/ideal_put.COORD and ideal_wm75_subslab.COORD (the slab's own white
+matter, kept apart from the cortical slab's ideal_wm75).
+
+    uv run python scripts/ideal_ref/ideal_reference.py [--set subcort]
 """
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import shutil
@@ -57,6 +64,23 @@ SESSIONS = ("testcsi26_8", "testcsi29_12", "testcsi35_8", "testcsi36_8", "testcs
 #: The real session shown beside the simulation: nearest the in vivo median S/N.
 SHOWN = {"acc": "testcsi36_8", "wm75": "testcsi35_8"}
 TARGET_SNR = {"acc": 37, "wm75": 56}
+#: Truth file names under TRUTH (default ideal_<region>.COORD).
+TRUTH_NAME: dict[str, str] = {}
+#: The region sets; ``cortical`` is the module default (other scripts import it).
+SETS = {
+    "cortical": dict(out=OUT, sessions=SESSIONS, regions=("acc", "wm75"), shown=SHOWN,
+                     target_snr=TARGET_SNR, truth_name={},
+                     region_name={"acc": "ACC", "wm75": "white matter (wm75)"}),
+    # Left BG slab (RH, 2026-10-23); all five reconstructed with the current defaults.
+    # Shown / target S/N: the session nearest the in vivo median putamen and slab-wm75
+    # regional S/N (subcortical L-slab scans, set_subcort_targets below).
+    "subcort": dict(out=OUT / "subcort",
+                    sessions=("testcsi26_6", "testcsi28_6", "testcsi29_10", "testcsi35_6",
+                              "testcsi39_6"),
+                    regions=("put", "wm75"), shown={}, target_snr={},
+                    truth_name={"put": "ideal_put.COORD", "wm75": "ideal_wm75_subslab.COORD"},
+                    region_name={"put": "putamen (L)", "wm75": "white matter (wm75, L BG slab)"}),
+}
 #: The truth exists only on the fitted window (4.3-0.1 ppm), and its non-metabolite
 #: part is still ~0.2 of the NAA peak at 4.3 ppm (ACC). Rebuilt as an FID, that step
 #: rings at both edges (RH, "nyquist error", 2026-10-15): noiseless-fit residual 0.025
@@ -209,7 +233,7 @@ def region(name: str) -> dict:
     # C. fit the average -> truth
     t_avg = run(edit(tmpl, stem, f"ideal {name}: aligned sum of 5 sessions (truth fit)",
                      truth=True), stem)
-    shutil.copy(f"{stem}.COORD", TRUTH / f"ideal_{name}.COORD")
+    shutil.copy(f"{stem}.COORD", TRUTH / TRUTH_NAME.get(name, f"ideal_{name}.COORD"))
 
     # The real session refit with a .COORD (into OUT; GUI_output untouched).
     real_stem = OUT / f"real_{SHOWN[name]}_{name}"
@@ -355,8 +379,8 @@ def figure(name: str, r: dict) -> Path:
     fig.suptitle(f"{REGION_NAME[name]}: real session ({SHOWN[name]}) vs simulation from the "
                  "5-session averaged truth", fontsize=11.5, y=0.995)
     fig.text(0.01, 0.005, "Both fitted by LCModel with the same control (default recon, "
-             "per-coil ECC off, no HSVD). Truth = LCModel fit of the aligned sum of testcsi26_8, "
-             "29_12, 35_8, 36_8 and 39_8; simulation = that truth's spectrum + white noise "
+             f"per-coil ECC off, no HSVD). Truth = LCModel fit of the aligned sum of "
+             f"{', '.join(SESSIONS)}; simulation = that truth's spectrum + white noise "
              "at the in vivo median regional S/N, scaled to the real session's tCr. Top: residual "
              "(data − fit), same scale. Table: ratio to tCr (LCModel %SD).",
              fontsize=7.5, color="#5c6773", wrap=True, va="bottom")
@@ -366,8 +390,46 @@ def figure(name: str, r: dict) -> Path:
     return path
 
 
+def configure(name: str) -> tuple[str, ...]:
+    """Rebind the module's set globals to ``SETS[name]``; returns its regions."""
+    global OUT, SESSIONS, SHOWN, TARGET_SNR, TRUTH_NAME, REGION_NAME
+    c = SETS[name]
+    OUT, SESSIONS, TRUTH_NAME = c["out"], c["sessions"], c["truth_name"]
+    SHOWN, TARGET_SNR, REGION_NAME = c["shown"], c["target_snr"], c["region_name"]
+    if not SHOWN:
+        set_targets(c["regions"])
+    return c["regions"]
+
+
+def set_targets(regions) -> None:
+    """Shown session and target S/N from the in vivo median regional S/N of the set's
+    acquisition class (subcortical: every L-BG-slab scan with that region, rejected
+    studies out), the shown session the set's member nearest that median."""
+    import pandas as pd
+    rejected = ("testcsi23_", "testcsi38_", "testcsi48_", "testcsi50_")
+    for name in regions:
+        snr = {}
+        for f in GUI.glob("testcsi*_regional_results.csv"):
+            scan = f.name[: -len("_regional_results.csv")]
+            if scan.startswith(rejected):
+                continue
+            t = pd.read_csv(f)
+            if not str(t["quality_class"].iloc[0]).startswith("subcortical"):
+                continue
+            row = t[t.structure == name]
+            if len(row):
+                snr[scan] = float(row["snr_af"].iloc[0])
+        med = float(np.median(list(snr.values())))
+        TARGET_SNR[name] = round(med)
+        SHOWN[name] = min(SESSIONS, key=lambda s: abs(snr.get(s, 1e9) - med))
+
+
 def main() -> None:
-    for name in ("acc", "wm75"):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--set", choices=sorted(SETS), default="cortical")
+    regions = configure(ap.parse_args().set)
+    print("sessions:", SESSIONS, "| shown:", SHOWN, "| target S/N:", TARGET_SNR)
+    for name in regions:
         r = region(name)
         i = r["info"]
         print(f"{name}: truth S/N {i['truth_fit']['snr']:.0f} FWHM {i['truth_fit']['fwhm_ppm']:.3f}"

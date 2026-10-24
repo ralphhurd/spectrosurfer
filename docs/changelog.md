@@ -5,6 +5,65 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-10-23
+
+**A subcortical simulated study, `sim_subcort` (left basal ganglia, putamen).**
+It is the putamen analogue of `sim_cortical`: exam 9907, MRSI series 8–13 and an
+SV L BG anchor in series 15. It is built by
+`scripts/synthetic/build_sim_subcort.py`.
+
+- **Third tissue truth.** `session_kspace` and `voxel_frames` take an optional
+  subcortical-GM truth for the subcortical-GM fraction. Without one,
+  subcortical GM keeps the GM truth, so every earlier study is unchanged.
+  `synthetic.study.load_truth_set("subcort")` provides:
+  - cortical GM from the ACC set;
+  - subcortical GM and the slab's WM, unmixed from the five-session putamen and
+    slab-wm75 truths (`ideal_put.COORD`, `ideal_wm75_subslab.COORD`). These come
+    from testcsi26_6, 28_6, 29_10, 35_6 and 39_6 via
+    `scripts/ideal_ref/ideal_reference.py --set subcort`.
+- **Putamen tCr: 10.0 mM** (RH). It starts from the three water-referenced L-BG
+  voxels (26 svs12, 29 svs16, 35 svs12), carried by the anchor's GM/WM 1.3 rule
+  (`scripts/ideal_ref/subcort_tcr.py`): 10.61 mM uncorrected; the voxels' plain
+  mean is 10.09 mM.
+  - The putamen's shorter water T2 is then corrected, bounded by its R2\* excess
+    over ACC (+4.4 to +8.1 s⁻¹ per session). With water R2 = 1/99 ms + k·ΔR2\*,
+    k = 0.3–1 gives 9.4–10.2 mM; 10.0 mM is the k = 0.5 middle.
+  - The slab wm75 gets the same factor: 8.82 → 8.31 mM (the cortical wm75 is
+    8.36 mM).
+  - The unmixed subcortical GM is 10.40 mM tCr and the slab WM 7.99 mM.
+- **Putamen background-split sensitivity** (`scripts/ideal_ref/background_swap_put.py`).
+  The putamen metabolites were fitted under five backgrounds: their own, the ACC
+  truth's, the cortical wm75's, the slab wm75's, and none. At S/N 17 the biases
+  span:
+  - Glu −0.13 to +0.08 and Gln −0.10 to +0.02 (ratio to tCr): these follow the
+    background;
+  - NAA+NAAG −0.05 to +0.06 and MYO −0.01 to +0.06;
+  - Gly+MYO −0.01 to +0.06 and tCho −0.02 to −0.01: robust.
+  The ACC split does not reduce the putamen biases. The MYO over-estimate
+  appears under the putamen's own and the ACC background alike (noiseless
+  +0.05 / +0.08), and also under the slab wm75's, so it is not specific to the
+  putamen fit's split.
+- **Scoring and the "ideal sim truth" reference.** Both score put, pal, caud,
+  thal and nacc against the subcortical truth when the study has one. That truth
+  is putamen-derived chemistry for every subcortical GM label.
+- **Anchoring a simulated subcortical scan.** A subcortical scan is anchored only
+  when its series description holds the word `sim`, which the sim builders add.
+  It uses only simulated subcortical voxels: put is matched at ≥ 25 %, otherwise
+  the voxels' mean. The voxel tissue factor comes from its gm/wm, since
+  subcortical GM is part of gm. In vivo subcortical scans stay unanchored.
+- **Re-reconstruction.** testcsi26_6, 28_6, 35_6 and 39_6 were re-reconstructed
+  with the current defaults (per-coil ECC off, HSVD off); they had been fitted
+  with the September defaults. The earlier outputs are in
+  `GUI_output/_backup_2026-10-23_subcort_rerecon/`.
+- **testcsi47_3_1 / _3_2 re-gated as subcortical (forced).** No refit was needed.
+  Their P-file carries a reused single-voxel protocol name, `SV_rACC_sLASER_30`.
+- **`mrsi-refresh` now adds a later Core metabolite.** If one joined the Core set
+  after a scan was fitted (Gly+MYO, 2026-10-17), it enters that scan's core table
+  in Core order. The older testcsi fits were re-run on their own spectra to
+  report Gly+MYO, using `scripts/regional_tables/add_gly_myo.py`.
+- **Regional spreadsheets and fit montages.** `scripts/regional_tables/`
+  (`region_sheets.py`, `fit_montage.py`) builds them.
+
 ## Unreleased — 2026-10-22
 
 **Compute in the browser for the simulated studies.** A study one level inside a

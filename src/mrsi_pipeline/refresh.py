@@ -66,6 +66,14 @@ def refresh_scan(out_root: Path, scan_id: str) -> dict:
     labels = old["quality_class"] if "quality_class" in old.columns else pd.Series(dtype=object)
     gates, acq_class = _gate_from(labels.iloc[0] if len(labels) else None)
     core_names = list(dict.fromkeys(old["metabolite"]))
+    # A metabolite that joined the Core set after this scan was fitted (Gly+MYO,
+    # 2026-10-17) enters the core table once its fits carry it, in Core order.
+    from .io.config import CORE_METABOLITES
+    for i, m in enumerate(CORE_METABOLITES):
+        if m in core_names:
+            continue
+        prev = CORE_METABOLITES[i - 1] if i else None
+        core_names.insert(core_names.index(prev) + 1 if prev in core_names else len(core_names), m)
 
     core_rows, all_rows, kept, missing = [], [], [], []
     for region in dict.fromkeys(old["structure"]):

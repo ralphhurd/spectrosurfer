@@ -31,7 +31,7 @@ import numpy as np
 from ..sim.svs_voxel import build_frames, build_voxel
 from .labels import CLASSES, CORTICAL_GM, CSF, NON_BRAIN, SUBCORTICAL_GM, WM, classify
 from .mrsi import ge_datetime, to_ground_truth
-from .truth_model import remix
+from .truth_model import remix, remix_parts
 
 
 @dataclass
@@ -62,15 +62,22 @@ def box_fractions(geom, classes: np.ndarray, affine: np.ndarray, step_mm: float 
     return {name: float((cls == i).mean()) for i, name in enumerate(CLASSES)}
 
 
-def voxel_frames(template: Path, gm, wm, fractions: dict[str, float], spec: SVSSpec, *, basis):
-    """Per-coil ``(water, metab)`` frames for the template's SVS layout, and metadata."""
+def voxel_frames(template: Path, gm, wm, fractions: dict[str, float], spec: SVSSpec, *, basis,
+                 sub=None):
+    """Per-coil ``(water, metab)`` frames for the template's SVS layout, and metadata.
+
+    ``sub``: a subcortical-GM truth for the box's subcortical-GM share (else GM's)."""
     from ..svs.pfile import read_svs_layout
 
     lay = read_svs_layout(template)
     g = fractions[CORTICAL_GM] + fractions[SUBCORTICAL_GM]
     w, csf = fractions[WM], fractions[CSF]
     tissue = g + w
-    mix = remix(gm, wm, g / tissue)                    # mM per tissue volume
+    if sub is None:
+        mix = remix(gm, wm, g / tissue)                # mM per tissue volume
+    else:
+        mix = remix_parts([(gm, fractions[CORTICAL_GM]), (sub, fractions[SUBCORTICAL_GM]),
+                           (wm, w)])
     csf_frac = csf / (tissue + csf)                    # non-brain carries nothing
     vox = build_voxel(to_ground_truth(mix), points=lay.points, dwell=1.0 / lay.spectral_width,
                       hzppm=lay.hzppm, csf_fraction=csf_frac, target_ppm=spec.linewidth_ppm,
@@ -107,28 +114,35 @@ def write_svs(template: Path, out: Path, frames, *, exam: int, series: int, date
 
 
 def build_svs(out: Path, study: str, template: Path, spec: SVSSpec, *, exam: int,
-              series: int, date: str = "20260101", basis_path: Path | None = None) -> Path:
-    """Write the SVS series into ``<out>/<study>`` and its truth manifest."""
+              series: int, date: str = "20260101", basis_path: Path | None = None,
+              truth_set: str = "cortical", description: str | None = None) -> Path:
+    """Write the SVS series into ``<out>/<study>`` and its truth manifest.
+
+    ``description`` replaces the template's series description (the subcortical
+    study marks its voxel ``sim`` for the anchor; :func:`quant.anchor.simulated`)."""
     from ..imaging.pfile import read_mrsi_geometry
     from ..recon.cli import _default_basis
     from ..sim.basis import read_basis
     from . import phi
-    from .study import PLACEMENT, _labels_and_mask, load_truths
+    from .study import PLACEMENT, _labels_and_mask, load_truth_set
 
-    gm_t, wm_t = load_truths()
+    truths = load_truth_set(truth_set)
+    gm_t, wm_t = truths["gm"], truths["wm"]
     labels, lab_aff, mask = _labels_and_mask()
     move = np.load(PLACEMENT)
     fr = box_fractions(read_mrsi_geometry(template), classify(labels, mask), move @ lab_aff)
     basis_path = Path(basis_path or _default_basis()).expanduser()
-    frames, meta = voxel_frames(template, gm_t, wm_t, fr, spec, basis=read_basis(basis_path))
+    frames, meta = voxel_frames(template, gm_t, wm_t, fr, spec, basis=read_basis(basis_path),
+                                sub=truths["sub"])
     root = Path(out) / study
     pfile = write_svs(template, root / f"{exam}_{series}_1_pfile.7" / f"P{series:05d}.7", frames,
-                      exam=exam, series=series, date=date, time="080000")
+                      exam=exam, series=series, date=date, time="080000",
+                      description=description)
     truth = Path(out) / "truth" / study
     truth.mkdir(parents=True, exist_ok=True)
     (truth / f"{study}_svs{series}_manifest.json").write_text(json.dumps(
         dict(series=series, template_role="SVS acquisition parameters (allowlist header)",
-             basis=basis_path.name, **meta), indent=1))
+             basis=basis_path.name, truth_set=truth_set, **meta), indent=1))
     hits = phi.scan([pfile, truth], phi.template_identifiers(template))
     if hits:
         raise RuntimeError(f"template identifiers in the SVS output: {hits[:3]}")

@@ -11,7 +11,12 @@ Five steps, left to right, after RH's sketch (~/Desktop/simulation.pdf):
 5. the standard reference: a regional table against the ideal sim truth, cells
    beyond the estimate's own SD highlighted.
 
-    uv run --with python-pptx python scripts/synthetic/sim_schematic.py SRC OUT
+    uv run --with python-pptx python scripts/synthetic/sim_schematic.py SRC OUT [subcort]
+
+``subcort`` (RH, 2026-10-23) draws the subcortical study instead: ``sim_subcort``
+(putamen, L basal-ganglia slab), its putamen / slab-wm75 truths, the putamen fits of
+series 8-13, its SV L BG anchor (``9907_svs15_seg.png``, ``sim_subcort_svs15.png``)
+and a putamen table; outputs ``*_subcort``.
 
 SRC holds the fitted outputs it draws (``sim_cortical_<s>_acc.png`` for s = 8..13,
 ``sim_cortical_svs15.png``, ``sim_cortical_8_panelCE.png``, ``9901_svs15_seg.png``,
@@ -37,12 +42,26 @@ from mrs_core.lcmodel.coord import read_coord  # noqa: E402
 from mrsi_pipeline.synthetic.study import default_truth_dir  # noqa: E402
 
 SRC, OUT = Path(sys.argv[1]), Path(sys.argv[2])
+SET = sys.argv[3] if len(sys.argv) > 3 else "cortical"
 OUT.mkdir(parents=True, exist_ok=True)
 
-#: The six conditions in series order: (linewidth, S/N fraction).
-CONDITIONS = {8: ("0.029", "1"), 9: ("0.029", "½"), 10: ("0.029", "⅓"),
-              11: ("0.050", "1"), 12: ("0.050", "½"), 13: ("0.050", "⅓")}
-TABLE_SCAN, TABLE_REGION = "sim_cortical_10", "acc"
+#: Per study: name, exam, region, the two truths drawn, and the six conditions in
+#: series order (linewidth, S/N fraction).
+SETS = {
+    "cortical": dict(study="sim_cortical", exam=9901, region="acc", suffix="",
+                     truths=(("ideal_acc.COORD", "ACC"), ("ideal_wm75.COORD", "white matter (wm75)")),
+                     conditions={8: ("0.029", "1"), 9: ("0.029", "½"), 10: ("0.029", "⅓"),
+                                 11: ("0.050", "1"), 12: ("0.050", "½"), 13: ("0.050", "⅓")}),
+    "subcort": dict(study="sim_subcort", exam=9907, region="put", suffix="_subcort",
+                    truths=(("ideal_put.COORD", "putamen (L)"),
+                            ("ideal_wm75_subslab.COORD", "white matter (wm75, L basal-ganglia slab)")),
+                    conditions={8: ("0.038", "1"), 9: ("0.038", "½"), 10: ("0.038", "⅓"),
+                                11: ("0.057", "1"), 12: ("0.057", "½"), 13: ("0.057", "⅓")}),
+}
+C = SETS[SET]
+STUDY, REGION = C["study"], C["region"]
+CONDITIONS = C["conditions"]
+TABLE_SCAN, TABLE_REGION = f"{STUDY}_10", REGION
 CORE = ["NAA", "Glu", "Gln", "GPC+Pch", "MYO", "Gly+MYO", "GABA"]
 BLUE, ORANGE = "#1f4e79", "#FFE0B2"
 
@@ -58,8 +77,8 @@ def truth_panel(dst: Path) -> Path:
     """The two fitted averages: data, metabolite fit, non-metabolite background."""
     d = default_truth_dir()
     fig, axs = plt.subplots(2, 1, figsize=(4.2, 4.4), sharex=True)
-    for ax, (region, label) in zip(axs, (("acc", "ACC"), ("wm75", "white matter (wm75)"))):
-        c = read_coord(d / f"ideal_{region}.COORD")
+    for ax, (name, label) in zip(axs, C["truths"]):
+        c = read_coord(d / name)
         ppm = np.asarray(c.ppm)
         scale = np.max(np.asarray(c.data))
         ax.plot(ppm, np.asarray(c.data) / scale, color="0.15", lw=0.8, label="5-session average")
@@ -78,10 +97,10 @@ def truth_panel(dst: Path) -> Path:
 
 
 def conditions_panel(dst: Path) -> Path:
-    """The ACC regional fit of each condition, 2 rows (linewidth) x 3 columns (S/N)."""
+    """The regional fit of each condition, 2 rows (linewidth) x 3 columns (S/N)."""
     fig, axs = plt.subplots(2, 3, figsize=(6.0, 3.9))
     for ax, (s, (fwhm, frac)) in zip(axs.ravel(), CONDITIONS.items()):
-        ax.imshow(Image.open(SRC / f"sim_cortical_{s}_acc.png").convert("RGB")
+        ax.imshow(Image.open(SRC / f"{STUDY}_{s}_{REGION}.png").convert("RGB")
                   .crop((90, 225, 1225, 1205)))
         ax.set_axis_off()
         ax.set_title(f"series {s}: {fwhm} ppm, S/N × {frac}", fontsize=7.5)
@@ -117,10 +136,10 @@ def table_panel(dst: Path) -> Path:
 
 P = {
     "truth": truth_panel(OUT / "p1_truth.png"),
-    "ce": SRC / "sim_cortical_8_panelCE.png",
+    "ce": SRC / f"{STUDY}_8_panelCE.png",
     "conds": conditions_panel(OUT / "p3_conditions.png"),
-    "svs_seg": SRC / "9901_svs15_seg.png",
-    "svs_fit": crop_fit(SRC / "sim_cortical_svs15.png", OUT / "p4_svs_fit.png"),
+    "svs_seg": SRC / f"{C['exam']}_svs15_seg.png",
+    "svs_fit": crop_fit(SRC / f"{STUDY}_svs15.png", OUT / "p4_svs_fit.png"),
     "table": table_panel(OUT / "p5_table.png"),
 }
 
@@ -146,6 +165,34 @@ TXT = {
            "• Expose bias from S/N, linewidth, non-metabolite background, reconstruction "
            "and fitting choices."),
 }
+TITLE = "Simulated MRSI with a known truth: from in vivo spectra to a standard reference"
+if SET == "subcort":
+    TITLE = ("Simulated subcortical MRSI (left basal ganglia, putamen): from in vivo spectra "
+             "to a standard reference")
+    TXT.update({
+        "t1": ("1  Ground truth (in vivo)",
+               "• Average the segmented putamen and wm75 spectra of five left basal-ganglia "
+               "MRSI studies (legacy 14 × 14 slab).\n"
+               "• Fit each average: its metabolites are the truth, its spline + MM + lipid the "
+               "non-metabolite background.\n"
+               "• Unmix into subcortical grey and white matter; cortical grey keeps the ACC "
+               "truth. Putamen tCr 10.0 mM from three water-referenced BG voxels, corrected "
+               "for its shorter water T2 (R2* above ACC)."),
+        "t2": ("2  Synthetic study",
+               "The same MNI152 T1 and scanner frame as the cortical study; its labels assign "
+               "each voxel cortical GM / subcortical GM / WM / CSF and the matching truth."),
+        "t3": ("3  32-channel GE P-files from the truth",
+               "Six series of the left subcortical slab: putamen FWHM 0.038 / 0.057 ppm × "
+               "S/N 1, ½, ⅓ of the average's (37), with B0, eddy-current phase, coil "
+               "sensitivities and coil noise. Same recon and LCModel as in vivo."),
+        "t4": ("4  SVS anchor + T1",
+               "A simulated SV L BG voxel with water reference sets the mM scale; the "
+               "open-source T1 is the anatomy."),
+        "t5": ("5  Standard reference",
+               "• Highlight differences from the truth that exceed the estimate's own SD.\n"
+               "• Lower resolution than the cortical slab: Glu / Gln follow the background "
+               "split; tCho and Gly+MYO are robust."),
+    })
 
 # ---------------------------------------------------------------- PNG preview
 fig = plt.figure(figsize=(13.333, 7.5))
@@ -170,8 +217,7 @@ def caption(x, y, w, key, size=9):
     T.text(x, y - 0.035, "\n".join(lines), fontsize=size, va="top", linespacing=1.25)
 
 
-T.text(0.5, 0.975, "Simulated MRSI with a known truth: from in vivo spectra to a standard "
-       "reference", ha="center", va="top", fontsize=15, fontweight="bold")
+T.text(0.5, 0.975, TITLE, ha="center", va="top", fontsize=15, fontweight="bold")
 show((0.01, 0.42, 0.22, 0.46), P["truth"]); caption(0.015, 0.40, 0.21, "t1")
 show((0.24, 0.44, 0.165, 0.42), P["ce"]); caption(0.245, 0.40, 0.165, "t2")
 show((0.415, 0.43, 0.33, 0.45), P["conds"]); caption(0.42, 0.40, 0.32, "t3")
@@ -183,8 +229,8 @@ arrow = lambda a, b: T.add_patch(FancyArrowPatch(a, b, arrowstyle="-|>", mutatio
                                                 lw=1.8, color=BLUE))
 arrow((0.228, 0.66), (0.243, 0.66)); arrow((0.405, 0.66), (0.418, 0.66))
 arrow((0.745, 0.76), (0.758, 0.76)); arrow((0.74, 0.465), (0.757, 0.465))
-fig.savefig(OUT / "sim_schematic.png", dpi=170)
-print("wrote", OUT / "sim_schematic.png")
+fig.savefig(OUT / f"sim_schematic{C['suffix']}.png", dpi=170)
+print("wrote", OUT / f"sim_schematic{C['suffix']}.png")
 
 # ---------------------------------------------------------------- PPTX
 from lxml import etree  # noqa: E402
@@ -226,8 +272,7 @@ def arrow_pp(x1, y1, x2, y2):
     etree.SubElement(c.line._get_or_add_ln(), qn("a:tailEnd")).set("type", "triangle")
 
 
-text("Simulated MRSI with a known truth: from in vivo spectra to a standard reference",
-     0.3, 0.1, 12.7, 0.5, title=True)
+text(TITLE, 0.3, 0.1, 12.7, 0.5, title=True)
 pic(P["truth"], 0.15, 0.85, w=2.95); text("t1", 0.15, 4.05, 2.95, 2.8, size=10)
 pic(P["ce"], 3.25, 0.95, w=2.2); text("t2", 3.25, 3.3, 2.2, 1.6, size=10)
 pic(P["conds"], 5.6, 0.85, w=4.3); text("t3", 5.6, 3.7, 4.3, 1.4, size=10)
@@ -236,5 +281,5 @@ text("t4", 10.05, 2.35, 3.2, 1.2, size=10)
 text("t5", 10.05, 3.45, 3.2, 1.6, size=10)
 pic(P["table"], 10.0, 4.95, w=3.25)
 arrow_pp(3.1, 2.2, 3.25, 2.2); arrow_pp(5.45, 2.2, 5.6, 2.2); arrow_pp(9.9, 1.6, 10.05, 1.6)
-prs.save(OUT / "Simulation_schematic.pptx")
-print("wrote", OUT / "Simulation_schematic.pptx")
+prs.save(OUT / f"Simulation_schematic{C['suffix']}.pptx")
+print("wrote", OUT / f"Simulation_schematic{C['suffix']}.pptx")
