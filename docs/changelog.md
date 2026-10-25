@@ -56,6 +56,14 @@ were scratch scripts and are not in the repo.
   - lets the caudate, 52_11 UR3x3 and 52_4 svs7 pass the quality gate;
   - lowers Glu/Gln: the artefact band overlaps Glx at 3.75 ppm;
   - costs thalamus S/N (12 → 9, 18 → 14).
+- **The single voxels (`mrsi-svs --exclude-coils`, GE only):**
+  - excluding the same six coils leaves the testcsi52 single voxels' S/N (3–6) and
+    quality-gate results unchanged;
+  - it largely repairs **svs9**, the failed top-right voxel at the MRSI hot spot:
+    FWHM 0.215 → 0.129, Glu 5.5 → 0.99 × tCr, MYO 8.3 → 0.99;
+  - its identical repeat, svs7, barely moves.
+  - A single voxel has no phase encoding, so the coil-borne corruption at that
+    corner does not need MRSI fold-back to explain it.
 - **Possible cause:** RH suggests fold-back of pickup from beyond the 140 mm FOV;
   testcsi53 (160 mm, AC-PC) has no artefact. That is unproven: the hot spot's exact
   ±FOV alias positions are outside the head.

@@ -361,10 +361,13 @@ def reconstruct(
     )
 
 
-def iter_coil_pairs(path: str | Path, layout: SVSLayout
+def iter_coil_pairs(path: str | Path, layout: SVSLayout, exclude_coils=()
                     ) -> Iterator[tuple[np.ndarray, np.ndarray]]:
     """Yield ``(water, metabolite)`` frames per coil, one coil resident at a time."""
+    drop = {int(c) for c in exclude_coils}
     for coil in range(layout.n_coils):
+        if coil in drop:
+            continue
         yield split_frames(read_coil_frames(path, coil, layout), layout)
 
 
@@ -432,7 +435,8 @@ def reconstruct_spf(path: str | Path, *, ecc: bool = True) -> SVSResult:
 
 
 def reconstruct_preaveraged(path: str | Path, *, ecc: bool = True,
-                            layout: SVSLayout | None = None) -> SVSResult:
+                            layout: SVSLayout | None = None,
+                            exclude_coils=()) -> SVSResult:
     """Reconstruct a single voxel the scanner has already averaged (``slaser_cni``).
 
     The file holds ``rh_nframes`` frames per coil, each the on-scanner sum of
@@ -449,7 +453,10 @@ def reconstruct_preaveraged(path: str | Path, *, ecc: bool = True,
     if not layout.pre_averaged:
         raise ValueError(f"{path.name}: not an on-scanner averaged single voxel")
     total, weight_sum = None, 0.0
+    drop = {int(c) for c in exclude_coils}
     for coil in range(layout.n_coils):
+        if coil in drop:
+            continue
         frames = read_coil_frames(path, coil, layout)
         if ecc:
             frames = frames * np.exp(-1j * ecc_phase(frames, layout.spectral_width))
@@ -465,20 +472,30 @@ def reconstruct_preaveraged(path: str | Path, *, ecc: bool = True,
     return SVSResult(
         fid=(total / weight_sum).astype(np.complex128),
         water=np.zeros(0, dtype=np.complex128),
-        n_coils=layout.n_coils, n_water=0, n_average=layout.n_average,
+        n_coils=layout.n_coils - len(drop), n_water=0, n_average=layout.n_average,
         spectral_width=layout.spectral_width, hzppm=layout.hzppm,
         ecc_applied=ecc, ecc_per_coil=ecc,
     )
 
 
-def reconstruct_pfile(path: str | Path, **kwargs) -> SVSResult:
-    """Reconstruct a single-voxel P-file straight from disk."""
+def reconstruct_pfile(path: str | Path, *, exclude_coils=(), **kwargs) -> SVSResult:
+    """Reconstruct a single-voxel P-file straight from disk.
+
+    ``exclude_coils`` (0-based) leaves those receive channels out of the combination,
+    as ``recon.recon.reconstruct`` does for MRSI (RH, 2026-10-24)."""
     path = Path(path)
     layout = read_svs_layout(path)
+    drop = sorted({int(c) for c in exclude_coils})
+    bad = [c for c in drop if not 0 <= c < layout.n_coils]
+    if bad:
+        raise ValueError(f"exclude_coils {bad} outside 0..{layout.n_coils - 1}")
+    if len(drop) >= layout.n_coils:
+        raise ValueError("exclude_coils leaves no channel to combine")
     if layout.pre_averaged:
-        return reconstruct_preaveraged(path, ecc=kwargs.get("ecc", True), layout=layout)
+        return reconstruct_preaveraged(path, ecc=kwargs.get("ecc", True), layout=layout,
+                                       exclude_coils=drop)
     return reconstruct(
-        iter_coil_pairs(path, layout),
+        iter_coil_pairs(path, layout, drop),
         spectral_width=layout.spectral_width, hzppm=layout.hzppm,
         n_water=layout.n_water, n_average=layout.n_average, **kwargs,
     )

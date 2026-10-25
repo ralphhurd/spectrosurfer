@@ -41,3 +41,19 @@ def test_no_exclusion_is_unchanged(fake):
 def test_bad_exclusions_are_refused(fake, bad):
     with pytest.raises(ValueError):
         rr.reconstruct("x.7", exclude_coils=bad)
+
+
+def test_svs_exclusion_drops_channels_before_the_combine(monkeypatch):
+    import mrsi_pipeline.svs.recon as sr
+    lay = SimpleNamespace(n_coils=4, pre_averaged=False, spectral_width=5000.0, hzppm=127.8,
+                          n_water=2, n_average=4)
+    monkeypatch.setattr(sr, "read_svs_layout", lambda p: lay)
+    monkeypatch.setattr(sr, "read_coil_frames", lambda p, c, l: np.full((6, 8), c, complex))
+    monkeypatch.setattr(sr, "split_frames", lambda f, l: (f[:2], f[2:]))
+    seen = {}
+    monkeypatch.setattr(sr, "reconstruct", lambda pairs, **kw: seen.setdefault(
+        "coils", [int(np.real(w[0, 0])) for w, _ in pairs]))
+    sr.reconstruct_pfile("x.7", exclude_coils=[0, 2])
+    assert seen["coils"] == [1, 3]
+    with pytest.raises(ValueError):
+        sr.reconstruct_pfile("x.7", exclude_coils=[0, 1, 2, 3])

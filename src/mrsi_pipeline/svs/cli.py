@@ -181,6 +181,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--no-ecc", action="store_true",
                    help="Skip per-frame eddy-current correction. Also disables "
                         "PWS, which depends on it.")
+    r.add_argument("--exclude-coils", type=int, nargs="+", default=None, metavar="N",
+                   help="Leave these receive channels (0-based) out of the combination.")
     r.add_argument("--no-pws", action="store_true",
                    help="Skip pure water subtraction and fit the residual as "
                         "acquired.")
@@ -491,6 +493,10 @@ def run(args: argparse.Namespace) -> int:
     geometries: dict[str, MRSIGeometry] = {}
 
     for series, pfile, kind in voxels:
+        if getattr(args, "exclude_coils", None) and (series in siemens_files or kind == "spf"):
+            print(f"error: --exclude-coils is supported for GE single voxels only "
+                  f"({'Siemens' if series in siemens_files else 'SPF'} {series})", file=sys.stderr)
+            return 2
         if series in siemens_files:
             result, geom = _read_siemens(series, siemens_files[series])
             result = _remove_water(result, args)
@@ -526,7 +532,8 @@ def run(args: argparse.Namespace) -> int:
         if layout.pre_averaged:
             # On-scanner averaged (slaser_cni): no water reference, so no PWS and
             # no water scaling -- ECC from residual water, ratios to tCr only.
-            result = reconstruct_preaveraged(pfile, ecc=not args.no_ecc, layout=layout)
+            result = reconstruct_preaveraged(pfile, ecc=not args.no_ecc, layout=layout,
+                                             exclude_coils=getattr(args, "exclude_coils", None) or ())
             print(f"# svs{series}: {result.n_coils} coils, {result.n_average} averages "
                   f"summed on the scanner into {layout.frames_per_coil - 1} frames, "
                   f"{volume_ml(geom):.2f} mL; no water reference exported, so ECC "
@@ -545,6 +552,7 @@ def run(args: argparse.Namespace) -> int:
             continue
         result = reconstruct_pfile(
             pfile, ecc=not args.no_ecc,
+            exclude_coils=getattr(args, "exclude_coils", None) or (),
             ecc_per_frame=args.ecc_per_frame,
             pws=not (args.no_pws or args.no_ecc),
             align_freq=args.align_frequency,
