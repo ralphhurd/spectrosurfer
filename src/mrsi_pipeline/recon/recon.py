@@ -19,6 +19,7 @@ import numpy as np
 
 from ..grid.reconcile import GridSpec
 from ..imaging.pfile import MRSIGeometry, read_mrsi_geometry
+from .coil_null import NullSettings, null_early_component
 from .combine import CoilAccumulator
 from .ecc import ECCSettings, apply_ecc
 from .fermi import apply_fermi
@@ -61,6 +62,8 @@ class ReconResult:
     #: The receive channels combined (0-based), when not every channel was
     #: (``reconstruct(exclude_coils=...)``); None means all of them.
     coils_used: list[int] | None = None
+    #: What coil-space nulling did (``recon.coil_null``), when it ran.
+    nulling: dict | None = None
 
     @property
     def zerofill(self) -> int:
@@ -367,6 +370,7 @@ def reconstruct_coils(
     spatial: str = "fermi",
     overdiscrete=None,
     field_hz: np.ndarray | None = None,
+    null_early: NullSettings | None = None,
 ) -> ReconResult:
     """Reconstruct coil k-space into a zero-filled sub-voxel volume.
 
@@ -430,12 +434,32 @@ def reconstruct_coils(
         # applying both would double the smoothing.
         fermi = False
 
-    def coil_images(record_water: bool = False):
+    def base_images():
         for _, kspace in coil_source():
             if fermi:
                 kspace = apply_fermi(kspace, cutoff=fermi_cutoff, legacy=fermi_legacy,
                                      **({} if fermi_kt is None else {'kt': fermi_kt}))
-            image = kspace_to_image(kspace)
+            yield kspace_to_image(kspace)
+
+    nulling: dict | None = None
+    nulled_cache: list | None = None
+
+    def source_images():
+        """The channels' images, coil-space nulled first when asked (which needs
+        every channel at once: held for this run, ~200 MB at 32 x 14 x 14 x 4096)."""
+        nonlocal nulling, nulled_cache
+        if null_early is None:
+            yield from base_images()
+            return
+        if nulled_cache is None:
+            stack = np.stack(list(base_images()))
+            out, nulling = null_early_component(stack, mask, layout.spectral_width,
+                                                null_early)
+            nulled_cache = list(out)
+        yield from nulled_cache
+
+    def coil_images(record_water: bool = False):
+        for image in source_images():
             if ecc_per_coil is not None:
                 # 🔑 SAGE applies ECC HERE, as part of coil combination, not
                 # afterwards on the combined signal -- RH: "i cant do pre ECC
@@ -482,5 +506,5 @@ def reconstruct_coils(
         hzppm=hzppm,
         noise_stats=noise_stats,
         water=water_containment(water_in, water_out) if water_in else None,
-        spatial=spatial, overdiscrete=od_info,
+        spatial=spatial, overdiscrete=od_info, nulling=nulling,
     )

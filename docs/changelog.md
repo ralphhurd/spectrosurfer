@@ -12,19 +12,53 @@ everywhere in the recon: the combination, the noise statistics and the water QC.
 Water-QC flags keep the real channel numbers. The manifest records
 `recon.exclude_coils` and `acquisition.coils_combined`.
 
-Why it was added: testcsi52's two MRSI scans (legacy 14 × 14 axial slab) carry a
-large early signal (0–20 ms) in the PRESS box. It is off-resonance water,
-0.5–1.1 ppm upfield of water (4.1 and 3.5 ppm), which beats at ~8 ms. Channels
-13–20 carry it most strongly (r = 0.08–0.09 against the box's tissue signal
-per coil). testcsi53 (16 × 16 AC-PC) has none.
+Why it was added: to test whether testcsi52's fit artefact (RH: an "echo" giving a
+high-frequency artefact that lowers the quality-gate S/N) sits on particular
+receive channels. Excluding channels 13, 14, 17, 18, 19 and 20 (an A/B in
+`~/Desktop/coil_exclusion_test`) changed regional S/N by at most 1, and no region
+changed quality pass/fail.
 
-Excluding the six worst channels (13, 14, 17, 18, 19, 20) cuts the artifact's
-share of the combined box signal about threefold, but not enough:
-- it is present in every channel, and still 7–13× the tissue signal using only
-  the six best tissue channels;
-- regional S/N moves by at most 1, and no region changes quality pass/fail.
+**Correction (same day).** The per-coil analysis that picked those channels was
+**misregistered**: it made images with its own FFT convention, so `press_mask`
+did not mark the PRESS box. Its claims are withdrawn:
+- an in-box component on channels 13–20 with a coil profile unlike the tissue's;
+- off-resonance water at 4.1 / 3.5 ppm;
+- "present in every channel".
 
-So it cannot be removed by choosing coils.
+On the pipeline's own `kspace_to_image`, the in-box early signal of all three scans
+(52_4, 52_11, 53) is one coil-space component, the tissue's own (overlap 1.00);
+the second is at noise. The artefact is not yet characterised.
+
+**`mrsi-recon --null-early-component [THRESHOLD]`** (with `--null-window-ms`;
+`recon/coil_null.py`) is coil-space nulling inside the PRESS box. Per acquired
+voxel, it projects out the early window's leading coil vector where:
+- that component exceeds THRESHOLD × noise (default 5), and
+- its overlap with the tissue window's (30–150 ms) coil vector is below 0.8, so a
+  voxel's own tissue is never removed.
+
+The manifest records `recon.null_early_component`. On testcsi52_4, 52_11 and 53 it
+nulled 0 of 25 in-box voxels, because every early component was the tissue's.
+
+**testcsi52's artefact, characterised from the LCModel residuals.** The analyses
+were scratch scripts and are not in the repo.
+
+- **Band:** it is a fast ripple confined to 4.3–3.6 ppm. The residual there is 2.4–2.7×
+  the 2.6–1.6 ppm residual per sub-voxel (median), against 1.13× in testcsi53.
+- **Not caused by:** residual water (HSVD removes it, ripple unchanged), lipid,
+  zero-fill ECC, or water sidebands.
+- **Where:** a focus at the anterior-medial corner of the box (R18 A17; cols 17–20,
+  rows 11–15), up to 6.5×.
+- **Which coils:** per single-coil recon, coil 1 carries most of it, then 2 and 5,
+  then 14, 17 and 18. This does not track their sensitivity to that corner.
+- **Excluding coils 1, 2, 5, 14, 17 and 18:**
+  - halves the corner block's excess (5.4–5.9 → 2.6–2.7) and raises its S/N (6 → 10,
+    7 → 13);
+  - lets the caudate, 52_11 UR3x3 and 52_4 svs7 pass the quality gate;
+  - lowers Glu/Gln: the artefact band overlaps Glx at 3.75 ppm;
+  - costs thalamus S/N (12 → 9, 18 → 14).
+- **Possible cause:** RH suggests fold-back of pickup from beyond the 140 mm FOV;
+  testcsi53 (160 mm, AC-PC) has no artefact. That is unproven: the hot spot's exact
+  ±FOV alias positions are outside the head.
 
 New scripts:
 - `scripts/regional_tables/svs_on_panel_e.py`: SVS boxes on panel E, and `--sagittal`.

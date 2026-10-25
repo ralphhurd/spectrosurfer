@@ -259,6 +259,14 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Leave these receive channels (0-based) out of the recon "
                          "entirely, e.g. channels carrying an out-of-band artefact "
                          "and little of the PRESS-box signal. Recorded in the manifest.")
+    rc.add_argument("--null-early-component", nargs="?", type=float, const=5.0, default=None,
+                    metavar="THRESHOLD",
+                    help="Coil-space nulling of an early out-of-band artefact inside the "
+                         "PRESS box (recon/coil_null.py): per acquired voxel, project out "
+                         "the coil vector of the first --null-window-ms where it exceeds "
+                         "THRESHOLD x noise (default 5). Recorded in the manifest.")
+    rc.add_argument("--null-window-ms", type=float, default=10.0, metavar="MS",
+                    help="Early window defining the artefact's coil vector (default 10 ms).")
     rc.add_argument("--prewhiten", action="store_true",
                     help="Roemer coil combination using the measured noise "
                          "covariance. Loses SNR when --fermi is on; see the module "
@@ -334,6 +342,12 @@ def _add_quality_gate_args(group) -> None:
                        help="Override the gate's FWHM limit (fails at >= this).")
     group.add_argument("--min-snr", type=float, default=None, metavar="N",
                        help="Override the gate's S/N limit (fails below this).")
+
+
+def _null_settings(args):
+    from .coil_null import NullSettings
+    return NullSettings(threshold=float(args.null_early_component),
+                        window_ms=float(getattr(args, "null_window_ms", 10.0)))
 
 
 def _quality_record(gates, series_desc: str) -> dict | None:
@@ -518,9 +532,17 @@ def main(argv: list[str] | None = None,
         prewhiten=args.prewhiten,
         zerofill=args.zerofill,
         exclude_coils=getattr(args, "exclude_coils", None) or (),
+        null_early=(_null_settings(args)
+                    if getattr(args, "null_early_component", None) is not None else None),
         **od_kwargs,
         **({} if args.spatial == "kirchner" else _fermi_kwargs(args, pfile)),
     )
+    if result.nulling:
+        n = result.nulling
+        print(f"# coil-space nulling: {n['voxels_nulled']}/{n['voxels_in_region']} PRESS-box "
+              f"voxels (early component > {n['settings']['threshold']:g} x noise over the "
+              f"first {n['settings']['window_ms']:g} ms; median {n['early_over_noise_median']})",
+              file=sys.stderr)
     if result.overdiscrete:
         print(f"# spatial: Kirchner overdiscrete {result.overdiscrete}", file=sys.stderr)
         corr = result.overdiscrete.get("map_vs_water_corr")
@@ -1365,6 +1387,8 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
                  "fit": getattr(args, "water_fit", WATER_DEFAULT_FIT)}
                 if getattr(args, "remove_water", False) else None),
             "prewhiten": bool(args.prewhiten),
+            # Coil-space nulling of an early out-of-band artefact (None = off).
+            "null_early_component": result.nulling,
             # Channels left out of the combination (0-based), or None for all.
             "exclude_coils": (sorted(set(args.exclude_coils))
                               if getattr(args, "exclude_coils", None) else None),
