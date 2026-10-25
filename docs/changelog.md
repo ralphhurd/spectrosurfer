@@ -5,6 +5,33 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-10-24
+
+**`mrsi-recon --exclude-coils N ...`** drops the given receive channels (0-based)
+everywhere in the recon: the combination, the noise statistics and the water QC.
+Water-QC flags keep the real channel numbers. The manifest records
+`recon.exclude_coils` and `acquisition.coils_combined`.
+
+Why it was added: testcsi52's two MRSI scans (legacy 14 × 14 axial slab) carry a
+large early signal (0–20 ms) in the PRESS box. It is off-resonance water,
+0.5–1.1 ppm upfield of water (4.1 and 3.5 ppm), which beats at ~8 ms. Channels
+13–20 carry it most strongly (r = 0.08–0.09 against the box's tissue signal
+per coil). testcsi53 (16 × 16 AC-PC) has none.
+
+Excluding the six worst channels (13, 14, 17, 18, 19, 20) cuts the artifact's
+share of the combined box signal about threefold, but not enough:
+- it is present in every channel, and still 7–13× the tissue signal using only
+  the six best tissue channels;
+- regional S/N moves by at most 1, and no region changes quality pass/fail.
+
+So it cannot be removed by choosing coils.
+
+New scripts:
+- `scripts/regional_tables/svs_on_panel_e.py`: SVS boxes on panel E, and `--sagittal`.
+- `compare_3x3_svs.py`: MRSI 3x3 regions against the matched single voxels, from
+  the ungated tables, leaving out failed single-voxel fits (FWHM ≥ 0.15 ppm).
+- `svs_mrsi_fit_array.py`: the matched SVS / MRSI fit pages side by side.
+
 ## Unreleased — 2026-10-23
 
 **A subcortical simulated study, `sim_subcort` (left basal ganglia, putamen).**

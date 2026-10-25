@@ -255,6 +255,10 @@ def build_parser() -> argparse.ArgumentParser:
     rc.add_argument("--water-order", type=int, default=WATER_DEFAULT_ORDER,
                     metavar="K", help="HSVD model order (default "
                     f"{WATER_DEFAULT_ORDER}).")
+    rc.add_argument("--exclude-coils", type=int, nargs="+", default=None, metavar="N",
+                    help="Leave these receive channels (0-based) out of the recon "
+                         "entirely, e.g. channels carrying an out-of-band artefact "
+                         "and little of the PRESS-box signal. Recorded in the manifest.")
     rc.add_argument("--prewhiten", action="store_true",
                     help="Roemer coil combination using the measured noise "
                          "covariance. Loses SNR when --fermi is on; see the module "
@@ -513,6 +517,7 @@ def main(argv: list[str] | None = None,
         if args.ecc_per_coil else None,
         prewhiten=args.prewhiten,
         zerofill=args.zerofill,
+        exclude_coils=getattr(args, "exclude_coils", None) or (),
         **od_kwargs,
         **({} if args.spatial == "kirchner" else _fermi_kwargs(args, pfile)),
     )
@@ -1304,6 +1309,8 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
         },
         "acquisition": {
             "coils": result.layout.n_coils,
+            "coils_combined": (len(result.coils_used) if result.coils_used is not None
+                               else result.layout.n_coils),
             "matrix": list(result.layout.matrix),
             "points": result.layout.points,
             "zerofill": result.zerofill,
@@ -1358,6 +1365,9 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
                  "fit": getattr(args, "water_fit", WATER_DEFAULT_FIT)}
                 if getattr(args, "remove_water", False) else None),
             "prewhiten": bool(args.prewhiten),
+            # Channels left out of the combination (0-based), or None for all.
+            "exclude_coils": (sorted(set(args.exclude_coils))
+                              if getattr(args, "exclude_coils", None) else None),
         },
         "n_independent": {
             "source": "measured",

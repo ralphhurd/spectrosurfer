@@ -58,6 +58,9 @@ class ReconResult:
     #: settings and diagnostics (SRF width, PSF, B0 source, field SD).
     spatial: str = "fermi"
     overdiscrete: dict | None = None
+    #: The receive channels combined (0-based), when not every channel was
+    #: (``reconstruct(exclude_coils=...)``); None means all of them.
+    coils_used: list[int] | None = None
 
     @property
     def zerofill(self) -> int:
@@ -309,6 +312,7 @@ def reconstruct(
     pfile: str | Path,
     *,
     zerofill: int | None = None,
+    exclude_coils=(),
     **kwargs,
 ) -> ReconResult:
     """Reconstruct a P-file into a zero-filled sub-voxel volume.
@@ -316,14 +320,32 @@ def reconstruct(
     Reads the header and geometry, then streams the channels through
     :func:`reconstruct_coils`; every other keyword is passed through to it, and
     documented there.
+
+    ``exclude_coils`` (0-based channel numbers) leaves those receive channels out
+    of everything -- combination, noise statistics, water QC -- as if they had not
+    been recorded (RH, 2026-10-24: testcsi52's off-resonance water artefact sits
+    on channels 13-20, not on the channels that see the PRESS box).
     """
     pfile = Path(pfile)
     layout = read_layout(pfile)
     # The geometry carries the grid size, so the volume and every sub-voxel
     # position derived from ``geometry`` agree (None = DEFAULT_ZEROFILL).
     geometry = read_mrsi_geometry(pfile, zerofill)
-    return reconstruct_coils(lambda: iter_coil_kspace(pfile, layout), layout, geometry,
-                             name=pfile.name, **kwargs)
+    drop = {int(c) for c in exclude_coils}
+    bad = sorted(c for c in drop if not 0 <= c < layout.n_coils)
+    if bad:
+        raise ValueError(f"exclude_coils {bad} outside 0..{layout.n_coils - 1}")
+    if len(drop) >= layout.n_coils:
+        raise ValueError("exclude_coils leaves no channel to combine")
+    source = (lambda: iter_coil_kspace(pfile, layout)) if not drop else (
+        lambda: ((c, k) for c, k in iter_coil_kspace(pfile, layout) if c not in drop))
+    result = reconstruct_coils(source, layout, geometry, name=pfile.name, **kwargs)
+    if drop:
+        used = [c for c in range(layout.n_coils) if c not in drop]
+        result.coils_used = used
+        if result.water is not None:     # channel positions -> channel numbers
+            result.water.flagged = [used[i] for i in result.water.flagged]
+    return result
 
 
 def reconstruct_coils(
