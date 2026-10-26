@@ -64,6 +64,26 @@ were scratch scripts and are not in the repo.
   - its identical repeat, svs7, barely moves.
   - A single voxel has no phase encoding, so the coil-borne corruption at that
     corner does not need MRSI fold-back to explain it.
+- **Mechanism (RH, 2026-10-26), supported by the HOS field map:** unsuppressed
+  off-resonance water entering through the transition bands of the sLASER
+  refocusing pulses.
+  - **The source:** where the non-180° transition bands (each straddling its box
+    edge, which is the half-height point) intersect, they form columns along the
+    slab normal. Those columns run into tissue the shim leaves far off resonance.
+    Above testcsi52's slab the median field is −50 to −85 Hz, with 20–43 % of the
+    tissue beyond −100 Hz, against ±20 Hz in the slab and within 10 mm of the box.
+  - **Why it lands in the band:** that water sits near 3.2–4.3 ppm, outside the
+    CHESS stop band.
+  - **testcsi52 against testcsi53:** testcsi52's transition-band columns are 1.3–2×
+    more out of band than testcsi53's, most clearly along the RL edges (below the
+    slab: median −57 against −22 Hz). But testcsi53's are not clean, so crushing and
+    coil sensitivity must also matter.
+  - **Protocol:** the clean testcsi53 is therefore not evidence that the AC-PC
+    protocol avoids the artefact (RH).
+  - **Figure:** `scripts/regional_tables/coil_layout_figure.py` draws the PRESS box,
+    the MRSI FOV and the excluded coils on panels A and B. The coil positions are
+    ASSUMED: the Nova 32-channel manual's Appendix I layout, with channel c taken as
+    P1-(c+1) or P2-(c-15), mirrored left-right so that coil 1 sits anterior-right.
 - **Possible cause:** RH suggests fold-back of pickup from beyond the 140 mm FOV;
   testcsi53 (160 mm, AC-PC) has no artefact. That is unproven: the hot spot's exact
   ±FOV alias positions are outside the head.
