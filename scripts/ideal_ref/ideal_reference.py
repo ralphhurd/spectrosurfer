@@ -406,7 +406,7 @@ def set_targets(regions) -> None:
     acquisition class (subcortical: every L-BG-slab scan with that region, rejected
     studies out), the shown session the set's member nearest that median."""
     import pandas as pd
-    rejected = ("testcsi23_", "testcsi38_", "testcsi48_", "testcsi50_")
+    rejected = ("testcsi23_", "testcsi38_", "testcsi48_", "testcsi49_", "testcsi50_")  # 49: wrong FOV
     for name in regions:
         snr = {}
         for f in GUI.glob("testcsi*_regional_results.csv"):

@@ -5,6 +5,17 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-10-27
+
+- **testcsi49 rejected (RH).** Its MRSI FOV was set to 240 mm instead of 140 mm
+  (14x14, series 8_1 / 8_2) or 160 mm (16x16, series 6).
+  - It is added to the rejected-study lists in `scripts/regional_tables/region_sheets.py`,
+    `scripts/csf_null/svs_shot_phase.py` and `scripts/ideal_ref/ideal_reference.py`.
+  - An audit of every testcsi MRSI series found no other FOV / matrix mismatch.
+- **testcsi47's outputs were on stale grids.** 47_3_1 and 47_3_2 had been
+  zero-filled to 64 (483 sub-voxels) and 47_5 to 16 (25). They are re-segmented and
+  refit at 32, giving 9x11 = 99 sub-voxels; this is a data fix, not a code change.
+
 ## Unreleased — 2026-10-24
 
 **`mrsi-recon --exclude-coils N ...`** drops the given receive channels (0-based)

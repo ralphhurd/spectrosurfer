@@ -13,8 +13,8 @@ One workbook per region, e.g. ``put_lcmodel_fits.xlsx``, with three sheets:
   metabolite's ratio, water-referenced mM (``conc_mM_af``) and %SD.
 * **notes** -- what was selected and how.
 
-The rejected studies (inverted water reference: testcsi23, 38, 48, 50) are left
-out, as for every spectral analysis. Rows that failed the spectral-quality gate
+The rejected studies are left out, as for every spectral analysis: testcsi23,
+38, 48 and 50 (inverted water reference) and testcsi49 (MRSI FOV 240 mm). Rows that failed the spectral-quality gate
 are kept, shaded amber, with ``quality_pass`` False. Output holds subject data:
 it goes to ``--out`` (default ``~/Desktop/region_tables``), never into git.
 
@@ -32,7 +32,8 @@ import pandas as pd
 from mrsi_pipeline.io.config import CORE_METABOLITES
 
 GUI = Path.home() / "Desktop" / "GUI_output"
-REJECTED = {"testcsi23", "testcsi38", "testcsi48", "testcsi50"}
+#: testcsi49 added 2026-10-27 (RH): MRSI FOV 240 mm, not 140 / 160 for its 14x14 / 16x16 arrays.
+REJECTED = {"testcsi23", "testcsi38", "testcsi48", "testcsi49", "testcsi50"}
 SCAN_RE = re.compile(r"^(testcsi\d+)(?:_(.+))?$")
 AMBER = "FFF3CD"
 
@@ -149,7 +150,7 @@ def write(region: str, mrsi: pd.DataFrame, svs: pd.DataFrame, out: Path, min_fra
         f"SVS: {len(svs)} single voxels with >= {min_frac:.0%} {region} by their composition "
         "file; value = ratio to tCr, mM = water-referenced, T2-corrected (conc_mM_af).",
         "snr / fwhm_ppm: the LCModel fit's S/N and FWHM for that region or voxel.",
-        "Excluded: testcsi23, 38, 48, 50 (rejected: inverted water reference).",
+        "Excluded: testcsi23, 38, 48, 50 (rejected: inverted water reference) and testcsi49 (MRSI FOV 240 mm).",
         "Amber rows failed the spectral-quality gate (quality_pass False); values kept.",
         "%SD 999 is LCModel's 'undefined fit' sentinel, not a real CRLB.",
         "Gly+MYO: LCModel's reported sum, with its own %SD from the fit covariance. Fits "

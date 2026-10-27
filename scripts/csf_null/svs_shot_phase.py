@@ -35,7 +35,8 @@ GUI = Path.home() / "Desktop/GUI_output"
 DATA = Path.home() / "Desktop/MRS_data/cni/spectrowips"
 OUT = Path.home() / "Desktop/csf_null_work/svs_shot_phase.csv"
 #: Rejected spectral studies (inverted water reference): [[rejected-studies]].
-REJECTED = {"testcsi23", "testcsi38", "testcsi48", "testcsi50"}
+#: testcsi49 added 2026-10-27 (RH): MRSI FOV 240 mm, not 140 / 160 for its 14x14 / 16x16 arrays.
+REJECTED = {"testcsi23", "testcsi38", "testcsi48", "testcsi49", "testcsi50"}
 REGION_RE = [("thalamus", r"Thalamus"), ("insula", r"Insula"), ("acc", r"\bACC\b"),
              ("pcc", r"\bPCC\b"), ("dlpfc", r"DLPFC"), ("bg_chess", r"\bBG\b.*CHESS"),
              ("hippo", r"[Hh]ippo")]
