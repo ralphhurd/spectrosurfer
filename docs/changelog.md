@@ -5,6 +5,32 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-10-30
+
+**Every in vivo testcsi MRSI fit is now on the current recon defaults (data fix, no
+code change).** 40 scans in `GUI_output` were still September fits (HSVD on,
+per-coil ECC on) and had only been touched for Gly+MYO. All are refit from
+scratch (no `--reuse`): the cortical and subcortical series of testcsi25–47 and
+51, including the six V3–V8 cortical test-retest pairs. The old outputs and
+per-voxel fits are in `GUI_output/_backup_2026-10-30_pooled_regions/` (seven
+test-retest scans) and `_backup_2026-10-30_old_default_refit/` (the other 33).
+Rejected studies, troy, the piglet and the sims were left as they were.
+- `--reuse` after a default change is not a refit. It keeps the old per-voxel
+  fits, which also decide which sub-voxels enter a region, but rebuilds the
+  regional sums under the new recon, so the scan ends up mixed.
+- testcsi47_3_2 had lost its forced subcortical gate in the 10-27 regrid and is
+  re-gated (`--quality-gate subcortical`).
+- The region workbooks and `Regional_fit_montage_10302026` are rebuilt. The
+  workbook notes now state the recon defaults. The small thalamus and pallidum
+  regions of several subcortical scans now fail on S/N.
+- Pooled-region test-retest (6 pairs) against an edited DEW-MEGA-PRESS paper:
+  - GSH repeatability scales with volume (ACC 11.5 %, all cortical GM 8.6 %, GM+WM
+    5.3 %, against 7.4 % edited in 24 mL).
+  - PE stays at about 19 %, against 9 %: it is limited by fitting at 3.2 ppm, not by
+    noise.
+  - Results are in `~/Desktop/pooled_test_retest/`; the pooled regions are not in
+    `GUI_output`.
+
 ## Unreleased — 2026-10-27
 
 - **testcsi49 rejected (RH).** Its MRSI FOV was set to 240 mm instead of 140 mm

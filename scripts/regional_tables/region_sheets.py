@@ -152,6 +152,8 @@ def write(region: str, mrsi: pd.DataFrame, svs: pd.DataFrame, out: Path, min_fra
         "snr / fwhm_ppm: the LCModel fit's S/N and FWHM for that region or voxel.",
         "Excluded: testcsi23, 38, 48, 50 (rejected: inverted water reference) and testcsi49 (MRSI FOV 240 mm).",
         "Amber rows failed the spectral-quality gate (quality_pass False); values kept.",
+        "MRSI recon defaults: HSVD off and per-coil ECC off (smooth ZF-ECC, Fermi 75/40, zero-fill 32). "
+        "Scans fit before those defaults changed were refit on 30 Oct 2026.",
         "%SD 999 is LCModel's 'undefined fit' sentinel, not a real CRLB.",
         "Gly+MYO: LCModel's reported sum, with its own %SD from the fit covariance. Fits "
         "made before 17 Oct 2026 were re-run on their own spectra on 23 Oct 2026 to add it "
