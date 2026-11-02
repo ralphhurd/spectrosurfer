@@ -5,6 +5,18 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-11-01
+
+**NIfTI-MRS, single voxel (`mrsi_pipeline.io.nifti_mrs`).** This is the first step
+of the Osprey-MRSI benchmark (`docs/osprey-mrsi-benchmark-plan.md`).
+- `write_svs` / `svs_image` take LCModel-convention FIDs, `(n,)` or `(n_dyn, n)` along
+  `DIM_DYN`, plus TE/TR, spectrometer frequency, an optional affine and user header keys.
+- `read_svs` reads them back.
+- The data on disk equal spec2nii's own LCModel `.RAW` conversion, and NAA reads at
+  1.99 ppm in FSL-MRS's convention.
+- `scripts/benchmark/export_six_ways.py` exports the ACC background six-ways
+  simulation (6 conditions × 100 draws + noiseless).
+
 ## Unreleased — 2026-10-30
 
 **Every in vivo testcsi MRSI fit is now on the current recon defaults (data fix, no

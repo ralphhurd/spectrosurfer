@@ -38,6 +38,15 @@ fixed seeds, so each set can be regenerated if a folder is lost.
 
 ### 3.1 NIfTI-MRS export (needed: Osprey-MRSI reads NIfTI-MRS, not GE P-files)
 
+**Status 2026-11-01:** the single-voxel writer and reader are built
+(`src/mrsi_pipeline/io/nifti_mrs.py`, `tests/test_nifti_mrs.py`).
+- On-disk data equal spec2nii's own `raw` conversion of the same `.RAW`, so the
+  convention is the reference implementation's. NAA lands at 1.99 ppm in FSL-MRS's
+  convention.
+- The six-ways set is exported (`scripts/benchmark/export_six_ways.py` →
+  `background_six_ways/nifti_mrs/`, 12 files, identical to the `.RAW` draws).
+- Next: the MRSI grid writer.
+
 Osprey-MRSI reads Philips natively; Siemens and GE must be converted to NIfTI-MRS
 first ([wtclarke/spec2nii], BSD-3). spec2nii can't do this for our data: it
 lists GE MRSI, but its GE data path lacks the `probe-sl3` mapper, which is why
@@ -88,7 +97,15 @@ benchmark two-way (each tool on the other's preprocessed spectra).
   (`scripts/benchmark/osprey_job.py`) from the benchmark manifest. It points at the
   NIfTI-MRS files and the basis, and turns off steps that would change the data
   (alignment, eddy current correction) where the inputs are already processed.
-- **Basis:** Osprey imports LCModel `.basis` files. Use
+- **Basis:** Osprey-MRSI ships pre-simulated basis sets, among them
+  `fit/basissets/mrsi/BASIS_GE_UnEdited_sLASER_GABA30_noMM.mat` (GE unedited sLASER,
+  TE 30, no MM; Osprey adds its own MM/lipid terms in the fit). Two Osprey runs:
+  - **fully default:** Osprey's GE sLASER TE 30 basis plus its MM model (the method as
+    shipped);
+  - **our metabolite basis:** imported, with Osprey's MM model. This separates basis
+    from fitter.
+
+  Osprey also imports LCModel `.basis` files. Use
   `slaser_30ms_37c_no_mm_pol_Oct_22.basis`, so both fitters see the same metabolite
   model.
   - MM and lipid handling differ (Osprey's default MM basis vs LCModel's simulated
