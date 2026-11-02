@@ -46,7 +46,7 @@ def _write(path, frames, *, te=0.030, seq="slaser_cni", suppressed=True, affine=
     if tags:
         meta.set_dim_info(0, "DIM_COIL")
         meta.set_dim_info(1, "DIM_DYN")
-    img = gen_nifti_mrs_hdr_ext(data, DWELL, meta, affine=affine, no_conj=False)
+    img = gen_nifti_mrs_hdr_ext(data, DWELL, meta, affine=affine, no_conj=True)
     img.save(path)
     return path
 
@@ -61,7 +61,7 @@ def test_loader_coil_frames_and_convention(tmp_path):
     assert n.is_single_voxel and n.dim_tags == ["DIM_COIL", "DIM_DYN"]
     got = n.coil_frames()
     assert len(got) == 4 and got[0].shape == (8, N)
-    np.testing.assert_allclose(np.array(got), fr, atol=1e-6)    # LCModel convention back
+    np.testing.assert_allclose(np.array(got), fr, atol=1e-6)    # stored = our convention
     assert n.echo_time_s == pytest.approx(0.030) and n.water_suppressed is True
     assert n.spectral_width == pytest.approx(1 / DWELL)
 
@@ -90,7 +90,7 @@ def test_reconstruct_without_water_matches_shared_combine(tmp_path):
 def test_combined_file_is_one_coil_one_frame(tmp_path):
     from nifti_mrs.create_nmrs import gen_nifti_mrs
     f = _signal()
-    img = gen_nifti_mrs(f.reshape(1, 1, 1, N), DWELL, CF, no_conj=False)
+    img = gen_nifti_mrs(f.reshape(1, 1, 1, N), DWELL, CF, no_conj=True)
     img.save(tmp_path / "c.nii.gz")
     frames = NiftiMRS(tmp_path / "c.nii.gz").coil_frames()
     assert len(frames) == 1 and frames[0].shape == (1, N)

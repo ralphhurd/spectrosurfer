@@ -60,7 +60,7 @@ def _foreign(tmp_path, nx=12, ny=10, n=128, dyn=0, coil=0, nz=1):
     a = np.array([[0, -6.0, 0, 30], [5.0, 0, 0, -20], [0, 0, 12.0, 8], [0, 0, 0, 1]])
     tags = (["DIM_COIL"] if coil else []) + (["DIM_DYN"] if dyn else [])
     tags += [None] * (3 - len(tags))
-    img = gen_nifti_mrs(data, DWELL, CF, affine=a, dim_tags=tags, no_conj=False)
+    img = gen_nifti_mrs(data, DWELL, CF, affine=a, dim_tags=tags, no_conj=True)
     p = tmp_path / "foreign.nii.gz"
     img.save(p)
     return p, data, a

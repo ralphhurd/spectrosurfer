@@ -1,0 +1,68 @@
+From d99a06724dcb4ad2599b169bca83fb091c1182b6 Mon Sep 17 00:00:00 2001
+From: ralphhurd <ralphh@stanford.edu>
+Date: Mon, 2 Nov 2026 09:37:26 -0800
+Subject: [PATCH] Remove libraries/pad/pad.m: unused duplicate of op_pad that
+ shadows MATLAB's string pad() (breaks optimoptions on R2026b)
+
+---
+ libraries/pad/pad.m | 47 ---------------------------------------------
+ 1 file changed, 47 deletions(-)
+ delete mode 100755 libraries/pad/pad.m
+
+diff --git a/libraries/pad/pad.m b/libraries/pad/pad.m
+deleted file mode 100755
+index c1e7e28..0000000
+--- a/libraries/pad/pad.m
++++ /dev/null
+@@ -1,47 +0,0 @@
+-function A = pad(B, newSize, paddedWith)
+-% Matlab function to pad an array to a desired new size
+-%
+-% By:	Christopher C. Wilcox, PhD
+-%		Naval Research Laboratory
+-%		Date: Mar 14, 2011
+-% 
+-% Usage:	A = pad(B, newSize, [paddedWith]);
+-%	Input:
+-%   - B is the input array
+-%   - newSize is a 2 element vector, [rows, cols], of the desired padded array
+-%   - paddedWith (Optional) can be used to pad with NaNs or Zeros
+-%       - 'nan' pads with NaNs (default)
+-%       - 'zero' pads with Zeros
+-% 
+-%   Output:
+-%   - A is the new array with the input array, B, surrounded by nans or
+-%   zeros
+-% 
+-% Modified by Helge Zoellner (Johns Hopkins University, 2020-05-11) hzoelln2@jhmi.edu  
+-% to add zeros in to 1-D FIDs.
+-
+-
+-if nargin > 1
+-    if nargin == 3
+-        if strcmp(paddedWith, 'zero')
+-            A = zeros(newSize,1);
+-        elseif strcmp(paddedWith, 'nan')
+-            A = nan(newSize,1);
+-        else
+-            error('Unrecognized token for padding value');
+-        end
+-    else
+-        A = nan(newSize);
+-    end
+-else
+-    error('Enter parameters for the new padded array');
+-end
+-
+-[m, ~] = size(A);
+-[q, ~] = size(B);
+-
+-if m < q
+-    error('The desired new array must be at least the size of the starting array');
+-end
+-    A(1:q, :) = B;
+-end
+\ No newline at end of file
+-- 
+2.54.0 (Apple Git-157)
+

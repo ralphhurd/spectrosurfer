@@ -1,0 +1,26 @@
+From 186db5e6e83f301edba1b944c342c880ec212d64 Mon Sep 17 00:00:00 2001
+From: ralphhurd <ralphh@stanford.edu>
+Date: Mon, 2 Nov 2026 09:34:19 -0800
+Subject: [PATCH] R2026b: drop lsqnonlin 'CheckGradients' option (debug flag,
+ default false)
+
+---
+ .../fitModels/Osprey_gLCM/fitClass/@FitObject/createModel.m     | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/libraries/FID-A/fitTools/fitModels/Osprey_gLCM/fitClass/@FitObject/createModel.m b/libraries/FID-A/fitTools/fitModels/Osprey_gLCM/fitClass/@FitObject/createModel.m
+index 99b376a..02346c3 100644
+--- a/libraries/FID-A/fitTools/fitModels/Osprey_gLCM/fitClass/@FitObject/createModel.m
++++ b/libraries/FID-A/fitTools/fitModels/Osprey_gLCM/fitClass/@FitObject/createModel.m
+@@ -370,7 +370,7 @@
+             opts = optimoptions('lsqnonlin', ...
+                                 'Algorithm','levenberg-marquardt', ...      % Use LM
+                                 'SpecifyObjectiveGradient',SpecifyObjectiveGradient,... % Use analytic jacobian
+-                                'CheckGradients',CheckGrad, ...             % Check gradient
++                                ... % 'CheckGradients' removed (SpectroSurfer patch): MATLAB R2026b's lsqnonlin no longer takes it; CheckGrad is a debugging flag, false by default
+                                 'FiniteDifferenceType','central', ...       % for numerically calculated jacobian only
+                                 'MaxIterations',iterations, ...                   % Iterations
+                                 'Display','none');                       % Display no iterations (final, iter, none)
+-- 
+2.54.0 (Apple Git-157)
+

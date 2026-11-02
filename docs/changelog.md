@@ -7,6 +7,25 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-11-02
 
+**⚠️ NIfTI-MRS convention corrected: our FIDs are stored unconjugated.** The 11-01
+writer and readers conjugated, copying spec2nii's LCModel `raw` converter, so every file
+was frequency-mirrored for other tools (Osprey read our NAA at 7.35 ppm).
+- spec2nii's conversion of a real Siemens SVS DICOM stores exactly our Siemens reader's
+  FID: correlation 1.0000 as stored, 0.35 conjugated, NAA at +328 Hz in both.
+- In Osprey's shipped Siemens MRSI examples (spec2nii from RDA), NAA is on the same side.
+- Fixed in `io/nifti_mrs.py` (writer, `read_svs`, `read_mrsi`, `NiftiMRS`). Osprey now
+  reads NAA at 2.02 ppm.
+- Tests:
+  - the convention itself (+340 Hz stays +340 Hz);
+  - spec2nii's `raw` converter recorded as the conjugate;
+  - the real Siemens DICOM cross-check, which runs when the data are on the machine.
+- Self-consistent results (round trips, sim_cortical_8 re-imports) are unaffected.
+- The six-ways NIfTI set is re-exported; earlier NIfTI exports should be regenerated.
+
+**Osprey-MRSI phase 1 tooling** (`scripts/benchmark/`): `osprey_six_ways.m`,
+`osprey_basis_from_lcmodel.m`, `score_six_ways.py`, `osprey_patches/` (two R2026b fixes to
+the pinned Osprey clone) and `matlab_shims/`. See the plan, §6b.
+
 **NIfTI-MRS import, MRSI grids (`recon/nifti_grid.py`).** `read_mrsi_geometry`,
 `read_layout` and `reconstruct` accept a `.nii` / `.nii.gz` grid. So
 `mrsi-recon --pfile grid.nii.gz` runs the whole chain (per-voxel fits, regional fits
@@ -54,8 +73,8 @@ of the Osprey-MRSI benchmark (`docs/osprey-mrsi-benchmark-plan.md`).
 - `write_svs` / `svs_image` take LCModel-convention FIDs, `(n,)` or `(n_dyn, n)` along
   `DIM_DYN`, plus TE/TR, spectrometer frequency, an optional affine and user header keys.
 - `read_svs` reads them back.
-- The data on disk equal spec2nii's own LCModel `.RAW` conversion, and NAA reads at
-  1.99 ppm in FSL-MRS's convention.
+- ~~The data on disk equal spec2nii's own LCModel `.RAW` conversion; NAA at 1.99 ppm in
+  FSL-MRS~~ wrong; corrected 2026-11-02 (see that entry).
 - `scripts/benchmark/export_six_ways.py` exports the ACC background six-ways
   simulation (6 conditions × 100 draws + noiseless).
 

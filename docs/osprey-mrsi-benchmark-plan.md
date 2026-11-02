@@ -40,9 +40,10 @@ fixed seeds, so each set can be regenerated if a folder is lost.
 
 **Status 2026-11-01:** the single-voxel writer and reader are built
 (`src/mrsi_pipeline/io/nifti_mrs.py`, `tests/test_nifti_mrs.py`).
-- On-disk data equal spec2nii's own `raw` conversion of the same `.RAW`, so the
-  convention is the reference implementation's. NAA lands at 1.99 ppm in FSL-MRS's
-  convention.
+- ~~On-disk data equal spec2nii's `raw` conversion~~ (wrong, corrected 2026-11-02): NIfTI-MRS
+  holds our FIDs **unconjugated**. spec2nii's Siemens DICOM conversion stores exactly our
+  Siemens reader's FID, and Osprey's loader then reads NAA at 2.02 ppm. spec2nii's
+  LCModel `raw` converter conjugates, the opposite of its vendor converters for our data.
 - The six-ways set is exported (`scripts/benchmark/export_six_ways.py` →
   `background_six_ways/nifti_mrs/`, 12 files, identical to the `.RAW` draws).
 - **MRSI grid writer, built 2026-11-01.**
@@ -202,6 +203,33 @@ modelling; if not, it is LCModel's spline.
 - **No subject data in git:** NIfTI-MRS exports of in vivo data are subject data.
   They go to `GUI_output`/`--out`, never the repo; the in vivo NIfTI files must be
   git-ignored like the P-files.
+
+## 6b. Phase 1 run, 2026-11-02
+
+- **Osprey-MRSI:** b0bd1b1590 at `~/Desktop/osprey-mrsi`, branch `spectrosurfer-r2026b`
+  with `scripts/benchmark/osprey_patches/`:
+  - 0001 drops lsqnonlin's `CheckGradients`, which R2026b rejects (a debugging flag,
+    false by default);
+  - 0002 removes `libraries/pad/pad.m`, an unused duplicate of `op_pad` that shadows
+    MATLAB's `pad()` and breaks `optimoptions`.
+
+  SPM12 isn't installed; `scripts/benchmark/matlab_shims/spm_check_version.m` stands in
+  for the platform check only.
+- **Fitter:** `Osprey_gLCM`, called per draw as `mrsi/MRSI_gLCM_wrapper.m` calls it, via
+  `scripts/benchmark/osprey_six_ways.m`. It uses the default MRSI procedure
+  `3Step_Spline_invivo_Reg_Optim_MRSI.json`, with `MMLipLCModel.json` MM/lipids and
+  zero-fill on. No MRSI preprocessing is applied, since the sims are clean. The
+  parallel pool must be opened explicitly (`parpool('Processes', N)`); an automatic
+  pool crashes in `-batch`.
+- **Runs:**
+  - "default": Osprey's `BASIS_GE_UnEdited_sLASER_GABA30_noMM.mat`;
+  - "our basis": our `.basis` converted by `scripts/benchmark/osprey_basis_from_lcmodel.m`
+    (names mapped to Osprey's, ppm relabelled 4.65 → 4.68, CrCH2 from Osprey's basis, H2O
+    added as `io_LCMBasis` does).
+
+  The procedure fits no glycine.
+- **Scoring:** `scripts/benchmark/score_six_ways.py`, per-draw ratio to tCr against the
+  truth.
 
 ## 7. Decisions (RH, 2026-11-01)
 

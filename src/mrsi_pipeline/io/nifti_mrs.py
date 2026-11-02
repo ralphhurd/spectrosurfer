@@ -5,10 +5,20 @@ sLASER data (its GE data path lacks the probe-sl3 mapper; ``recon/pfile_data.py`
 so the files must come from SpectroSurfer itself
 (docs/osprey-mrsi-benchmark-plan.md §3.1).
 
-Convention: ``fid`` is what ``mrs_core.lcmodel.raw.write_raw`` takes, i.e. the
-LCModel ``.RAW`` convention. On disk NIfTI-MRS holds its complex conjugate, exactly
-what spec2nii's own LCModel ``.RAW`` converter (``spec2nii raw``) writes, so a file
-from here and spec2nii's conversion of the same ``.RAW`` are interchangeable (tested).
+Convention: ``fid`` is what ``mrs_core.lcmodel.raw.write_raw`` takes (our LCModel
+convention), and **NIfTI-MRS holds it as is**: no conjugation, either way.
+
+Measured 2026-11-02:
+- spec2nii's conversion of a real Siemens SVS DICOM stores exactly the FID our Siemens
+  reader produces (``svs/siemens.py``): correlation 1.0000 as stored, 0.35 conjugated,
+  NAA at +328 Hz in both.
+- In the Siemens MRSI files Osprey-MRSI ships (spec2nii from RDA), NAA sits on the
+  same positive side (+325 Hz).
+- Osprey's loader (``io_loadspec_niimrs``) then places NAA at 2.0 ppm.
+
+⚠️ spec2nii's *LCModel .RAW* converter (``spec2nii raw``) conjugates, the opposite of
+its vendor converters for our data. Until 2026-11-02 these files copied that, and
+Osprey read our NAA at 7.35 ppm (mirrored about 4.68).
 
 Single voxel (regional sums, simulated draws): ``[1, 1, 1, n]``, or
 ``[1, 1, 1, n, n_dyn]`` with ``DIM_DYN`` for repeated draws or transients.
@@ -78,11 +88,10 @@ def svs_image(fid, *, dwell_s: float, spectrometer_frequency_mhz: float, nucleus
                     original_file, user, sequence)
     if fid.ndim == 2:
         meta.set_dim_info(0, dim_tag)
-    # gen_nifti_mrs_hdr_ext(no_conj=False) stores the conjugate of ``data``: the LCModel
-    # -> NIfTI-MRS flip spec2nii's raw converter applies.
+    # no_conj=True stores ``data`` as given: NIfTI-MRS holds our FIDs unchanged.
     return gen_nifti_mrs_hdr_ext(data.astype(np.complex128), float(dwell_s), meta,
                                  affine=NO_POSITION if affine is None else np.asarray(affine, float),
-                                 nifti_version=nifti_version, no_conj=False)
+                                 nifti_version=nifti_version, no_conj=True)
 
 
 def write_svs(path, fid, **kw) -> Path:
@@ -110,7 +119,7 @@ def read_svs(path) -> tuple[np.ndarray, dict]:
     import json
     ext = next(e for e in img.header.extensions if e.get_code() == 44)
     hdr = json.loads(ext.get_content())
-    fid = np.conj(raw[0, 0, 0])                          # NIfTI-MRS -> LCModel convention
+    fid = np.asarray(raw[0, 0, 0])                       # stored = our convention
     if fid.ndim == 2:
         fid = fid.T                                      # (n_dyn, n)
     return fid.astype(np.complex128), dict(
@@ -179,7 +188,7 @@ def mrsi_image(volume, geometry, *, dwell_s: float, spectrometer_frequency_mhz: 
                     original_file, {**rec, **(user or {})}, getattr(geometry, "psd", None))
     return gen_nifti_mrs_hdr_ext(data.astype(np.complex128), float(dwell_s), meta,
                                  affine=mrsi_affine(geometry, col0, row0),
-                                 nifti_version=nifti_version, no_conj=False)
+                                 nifti_version=nifti_version, no_conj=True)
 
 
 def write_mrsi(path, volume, geometry, **kw) -> Path:
@@ -225,7 +234,7 @@ def read_mrsi(path) -> tuple[np.ndarray, np.ndarray, dict]:
         raise ValueError(f"{path}: expected [cols, rows, 1, n], got {raw.shape}")
     ext = next(e for e in img.header.extensions if e.get_code() == 44)
     hdr = json.loads(ext.get_content())
-    volume = np.conj(raw[:, :, 0, :]).transpose(1, 0, 2).astype(np.complex128)
+    volume = np.asarray(raw[:, :, 0, :]).transpose(1, 0, 2).astype(np.complex128)
     geom = hdr.get("SpectroSurfer_geometry")
     if isinstance(geom, dict):
         geom = {k: v for k, v in geom.items() if k != "Description"}
@@ -264,7 +273,7 @@ class NiftiMRS:
         raw = np.asarray(img.dataobj)
         if not np.iscomplexobj(raw) or raw.ndim < 4:
             raise ValueError(f"{self.path.name}: not complex time-domain NIfTI-MRS ({raw.shape} {raw.dtype})")
-        self.data = np.conj(raw).astype(np.complex128)          # NIfTI-MRS -> LCModel
+        self.data = np.asarray(raw).astype(np.complex128)       # stored = our convention
         self.dim_tags = [self.hdr.get(f"dim_{i}", default) for i, default in
                          zip((5, 6, 7), ("DIM_COIL", "DIM_DYN", "DIM_INDIRECT_0"))][: raw.ndim - 4]
         self.affine = np.asarray(img.affine, float)

@@ -56,23 +56,62 @@ def test_valid_nifti_mrs(tmp_path):
     validate_nifti_mrs(NIFTI_MRS(str(p)))               # the package's own loader + validator
 
 
-def test_matches_spec2nii_raw_conversion(tmp_path):
-    """Same on-disk data as spec2nii's own LCModel .RAW converter."""
+def test_convention_naa_on_the_positive_side_as_spec2nii_vendor_files(tmp_path):
+    """Stored data keep our FID as is: a line at +340 Hz (NAA in our convention) is at
+    +340 Hz on disk, the side spec2nii's Siemens conversions put NAA on (and where
+    Osprey's loader reads it as ~2.0 ppm)."""
+    n = 2048
+    t = np.arange(n) * DWELL
+    fid = np.exp(2j * np.pi * 340.0 * t) * np.exp(-t / 0.1)
+    p = nm.write_svs(tmp_path / "naa", fid, dwell_s=DWELL, spectrometer_frequency_mhz=CF)
+    stored = np.asarray(nib.load(str(p)).dataobj)[0, 0, 0]
+    f = np.fft.fftshift(np.fft.fftfreq(n, DWELL))
+    assert f[np.argmax(np.abs(np.fft.fftshift(np.fft.fft(stored))))] == pytest.approx(340.0, abs=3)
+    np.testing.assert_allclose(stored, fid, atol=1e-12)
+
+
+def test_spec2nii_raw_converter_is_the_conjugate(tmp_path):
+    """spec2nii's LCModel .RAW converter conjugates, the opposite of its vendor
+    converters for our data, so our files are its conjugate. Recorded, not copied."""
     other = pytest.importorskip("spec2nii.other_formats")
     fid = _fid()
     raw = write_raw(tmp_path / "x.RAW", fid, "x")
     args = types.SimpleNamespace(file=str(raw), bandwidth=1 / DWELL, imagingfreq=CF, nucleus="1H",
                                  affine=None, fileout="x_spec2nii")
-    imgs, names = other.lcm_raw(args)
+    imgs, _ = other.lcm_raw(args)
     imgs[0].save(tmp_path / "x_spec2nii.nii.gz")
     ours = nm.write_svs(tmp_path / "x_ours", fid, dwell_s=DWELL, spectrometer_frequency_mhz=CF)
     a = np.asarray(nib.load(str(tmp_path / "x_spec2nii.nii.gz")).dataobj)
     b = np.asarray(nib.load(str(ours)).dataobj)
-    assert a.shape == b.shape
-    # spec2nii reads the E13.5 text back, so agreement is to the .RAW's 6 significant digits
-    np.testing.assert_allclose(b, a, rtol=0, atol=1e-5 * np.abs(a).max())
+    np.testing.assert_allclose(b, np.conj(a), rtol=0, atol=1e-5 * np.abs(a).max())
     ha = json.loads(nib.load(str(tmp_path / "x_spec2nii.nii.gz")).header.extensions[0].get_content())
     assert ha["SpectrometerFrequency"][0] == pytest.approx(CF)
+
+
+SIEMENS_DICOM = (__import__("pathlib").Path.home() / "Desktop/MRS_data/Siemens piglet PRESS/"
+                 "No-Surgery/svs_se_30_2/svs_se_30.dcm")
+
+
+@pytest.mark.skipif(not SIEMENS_DICOM.is_file(), reason="Siemens SVS DICOM not on this machine")
+def test_matches_spec2nii_siemens_dicom_conversion(tmp_path):
+    """The reference: spec2nii's conversion of a real Siemens DICOM stores exactly the
+    FID our Siemens reader gives (our convention), so ours and its agree on disk."""
+    import shutil
+    import subprocess
+    import sys
+    from mrsi_pipeline.svs.siemens import read_siemens_svs
+    (tmp_path / "in").mkdir()
+    shutil.copy(SIEMENS_DICOM, tmp_path / "in")
+    exe = __import__("pathlib").Path(sys.executable).with_name("spec2nii")
+    subprocess.run([str(exe), "dicom", "-o", str(tmp_path / "out"), "-f", "s", str(tmp_path / "in")],
+                   check=True, capture_output=True)
+    stored = np.asarray(nib.load(str(tmp_path / "out" / "s.nii.gz")).dataobj).reshape(-1)
+    ours = read_siemens_svs(SIEMENS_DICOM).fid
+    n = min(len(ours), len(stored))
+    corr = abs(np.vdot(ours[:n], stored[:n])) / (np.linalg.norm(ours[:n]) * np.linalg.norm(stored[:n]))
+    assert corr > 0.9999
+    p = nm.write_svs(tmp_path / "ours", ours, dwell_s=DWELL, spectrometer_frequency_mhz=CF)
+    np.testing.assert_allclose(np.asarray(nib.load(str(p)).dataobj)[0, 0, 0], ours, atol=1e-12)
 
 
 def test_rejects_bad_input(tmp_path):
@@ -121,8 +160,8 @@ def test_mrsi_round_trip_and_layout(tmp_path):
     img = nib.load(str(p))
     assert img.shape == (32, 32, 1, 256)
     raw = np.asarray(img.dataobj)
-    # NIfTI voxel (i=col, j=row) holds volume[row, col], conjugated on disk
-    np.testing.assert_allclose(raw[20, 7, 0], np.conj(vol[7, 20]))
+    # NIfTI voxel (i=col, j=row) holds volume[row, col], unchanged on disk
+    np.testing.assert_allclose(raw[20, 7, 0], vol[7, 20])
     back, aff, info = nm.read_mrsi(p)
     np.testing.assert_allclose(back, vol, atol=1e-12)
     np.testing.assert_allclose(aff, nm.mrsi_affine(g), atol=1e-4)     # sform stored as float32
