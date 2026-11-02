@@ -38,6 +38,15 @@ singlet-only spectra), with `scripts/benchmark/osprey_procedures/3Step_Spline_LC
   Lip09/13a/13b/20) and Gly. Osprey's fitter and regularisation are unchanged.
 - `osprey_six_ways.m` takes a procedure file.
 - The scorer's Gly+mI uses Osprey's Gly when it is fitted.
+- **Result** (600 draws; mean bias, ratio to tCr; LCModel / our basis / matched):
+  - Glu −0.01 / +0.47 / +0.09; Glx −0.01 / +1.21 / +0.45; GSH 0.00 / +0.28 / +0.14;
+    Tau −0.07 / +0.37 / +0.03. Matching largely fixes Osprey's glutamate-region error.
+  - But Gly+mI −0.05 / +0.04 / +0.38, PE −0.01 / −0.01 / +0.48, Asc −0.05 / +0.06 /
+    +0.31: the background moves to Gly, PE and Asc.
+  - The mI/Gly split depends on the background (ACC −0.4, wm75/putamen +0.25 to +0.5).
+  - Osprey's SD stays near LCModel's.
+  - With basis, range, spline and MM matched, what remains is the fitter: the
+    regularised spline and the lineshape model.
 
 **Phase 2 tooling:**
 - `mrsi-recon --nifti-mrs --nifti-only` exports grids without fitting.
