@@ -22,6 +22,22 @@ was frequency-mirrored for other tools (Osprey read our NAA at 7.35 ppm).
 - Self-consistent results (round trips, sim_cortical_8 re-imports) are unaffected.
 - The six-ways NIfTI set is re-exported; earlier NIfTI exports should be regenerated.
 
+**Phase 1 result (six-ways, 600 draws):** `six_ways_lcmodel_vs_osprey.{png,csv}`, mean bias as ratio to tCr.
+- LCModel is near truth everywhere; its largest error is mI −0.11.
+- Osprey default (its GE basis): mI +1.1, PE +1.9, Asp/Asc +0.8, Glx −0.4.
+- Osprey with our basis: mI, PE, Asc and tCho within ±0.1, but Glu +0.47, Gln +0.74,
+  GABA/GSH +0.28, Asp +0.35. This is noise-dependent (much smaller noiseless): its
+  regularised baseline under noise hands the ACC background to the metabolites.
+- Osprey's SD is similar to LCModel's.
+- Caveat: the truth comes from LCModel's own decomposition.
+
+**Phase 2 tooling:**
+- `mrsi-recon --nifti-mrs --nifti-only` exports grids without fitting.
+- `scripts/benchmark/osprey_mrsi_grids.m` runs Osprey-MRSI's native MRSI path
+  (OspreyJob/Load/Process + `MRSI_gLCM_wrapper`, from its GE TE 30 example job) on a
+  PRESS-box grid, without coreg/seg, and writes per-voxel amplitudes and CRLBs. Run it
+  with stdin closed. sim_cortical_8: 165 voxels in 376 s.
+
 **Osprey-MRSI phase 1 tooling** (`scripts/benchmark/`): `osprey_six_ways.m`,
 `osprey_basis_from_lcmodel.m`, `score_six_ways.py`, `osprey_patches/` (two R2026b fixes to
 the pinned Osprey clone) and `matlab_shims/`. See the plan, §6b.

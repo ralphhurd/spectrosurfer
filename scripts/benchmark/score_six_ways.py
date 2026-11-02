@@ -129,18 +129,19 @@ def main() -> int:
         ax.set_ylabel("estimate − truth\n(ratio to tCr)", fontsize=8)
         ax.set_title(f"{COND_LABEL.get(bg, bg)} background, FWHM {fwhm:.3f} ppm", fontsize=9, loc="left")
         ax.grid(axis="y", color="#dee2e6", lw=0.6)
-        ax.set_ylim(-0.6, 0.6)
+        ax.set_ylim(-1.0, 1.0)
     axes[-1].set_xticks(range(len(names)), [f"{m}\n{truth[m]:.2f}" for m in names], fontsize=8)
     h = [plt.Rectangle((0, 0), 1, 1, color=PALETTE[j]) for j in range(len(fitters))]
-    fig.legend(h, fitters, ncol=len(fitters), loc="upper center", frameon=False, fontsize=9)
+    fig.legend(h, fitters, ncol=len(fitters), loc="upper center", frameon=False, fontsize=9,
+               bbox_to_anchor=(0.5, 0.975))
     fig.suptitle("ACC background six-ways: LCModel vs Osprey-MRSI, same 100 draws per condition, "
-                 "S/N 35 (diamond = mean bias; axis ±0.6, beyond clipped)", fontsize=10, y=0.995)
+                 "S/N 35 (diamond = mean bias; axis ±1.0, beyond clipped)", fontsize=10, y=0.997)
     fig.text(0.01, 0.003, "Truth = the ACC LCModel truth (our basis). LCModel: SpectroSurfer's fit. Osprey: "
              "Osprey-MRSI's gLCM with its default MRSI model procedure and MM/lipid definitions; 'default' "
              "uses its GE sLASER TE 30 basis, 'our basis' ours imported. The procedure fits no glycine, "
              "so Osprey's mI is shown against our MYO and against Gly+MYO. x labels: truth ratio to tCr.",
              fontsize=7.5, color="#5c6773")
-    fig.tight_layout(rect=(0, 0.015, 1, 0.965))
+    fig.tight_layout(rect=(0, 0.015, 1, 0.955))
     png = out.with_suffix(".png")
     fig.savefig(png, dpi=150)
     print("wrote", out, png)
