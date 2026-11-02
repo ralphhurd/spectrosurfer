@@ -17,6 +17,25 @@ of the Osprey-MRSI benchmark (`docs/osprey-mrsi-benchmark-plan.md`).
 - `scripts/benchmark/export_six_ways.py` exports the ACC background six-ways
   simulation (6 conditions × 100 draws + noiseless).
 
+**NIfTI-MRS import, single voxel (`mrsi-svs`).** RH's choices (2026-11-01) are
+our own processing, a water reference when given, and a basis that must match.
+- `io/nifti_mrs.NiftiMRS` loads any NIfTI-MRS file, in the LCModel convention, with
+  its dimension tags and header fields.
+- `svs/nifti.py` does the rest:
+  - `reconstruct_nifti`: with a reference, `svs.recon.reconstruct` (coherent ECC +
+    PWS); without one, `combine_without_reference`;
+  - box geometry from the affine;
+  - `basis_mismatch` refuses the default GE sLASER TE 30 basis for other sequences or
+    TEs unless `--basis` is given;
+  - `discover_nifti_svs` pairs water references.
+- `io/sources` recognises a NIfTI-MRS folder (layout `nifti_mrs`).
+- `combine_without_reference` is factored out of `reconstruct_preaveraged`. It gives
+  identical results on three real on-scanner-averaged voxels.
+- Writers now record `SequenceName`: the P-file psd for MRSI, `slaser_cni` for the
+  six-ways export.
+- An exported noiseless ACC simulation, fitted through `mrsi-svs`, reproduces the
+  original LCModel fit exactly.
+
 **NIfTI-MRS, MRSI grid.**
 - `write_mrsi` / `write_recon` / `read_mrsi` (`io/nifti_mrs.py`) store
   `[col, row, 1, t]` with the RAS affine from the P-file geometry: voxel (i, j) sits at

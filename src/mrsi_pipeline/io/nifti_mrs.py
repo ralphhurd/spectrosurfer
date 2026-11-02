@@ -31,7 +31,7 @@ NO_POSITION = np.diag([10000.0, 10000.0, 10000.0, 1.0])
 
 
 def _hdr_ext(spectrometer_frequency_mhz: float, nucleus: str, echo_time_s, repetition_time_s,
-             original_file, user: dict | None):
+             original_file, user: dict | None, sequence: str | None = None):
     from nifti_mrs.hdr_ext import Hdr_Ext
 
     from .. import __version__
@@ -40,6 +40,8 @@ def _hdr_ext(spectrometer_frequency_mhz: float, nucleus: str, echo_time_s, repet
         meta.set_standard_def("EchoTime", float(echo_time_s))
     if repetition_time_s is not None:
         meta.set_standard_def("RepetitionTime", float(repetition_time_s))
+    if sequence:
+        meta.set_standard_def("SequenceName", str(sequence))
     meta.set_standard_def("ConversionMethod", f"SpectroSurfer (mrsi_pipeline) {__version__}")
     meta.set_standard_def("ConversionTime", datetime.now().isoformat(sep="T", timespec="milliseconds"))
     if original_file:
@@ -52,7 +54,7 @@ def _hdr_ext(spectrometer_frequency_mhz: float, nucleus: str, echo_time_s, repet
 def svs_image(fid, *, dwell_s: float, spectrometer_frequency_mhz: float, nucleus: str = "1H",
               echo_time_s: float | None = None, repetition_time_s: float | None = None,
               affine=None, dim_tag: str = "DIM_DYN", original_file=None,
-              user: dict | None = None, nifti_version: int = 2):
+              user: dict | None = None, sequence: str | None = None, nifti_version: int = 2):
     """A ``nifti_mrs.NIFTI_MRS`` image of one voxel.
 
     ``fid``: ``(n,)``, or ``(n_dyn, n)`` for repeated draws/transients (stored along
@@ -73,7 +75,7 @@ def svs_image(fid, *, dwell_s: float, spectrometer_frequency_mhz: float, nucleus
     if not np.all(np.isfinite(data)):
         raise ValueError("fid contains NaN or Inf")
     meta = _hdr_ext(spectrometer_frequency_mhz, nucleus, echo_time_s, repetition_time_s,
-                    original_file, user)
+                    original_file, user, sequence)
     if fid.ndim == 2:
         meta.set_dim_info(0, dim_tag)
     # gen_nifti_mrs_hdr_ext(no_conj=False) stores the conjugate of ``data``: the LCModel
@@ -174,7 +176,7 @@ def mrsi_image(volume, geometry, *, dwell_s: float, spectrometer_frequency_mhz: 
     rec = {"SpectroSurfer_geometry": (_geometry_record(geometry, col0, row0, data.shape),
                                       "P-file MRSI geometry and the voxel <-> recon cell mapping")}
     meta = _hdr_ext(spectrometer_frequency_mhz, nucleus, echo_time_s, repetition_time_s,
-                    original_file, {**rec, **(user or {})})
+                    original_file, {**rec, **(user or {})}, getattr(geometry, "psd", None))
     return gen_nifti_mrs_hdr_ext(data.astype(np.complex128), float(dwell_s), meta,
                                  affine=mrsi_affine(geometry, col0, row0),
                                  nifti_version=nifti_version, no_conj=False)
@@ -232,3 +234,104 @@ def read_mrsi(path) -> tuple[np.ndarray, np.ndarray, dict]:
         spectrometer_frequency_mhz=float(np.atleast_1d(hdr["SpectrometerFrequency"])[0]),
         nucleus=np.atleast_1d(hdr["ResonantNucleus"])[0], echo_time_s=hdr.get("EchoTime"),
         geometry=geom, hdr_ext=hdr)
+
+
+# ---- general loader (import path) ------------------------------------------------
+
+#: Higher-dimension tags the import path understands (others are refused).
+SUPPORTED_DIMS = ("DIM_COIL", "DIM_DYN")
+
+
+class NiftiMRS:
+    """Any NIfTI-MRS file, data in the LCModel convention.
+
+    ``data``: ``(x, y, z, n, *higher)`` complex; ``dim_tags``: the tags of the
+    higher dimensions present, in order; plus the header fields an import needs.
+    """
+
+    def __init__(self, path):
+        import json
+
+        import nibabel as nib
+
+        self.path = Path(path)
+        img = nib.load(str(self.path))
+        intent = img.header.get_intent()[2] if hasattr(img.header, "get_intent") else ""
+        exts = [e for e in img.header.extensions if e.get_code() == 44]
+        if not exts:
+            raise ValueError(f"{self.path.name}: no NIfTI-MRS header extension (intent {intent!r})")
+        self.hdr = json.loads(exts[0].get_content())
+        raw = np.asarray(img.dataobj)
+        if not np.iscomplexobj(raw) or raw.ndim < 4:
+            raise ValueError(f"{self.path.name}: not complex time-domain NIfTI-MRS ({raw.shape} {raw.dtype})")
+        self.data = np.conj(raw).astype(np.complex128)          # NIfTI-MRS -> LCModel
+        self.dim_tags = [self.hdr.get(f"dim_{i}", default) for i, default in
+                         zip((5, 6, 7), ("DIM_COIL", "DIM_DYN", "DIM_INDIRECT_0"))][: raw.ndim - 4]
+        self.affine = np.asarray(img.affine, float)
+        self.dwell_s = float(img.header["pixdim"][4])
+        self.spectrometer_frequency_mhz = float(np.atleast_1d(self.hdr["SpectrometerFrequency"])[0])
+        self.nucleus = str(np.atleast_1d(self.hdr["ResonantNucleus"])[0])
+
+    def _get(self, *keys, default=None):
+        for k in keys:
+            if k in self.hdr:
+                return self.hdr[k]
+        return default
+
+    @property
+    def spatial_shape(self) -> tuple[int, int, int]:
+        return tuple(int(s) for s in self.data.shape[:3])
+
+    @property
+    def is_single_voxel(self) -> bool:
+        return self.spatial_shape == (1, 1, 1)
+
+    @property
+    def spectral_width(self) -> float:
+        return 1.0 / self.dwell_s
+
+    @property
+    def echo_time_s(self):
+        return self._get("EchoTime")
+
+    @property
+    def repetition_time_s(self):
+        return self._get("RepetitionTime")
+
+    @property
+    def sequence(self) -> str:
+        """Sequence / protocol names joined, for basis matching and the record."""
+        parts = [self._get(k) for k in ("SequenceName", "SequenceTrainName", "ProtocolName",
+                                         "SeriesDescription", "PulseSequenceType")]
+        return " ".join(str(p) for p in parts if p)
+
+    @property
+    def water_suppressed(self):
+        """The header's WaterSuppressed flag, or None when it is not stated."""
+        v = self._get("WaterSuppressed")
+        return None if v is None else bool(v)
+
+    def unsupported_dims(self) -> list[str]:
+        return [t for t in self.dim_tags if t not in SUPPORTED_DIMS]
+
+    def coil_frames(self) -> list[np.ndarray]:
+        """Single voxel as ``[ (n_frames, n) per coil ]``: DIM_COIL splits channels,
+        DIM_DYN gives frames; absent dimensions count as one."""
+        if not self.is_single_voxel:
+            raise ValueError(f"{self.path.name}: not a single voxel ({self.spatial_shape})")
+        bad = self.unsupported_dims()
+        if bad:
+            raise ValueError(f"{self.path.name}: dimension(s) {bad} are not handled by the import "
+                             f"(supported: {', '.join(SUPPORTED_DIMS)})")
+        x = self.data[0, 0, 0]                                  # (n, *higher)
+        tags = list(self.dim_tags)
+        coil_ax = 1 + tags.index("DIM_COIL") if "DIM_COIL" in tags else None
+        dyn_ax = 1 + tags.index("DIM_DYN") if "DIM_DYN" in tags else None
+        if coil_ax is None:
+            x = x[..., None] if dyn_ax is None else np.expand_dims(x, -1)
+            coil_ax = x.ndim - 1
+        if dyn_ax is None:
+            x = np.expand_dims(x, -1)
+            dyn_ax = x.ndim - 1
+        x = np.moveaxis(x, (coil_ax, dyn_ax), (-2, -1))        # (n, coils, frames)
+        return [np.ascontiguousarray(x[:, c, :].T) for c in range(x.shape[1])]

@@ -27,6 +27,8 @@ from mrsi_pipeline.io.nifti_mrs import write_svs
 
 SET = Path("~/Desktop/ideal_ref/background_six_ways").expanduser()
 TE_S, TR_S = 0.030, 2.0
+#: The simulated acquisition: the GE sLASER (testcsi35 template, psd slaser_cni).
+SEQUENCE = "slaser_cni"
 
 
 def control_value(control: Path, key: str) -> float:
@@ -57,7 +59,7 @@ def main() -> int:
                                        truth_tcr_mM=man["truth_tcr_mM"]),
                                   "Simulation provenance and truth (background_six_ways.py)")}
         common = dict(dwell_s=dwell, spectrometer_frequency_mhz=cf, echo_time_s=TE_S,
-                      repetition_time_s=TR_S, user=user)
+                      repetition_time_s=TR_S, user=user, sequence=SEQUENCE)
         written.append(write_svs(out / f"{c['condition']}_draws", fids,
                                  original_file=[p.name for p in draws], **common))
         written.append(write_svs(out / f"{c['condition']}_noiseless", clean,

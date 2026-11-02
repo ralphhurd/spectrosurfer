@@ -57,7 +57,7 @@ class StagedStudy:
     data_dir: Path          # canonical study dir to pass as --data-dir
     exam: str               # 5-digit exam number (header-first)
     label: str              # parent/subject dir name -> scan id
-    layout: str             # "standard" | "flywheel" | "scanner_export" | "siemens"
+    layout: str             # "standard" | "flywheel" | "scanner_export" | "siemens" | "nifti_mrs"
     staged: bool            # whether anything was extracted/symlinked
     notes: list[str] = field(default_factory=list)
 
@@ -133,6 +133,25 @@ def _siemens_acquisitions(root: Path) -> int:
     """How many immediate subfolders hold a Siemens MR Spectroscopy DICOM."""
     from ..svs.siemens import siemens_acquisitions
     return siemens_acquisitions(root)
+
+
+def nifti_mrs_files(root: Path) -> list[Path]:
+    """NIfTI-MRS files under ``root`` (header intent ``mrs_v*``); header-only reads."""
+    try:
+        import nibabel as nib
+    except ImportError:
+        return []
+    out = []
+    for p in sorted(Path(root).rglob("*.nii*")):
+        if not p.name.endswith((".nii", ".nii.gz")):
+            continue
+        try:
+            intent = bytes(nib.load(str(p)).header["intent_name"]).split(b"\0")[0]
+        except Exception:
+            continue
+        if intent.startswith(b"mrs_v"):
+            out.append(p)
+    return out
 
 
 def _siemens_sessions_below(root: Path) -> list[Path]:
@@ -296,10 +315,15 @@ def resolve_study(root: str | Path, *, cache: Path = DEFAULT_CACHE,
         raise ValueError(f"{root} holds {len(below)} Siemens sessions; point "
                          f"--data-dir at one of:\n  {listing}")
 
+    # 6) NIfTI-MRS (spec2nii conversions, other tools' exports): read in place.
+    if nifti_mrs_files(root):
+        return StagedStudy(source=root, data_dir=root, exam="", label=slug(root.name),
+                           layout="nifti_mrs", staged=False)
+
     raise ValueError(
         f"{root}: no P-files found in any recognised layout (standard "
         f"<exam>_<series>_*pfile.7/, Flywheel *_pfile.7.zip, or raw P*.7), and no "
-        f"Siemens MR Spectroscopy DICOM in its subfolders")
+        f"Siemens MR Spectroscopy DICOM or NIfTI-MRS in its subfolders")
 
 
 @dataclass
@@ -661,6 +685,6 @@ def resolve_data_dir(data_dir: str | Path, scan_id: str | None = None, *,
     """
     study = resolve_study(data_dir, cache=cache)
     sid = scan_id
-    if (study.staged or study.layout == "siemens") and scan_id is None:
+    if (study.staged or study.layout in ("siemens", "nifti_mrs")) and scan_id is None:
         sid = study.label
     return study, study.data_dir, sid

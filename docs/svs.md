@@ -501,6 +501,33 @@ acquisition, single-voxel MRS stored as an MR Spectroscopy Storage DICOM
 - The scan id is the session folder name, made safe (`No Surgery` → `No_Surgery`).
   `--scan-id` overrides it.
 
+## NIfTI-MRS single voxels (since 2026-11-01)
+
+`mrsi-svs` also fits single-voxel NIfTI-MRS: spec2nii conversions of Siemens twix or
+DICOM and Philips data, or other tools' exports. Point `--data-dir` at a folder that
+holds them (`svs/nifti.py`). Voxel ids are `nii_<file stem>`.
+
+- **Water reference.** It is paired by the header's `WaterSuppressed: false`, or by
+  name (`<stem>_ref`, `_w`, `_water`, `_wref`, `_h2o`, `_unsup`), or as the only
+  metabolite and reference in a folder.
+- **Our own processing.** Coil (`DIM_COIL`) and repeat (`DIM_DYN`) dimensions are
+  combined here, not by the converter:
+  - with a reference: coil weights and coherent ECC from the acquired water, then
+    pure water subtraction and water-scaled mM, exactly the GE path;
+  - without one: per-frame ECC from the residual water, then average and combine,
+    and the voxel is reported as ratios to tCr.
+  - Other higher dimensions (edit dimensions and the like) are refused.
+- **The basis must match.** The default basis is GE sLASER TE 30 ms. A voxel whose
+  header doesn't say sLASER at TE 30 ms (±2 ms) is refused unless `--basis` names
+  one simulated for its sequence and TE. A missing TE or sequence name counts as a
+  mismatch.
+- **Geometry from the affine.** The box (centre, edges, size) feeds the composition
+  and the water scaling. A "no position" voxel (spec2nii's 10 m default) has no
+  composition.
+- **Check.** An exported noiseless simulation (`io/nifti_mrs.write_svs`) fitted this
+  way reproduces LCModel's original fit metabolite for metabolite (S/N and FWHM
+  identical).
+
 ## Outputs
 
 ```

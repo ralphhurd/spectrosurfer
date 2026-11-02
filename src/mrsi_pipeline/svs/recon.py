@@ -452,14 +452,35 @@ def reconstruct_preaveraged(path: str | Path, *, ecc: bool = True,
     layout = layout or read_svs_layout(path)
     if not layout.pre_averaged:
         raise ValueError(f"{path.name}: not an on-scanner averaged single voxel")
-    total, weight_sum = None, 0.0
     drop = {int(c) for c in exclude_coils}
-    for coil in range(layout.n_coils):
-        if coil in drop:
-            continue
-        frames = read_coil_frames(path, coil, layout)
+    coils = (read_coil_frames(path, c, layout) for c in range(layout.n_coils) if c not in drop)
+    try:
+        fid, n_coils = combine_without_reference(coils, layout.spectral_width, ecc=ecc)
+    except ValueError as e:
+        raise ValueError(f"{path.name}: {e}") from None
+    return SVSResult(
+        fid=fid, water=np.zeros(0, dtype=np.complex128),
+        n_coils=n_coils, n_water=0, n_average=layout.n_average,
+        spectral_width=layout.spectral_width, hzppm=layout.hzppm,
+        ecc_applied=ecc, ecc_per_coil=ecc,
+    )
+
+
+def combine_without_reference(coil_frames: Iterable[np.ndarray], spectral_width: float, *,
+                              ecc: bool = True) -> tuple[np.ndarray, int]:
+    """Combine channels that have no unsuppressed water reference.
+
+    Per channel: ECC each frame from its own residual water (as MRSI does), average
+    the frames, then align at t=0 and weight by ``|s(0)|^2``. ``coil_frames`` yields
+    ``(n_frames, points)`` per channel (one frame is fine). Returns ``(fid, n_used)``;
+    channels with zero signal at t=0 are skipped. Shared by on-scanner averaged GE
+    voxels and NIfTI-MRS imports without a reference (svs/nifti.py).
+    """
+    total, weight_sum, n = None, 0.0, 0
+    for frames in coil_frames:
+        frames = np.atleast_2d(np.asarray(frames))
         if ecc:
-            frames = frames * np.exp(-1j * ecc_phase(frames, layout.spectral_width))
+            frames = frames * np.exp(-1j * ecc_phase(frames, spectral_width))
         fid = frames.mean(axis=0)
         w = float(np.abs(fid[0]))
         if w == 0:
@@ -467,15 +488,10 @@ def reconstruct_preaveraged(path: str | Path, *, ecc: bool = True,
         contribution = fid * np.exp(-1j * np.angle(fid[0])) * w ** 2
         total = contribution if total is None else total + contribution
         weight_sum += w ** 2
+        n += 1
     if total is None or weight_sum == 0:
-        raise ValueError(f"{path.name}: no usable coil data")
-    return SVSResult(
-        fid=(total / weight_sum).astype(np.complex128),
-        water=np.zeros(0, dtype=np.complex128),
-        n_coils=layout.n_coils - len(drop), n_water=0, n_average=layout.n_average,
-        spectral_width=layout.spectral_width, hzppm=layout.hzppm,
-        ecc_applied=ecc, ecc_per_coil=ecc,
-    )
+        raise ValueError("no usable coil data")
+    return (total / weight_sum).astype(np.complex128), n
 
 
 def reconstruct_pfile(path: str | Path, *, exclude_coils=(), **kwargs) -> SVSResult:

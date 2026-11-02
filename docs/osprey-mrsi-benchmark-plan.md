@@ -87,6 +87,15 @@ through spec2nii; v1.4.1).
 
 ### 3.2 NIfTI-MRS import (in scope, RH 2026-11-01)
 
+**Status 2026-11-01:** single-voxel import is built into `mrsi-svs` (`svs/nifti.py`;
+docs/svs.md, "NIfTI-MRS single voxels"). RH's choices:
+- our own combine/ECC/PWS for `DIM_COIL`/`DIM_DYN`;
+- a water reference when given, for ECC and mM;
+- a basis that must match (sLASER TE 30 or `--basis`).
+
+Next: MRSI grids, i.e. a grid → `ReconResult`-like volume + geometry from the affine,
+then the regional and per-voxel fitting path.
+
 Reading NIfTI-MRS would let SpectroSurfer fit data from other vendors (spec2nii
 from Siemens twix/DICOM, Philips) and Osprey's example MRSI data, and makes the
 benchmark two-way (each tool on the other's preprocessed spectra).

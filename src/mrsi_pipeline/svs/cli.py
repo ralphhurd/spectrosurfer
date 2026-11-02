@@ -324,6 +324,64 @@ def _apply_water_scale(combo: RegionCombination, result: SVSResult,
     return scale
 
 
+def _read_nifti(series, files, args, comp_labels, labels, out_dir, scan_id,
+                results, geometries, combos) -> int:
+    """One NIfTI-MRS single voxel through our own combine / ECC / PWS (svs/nifti.py).
+    Returns a non-zero exit status to stop the run (basis mismatch, bad file)."""
+    import types
+
+    from ..io.nifti_mrs import NiftiMRS
+    from .nifti import basis_mismatch, reconstruct_nifti
+    metab_path, water_path = files
+    if getattr(args, "exclude_coils", None):
+        print(f"error: --exclude-coils is supported for GE single voxels only (svs{series})",
+              file=sys.stderr)
+        return 2
+    head = NiftiMRS(metab_path)
+    why = basis_mismatch(head)
+    if why and not args.basis:
+        print(f"error: svs{series} ({metab_path.name}): {why}. The default basis is GE sLASER "
+              f"TE 30 ms; pass --basis with one simulated for this sequence and TE.",
+              file=sys.stderr)
+        return 2
+    try:
+        result, geom, m = reconstruct_nifti(
+            metab_path, water_path, ecc=not args.no_ecc,
+            pws=not (args.no_pws or args.no_ecc), align_freq=args.align_frequency,
+            target_residual=args.target_residual)
+    except ValueError as e:
+        print(f"error: svs{series}: {e}", file=sys.stderr)
+        return 2
+    where = f"{volume_ml(geom):.2f} mL" if geom is not None else "no position in the affine"
+    ref = (f"water reference {water_path.name}: ECC and coil weights from it, residual water "
+           f"{100 * result.residual_before:.2f}% -> "
+           + (f"{100 * result.residual_after:.2f}%" if result.residual_after is not None
+              else "not subtracted")
+           if water_path else "no water reference: "
+           + ("ECC from residual water" if result.ecc_applied else "no ECC") + ", ratios to tCr only")
+    print(f"# svs{series}: NIfTI-MRS {metab_path.name}, {m.sequence or 'sequence not stated'}, "
+          f"TE {float(m.echo_time_s) * 1000:g} ms, {result.n_coils} coils, {result.n_average} "
+          f"frames, {where}; {ref}", file=sys.stderr)
+    result = _remove_water(result, args)
+    results[series] = result
+    if geom is not None:
+        geometries[series] = geom
+    combo = _combination(series, result, "svs")
+    composition = (compose(comp_labels, geom, sample_mm=args.sample_mm)
+                   if labels is not None and geom is not None else None)
+    if args.water_scale and water_path is not None:
+        te = float(m.echo_time_s) * 1000 if m.echo_time_s is not None else float("nan")
+        tr = float(m.repetition_time_s) * 1000 if m.repetition_time_s is not None else float("nan")
+        _apply_water_scale(combo, result, geom or types.SimpleNamespace(te_ms=te, tr_ms=tr),
+                           composition, series)
+    combos.append(combo)
+    if composition is not None:
+        path = write_composition(out_dir / f"{scan_id}_svs{series}_composition.csv",
+                                 composition, geom, sample_mm=args.sample_mm)
+        print(f"wrote {path}", file=sys.stderr)
+    return 0
+
+
 def _read_siemens(series: str, files: list[Path]) -> tuple[SVSResult, MRSIGeometry]:
     """One Siemens voxel: a repeat, or the registered average of several."""
     from .siemens import read_siemens_svs, register_average, to_svs_result
@@ -454,6 +512,13 @@ def run(args: argparse.Namespace) -> int:
         for ident, files in discover_siemens(data_dir):
             siemens_files[ident] = files
             voxels.append((ident, files[0], "svs"))
+    # NIfTI-MRS single voxels (spec2nii conversions, other tools' exports), each
+    # with its water reference when one is beside it (svs/nifti.py).
+    from .nifti import discover_nifti_svs
+    nifti_files: dict[str, tuple[Path, Path | None]] = {}
+    for ident, metab_path, water_path in discover_nifti_svs(data_dir):
+        nifti_files[ident] = (metab_path, water_path)
+        voxels.append((ident, metab_path, "svs"))
     voxels.sort(key=lambda v: (_sort_series(v[0]), str(v[0]), v[2]))
     if args.series:
         # A base series number selects every acquisition of it (3 -> 3_1, 3_2);
@@ -462,7 +527,8 @@ def run(args: argparse.Namespace) -> int:
         voxels = [v for v in voxels
                   if v[0] in wanted or str(_base_series(v[0])) in wanted]
     if not voxels:
-        print(f"error: no single-voxel or SPF P-files (or Siemens SVS DICOM) under {data_dir}",
+        print(f"error: no single-voxel or SPF P-files, Siemens SVS DICOM or NIfTI-MRS "
+              f"single voxels under {data_dir}",
               file=sys.stderr)
         return 1
 
@@ -493,6 +559,12 @@ def run(args: argparse.Namespace) -> int:
     geometries: dict[str, MRSIGeometry] = {}
 
     for series, pfile, kind in voxels:
+        if series in nifti_files:
+            status = _read_nifti(series, nifti_files[series], args, comp_labels, labels,
+                                 out_dir, scan_id, results, geometries, combos)
+            if status:
+                return status
+            continue
         if getattr(args, "exclude_coils", None) and (series in siemens_files or kind == "spf"):
             print(f"error: --exclude-coils is supported for GE single voxels only "
                   f"({'Siemens' if series in siemens_files else 'SPF'} {series})", file=sys.stderr)
@@ -636,6 +708,8 @@ def run(args: argparse.Namespace) -> int:
                 g = geometries.get(series)
                 sequence[f"{kind}{series}"] = (
                     SIEMENS_SEQUENCE if series in siemens_files
+                    else f"NIfTI-MRS {g.psd}" if series in nifti_files and g is not None
+                    else "NIfTI-MRS" if series in nifti_files
                     else f"GE {g.psd}" if g is not None and g.psd else "GE")
 
             # Flags only -- a failing voxel keeps its values (ratio, %SD, conc)
