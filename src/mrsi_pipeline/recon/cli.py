@@ -304,6 +304,11 @@ def build_parser() -> argparse.ArgumentParser:
                           "only GABA is taken from it (lcmodel/gaba_nomm.py).")
     fit.add_argument("--no-aggregate", action="store_true",
                      help="Stop after writing the study CSV; skip the ROI join.")
+    fit.add_argument("--nifti-mrs", action="store_true",
+                     help="Also write the reconstructed volume as NIfTI-MRS (io/nifti_mrs.py): "
+                          "<scan>_mrsi.nii.gz (whole zero-filled grid) and <scan>_mrsi_box.nii.gz "
+                          "(the analysed PRESS-box cells), RAS affine from the P-file geometry. "
+                          "For Osprey-MRSI / FSL-MRS. In vivo files are subject data.")
     fit.add_argument("--no-spectra-png", dest="spectra_png", action="store_false",
                      help="Skip Figure 2's panel C — the analysed sub-voxel "
                           "spectra on a shared, noise-normalised scale. It is "
@@ -557,6 +562,12 @@ def main(argv: list[str] | None = None,
     print(f"# recon: {result.layout.n_coils} coils, {result.layout.matrix[0]}x"
           f"{result.layout.matrix[1]} -> {result.zerofill}x{result.zerofill}, "
           f"{time.time() - started:.0f}s", file=sys.stderr)
+    if getattr(args, "nifti_mrs", False):
+        from ..io.nifti_mrs import write_recon
+        for crop, tag in ((False, "mrsi"), (True, "mrsi_box")):
+            path = write_recon(out_root / f"{scan_id}_{tag}.nii.gz", result, crop=crop,
+                               original_file=pfile.name)
+            print(f"wrote {path}", file=sys.stderr)
     if result.water is not None:
         print(f"# water QC: {result.water.summary()}", file=sys.stderr)
     _report_lipid_gate(result, ecc, args)

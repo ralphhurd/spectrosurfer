@@ -10,9 +10,14 @@ LCModel ``.RAW`` convention. On disk NIfTI-MRS holds its complex conjugate, exac
 what spec2nii's own LCModel ``.RAW`` converter (``spec2nii raw``) writes, so a file
 from here and spec2nii's conversion of the same ``.RAW`` are interchangeable (tested).
 
-This module is the single-voxel part: regional sums and simulated draws. One voxel,
-``[1, 1, 1, n]``, or ``[1, 1, 1, n, n_dyn]`` with ``DIM_DYN`` for repeated draws or
-transients. The MRSI grid writer (with the P-file affine) comes next.
+Single voxel (regional sums, simulated draws): ``[1, 1, 1, n]``, or
+``[1, 1, 1, n, n_dyn]`` with ``DIM_DYN`` for repeated draws or transients.
+
+MRSI grid: the reconstructed zero-filled volume as ``[col, row, 1, n]`` with the
+P-file geometry's affine (RAS mm). Voxel ``(i, j, 0)`` is recon cell ``(col, row) =
+(i + col0, j + row0)``, whose centre is ``MRSIGeometry.cell_center(col, row)``; the
+volume itself is stored ``volume[row, col]`` (``ReconResult.voxel``), hence the
+transpose. The third axis is the slab (``slice_thickness`` along ``normal``).
 """
 from __future__ import annotations
 
@@ -111,3 +116,119 @@ def read_svs(path) -> tuple[np.ndarray, dict]:
         spectrometer_frequency_mhz=float(np.atleast_1d(hdr["SpectrometerFrequency"])[0]),
         nucleus=np.atleast_1d(hdr["ResonantNucleus"])[0], echo_time_s=hdr.get("EchoTime"),
         dim_tags=[hdr.get(f"dim_{i}") for i in (5, 6, 7)], hdr_ext=hdr)
+
+
+# ---- MRSI grid ------------------------------------------------------------------
+
+def mrsi_affine(geometry, col0: int = 0, row0: int = 0) -> np.ndarray:
+    """4x4 voxel -> RAS (mm) for a ``[col, row, 1]`` grid whose first voxel is recon
+    cell ``(col0, row0)`` (array indices, as ``ReconResult.voxel``)."""
+    vx, vy = geometry.voxel_size
+    ci = geometry.center_index
+    a = np.eye(4)
+    a[:3, 0] = np.asarray(geometry.row_dir, float) * vx
+    a[:3, 1] = np.asarray(geometry.col_dir, float) * vy
+    a[:3, 2] = np.asarray(geometry.normal, float) * geometry.slice_thickness
+    a[:3, 3] = (np.asarray(geometry.center, float) + np.asarray(geometry.row_dir, float) * vx * (col0 - ci)
+                + np.asarray(geometry.col_dir, float) * vy * (row0 - ci))
+    return a
+
+
+def _geometry_record(geometry, col0: int, row0: int, shape) -> dict:
+    vec = lambda v: [round(float(x), 6) for x in np.asarray(v, float)]  # noqa: E731
+    return dict(center_ras=vec(geometry.center), row_dir=vec(geometry.row_dir),
+                col_dir=vec(geometry.col_dir), normal=vec(geometry.normal),
+                fov_mm=[float(f) for f in geometry.fov], slice_thickness_mm=float(geometry.slice_thickness),
+                acquired_matrix=[int(m) for m in geometry.matrix], zerofill=int(geometry.zerofill),
+                center_index=int(geometry.center_index),
+                press_center_ras=vec(geometry.press_center), press_size_mm=vec(geometry.press_size),
+                first_cell_col_row=[int(col0), int(row0)], n_cols_rows=[int(shape[0]), int(shape[1])],
+                series_desc=str(getattr(geometry, "series_desc", "")),
+                voxel_index_convention="NIfTI voxel (i, j, 0) = recon cell (col, row) = "
+                                       "(i + first_cell_col, j + first_cell_row)")
+
+
+def mrsi_image(volume, geometry, *, dwell_s: float, spectrometer_frequency_mhz: float,
+               nucleus: str = "1H", echo_time_s: float | None = None,
+               repetition_time_s: float | None = None, grid=None, original_file=None,
+               user: dict | None = None, nifti_version: int = 2):
+    """A ``NIFTI_MRS`` image of an MRSI volume.
+
+    ``volume``: ``(rows, cols, n)`` as ``ReconResult.volume`` (LCModel convention).
+    ``grid``: a ``GridSpec`` (``col_min..col_max``, ``row_min..row_max``, array
+    indices) to keep only those cells, e.g. ``ReconResult.physical_grid()``; None
+    writes the whole zero-filled volume.
+    """
+    from nifti_mrs.create_nmrs import gen_nifti_mrs_hdr_ext
+
+    vol = np.asarray(volume)
+    if vol.ndim != 3 or not np.iscomplexobj(vol):
+        raise ValueError(f"volume must be complex (rows, cols, n); got {vol.shape} {vol.dtype}")
+    col0 = row0 = 0
+    if grid is not None:
+        col0, row0 = grid.col_min, grid.row_min
+        vol = vol[grid.row_min:grid.row_max + 1, grid.col_min:grid.col_max + 1]
+    data = np.ascontiguousarray(vol.transpose(1, 0, 2))[:, :, None, :]    # [col, row, 1, n]
+    if not np.all(np.isfinite(data)):
+        raise ValueError("volume contains NaN or Inf")
+    rec = {"SpectroSurfer_geometry": (_geometry_record(geometry, col0, row0, data.shape),
+                                      "P-file MRSI geometry and the voxel <-> recon cell mapping")}
+    meta = _hdr_ext(spectrometer_frequency_mhz, nucleus, echo_time_s, repetition_time_s,
+                    original_file, {**rec, **(user or {})})
+    return gen_nifti_mrs_hdr_ext(data.astype(np.complex128), float(dwell_s), meta,
+                                 affine=mrsi_affine(geometry, col0, row0),
+                                 nifti_version=nifti_version, no_conj=False)
+
+
+def write_mrsi(path, volume, geometry, **kw) -> Path:
+    """Write an MRSI volume to ``path`` (``.nii.gz``). Keywords as :func:`mrsi_image`."""
+    path = Path(path)
+    if not path.name.endswith((".nii", ".nii.gz")):
+        path = path.with_name(path.name + ".nii.gz")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mrsi_image(volume, geometry, **kw).save(path)
+    return path
+
+
+def write_recon(path, result, *, crop: bool = False, user: dict | None = None,
+                original_file=None) -> Path:
+    """Write a ``ReconResult``: its volume, geometry, dwell, frequency and TE/TR.
+    ``crop``: only the analysed PRESS-box cells (``physical_grid``)."""
+    g = result.geometry
+    te = g.te_ms / 1000.0 if np.isfinite(g.te_ms) else None
+    tr = g.tr_ms / 1000.0 if np.isfinite(g.tr_ms) else None
+    recon = {"spatial": result.spatial, "fermi": bool(result.fermi),
+             "ecc_zf": None if result.ecc_zf is None else str(result.ecc_zf.reference),
+             "ecc_per_coil": result.ecc_per_coil is not None,
+             "coils_used": result.coils_used}
+    return write_mrsi(path, result.volume, g, dwell_s=1.0 / result.layout.spectral_width,
+                      spectrometer_frequency_mhz=result.hzppm or result.layout.hzppm,
+                      echo_time_s=te, repetition_time_s=tr,
+                      grid=result.physical_grid() if crop else None, original_file=original_file,
+                      user={"SpectroSurfer_recon": (recon, "SpectroSurfer recon settings"),
+                            **(user or {})})
+
+
+def read_mrsi(path) -> tuple[np.ndarray, np.ndarray, dict]:
+    """``(volume, affine, info)``: ``volume`` as ``(rows, cols, n)`` in the LCModel
+    convention (the layout ``ReconResult.volume`` uses), the file's affine, and
+    ``info`` as :func:`read_svs` plus ``geometry`` (the SpectroSurfer record, if any)."""
+    import json
+
+    import nibabel as nib
+
+    img = nib.load(str(Path(path)))
+    raw = np.asarray(img.dataobj)
+    if raw.ndim != 4 or raw.shape[2] != 1:
+        raise ValueError(f"{path}: expected [cols, rows, 1, n], got {raw.shape}")
+    ext = next(e for e in img.header.extensions if e.get_code() == 44)
+    hdr = json.loads(ext.get_content())
+    volume = np.conj(raw[:, :, 0, :]).transpose(1, 0, 2).astype(np.complex128)
+    geom = hdr.get("SpectroSurfer_geometry")
+    if isinstance(geom, dict):
+        geom = {k: v for k, v in geom.items() if k != "Description"}
+    return volume, np.asarray(img.affine, float), dict(
+        dwell_s=float(img.header["pixdim"][4]),
+        spectrometer_frequency_mhz=float(np.atleast_1d(hdr["SpectrometerFrequency"])[0]),
+        nucleus=np.atleast_1d(hdr["ResonantNucleus"])[0], echo_time_s=hdr.get("EchoTime"),
+        geometry=geom, hdr_ext=hdr)

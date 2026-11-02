@@ -81,3 +81,64 @@ def test_rejects_bad_input(tmp_path):
     with pytest.raises(ValueError):
         nm.write_svs(tmp_path / "r", np.ones((2, 2, 16), complex), dwell_s=DWELL,
                      spectrometer_frequency_mhz=CF)
+
+
+# ---- MRSI grid -------------------------------------------------------------------
+
+def _oblique_geometry(zf=32):
+    from mrsi_pipeline.imaging.pfile import MRSIGeometry
+    th = np.radians(17.0)                      # AC-PC-like tilt about the RL axis
+    row = np.array([-1.0, 0.0, 0.0])           # +column runs R -> L
+    col = np.array([0.0, -np.cos(th), -np.sin(th)])
+    normal = np.cross(row, col)
+    return MRSIGeometry(center=np.array([2.0, 30.0, 15.0]), row_dir=row, col_dir=col, normal=normal,
+                        fov=(160.0, 160.0), slice_thickness=10.0, matrix=(16, 16), zerofill=zf,
+                        press_center=np.array([2.0, 31.0, 15.0]), press_size=np.array([78.0, 59.0, 10.0]),
+                        psd="slaser_cni", revision=30.0, te_ms=30.0, tr_ms=2000.0,
+                        series_desc="MRSI Cortical sLASER 30 CHESS")
+
+
+def _volume(zf=32, n=256):
+    rng = np.random.default_rng(3)
+    return rng.standard_normal((zf, zf, n)) + 1j * rng.standard_normal((zf, zf, n))
+
+
+def test_mrsi_affine_puts_each_voxel_at_its_cell_center():
+    g = _oblique_geometry()
+    a = nm.mrsi_affine(g)
+    for col, row in ((16, 16), (12, 20), (0, 31), (25, 3)):
+        np.testing.assert_allclose((a @ [col, row, 0, 1])[:3], g.cell_center(col, row), atol=1e-9)
+    a2 = nm.mrsi_affine(g, col0=12, row0=11)
+    np.testing.assert_allclose((a2 @ [4, 5, 0, 1])[:3], g.cell_center(16, 16), atol=1e-9)
+    # third axis spans the slab
+    assert np.linalg.norm(a[:3, 2]) == pytest.approx(10.0)
+
+
+def test_mrsi_round_trip_and_layout(tmp_path):
+    g, vol = _oblique_geometry(), _volume()
+    p = nm.write_mrsi(tmp_path / "grid", vol, g, dwell_s=DWELL, spectrometer_frequency_mhz=CF,
+                      echo_time_s=0.03, repetition_time_s=2.0)
+    img = nib.load(str(p))
+    assert img.shape == (32, 32, 1, 256)
+    raw = np.asarray(img.dataobj)
+    # NIfTI voxel (i=col, j=row) holds volume[row, col], conjugated on disk
+    np.testing.assert_allclose(raw[20, 7, 0], np.conj(vol[7, 20]))
+    back, aff, info = nm.read_mrsi(p)
+    np.testing.assert_allclose(back, vol, atol=1e-12)
+    np.testing.assert_allclose(aff, nm.mrsi_affine(g), atol=1e-4)     # sform stored as float32
+    assert info["geometry"]["zerofill"] == 32 and info["geometry"]["first_cell_col_row"] == [0, 0]
+    from nifti_mrs.nifti_mrs import NIFTI_MRS
+    from nifti_mrs.validator import validate_nifti_mrs
+    validate_nifti_mrs(NIFTI_MRS(str(p)))
+
+
+def test_mrsi_crop_to_grid(tmp_path):
+    from mrsi_pipeline.grid.reconcile import GridSpec
+    g, vol = _oblique_geometry(), _volume()
+    grid = GridSpec(col_min=12, col_max=20, row_min=11, row_max=21)
+    p = nm.write_mrsi(tmp_path / "crop", vol, g, dwell_s=DWELL, spectrometer_frequency_mhz=CF, grid=grid)
+    back, aff, info = nm.read_mrsi(p)
+    assert back.shape == (11, 9, 256)
+    np.testing.assert_allclose(back[0, 0], vol[11, 12], atol=1e-12)
+    np.testing.assert_allclose((aff @ [0, 0, 0, 1])[:3], g.cell_center(12, 11), atol=1e-4)
+    assert info["geometry"]["first_cell_col_row"] == [12, 11]

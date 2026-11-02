@@ -17,6 +17,18 @@ of the Osprey-MRSI benchmark (`docs/osprey-mrsi-benchmark-plan.md`).
 - `scripts/benchmark/export_six_ways.py` exports the ACC background six-ways
   simulation (6 conditions × 100 draws + noiseless).
 
+**NIfTI-MRS, MRSI grid.**
+- `write_mrsi` / `write_recon` / `read_mrsi` (`io/nifti_mrs.py`) store
+  `[col, row, 1, t]` with the RAS affine from the P-file geometry: voxel (i, j) sits at
+  `cell_center(i + col0, j + row0)`, and the slab is the third axis.
+  - The header carries a `SpectroSurfer_geometry` record (PRESS box, zero-fill, the
+    voxel ↔ cell mapping) and the recon settings.
+- `mrsi-recon --nifti-mrs` writes the whole zero-filled grid (`<scan>_mrsi.nii.gz`) and
+  the analysed PRESS-box cells (`<scan>_mrsi_box.nii.gz`).
+- `scripts/benchmark/check_nifti_orientation.py` checks an export against the
+  pipeline's own region fractions. On sim_cortical_8 the correlation is r = 0.995
+  (columns flipped 0.76), and the FIDs equal the fit's `.RAW` files.
+
 ## Unreleased — 2026-10-30
 
 **Every in vivo testcsi MRSI fit is now on the current recon defaults (data fix, no

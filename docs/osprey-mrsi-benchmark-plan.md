@@ -45,7 +45,17 @@ fixed seeds, so each set can be regenerated if a folder is lost.
   convention.
 - The six-ways set is exported (`scripts/benchmark/export_six_ways.py` →
   `background_six_ways/nifti_mrs/`, 12 files, identical to the `.RAW` draws).
-- Next: the MRSI grid writer.
+- **MRSI grid writer, built 2026-11-01.**
+  - `write_mrsi` / `write_recon` / `read_mrsi` write `[col, row, 1, t]` with the RAS
+    affine from `MRSIGeometry`. Voxel (i, j) is `cell_center(i + col0, j + row0)`.
+  - Two files: the full zero-filled grid and the analysed PRESS-box crop.
+  - `mrsi-recon --nifti-mrs` writes `<scan>_mrsi.nii.gz` and `<scan>_mrsi_box.nii.gz`.
+  - Checked on sim_cortical_8 (`scripts/benchmark/check_nifti_orientation.py`):
+    - voxel FIDs equal the fit's `.RAW` (to the `.RAW`'s own text precision);
+    - the ground-truth ACC fraction sampled through the NIfTI affine correlates
+      r = 0.995 with the pipeline's own ACC percentages (columns flipped 0.76, rows
+      flipped 0.64).
+- Next: a visual check in FSLeyes (fsleyes-plugin-mrs) against the T1, before Osprey.
 
 Osprey-MRSI reads Philips natively; Siemens and GE must be converted to NIfTI-MRS
 first ([wtclarke/spec2nii], BSD-3). spec2nii can't do this for our data: it
