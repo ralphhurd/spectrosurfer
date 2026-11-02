@@ -7,6 +7,59 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-11-02
 
+**Osprey-MRSI benchmark, phase 2: speed, S/N/FWHM definitions, a foreign example**
+(`scripts/benchmark/`; outputs in `~/Desktop/benchmark_speed/`, not in git).
+
+- **Speed** (`speed_benchmark.py`, `osprey_speed.m`; 10 cores each, segmentation included):
+
+  | Study | SpectroSurfer | Osprey-MRSI |
+  |---|---|---|
+  | testcsi53, 81 voxels | 207 s | 296 s |
+  | testcsi35 cortical, 165 voxels | 252 s | 418 s |
+
+  - Segmentation: FastSurfer 169–180 s vs SPM 52–53 s.
+  - Fitting per voxel: LCModel 0.30–0.38 s vs Osprey 1.65–1.88 s.
+  - Osprey runs in `OspreyMRSI.m`'s own stage order (`osprey_pipeline.m`). Its HTML
+    report needs a Java runtime (not installed), so the report isn't timed.
+- **The GE P-file route into Osprey is spec2nii's bare FFT:**
+  - its psd whitelist rejects `PROBE-sL3` (testcsi53);
+  - on testcsi35 the affine gives 180 mm voxels;
+  - the grid is our grid flipped on both in-plane axes and shifted one voxel;
+  - so Osprey's brain mask kept 4 voxels.
+- **S/N and FWHM** (`osprey_qm.m`, `score_snr_fwhm.py`), on the same voxels:
+  - Osprey's NAA S/N is 2–3× LCModel's;
+  - its NAA FWHM is 1.7–2.1× LCModel's and grows with noise;
+  - LCModel's FWHM matches the sims' set linewidth (3.7 / 6.1 Hz).
+- **Sim grids, three Osprey arms** (`score_sim_grids.py`): matched settings make Glx
+  worse on grids (+2.1 per tCr), the reverse of the six-ways result. Not yet explained.
+- **Osprey's Siemens TE 35 example** (`osprey_example_run.m`, `siemens_example_compare.py`):
+  - both fitters use Osprey's PRESS TE 35 basis, which FID-A's `io_writelcmBASIS`
+    converts wrongly (it selects by position and drops PCr, PCh and mI), so it is
+    converted here;
+  - over the 49 voxels of the excited block, tNAA and Glu medians agree;
+  - the r for Glu rises from 0.62 to 0.83 when LCModel fits Osprey's processed spectra;
+  - Osprey fits Gln as 0 in most voxels; GABA and Gln don't agree.
+- **Osprey patch 0003** (`osprey_patches/`): on R2026b, `nii_tool`'s Java ProcessBuilder
+  call breaks the next `addpath`, so SPM crashes with C++ "std::exception vector". It
+  now uses `system()`. Osprey also needs `GUI/SPMpath.mat` to run headless.
+- **NIfTI-MRS export records `Manufacturer`** (`io/nifti_mrs.py`, the recon's
+  `--nifti-mrs`). Osprey picks its coregistration route from it and refused our files
+  without it.
+
+**MRSinMRS checklist per study: `mrsi-mrsinmrs`** (`reporting/mrsinmrs.py`, `docs/mrsinmrs.md`).
+- Writes a Word table of Lin 2021 Table 1, with one column per acquisition type and
+  repeats merged as ranges.
+- Each value is tagged with its source: header / SpectroSurfer / site profile / not recorded.
+- Site-only items come from a YAML site profile (`docs/mrsinmrs/site_template.yaml`,
+  CNI defaults marked CHECK).
+- `imaging/pfile.read_acquisition_info`: field, frequency, system ID, software, coil
+  name, NEX, flip angle and psd. It never reads the exam date, institution or serial.
+- The recon manifest now records TR, FOV, slab, PRESS box and centre, the series
+  description, that header info, and `lcmodel_control` (from the fit's `.CONTROL`).
+- Older fits work through the P-file header and `.CONTROL` fallbacks.
+- New optional extra `report` (python-docx, pyyaml).
+- Checked on testcsi35 (cortical + two subcortical MRSI + 12 SVS) and testcsi53.
+
 **⚠️ NIfTI-MRS convention corrected: our FIDs are stored unconjugated.** The 11-01
 writer and readers conjugated, copying spec2nii's LCModel `raw` converter, so every file
 was frequency-mirrored for other tools (Osprey read our NAA at 7.35 ppm).

@@ -1,0 +1,30 @@
+From 7291c6d9097ec80b5d570f6cf06f603685dbb412 Mon Sep 17 00:00:00 2001
+From: ralphhurd <ralphh@stanford.edu>
+Date: Mon, 2 Nov 2026 14:06:55 -0800
+Subject: [PATCH] R2026b: nii_tool jsystem uses system()
+ (java.lang.ProcessBuilder breaks the next addpath: std::exception 'vector')
+
+---
+ libraries/dicm2nii/nii_tool.m | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/libraries/dicm2nii/nii_tool.m b/libraries/dicm2nii/nii_tool.m
+index 753605a..e939b81 100755
+--- a/libraries/dicm2nii/nii_tool.m
++++ b/libraries/dicm2nii/nii_tool.m
+@@ -1221,7 +1221,11 @@ function deleteFile(fname)
+ % cmd is cell str, no quotation marks needed for file names with space.
+ cmd = cellstr(cmd);
+ try
+-    pb = java.lang.ProcessBuilder(cmd);
++    % R2026b: a java.lang.ProcessBuilder call here leaves MATLAB's path manager
++    % broken -- the next addpath (e.g. spm('defaults')) dies with a C++
++    % std::exception "vector". Use system() instead.
++    error('use system()');
++    pb = java.lang.ProcessBuilder(cmd); %#ok<UNRCH>
+     pb.redirectErrorStream(true); % ErrorStream to InputStream
+     process = pb.start();
+     scanner = java.util.Scanner(process.getInputStream).useDelimiter('\A');
+-- 
+2.54.0 (Apple Git-157)
+

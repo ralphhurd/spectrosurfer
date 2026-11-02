@@ -41,7 +41,8 @@ NO_POSITION = np.diag([10000.0, 10000.0, 10000.0, 1.0])
 
 
 def _hdr_ext(spectrometer_frequency_mhz: float, nucleus: str, echo_time_s, repetition_time_s,
-             original_file, user: dict | None, sequence: str | None = None):
+             original_file, user: dict | None, sequence: str | None = None,
+             manufacturer: str | None = None):
     from nifti_mrs.hdr_ext import Hdr_Ext
 
     from .. import __version__
@@ -52,6 +53,9 @@ def _hdr_ext(spectrometer_frequency_mhz: float, nucleus: str, echo_time_s, repet
         meta.set_standard_def("RepetitionTime", float(repetition_time_s))
     if sequence:
         meta.set_standard_def("SequenceName", str(sequence))
+    if manufacturer:
+        # a standard key; Osprey picks its coregistration route from it
+        meta.set_standard_def("Manufacturer", str(manufacturer))
     meta.set_standard_def("ConversionMethod", f"SpectroSurfer (mrsi_pipeline) {__version__}")
     meta.set_standard_def("ConversionTime", datetime.now().isoformat(sep="T", timespec="milliseconds"))
     if original_file:
@@ -64,7 +68,8 @@ def _hdr_ext(spectrometer_frequency_mhz: float, nucleus: str, echo_time_s, repet
 def svs_image(fid, *, dwell_s: float, spectrometer_frequency_mhz: float, nucleus: str = "1H",
               echo_time_s: float | None = None, repetition_time_s: float | None = None,
               affine=None, dim_tag: str = "DIM_DYN", original_file=None,
-              user: dict | None = None, sequence: str | None = None, nifti_version: int = 2):
+              user: dict | None = None, sequence: str | None = None, manufacturer: str | None = None,
+              nifti_version: int = 2):
     """A ``nifti_mrs.NIFTI_MRS`` image of one voxel.
 
     ``fid``: ``(n,)``, or ``(n_dyn, n)`` for repeated draws/transients (stored along
@@ -85,7 +90,7 @@ def svs_image(fid, *, dwell_s: float, spectrometer_frequency_mhz: float, nucleus
     if not np.all(np.isfinite(data)):
         raise ValueError("fid contains NaN or Inf")
     meta = _hdr_ext(spectrometer_frequency_mhz, nucleus, echo_time_s, repetition_time_s,
-                    original_file, user, sequence)
+                    original_file, user, sequence, manufacturer)
     if fid.ndim == 2:
         meta.set_dim_info(0, dim_tag)
     # no_conj=True stores ``data`` as given: NIfTI-MRS holds our FIDs unchanged.
@@ -162,7 +167,7 @@ def _geometry_record(geometry, col0: int, row0: int, shape) -> dict:
 def mrsi_image(volume, geometry, *, dwell_s: float, spectrometer_frequency_mhz: float,
                nucleus: str = "1H", echo_time_s: float | None = None,
                repetition_time_s: float | None = None, grid=None, original_file=None,
-               user: dict | None = None, nifti_version: int = 2):
+               user: dict | None = None, manufacturer: str | None = None, nifti_version: int = 2):
     """A ``NIFTI_MRS`` image of an MRSI volume.
 
     ``volume``: ``(rows, cols, n)`` as ``ReconResult.volume`` (LCModel convention).
@@ -185,7 +190,7 @@ def mrsi_image(volume, geometry, *, dwell_s: float, spectrometer_frequency_mhz: 
     rec = {"SpectroSurfer_geometry": (_geometry_record(geometry, col0, row0, data.shape),
                                       "P-file MRSI geometry and the voxel <-> recon cell mapping")}
     meta = _hdr_ext(spectrometer_frequency_mhz, nucleus, echo_time_s, repetition_time_s,
-                    original_file, {**rec, **(user or {})}, getattr(geometry, "psd", None))
+                    original_file, {**rec, **(user or {})}, getattr(geometry, "psd", None), manufacturer)
     return gen_nifti_mrs_hdr_ext(data.astype(np.complex128), float(dwell_s), meta,
                                  affine=mrsi_affine(geometry, col0, row0),
                                  nifti_version=nifti_version, no_conj=True)
@@ -202,9 +207,10 @@ def write_mrsi(path, volume, geometry, **kw) -> Path:
 
 
 def write_recon(path, result, *, crop: bool = False, user: dict | None = None,
-                original_file=None) -> Path:
+                original_file=None, manufacturer: str | None = None) -> Path:
     """Write a ``ReconResult``: its volume, geometry, dwell, frequency and TE/TR.
-    ``crop``: only the analysed PRESS-box cells (``physical_grid``)."""
+    ``crop``: only the analysed PRESS-box cells (``physical_grid``). ``manufacturer``:
+    the scanner vendor (``Manufacturer``), e.g. "GE" for a P-file."""
     g = result.geometry
     te = g.te_ms / 1000.0 if np.isfinite(g.te_ms) else None
     tr = g.tr_ms / 1000.0 if np.isfinite(g.tr_ms) else None
@@ -216,7 +222,7 @@ def write_recon(path, result, *, crop: bool = False, user: dict | None = None,
                       spectrometer_frequency_mhz=result.hzppm or result.layout.hzppm,
                       echo_time_s=te, repetition_time_s=tr,
                       grid=result.physical_grid() if crop else None, original_file=original_file,
-                      user={"SpectroSurfer_recon": (recon, "SpectroSurfer recon settings"),
+                      manufacturer=manufacturer, user={"SpectroSurfer_recon": (recon, "SpectroSurfer recon settings"),
                             **(user or {})})
 
 

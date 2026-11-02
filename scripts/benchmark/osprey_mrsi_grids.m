@@ -1,4 +1,4 @@
-function osprey_mrsi_grids(niiFiles, outDir, ospreyRoot, basisFile)
+function osprey_mrsi_grids(niiFiles, outDir, ospreyRoot, basisFile, procFile)
 %OSPREY_MRSI_GRIDS  Osprey-MRSI's native MRSI processing and gLCM fit on our NIfTI-MRS
 %   grids (sim_cortical), per voxel (RH, 2026-11-02; benchmark plan phase 2).
 %
@@ -12,7 +12,9 @@ function osprey_mrsi_grids(niiFiles, outDir, ospreyRoot, basisFile)
 %   indices, 1-based), metabolite, amplitude, relCRLB, plus the raw first point of
 %   each voxel so the indices can be matched to the file.
 %
-%   osprey_mrsi_grids({'.../sim_cortical_8_mrsi_box.nii.gz', ...}, outDir, ospreyRoot[, basisFile])
+%   osprey_mrsi_grids({'.../sim_cortical_8_mrsi_box.nii.gz', ...}, outDir, ospreyRoot[, basisFile[, procFile]])
+%   basisFile: an Osprey BASIS .mat (default: its GE sLASER TE 30); procFile: a metabolite
+%   model-procedure JSON (default: the example's 3Step_Spline_invivo_Reg_Optim_MRSI.json).
 %
 %   Run headless with stdin closed: matlab -batch "..." < /dev/null. With stdin open the
 %   run waited forever inside OspreyLoad (a prompt); closed, it runs: sim_cortical_8,
@@ -25,6 +27,7 @@ end
 if nargin < 4 || isempty(basisFile)
     basisFile = fullfile(ospreyRoot, 'fit', 'basissets', 'mrsi', 'BASIS_GE_UnEdited_sLASER_GABA30_noMM.mat');
 end
+if nargin < 5, procFile = ''; end
 if ischar(niiFiles), niiFiles = {niiFiles}; end
 if ~exist(outDir, 'dir'), mkdir(outDir); end
 for f = 1:numel(niiFiles)
@@ -33,7 +36,7 @@ for f = 1:numel(niiFiles)
     jobDir = fullfile(outDir, stem);
     if ~exist(jobDir, 'dir'), mkdir(jobDir); end
     jobFile = fullfile(jobDir, ['job_' stem '.m']);
-    write_job(jobFile, nii, jobDir, basisFile);
+    write_job(jobFile, nii, jobDir, basisFile, procFile);
     t0 = tic;
     MRSCont = OspreyJob(jobFile, 0, '11');
     MRSCont = OspreyLoad(MRSCont);
@@ -63,14 +66,18 @@ for f = 1:numel(niiFiles)
 end
 end
 
-function write_job(jobFile, nii, outDir, basisFile)
+function write_job(jobFile, nii, outDir, basisFile, procFile)
 ex = fileread(which(fullfile('exampledata', 'mrsi', 'GE', 'TE_30', 'jobMRSI_TE_30_P_NII.m')));
 % keep the example's processing/model options; replace data, anatomy, mask and output
 cut = strfind(ex, '%%% 3. SPECIFY MRS DATA AND STRUCTURAL IMAGING FILES');
 body = ex(1:cut - 1);
 body = strrep(body, "opts.MRSI.LCM.BasisSetFile = {which('/fit/basissets/mrsi/BASIS_GE_UnEdited_sLASER_GABA30_noMM.mat')};", ...
               sprintf("opts.MRSI.LCM.BasisSetFile = {'%s'};", basisFile));
-body = strrep(body, 'opts.MRSI.LCM.parallelComputing = 1;', 'opts.MRSI.LCM.parallelComputing = 1;');
+if ~isempty(procFile)
+    body = strrep(body, "opts.MRSI.LCM.ModelProcedureFileMetabolites = which('/model-procedures/mrsi/3Step_Spline_invivo_Reg_Optim_MRSI.json');", ...
+                  sprintf("opts.MRSI.LCM.ModelProcedureFileMetabolites = '%s';", procFile));
+    assert(contains(body, procFile), 'procedure line not found in the example job');
+end
 tail = sprintf(['dataScenario = ''invivo'';\nfiles = {''%s''};\nfiles_ref = {};\nfiles_w = {};\n', ...
                 'files_nii = {};\nfile_stat = '''';\noutputFolder = ''%s'';\n'], nii, outDir);
 fid = fopen(jobFile, 'w'); fprintf(fid, '%s', body); fprintf(fid, '%s', tail); fclose(fid);

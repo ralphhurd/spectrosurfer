@@ -181,3 +181,15 @@ def test_mrsi_crop_to_grid(tmp_path):
     np.testing.assert_allclose(back[0, 0], vol[11, 12], atol=1e-12)
     np.testing.assert_allclose((aff @ [0, 0, 0, 1])[:3], g.cell_center(12, 11), atol=1e-4)
     assert info["geometry"]["first_cell_col_row"] == [12, 11]
+
+
+def test_manufacturer_recorded(tmp_path):
+    """Osprey picks its coregistration route from Manufacturer; absent, it refuses ("NIFTI")."""
+    g, vol = _oblique_geometry(), _volume()
+    p = nm.write_mrsi(tmp_path / "grid", vol, g, dwell_s=DWELL, spectrometer_frequency_mhz=CF, manufacturer="GE")
+    assert nm.read_mrsi(p)[2]["hdr_ext"]["Manufacturer"] == "GE"
+    q = nm.write_svs(tmp_path / "v", np.ones(64, complex), dwell_s=DWELL, spectrometer_frequency_mhz=CF)
+    assert "Manufacturer" not in nm.read_svs(q)[1]["hdr_ext"]
+    from nifti_mrs.nifti_mrs import NIFTI_MRS
+    from nifti_mrs.validator import validate_nifti_mrs
+    validate_nifti_mrs(NIFTI_MRS(str(p)))
