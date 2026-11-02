@@ -5,6 +5,28 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-11-02
+
+**NIfTI-MRS import, MRSI grids (`recon/nifti_grid.py`).** `read_mrsi_geometry`,
+`read_layout` and `reconstruct` accept a `.nii` / `.nii.gz` grid. So
+`mrsi-recon --pfile grid.nii.gz` runs the whole chain (per-voxel fits, regional fits
+from region files, quality gate, manifest), and `mrsi-segment --pfile grid.nii.gz`
+projects a segmentation onto it.
+- **Our own exports** (they carry `SpectroSurfer_geometry`) round-trip the geometry
+  exactly: PRESS box, zero-fill, acquired matrix and cell numbering. A PRESS-box crop
+  goes back at its cells, and no further processing is applied.
+  - Check: sim_cortical_8 from its exported box gives the original region files
+    byte-identical, and the original regional fits (252 rows: %SD, S/N, FWHM,
+    voxel counts and tissue fractions identical; 4 ratios differ by 0.001, the
+    original fits' `.RAW` text precision).
+- **Foreign grids:** geometry from the affine (verified against the cell centres).
+  - The acquired matrix is taken as the grid (zero-fill factor 1, said in a note).
+  - The analysed region is the largest centred odd block, since there is no PRESS
+    box.
+  - Our post-zero-fill ECC is applied when the recon asks for it.
+- **Limits:** 2D single-slice grids; coil-combined only (`DIM_COIL` refused); `DIM_DYN`
+  averaged; `--exclude-coils` refused.
+
 ## Unreleased — 2026-11-01
 
 **NIfTI-MRS, single voxel (`mrsi_pipeline.io.nifti_mrs`).** This is the first step

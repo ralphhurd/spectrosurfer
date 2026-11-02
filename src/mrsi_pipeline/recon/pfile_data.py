@@ -103,6 +103,9 @@ def read_layout(path: str | Path) -> PfileLayout:
     downstream would be built from the wrong bytes.
     """
     path = Path(path)
+    if str(path).endswith((".nii", ".nii.gz")):
+        from .nifti_grid import layout_from_nifti      # a NIfTI-MRS grid
+        return layout_from_nifti(path)
     hdr = _read_header(path)
 
     offset = int(_first_present(hdr, "rhr_rdb_hdr_off_data", "rdb_hdr_off_data"))

@@ -330,6 +330,12 @@ def reconstruct(
     on channels 13-20, not on the channels that see the PRESS box).
     """
     pfile = Path(pfile)
+    if pfile.name.endswith((".nii", ".nii.gz")):
+        # An already-reconstructed NIfTI-MRS grid (recon/nifti_grid.py).
+        if exclude_coils:
+            raise ValueError("exclude_coils needs per-channel data; a NIfTI-MRS grid is combined")
+        from .nifti_grid import reconstruct_nifti_grid
+        return reconstruct_nifti_grid(pfile, zerofill=zerofill, **kwargs)
     layout = read_layout(pfile)
     # The geometry carries the grid size, so the volume and every sub-voxel
     # position derived from ``geometry`` agree (None = DEFAULT_ZEROFILL).

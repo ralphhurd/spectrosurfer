@@ -210,6 +210,10 @@ def read_mrsi_geometry(pfile_path: str | Path, zerofill: int | None = None) -> M
     working on an existing fit take it from that fit's manifest
     (:func:`mrsi_pipeline.io.sources.manifest_zerofill`).
     """
+    if str(pfile_path).endswith((".nii", ".nii.gz")):
+        # A NIfTI-MRS MRSI grid (our export or a foreign one): recon/nifti_grid.py.
+        from ..recon.nifti_grid import geometry_from_nifti
+        return geometry_from_nifti(pfile_path, zerofill)
     hdr = _read_header(pfile_path)
     matrix = (int(_f(hdr, "rhr_xcsi")), int(_f(hdr, "rhr_ycsi")))
     size = check_zerofill(DEFAULT_ZEROFILL if zerofill is None else zerofill, matrix)

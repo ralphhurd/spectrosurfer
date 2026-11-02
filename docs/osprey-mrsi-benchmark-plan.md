@@ -93,8 +93,17 @@ docs/svs.md, "NIfTI-MRS single voxels"). RH's choices:
 - a water reference when given, for ECC and mM;
 - a basis that must match (sLASER TE 30 or `--basis`).
 
-Next: MRSI grids, i.e. a grid → `ReconResult`-like volume + geometry from the affine,
-then the regional and per-voxel fitting path.
+**MRSI grids, built 2026-11-02** (`recon/nifti_grid.py`):
+- `mrsi-recon --pfile grid.nii.gz` and `mrsi-segment --pfile grid.nii.gz` take a
+  NIfTI-MRS grid.
+- Our exports round-trip exactly (region files and regional fits identical on
+  sim_cortical_8). Foreign grids get geometry from the affine.
+- Remaining:
+  - an option for the acquired matrix and PRESS box of foreign grids (Osprey's example
+    data);
+  - 3D and coil-resolved grids;
+  - a T1 given as NIfTI for segmentation (segmentation still finds the T1 as DICOM in
+    the study folder).
 
 Reading NIfTI-MRS would let SpectroSurfer fit data from other vendors (spec2nii
 from Siemens twix/DICOM, Philips) and Osprey's example MRSI data, and makes the
