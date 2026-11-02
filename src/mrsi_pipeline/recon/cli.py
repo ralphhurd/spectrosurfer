@@ -567,9 +567,10 @@ def main(argv: list[str] | None = None,
           f"{time.time() - started:.0f}s", file=sys.stderr)
     if getattr(args, "nifti_mrs", False):
         from ..io.nifti_mrs import write_recon
+        manufacturer = (_acquisition_info(pfile) or {}).get("manufacturer")
         for crop, tag in ((False, "mrsi"), (True, "mrsi_box")):
             path = write_recon(out_root / f"{scan_id}_{tag}.nii.gz", result, crop=crop,
-                               original_file=pfile.name)
+                               original_file=pfile.name, manufacturer=manufacturer)
             print(f"wrote {path}", file=sys.stderr)
         if getattr(args, "nifti_only", False):
             return 0
@@ -1298,6 +1299,25 @@ def _report_lipid_gate(result, settings, args) -> None:
               f"higher limit flags fewer and reaches more.", file=sys.stderr)
 
 
+def _acquisition_info(pfile) -> dict | None:
+    try:
+        from ..imaging.pfile import read_acquisition_info
+        return read_acquisition_info(pfile)
+    except Exception:                      # reporting only; never fail a fit over it
+        return None
+
+
+def _control_record(manifest_path: Path) -> dict | None:
+    """Key LCModel settings, read back from one written sub-voxel .CONTROL."""
+    from ..reporting.mrsinmrs import read_control
+    scan = manifest_path.name[: -len("_recon_manifest.json")]
+    ctl = next(iter(sorted((manifest_path.parent / f"{scan}_fits").glob("*.CONTROL"))), None)
+    try:
+        return read_control(ctl) if ctl else None
+    except Exception:
+        return None
+
+
 def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path,
                     fits=None, failures=None) -> Path:
     from ..lcmodel.control import basis_hzpppm
@@ -1367,7 +1387,19 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
             "center_frequency_mhz": round(result.hzppm, 6),
             "basis_center_frequency_mhz": round(
                 basis_hzpppm(args.basis or _default_basis()), 6),
+            # For reporting (mrsi-mrsinmrs): what the header says about the
+            # scanner and protocol, and the prescription.
+            "tr_ms": result.geometry.tr_ms if result.geometry.tr_ms == result.geometry.tr_ms else None,
+            "series_desc": result.geometry.series_desc,
+            "psd": result.geometry.psd,
+            "fov_mm": [float(f) for f in result.geometry.fov],
+            "slice_thickness_mm": float(result.geometry.slice_thickness),
+            "press_size_mm": [float(v) for v in result.geometry.press_size],
+            "press_center_ras": [round(float(v), 3) for v in result.geometry.press_center],
+            "info": _acquisition_info(pfile),
         },
+        # The LCModel control every fit used (one sub-voxel's .CONTROL is the template).
+        "lcmodel_control": _control_record(path),
         "recon": {
             "spatial": result.spatial,
             "overdiscrete": (dict(result.overdiscrete,

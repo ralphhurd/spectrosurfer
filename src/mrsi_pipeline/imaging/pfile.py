@@ -76,6 +76,40 @@ def _text_or_empty(hdr, name: str) -> str:
         return ""
 
 
+def read_acquisition_info(pfile_path: str | Path) -> dict:
+    """Scanner and protocol facts for reporting (MRSinMRS; reporting/mrsinmrs.py).
+
+    Field strength and frequency, system ID, software, receive coil, NEX / averages,
+    flip angle, sequence and series description, from the header fields spec2nii's
+    ``GE/ge_pfile.py`` maps to NIfTI-MRS. Exam date, institution and serial number
+    are deliberately not read: identifying, and not needed for the checklist. A
+    NIfTI-MRS grid answers from its header extension instead.
+    """
+    if str(pfile_path).endswith((".nii", ".nii.gz")):
+        from ..io.nifti_mrs import NiftiMRS
+        n = NiftiMRS(pfile_path)
+        g = n._get
+        cf = n.spectrometer_frequency_mhz
+        return {"manufacturer": g("Manufacturer"), "field_t": round(cf / 42.577, 2), "frequency_mhz": cf,
+                "system_id": g("ManufacturersModelName"), "software": g("SoftwareVersions"),
+                "receive_coil": g("RxCoil"), "nex": None, "averages": None,
+                "flip_angle_deg": g("ExcitationFlipAngle"), "psd": n.sequence,
+                "series_desc": g("SeriesDescription", "ProtocolName")}
+    hdr = _read_header(pfile_path)
+    gauss = float(getattr(hdr, "rhe_magstrength", 0) or 0)
+    freq = float(getattr(hdr, "rhr_rh_ps_mps_freq", 0) or 0) * 1e-7
+    num = lambda name: (float(getattr(hdr, name)) if hasattr(hdr, name) else None)  # noqa: E731
+    return {"manufacturer": "GE", "field_t": round(gauss / 10000.0, 3) if gauss else None,
+            "frequency_mhz": round(freq, 6) if freq else None,
+            "system_id": _text_or_empty(hdr, "rhe_ex_sysid") or None,
+            "software": _text_or_empty(hdr, "rhe_ex_verscre") or None,
+            "receive_coil": _text_or_empty(hdr, "rhi_cname") or None,
+            "nex": num("rhi_nex"), "averages": num("rhr_rh_navs"),
+            "flip_angle_deg": num("rhi_mr_flip"),
+            "psd": _text_or_empty(hdr, "rhi_psdname") or None,
+            "series_desc": _text_or_empty(hdr, "rhs_se_desc") or None}
+
+
 @dataclass
 class MRSIGeometry:
     """MRSI prescription geometry in patient RAS+ (mm)."""

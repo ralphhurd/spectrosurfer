@@ -1,0 +1,35 @@
+# SpectroSurfer MRSinMRS site profile (mrsi-mrsinmrs). Items no data file records.
+# Edit once per site; per-study overrides: <out-root>/<study>_mrsinmrs_site.yaml.
+# Values marked CHECK are CNI defaults to confirm. Remove a key to report "not recorded".
+site: Stanford CNI                                   # CHECK
+manufacturer_model: GE SIGNA (CHECK model name)      # CHECK: the header gives only the system ID
+rf_coils: >-
+  1H transmit: body coil; receive: Nova Medical 32-channel head array (CHECK)
+additional_hardware: N/A                              # e.g. dielectric pads, shim insert
+shimming: >-
+  CHECK: vendor automatic shim (GE auto-prescan, 2nd order) / HOS; reference: water
+motion_correction: none (no prospective motion or frequency correction)   # CHECK
+mrsi_sampling: full Cartesian phase encoding, no acceleration             # CHECK
+basis_set: >-
+  measured 37 C sLASER TE 30 ms metabolite spectra (single-metabolite phantoms) except a
+  few singlet-only spectra; macromolecules and lipids: LCModel's simulated defaults
+# Sequence citation and water suppression per protocol, matched on the series
+# description (shell-style patterns). Every matching entry contributes; for each key
+# the first matching entry wins, so put specific patterns first.
+protocols:
+  - match: "*CHESS*"
+    sequence: >-
+      semi-LASER (sLASER), GE research sequence slaser_cni (Oz & Tkac, MRM 2011;65:901) (CHECK)
+    water_suppression: >-
+      CHESS (CHECK number of pulses, bandwidth); outer-volume suppression bands (CHECK)
+  - match: "*VAPOR*"
+    sequence: >-
+      semi-LASER (sLASER), slaser_cni (Oz & Tkac, MRM 2011;65:901) (CHECK)
+    water_suppression: >-
+      VAPOR (CHECK CSF-nulled variant, parameters)
+  - match: "*sLASER*"
+    sequence: >-
+      semi-LASER (sLASER) (CHECK psd and citation)
+  - match: "*"
+    sequence: CHECK
+    water_suppression: CHECK
