@@ -98,9 +98,10 @@ docs/svs.md, "NIfTI-MRS single voxels"). RH's choices:
   NIfTI-MRS grid.
 - Our exports round-trip exactly (region files and regional fits identical on
   sim_cortical_8). Foreign grids get geometry from the affine.
+- **Foreign-grid geometry, built 2026-11-02:** `mrsi-nifti-geometry` writes the acquired
+  matrix and PRESS box to a `<stem>.geometry.json` sidecar. Verified exact on a
+  stripped copy of sim_cortical_8.
 - Remaining:
-  - an option for the acquired matrix and PRESS box of foreign grids (Osprey's example
-    data);
   - 3D and coil-resolved grids;
   - a T1 given as NIfTI for segmentation (segmentation still finds the T1 as DICOM in
     the study folder).

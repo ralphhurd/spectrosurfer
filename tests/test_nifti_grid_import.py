@@ -69,8 +69,7 @@ def _foreign(tmp_path, nx=12, ny=10, n=128, dyn=0, coil=0, nz=1):
 def test_foreign_grid_geometry_follows_the_affine(tmp_path):
     p, data, a = _foreign(tmp_path)
     g = read_mrsi_geometry(p)
-    assert g.zerofill == 12 and g.matrix == (12, 10) and g.interp_factor == pytest.approx(
-        np.sqrt((12 / 12) * (12 / 10)))
+    assert g.zerofill == 12 and g.matrix == (12, 10) and g.interp_factor == pytest.approx(1.0)
     for col, row in ((0, 0), (6, 6), (11, 9), (3, 7)):
         np.testing.assert_allclose(g.cell_center(col, row), (a @ [col, row, 0, 1])[:3], atol=1e-9)
     assert g.slice_thickness == pytest.approx(12.0)
@@ -105,3 +104,66 @@ def test_exclude_coils_refused(tmp_path):
     p, _, _ = _foreign(tmp_path)
     with pytest.raises(ValueError, match="combined"):
         reconstruct(p, exclude_coils=[1])
+
+
+def test_sidecar_acquired_matrix_sets_the_zero_fill_factor(tmp_path):
+    p, _, _ = _foreign(tmp_path, nx=12, ny=12)
+    ng.write_sidecar(p, acquired_matrix=(6, 6))
+    g = read_mrsi_geometry(p)
+    assert g.matrix == (6, 6) and g.interp_factor == pytest.approx(2.0)
+    (tmp_path / "b").mkdir()
+    p2, _, _ = _foreign(tmp_path / "b", nx=12, ny=10)
+    ng.write_sidecar(p2, acquired_matrix=(6, 5))
+    assert read_mrsi_geometry(p2).interp_factor == pytest.approx(2.0)     # per axis: 12/6, 10/5
+    with pytest.raises(ValueError, match="within"):
+        ng.write_sidecar(p2, acquired_matrix=(20, 5))
+
+
+def test_sidecar_press_cells_select_an_off_centre_block(tmp_path):
+    p, _, a = _foreign(tmp_path, nx=12, ny=10)
+    ng.write_sidecar(p, press_cells=(1, 5, 2, 6))            # 5 x 5 cells, off centre
+    g = read_mrsi_geometry(p)
+    cells = g.analyzed_indices()
+    assert sorted({c for c, _ in cells}) == [1, 2, 3, 4, 5]
+    assert sorted({r for _, r in cells}) == [2, 3, 4, 5, 6]
+    assert g.analysis_center == (3, 4)
+    np.testing.assert_allclose(g.press_center, (a @ [3, 4, 0, 1])[:3])
+    pg = reconstruct(p).physical_grid()
+    assert (pg.col_min, pg.col_max, pg.row_min, pg.row_max) == (1, 5, 2, 6)
+
+
+def test_sidecar_press_size_and_centre_and_refusals(tmp_path):
+    p, _, a = _foreign(tmp_path, nx=12, ny=12)
+    centre = (a @ [8, 3, 0, 1])[:3]
+    ng.write_sidecar(p, press_size_mm=(15.0, 18.0, 12.0), press_center_ras=centre)   # 6 mm / 5 mm voxels
+    g = read_mrsi_geometry(p)
+    assert g.analysis_center == (8, 3) and g.analyzed_shape() == (3, 3)
+    ng.write_sidecar(p, press_size_mm=(60.0, 50.0, 12.0))                            # 11 x 11 about (8, 3)
+    with pytest.raises(ValueError, match="runs off"):
+        read_mrsi_geometry(p)
+    ng.write_sidecar(p, press_size_mm=(15.0, 18.0, 12.0), press_center_ras=(a @ [30, 3, 0, 1])[:3])
+    with pytest.raises(ValueError, match="outside the grid"):
+        read_mrsi_geometry(p)
+
+
+def test_sidecar_refused_for_our_exports(tmp_path):
+    g, vol = _oblique_geometry(), _volume()
+    p = nm.write_mrsi(tmp_path / "ours", vol, g, dwell_s=DWELL, spectrometer_frequency_mhz=CF)
+    with pytest.raises(ValueError, match="its geometry is in the file"):
+        ng.write_sidecar(p, acquired_matrix=(8, 8))
+
+
+def test_pfile_geometry_keeps_the_grid_centre():
+    g = _oblique_geometry()
+    assert g.box_cell is None and g.analysis_center == (16, 16)
+    cells = g.analyzed_indices()
+    assert min(c for c, _ in cells) + max(c for c, _ in cells) == 32
+
+
+def test_cli_writes_and_reports(tmp_path, capsys):
+    from mrsi_pipeline.cli.nifti_geometry import main
+    p, _, _ = _foreign(tmp_path, nx=12, ny=12)
+    assert main([str(p), "--acquired-matrix", "6", "6", "--press-cells", "2", "8", "3", "9"]) == 0
+    out = capsys.readouterr().out
+    assert "zero-fill factor 2.000" in out and "analysed 7 x 7 cells: columns 2-8, rows 3-9" in out
+    assert ng.sidecar_path(p).is_file()

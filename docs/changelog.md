@@ -27,6 +27,26 @@ projects a segmentation onto it.
 - **Limits:** 2D single-slice grids; coil-combined only (`DIM_COIL` refused); `DIM_DYN`
   averaged; `--exclude-coils` refused.
 
+**Acquired matrix and PRESS box for foreign grids (`mrsi-nifti-geometry`).** NIfTI-MRS
+carries neither, so they go into a sidecar, `<stem>.geometry.json`, beside the grid.
+Every tool reads it, and the NIfTI file itself is not modified.
+- `--acquired-matrix NX NY` sets the zero-fill factor, and with it `N_independent`.
+  The factor is now per axis (`MRSIGeometry.grid_shape`) for non-square grids.
+- The PRESS box is given either as `--press-cells COL0 COL1 ROW0 ROW1` (the file's
+  voxel indices) or as `--press-size` + `--press-center` (mm, RAS).
+  - An off-centre box is analysed about its own cell: `MRSIGeometry.box_cell` /
+    `analysis_center`, used by `analyzed_indices`, `ReconResult.physical_grid` and
+    `mrsi-region`. P-file geometries are unchanged (`box_cell` None = the grid
+    centre).
+  - A block that would run off the data, or a centre outside the grid, is refused.
+- Without a sidecar, a non-square foreign grid's default block is centred on the
+  data's own centre cell.
+- **Check:** sim_cortical_8's full 32×32 export, stripped of its SpectroSurfer record
+  (same data and affine), was given `--acquired-matrix 16 16 --press-cells 9 23 11 21`.
+  It reproduces the original analysis exactly: the same 15×11 cells, five region
+  files byte-identical, 252 regional fits identical (4 ratios ±0.001), and the same
+  N_independent.
+
 ## Unreleased — 2026-11-01
 
 **NIfTI-MRS, single voxel (`mrsi_pipeline.io.nifti_mrs`).** This is the first step

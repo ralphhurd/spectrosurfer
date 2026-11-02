@@ -71,6 +71,7 @@ mrsi-residual-water = "mrsi_pipeline.residual_water:main"
 mrsi-megre = "mrsi_pipeline.imaging.megre_cli:main"
 mrsi-web = "mrsi_pipeline.web.cli:main"
 mrsi-refresh = "mrsi_pipeline.refresh:main"
+mrsi-nifti-geometry = "mrsi_pipeline.cli.nifti_geometry:main"
 
 [tool.hatch.version]
 path = "src/mrsi_pipeline/__init__.py"

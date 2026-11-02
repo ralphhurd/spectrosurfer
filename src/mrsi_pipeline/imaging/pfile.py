@@ -101,6 +101,13 @@ class MRSIGeometry:
     #: What the header's ``rhr_rh_user4`` says, for the record only. ``None``
     #: for geometries not read from a P-file.
     header_zerofill: int | None = None
+    #: The cell ``(col, row)`` the analysed block is centred on, when that is not
+    #: the grid centre: a foreign NIfTI-MRS grid whose PRESS box is off centre
+    #: (recon/nifti_grid.py). ``None`` (every P-file) means ``center_index``.
+    box_cell: tuple[int, int] | None = None
+    #: The data's own ``(cols, rows)`` when it is not the square ``zerofill`` grid (a
+    #: non-square foreign NIfTI-MRS grid, padded to square). ``None`` = square.
+    grid_shape: tuple[int, int] | None = None
 
     # --- derived geometry ------------------------------------------------
 
@@ -120,7 +127,8 @@ class MRSIGeometry:
         32/14 ≈ 2.286).
         """
         nx, ny = self.matrix
-        return math.sqrt((self.zerofill / nx) * (self.zerofill / ny))
+        gx, gy = self.grid_shape or (self.zerofill, self.zerofill)
+        return math.sqrt((gx / nx) * (gy / ny))
 
     @property
     def center_index(self) -> int:
@@ -131,6 +139,14 @@ class MRSIGeometry:
         DC/isocenter convention.
         """
         return self.zerofill // 2
+
+    @property
+    def analysis_center(self) -> tuple[int, int]:
+        """The ``(col, row)`` cell the analysed block is centred on: the grid centre
+        for every P-file, the PRESS box's cell for an off-centre foreign grid."""
+        if self.box_cell is not None:
+            return int(self.box_cell[0]), int(self.box_cell[1])
+        return self.center_index, self.center_index
 
     def cell_center(self, ix: int, iy: int) -> np.ndarray:
         """RAS center of recon grid cell ``(ix, iy)``, 1-based, centered on cell (16,16)."""
@@ -175,9 +191,9 @@ class MRSIGeometry:
             n_cols, n_rows = self.analyzed_shape()
         if n_rows is None:
             n_rows = n_cols
-        ci = self.center_index
-        xs = range(ci - n_cols // 2, ci - n_cols // 2 + n_cols)
-        ys = range(ci - n_rows // 2, ci - n_rows // 2 + n_rows)
+        cx, cy = self.analysis_center
+        xs = range(cx - n_cols // 2, cx - n_cols // 2 + n_cols)
+        ys = range(cy - n_rows // 2, cy - n_rows // 2 + n_rows)
         return [(ix, iy) for iy in ys for ix in xs]
 
     def press_corners_3d(self) -> np.ndarray:

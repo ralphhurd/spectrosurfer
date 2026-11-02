@@ -23,6 +23,18 @@ regional fits and manifest.
   * Our post-zero-fill ECC is applied when the caller passes one, as for our own
     recon ("our own processing", RH 2026-11-01).
 
+**Foreign-grid geometry sidecar** (``<stem>.geometry.json`` beside the file, written by
+``mrsi-nifti-geometry``; the input file is never modified). It gives what NIfTI-MRS
+does not carry:
+
+* ``acquired_matrix``: the k-space matrix before zero-filling. It sets the
+  interpolation factor, and with it ``N_independent``.
+* the PRESS box: ``press_size_mm`` (row, col, normal) and ``press_center_ras``.
+
+The analysed block is the odd-sized block of that size centred on the box's cell
+(``MRSIGeometry.box_cell``). Every tool reads the sidecar, so recon, segmentation and
+figures agree.
+
 **Limits:** 2D only (one slice). Coil-combined only: a ``DIM_COIL`` grid is refused.
 ``DIM_DYN`` repeats are averaged.
 """
@@ -54,6 +66,61 @@ def _load(path):
 def _record(n) -> dict | None:
     g = n.hdr.get("SpectroSurfer_geometry")
     return {k: v for k, v in g.items() if k != "Description"} if isinstance(g, dict) else None
+
+
+SIDECAR_SUFFIX = ".geometry.json"
+
+
+def sidecar_path(path) -> Path:
+    path = Path(path)
+    name = path.name
+    for ext in (".nii.gz", ".nii"):
+        if name.endswith(ext):
+            name = name[: -len(ext)]
+            break
+    return path.with_name(name + SIDECAR_SUFFIX)
+
+
+def read_sidecar(path) -> dict | None:
+    import json
+    p = sidecar_path(path)
+    return json.loads(p.read_text()) if p.is_file() else None
+
+
+def write_sidecar(path, *, acquired_matrix=None, press_size_mm=None, press_center_ras=None,
+                  press_cells=None) -> Path:
+    """Write (or update) the geometry sidecar of a foreign NIfTI-MRS grid.
+
+    ``press_cells``: ``(col_min, col_max, row_min, row_max)`` in the file's own voxel
+    indices, converted to a box centre and size (instead of ``press_size_mm`` /
+    ``press_center_ras``).
+    """
+    import json
+    n = _load(path)
+    if _record(n) is not None:
+        raise ValueError(f"{Path(path).name} is a SpectroSurfer export; its geometry is in the file")
+    nx, ny, _ = n.spatial_shape
+    rec = read_sidecar(path) or {}
+    if acquired_matrix is not None:
+        mx, my = (int(v) for v in acquired_matrix)
+        if not (1 <= mx <= nx and 1 <= my <= ny):
+            raise ValueError(f"acquired matrix {mx}x{my} must be within the {nx}x{ny} grid")
+        rec["acquired_matrix"] = [mx, my]
+    a = n.affine
+    if press_cells is not None:
+        c0, c1, r0, r1 = (int(v) for v in press_cells)
+        if not (0 <= c0 <= c1 < nx and 0 <= r0 <= r1 < ny):
+            raise ValueError(f"PRESS cells {press_cells} outside the {nx}x{ny} grid")
+        vx, vy, vz = (float(np.linalg.norm(a[:3, k])) for k in range(3))
+        rec["press_center_ras"] = [float(x) for x in (a @ [(c0 + c1) / 2, (r0 + r1) / 2, 0, 1])[:3]]
+        rec["press_size_mm"] = [(c1 - c0 + 1) * vx, (r1 - r0 + 1) * vy, vz]
+    if press_size_mm is not None:
+        rec["press_size_mm"] = [float(v) for v in press_size_mm]
+    if press_center_ras is not None:
+        rec["press_center_ras"] = [float(v) for v in press_center_ras]
+    out = sidecar_path(path)
+    out.write_text(json.dumps(rec, indent=1))
+    return out
 
 
 def _te_tr_ms(n):
@@ -90,14 +157,35 @@ def geometry_from_nifti(path, zerofill: int | None = None) -> MRSIGeometry:
     row, col, normal = (a[:3, k] / np.linalg.norm(a[:3, k]) for k in range(3))
     ci = zf // 2
     center = (a @ [ci, ci, 0, 1])[:3]
-    # PRESS box unknown: the whole grid, so analyzed_shape() keeps the largest odd block.
-    press = np.array([nx * vx, ny * vy, vz])
-    press_center = (a @ [(nx - 1) / 2, (ny - 1) / 2, 0, 1])[:3]
-    return MRSIGeometry(
+    side = read_sidecar(path) or {}
+    matrix = tuple(int(m) for m in side.get("acquired_matrix", (nx, ny)))
+    # PRESS box: the sidecar's, else the whole grid (analyzed_shape keeps the largest
+    # odd block about the grid centre).
+    press = np.asarray(side.get("press_size_mm", [nx * vx, ny * vy, vz]), float)
+    press_center = np.asarray(side.get("press_center_ras",
+                                       (a @ [(nx - 1) / 2, (ny - 1) / 2, 0, 1])[:3]), float)
+    # Without a stated centre the block sits about the data's own centre cell, which for a
+    # non-square grid is not the padded square's centre.
+    box_cell = None if nx == ny else (nx // 2, ny // 2)
+    if "press_center_ras" in side:
+        ij = np.linalg.solve(a, np.r_[press_center, 1.0])[:2]
+        box_cell = (int(np.rint(ij[0])), int(np.rint(ij[1])))
+        if not (0 <= box_cell[0] < nx and 0 <= box_cell[1] < ny):
+            raise ValueError(f"{sidecar_path(path).name}: PRESS centre falls outside the grid "
+                             f"(cell {box_cell})")
+    geom = MRSIGeometry(
         center=center, row_dir=row, col_dir=col, normal=normal, fov=(vx * zf, vy * zf),
-        slice_thickness=vz, matrix=(nx, ny), zerofill=zf, press_center=press_center,
+        slice_thickness=vz, matrix=matrix, zerofill=zf, press_center=press_center,
         press_size=press, psd=psd, revision=0.0, te_ms=te, tr_ms=tr,
-        series_desc=str(n._get("SeriesDescription", "ProtocolName", default="") or ""))
+        series_desc=str(n._get("SeriesDescription", "ProtocolName", default="") or ""),
+        box_cell=box_cell, grid_shape=None if nx == ny else (nx, ny))
+    # The analysed block must lie on the grid's data (cells beyond nx / ny are padding).
+    cells = geom.analyzed_indices()
+    if any(not (0 <= c < nx and 0 <= r < ny) for c, r in cells):
+        raise ValueError(f"{Path(path).name}: the analysed block ({geom.analyzed_shape()} cells "
+                         f"about {geom.analysis_center}) runs off the {nx}x{ny} grid; give a "
+                         f"smaller PRESS box (mrsi-nifti-geometry)")
+    return geom
 
 
 def layout_from_nifti(path):
@@ -150,9 +238,20 @@ def reconstruct_nifti_grid(path, *, zerofill: int | None = None, ecc_zf=None, **
               f"recon options do not apply", file=sys.stderr)
         ecc_zf = None
     if rec is None:
-        print(f"# {path.name}: foreign {grid.shape[1]}x{grid.shape[0]} grid; acquired matrix not "
-              f"in NIfTI-MRS, so taken as the grid (zero-fill factor 1); no PRESS box, so the "
-              f"analysed region is the largest centred odd block", file=sys.stderr)
+        side = read_sidecar(path) or {}
+        mx, my = geom.matrix
+        how_m = (f"acquired {mx}x{my} (sidecar), zero-fill factor {geom.interp_factor:.2f}"
+                 if "acquired_matrix" in side else
+                 "acquired matrix not in NIfTI-MRS, so taken as the grid (zero-fill factor 1; "
+                 "set it with mrsi-nifti-geometry --acquired-matrix)")
+        how_b = (f"PRESS box from the sidecar, analysed {geom.analyzed_shape()} cells about "
+                 f"{geom.analysis_center}" if "press_size_mm" in side or "press_center_ras" in side
+                 else "no PRESS box, so the analysed region is the largest centred odd block")
+        print(f"# {path.name}: foreign {grid.shape[1]}x{grid.shape[0]} grid; {how_m}; {how_b}",
+              file=sys.stderr)
+    elif sidecar_path(path).is_file():
+        print(f"# {sidecar_path(path).name} ignored: {path.name} carries its own geometry",
+              file=sys.stderr)
     layout = PfileLayout(offset=0, n_coils=1, frames_per_coil=1, points=int(grid.shape[2]),
                          matrix=tuple(int(m) for m in geom.matrix), spectral_width=sw,
                          hzppm=n.spectrometer_frequency_mhz)

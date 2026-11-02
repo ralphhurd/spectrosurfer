@@ -79,10 +79,10 @@ class ReconResult:
         **This is not the CSV labelling** — see :meth:`label_grid`.
         """
         n_cols, n_rows = self.geometry.analyzed_shape()
-        ci = self.geometry.center_index
+        cx, cy = self.geometry.analysis_center
         return GridSpec(
-            col_min=ci - n_cols // 2, col_max=ci + n_cols // 2,
-            row_min=ci - n_rows // 2, row_max=ci + n_rows // 2,
+            col_min=cx - n_cols // 2, col_max=cx + n_cols // 2,
+            row_min=cy - n_rows // 2, row_max=cy + n_rows // 2,
         )
 
     def label_grid(self, center: int | None = None) -> GridSpec:

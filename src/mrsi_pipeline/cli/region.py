@@ -79,10 +79,10 @@ def _grid_for(data_dir: Path, scan_id: str):
 
     geometry = read_mrsi_geometry(pfile)
     n_cols, n_rows = geometry.analyzed_shape()
-    centre = geometry.center_index
+    cx, cy = geometry.analysis_center
     return GridSpec(
-        col_min=centre - n_cols // 2, col_max=centre + n_cols // 2,
-        row_min=centre - n_rows // 2, row_max=centre + n_rows // 2,
+        col_min=cx - n_cols // 2, col_max=cx + n_cols // 2,
+        row_min=cy - n_rows // 2, row_max=cy + n_rows // 2,
     )
 
 
