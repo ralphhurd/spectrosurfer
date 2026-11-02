@@ -1,4 +1,4 @@
-function osprey_six_ways(niiDir, outCsv, ospreyRoot, maxDraws, basisFile)
+function osprey_six_ways(niiDir, outCsv, ospreyRoot, maxDraws, basisFile, procFile)
 %OSPREY_SIX_WAYS  Fit the ACC background six-ways NIfTI-MRS set with Osprey-MRSI's
 %   per-voxel fitter (Osprey_gLCM), exactly as MRSI_gLCM_wrapper.m calls it, one
 %   noise draw at a time (RH, 2026-11-02; docs/osprey-mrsi-benchmark-plan.md).
@@ -11,6 +11,8 @@ function osprey_six_ways(niiDir, outCsv, ospreyRoot, maxDraws, basisFile)
 %   osprey_six_ways(niiDir, outCsv, ospreyRoot[, maxDraws[, basisFile]])
 %   basisFile: an Osprey BASIS .mat to use instead of the GE default, e.g. ours
 %   converted by osprey_basis_from_lcmodel.m (the basis-swap run).
+%   procFile: a model-procedure JSON instead of the default, e.g.
+%   osprey_procedures/3Step_Spline_LCModelMatched.json.
 %   Writes a long CSV: condition, draw (0 = noiseless), metabolite, amplitude, relCRLB.
 
 if nargin < 4 || isempty(maxDraws), maxDraws = Inf; end
@@ -24,7 +26,11 @@ end
 if isempty(which('spm_check_version'))        % SPM12 not installed: platform-check stand-in
     addpath(fullfile(fileparts(mfilename('fullpath')), 'matlab_shims'));
 end
-proc = which(fullfile('model-procedures', 'mrsi', '3Step_Spline_invivo_Reg_Optim_MRSI.json'));
+if nargin >= 6 && ~isempty(procFile)
+    proc = procFile;
+else
+    proc = which(fullfile('model-procedures', 'mrsi', '3Step_Spline_invivo_Reg_Optim_MRSI.json'));
+end
 if nargin < 5 || isempty(basisFile)
     basisFile = fullfile(ospreyRoot, 'fit', 'basissets', 'mrsi', 'BASIS_GE_UnEdited_sLASER_GABA30_noMM.mat');
 end

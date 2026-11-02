@@ -41,7 +41,7 @@ SHOW = {
     "Gln": (("Gln",), ("Gln",), ("Gln",)),
     "Glx": (("Glu", "Gln"), ("Glu", "Gln"), ("Glu", "Gln")),
     "mI": (("MYO",), ("mI",), ("MYO",)),
-    "Gly+mI": (("Gly", "MYO"), ("mI",), ("Gly", "MYO")),
+    "Gly+mI": (("Gly", "MYO"), ("Gly", "mI"), ("Gly", "MYO")),   # Osprey Gly is 0 when not fitted
     "GABA": (("GABA",), ("GABA",), ("GABA",)),
     "GSH": (("GSH",), ("GSH",), ("GSH",)),
     "PE": (("PE",), ("PE",), ("PE",)),
@@ -138,8 +138,9 @@ def main() -> int:
                  "S/N 35 (diamond = mean bias; axis ±1.0, beyond clipped)", fontsize=10, y=0.997)
     fig.text(0.01, 0.003, "Truth = the ACC LCModel truth (our basis). LCModel: SpectroSurfer's fit. Osprey: "
              "Osprey-MRSI's gLCM with its default MRSI model procedure and MM/lipid definitions; 'default' "
-             "uses its GE sLASER TE 30 basis, 'our basis' ours imported. The procedure fits no glycine, "
-             "so Osprey's mI is shown against our MYO and against Gly+MYO. x labels: truth ratio to tCr.",
+             "uses its GE sLASER TE 30 basis, 'our basis' ours imported; 'matched' also uses our fit range, DKNTMN 0.02 "
+             "and LCModel's MM/lipid set, and fits Gly.\nThe default procedure fits no glycine (its mI then holds Gly). "
+             "x labels: truth ratio to tCr.",
              fontsize=7.5, color="#5c6773")
     fig.tight_layout(rect=(0, 0.015, 1, 0.955))
     png = out.with_suffix(".png")

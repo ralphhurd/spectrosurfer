@@ -31,6 +31,14 @@ was frequency-mirrored for other tools (Osprey read our NAA at 7.35 ppm).
 - Osprey's SD is similar to LCModel's.
 - Caveat: the truth comes from LCModel's own decomposition.
 
+**Osprey "matched" arm (RH):** our measured 37 °C basis (not simulated, apart from a few
+singlet-only spectra), with `scripts/benchmark/osprey_procedures/3Step_Spline_LCModelMatched.json`.
+- This is Osprey's 3-step procedure with our fit range (0.1–4.3 ppm, 0.13–4.33 on its
+  4.68 axis), spline DKNTMN 0.02, LCModel's default MM/lipid set (MM09/12/14/17/20,
+  Lip09/13a/13b/20) and Gly. Osprey's fitter and regularisation are unchanged.
+- `osprey_six_ways.m` takes a procedure file.
+- The scorer's Gly+mI uses Osprey's Gly when it is fitted.
+
 **Phase 2 tooling:**
 - `mrsi-recon --nifti-mrs --nifti-only` exports grids without fitting.
 - `scripts/benchmark/osprey_mrsi_grids.m` runs Osprey-MRSI's native MRSI path
