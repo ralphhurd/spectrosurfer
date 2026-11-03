@@ -7,6 +7,30 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-11-02
 
+**Short FIDs: the N_independent noise window adapts** (`recon/cli.py`). The noise
+covariance is measured from 500 ms. When a FID is shorter, it is now measured from the
+last quarter of the FID instead (Philips TE 15 example: 512 points at 2 kHz = 256 ms,
+which used to crash the recon). A warning is printed and the manifest records
+`n_independent.tail_start_ms`. Any signal left that late is spatially smooth and can only
+lower N_independent, i.e. errs conservative.
+
+**Osprey's Philips TE 15 example through the comparison** (`osprey_example_run.m` can now
+fit one slice, `zSlice`; `siemens_example_compare.py` is generalised with `--name`,
+`--acquired-matrix` and slice extraction):
+- Osprey's own job was run unchanged; we fitted slice 4 of 5 (Osprey's z = 1) from its
+  NIfTI-MRS export.
+- 93 voxels inside the scalp-lipid ring (the data carry no PRESS box).
+- The data are poor per voxel: phase-inverted console spectra, LCModel S/N 6–16,
+  FWHM 0.08–0.14 ppm, NAA %SD 23.
+- The fitters disagree even on the same processed spectra (Spearman r: Glu 0.12,
+  mI 0.02, tNAA 0.44). Osprey gives GABA/tCr 0.96 and Gln 0; LCModel gives
+  tNAA/tCr 1.9–2.7.
+- So this example cannot rank the fitters; the ground-truth simulations remain the
+  benchmark.
+- Open question: LCModel warns `MYBASI 8` on every fit with a converted Osprey basis
+  (Siemens too).
+- Fixed: a loop variable in the generalised script overwrote the scan name.
+
 **NIfTI-MRS studies in the web app; a per-file basis; two example studies**
 ([docs/nifti-mrs.md](nifti-mrs.md)).
 

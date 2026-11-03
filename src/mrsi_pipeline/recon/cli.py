@@ -617,7 +617,19 @@ def main(argv: list[str] | None = None,
             print(f"#   unrepairable sub-voxels (raster index): {shown}"
                   + (" ..." if bad.size > 20 else ""), file=sys.stderr)
     grid = result.label_grid(args.label_center)
-    noise = spatial_noise(fids, result.layout.spectral_width)
+    # The noise covariance is measured in the FID tail (from 500 ms). A short acquisition
+    # (e.g. 512 points at 2 kHz = 256 ms, Philips) has no such tail: measure its last
+    # quarter instead and say so. Signal left there is spatially smooth, so it can only
+    # raise the measured correlation, i.e. lower N_independent (conservative).
+    from .neff import DEFAULT_TAIL_START_MS
+    duration_ms = 1000.0 * fids.shape[1] / result.layout.spectral_width
+    args.noise_tail_ms = DEFAULT_TAIL_START_MS
+    if duration_ms * 0.75 < DEFAULT_TAIL_START_MS:
+        args.noise_tail_ms = 0.75 * duration_ms
+        print(f"# ⚠️ the FID is {duration_ms:.0f} ms long: the noise covariance (N_independent) is "
+              f"measured from {args.noise_tail_ms:.0f} ms, not {DEFAULT_TAIL_START_MS:g} ms; any signal "
+              f"left there makes N_independent conservative (lower)", file=sys.stderr)
+    noise = spatial_noise(fids, result.layout.spectral_width, tail_start_ms=args.noise_tail_ms)
 
     # Model-based residual-water removal (HSVD). MRSI has no water reference, so
     # the residual water's dispersive wing reaches into the metabolite band; this
@@ -1463,6 +1475,7 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
             "whole_grid": round(noise.effective_n(), 3),
             "n_subvoxels": noise.n_voxels,
             "tail_samples": noise.n_samples,
+            "tail_start_ms": round(float(getattr(args, "noise_tail_ms", 500.0)), 1),
         },
         "quality_gate": _quality_record(_gates_from(args), _series_desc(pfile)),
         "water_qc": (

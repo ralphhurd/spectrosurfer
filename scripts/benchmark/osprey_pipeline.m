@@ -4,7 +4,8 @@ function [MRSCont, T] = osprey_pipeline(jobFile, maskAll)
 %
 %   Same order and defaults as OspreyMRSI: job, load, raw quick maps, coreg, outer-mask
 %   defaults, seg, process, processed quick maps, fit (mask = the segmentation's brain
-%   mask unless the job sets one; maskAll = true fits every voxel), quantify, overview
+%   mask unless the job sets one; maskAll = true fits every voxel, a number fits that slice
+%   only), quantify, overview
 %   (representative spectra, global concentrations, atlas analysis) and the HTML
 %   report. The last three are its regional/reporting stages; a failure there is
 %   recorded in T.errors and does not lose the fit.
@@ -28,6 +29,10 @@ MRSCont = quickmaps(MRSCont, 2);                           T.process = toc(t);
 if maskAll
     A = MRSCont.processed.A{1};
     MRSCont.MRSImask = ones(A.nXvoxels, A.nYvoxels, A.nZvoxels);
+    if ~islogical(maskAll)                % a slice number: that slice only
+        MRSCont.MRSImask(:) = 0;
+        MRSCont.MRSImask(:, :, maskAll) = 1;
+    end
 elseif isempty(MRSCont.opts.MRSI.MRSImask)
     MRSCont.MRSImask = flip(flip(squeeze(MRSCont.seg.tissue.brain(1,:,:,:)),1),3);
 else

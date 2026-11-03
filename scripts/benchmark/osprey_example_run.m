@@ -1,4 +1,4 @@
-function osprey_example_run(exampleJob, outDir, ospreyRoot, basisMat, basisOut)
+function osprey_example_run(exampleJob, outDir, ospreyRoot, basisMat, basisOut, zSlice)
 %OSPREY_EXAMPLE_RUN  Run one of Osprey-MRSI's shipped MRSI example jobs unchanged and export
 %   what SpectroSurfer needs to fit the same data (RH, 2026-11-02).
 %
@@ -20,6 +20,7 @@ function osprey_example_run(exampleJob, outDir, ospreyRoot, basisMat, basisOut)
 %   matlab -batch "osprey_example_run(job, outDir, ospreyRoot, basisMat, basisOut)" < /dev/null
 
 addpath(genpath(ospreyRoot));
+if nargin < 6 || isempty(zSlice), zSlice = 1; end   % multi-slice: fit and export this slice only
 addpath(fileparts(mfilename('fullpath')));
 if ~exist(outDir, 'dir'), mkdir(outDir); end
 
@@ -40,21 +41,24 @@ ex = regexprep(ex, '(?m)^files_nii[ \t]*=[^\n]*', sprintf('files_nii = {''%s''};
 jobFile = fullfile(outDir, 'job_example.m');
 fid = fopen(jobFile, 'w'); fprintf(fid, '%s', ex); fclose(fid);
 
-[MRSCont, T] = osprey_pipeline(jobFile, true);
+if MRSCont_nz(jobFile) > 1, maskArg = zSlice; else, maskArg = true; end
+[MRSCont, T] = osprey_pipeline(jobFile, maskArg);
+T.slice = zSlice;
 raw = MRSCont.raw{1};
 A = MRSCont.processed.A{1};
-raw_fids = squeeze(raw.fids); proc_fids = squeeze(A.fids);   %#ok<NASGU>
+raw_fids = squeeze(raw.fids(:, :, :, zSlice)); proc_fids = squeeze(A.fids(:, :, :, zSlice));   %#ok<NASGU>
+nz = raw.nZvoxels; %#ok<NASGU>
 dwell = A.dwelltime; Bo = A.Bo; te = A.te; spectralwidth = A.spectralwidth; %#ok<NASGU>
-save(fullfile(outDir, 'osprey_spectra.mat'), 'raw_fids', 'proc_fids', 'dwell', 'Bo', 'te', 'spectralwidth', '-v7');
+save(fullfile(outDir, 'osprey_spectra.mat'), 'raw_fids', 'proc_fids', 'dwell', 'Bo', 'te', 'spectralwidth', 'zSlice', 'nz', '-v7');
 
 % Osprey's S/N and linewidth per voxel
 fid = fopen(fullfile(outDir, 'osprey_qm.csv'), 'w');
 fprintf(fid, 'x,y,raw_fid0_re,raw_fid0_im,snr_raw,fwhm_raw_hz,snr_proc,fwhm_proc_hz\n');
 for x = 1:A.nXvoxels
     for y = 1:A.nYvoxels
-        r = op_takeVoxel(raw, [x y 1]); p = op_takeVoxel(A, [x y 1]);
+        r = op_takeVoxel(raw, [x y zSlice]); p = op_takeVoxel(A, [x y zSlice]);
         q = [safe(@() op_getSNR(r)), safe(@() op_getLW(r, 1.8, 2.2)), safe(@() op_getSNR(p)), safe(@() op_getLW(p, 1.8, 2.2))];
-        f0 = raw.fids(1, x, y);
+        f0 = raw.fids(1, x, y, zSlice);
         fprintf(fid, '%d,%d,%.8g,%.8g,%.6g,%.6g,%.6g,%.6g\n', x, y, real(f0), imag(f0), q);
     end
 end
@@ -66,11 +70,11 @@ fid = fopen(fullfile(outDir, 'osprey_voxels.csv'), 'w');
 fprintf(fid, 'x,y,metabolite,amplitude,relCRLB,raw_fid0_re,raw_fid0_im\n');
 for x = 1:A.nXvoxels
     for y = 1:A.nYvoxels
-        if isempty(MRSCont.fit.metab{x, y, 1}), continue, end
-        f0 = raw.fids(1, x, y);
+        if isempty(MRSCont.fit.metab{x, y, zSlice}), continue, end
+        f0 = raw.fids(1, x, y, zSlice);
         for m = 1:numel(names)
-            fprintf(fid, '%d,%d,%s,%.8g,%.6g,%.8g,%.8g\n', x, y, names{m}, R.amplitudes(m, x, y, 1), ...
-                    R.relCRLBs(m, x, y, 1), real(f0), imag(f0));
+            fprintf(fid, '%d,%d,%s,%.8g,%.6g,%.8g,%.8g\n', x, y, names{m}, R.amplitudes(m, x, y, zSlice), ...
+                    R.relCRLBs(m, x, y, zSlice), real(f0), imag(f0));
         end
     end
 end
@@ -87,4 +91,11 @@ try
 catch
     v = NaN;
 end
+end
+
+function nz = MRSCont_nz(jobFile)
+% the number of slices, from the job's metabolite file (before the full run)
+MRSCont = OspreyJob(jobFile, 0, '11');
+MRSCont = OspreyLoad(MRSCont);
+nz = MRSCont.raw{1}.nZvoxels;
 end
