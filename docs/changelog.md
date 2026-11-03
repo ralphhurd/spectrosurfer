@@ -7,6 +7,22 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-11-02
 
+**Osprey-MRSI without its water/lipid removal vs SpectroSurfer**
+(`run_osprey_no_removal.sh`, `osprey_no_removal_figure.py` →
+`ideal_ref/sim_cortical_nifti/nonuis_figure/osprey_no_removal_vs_spectrosurfer.{png,pdf}`).
+All three Osprey arms ran on the six sim grids (34 region estimates each); error is the
+ratio to tCr.
+
+- **SpectroSurfer:** within ±0.12 everywhere.
+- **Osprey, matched, no removal:** its best case. tNAA −0.18, Glu −0.14, Glx −0.07
+  (+2.14 as shipped), Gly+mI +0.14.
+- **Osprey, our basis, no removal:** Gln +1.17, GABA +0.61, GSH +0.38. With removal
+  off, these point to the default fit range and spline.
+- **Osprey default, no removal:** mI +0.95, PE +1.82, its GE basis.
+
+The figure states the LCModel home advantage (the truth is LCModel's decomposition of
+measured spectra).
+
 **Short FIDs: the N_independent noise window adapts** (`recon/cli.py`). The noise
 covariance is measured from 500 ms. When a FID is shorter, it is now measured from the
 last quarter of the FID instead (Philips TE 15 example: 512 points at 2 kHz = 256 ms,
