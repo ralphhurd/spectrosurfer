@@ -103,7 +103,7 @@ def list_studies(data_root: str | Path | None, output_root: str | Path) -> list[
             if not sub.is_dir() or sub.name in views:
                 continue
             s = detect_study(sub)
-            if s.layout in ("scanner_export", "standard"):
+            if s.layout in ("scanner_export", "standard", "nifti_mrs"):
                 views.setdefault(s.label, StudyView(
                     base=s.label, label=s.label, exam=s.exam, layout=s.layout,
                     n_sources=s.n_pfiles, source=sub))
@@ -116,7 +116,7 @@ def list_studies(data_root: str | Path | None, output_root: str | Path) -> list[
                         if not child.is_dir() or child.name in views:
                             continue
                         cs = detect_study(child)
-                        if cs.layout in ("scanner_export", "standard"):
+                        if cs.layout in ("scanner_export", "standard", "nifti_mrs"):
                             views.setdefault(cs.label, StudyView(
                                 base=cs.label, label=cs.label, exam=cs.exam,
                                 layout=cs.layout, n_sources=cs.n_pfiles, source=child))
@@ -265,15 +265,20 @@ def _svs_ident(name: str, prefix: str) -> str | None:
     read 3_1's figures as voxel 3's and left 3_1 without any.
     """
     m = _SVS_NAME.match(name[len(prefix):]) if name.startswith(prefix) else None
-    return m.group(2) if m else None
+    return (m.group(2) or m.group(4)) if m else None
 
 
 #: ``_svs<id>`` or ``_spf<id>``: the SVS path writes an SPF series' fit as
 #: ``<base>_spf14.pdf`` (its box view is still ``<exam>_svs14_box.png``).
-_SVS_NAME = re.compile(r"^_(svs|spf)(\d+(?:_\d+)?)(?=[_.])")
+_SVS_NAME = re.compile(r"^_(svs|spf)(\d+(?:_\d+)?)(?=[_.])"
+                       # a NIfTI-MRS voxel, ``nii_<stem>`` (svs/nifti.py series_id): its stem
+                       # may hold "_", so it ends only where a known file ending begins
+                       r"|^_(svs)(nii_\w+?)(?=\.pdf$|_composition\.csv$|_(?:box|seg|megre)\.png$)")
 
 
 def _ident_key(ident: str):
+    if ident.startswith("nii_"):             # NIfTI voxels after the numbered series, by name
+        return (float("inf"), ident)
     return tuple(int(x) for x in ident.split("_"))
 
 
@@ -289,7 +294,7 @@ def svs_voxels(output_root: Path, figures_dir: str | None, base: str) -> list[di
     for p in svs_pdfs(output_root, base):
         if (i := _svs_ident(p.name, base)) is not None:
             row(i)["fit"] = p
-            if _SVS_NAME.match(p.name[len(base):]).group(1) == "spf":
+            if (_SVS_NAME.match(p.name[len(base):]).group(1) or "svs") == "spf":
                 row(i)["label"] = f"{base}_SPF{i}"
     for p in svs_composition_csvs(output_root, base):
         if (i := _svs_ident(p.name, base)) is not None:
@@ -305,8 +310,11 @@ def svs_voxels(output_root: Path, figures_dir: str | None, base: str) -> list[di
     # Repeats of one series share a prescription: a repeat without its own box /
     # seg. view borrows its sibling's rather than showing none.
     for ident, r in rows.items():
+        if ident.startswith("nii_"):         # a NIfTI voxel is its own acquisition
+            continue
         base = ident.split("_")[0]
-        for sib in sorted((k for k in rows if k.split("_")[0] == base and k != ident),
+        for sib in sorted((k for k in rows if k.split("_")[0] == base and k != ident
+                           and not k.startswith("nii_")),
                           key=_ident_key):
             for suffix, _ in SVS_PANELS:
                 if suffix not in r and suffix in rows[sib]:

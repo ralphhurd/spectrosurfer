@@ -30,32 +30,14 @@ from pathlib import Path
 import numpy as np
 
 from ..imaging.pfile import MRSIGeometry
-from ..io.nifti_mrs import NiftiMRS
+from ..io.nifti_mrs import (DEFAULT_BASIS_SEQUENCE, DEFAULT_BASIS_TE_S, TE_TOLERANCE_S,  # noqa: F401
+                           NiftiMRS, basis_mismatch)
 from .recon import SVSResult, combine_without_reference, reconstruct
 
-#: The default basis (slaser_30ms_37c_no_mm_pol_Oct_22.basis): sequence and TE.
-DEFAULT_BASIS_TE_S = 0.030
-DEFAULT_BASIS_SEQUENCE = re.compile(r"s[-_ ]?laser|semi[-_ ]?laser", re.I)
-TE_TOLERANCE_S = 0.002
 #: An affine edge longer than this (mm) means "no position" (spec2nii's 10 m voxel).
 NO_POSITION_MM = 1000.0
 #: File-name suffixes that mark a water reference beside its metabolite file.
 WATER_SUFFIXES = ("_ref", "_wref", "_w", "_water", "_h2o", "_unsup")
-
-
-def basis_mismatch(nmrs: NiftiMRS) -> str | None:
-    """Why the default basis must not be used for ``nmrs`` (None if it may)."""
-    te = nmrs.echo_time_s
-    seq = nmrs.sequence
-    if te is None:
-        return "the header gives no EchoTime"
-    if abs(float(te) - DEFAULT_BASIS_TE_S) > TE_TOLERANCE_S:
-        return f"TE {float(te) * 1000:g} ms, the default basis is {DEFAULT_BASIS_TE_S * 1000:g} ms"
-    if not seq:
-        return "the header names no sequence"
-    if not DEFAULT_BASIS_SEQUENCE.search(seq):
-        return f"sequence {seq!r} is not sLASER, the default basis's"
-    return None
 
 
 def geometry(nmrs: NiftiMRS) -> MRSIGeometry | None:

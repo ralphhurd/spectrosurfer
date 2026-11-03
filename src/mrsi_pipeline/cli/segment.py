@@ -126,6 +126,10 @@ def _run_fastsurfer(args, out_dir: Path, scan_id: str, progress):
         exam = detect_exam(args.data_dir) if args.data_dir else None
         found = discover_exam_inputs(args.data_dir, exam) if exam else None
         t1 = found.t1 if found else None
+    if t1 is None and args.data_dir:
+        # a NIfTI-MRS study may carry its T1 as NIfTI (FastSurfer takes it as is)
+        from ..io.sources import nifti_t1
+        t1 = nifti_t1(Path(args.data_dir))
     if t1 is None:
         raise SystemExit(
             "error: no T1 found; give --t1, or --labels to project a volume "

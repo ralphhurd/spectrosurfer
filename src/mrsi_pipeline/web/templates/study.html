@@ -11,6 +11,26 @@
   <p class="hint">Siemens session: single-voxel MRS DICOM, fitted as tCr ratios (no water
     reference is exported). PRESS fitted with the sLASER basis, so coupled metabolites
     are biased. No FastSurfer segmentation for this layout.</p>
+  {% elif s.layout == "nifti_mrs" %}
+  <p class="hint">NIfTI-MRS study, read in place. Each file is fitted with the basis made for
+    its sequence and TE: its sidecar's (<code>mrsi-nifti-geometry FILE --basis …</code>), else the
+    server's GE sLASER TE 30 basis when the header's sequence and TE fit it, else it is refused.</p>
+  <ul class="hint">
+    {% for f in nifti.files %}
+    <li><code>{{ f.name }}</code>: {% if f.ok %}basis {{ f.basis }} ({{ f.source }}){% else %}<strong>no basis</strong> — {{ f.source }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% if nifti.t1 %}
+  <div class="controls">
+    <button class="run" data-action="segment" data-resegment="{{ 'true' if segmented else 'false' }}">
+      {% if segmented %}Re-segment{% else %}Segment (FastSurfer){% endif %}
+    </button>
+    <span class="hint">T1: {{ nifti.t1 }}</span>
+  </div>
+  {% else %}
+  <p class="hint">No T1 in this study (a NIfTI named *t1* or a T1 DICOM series), so no
+    segmentation: per-voxel fits only, no regions.</p>
+  {% endif %}
   {% elif truth_labels %}
   <p class="hint">Simulated study: fits use its ground-truth labels (truth/{{ s.base }}),
     so there is nothing to segment.</p>
@@ -26,7 +46,7 @@
   <div class="controls">
     <span class="lbl">MRSI:</span>
     {% for ident, series in acquisitions %}
-    <label class="acq"><input type="checkbox" name="ident" value="{{ ident }}" checked> {{ ident }} <small>(series {{ series }})</small></label>
+    <label class="acq"><input type="checkbox" name="ident" value="{{ ident }}" checked> {{ ident }} <small>({% if s.layout == "nifti_mrs" %}NIfTI-MRS grid{% else %}series {{ series }}{% endif %})</small></label>
     {% endfor %}
     <button class="run" data-action="fit-mrsi">Fit selected</button>
   </div>

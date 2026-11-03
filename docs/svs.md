@@ -518,9 +518,12 @@ holds them (`svs/nifti.py`). Voxel ids are `nii_<file stem>`.
     and the voxel is reported as ratios to tCr.
   - Other higher dimensions (edit dimensions and the like) are refused.
 - **The basis must match.** The default basis is GE sLASER TE 30 ms. A voxel whose
-  header doesn't say sLASER at TE 30 ms (±2 ms) is refused unless `--basis` names
-  one simulated for its sequence and TE. A missing TE or sequence name counts as a
-  mismatch.
+  header doesn't say sLASER at TE 30 ms (±2 ms) is refused, unless its sidecar names a
+  basis (`mrsi-nifti-geometry FILE --basis …`) or `--basis` does. A missing TE or
+  sequence name counts as a mismatch.
+  - One run uses one basis, so voxels that resolve to different bases are fitted in
+    separate runs (`--series`).
+  - The full rule is in [nifti-mrs.md](nifti-mrs.md).
 - **Geometry from the affine.** The box (centre, edges, size) feeds the composition
   and the water scaling. A "no position" voxel (spec2nii's 10 m default) has no
   composition.

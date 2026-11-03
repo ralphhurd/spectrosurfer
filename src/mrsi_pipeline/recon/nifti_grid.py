@@ -68,23 +68,7 @@ def _record(n) -> dict | None:
     return {k: v for k, v in g.items() if k != "Description"} if isinstance(g, dict) else None
 
 
-SIDECAR_SUFFIX = ".geometry.json"
-
-
-def sidecar_path(path) -> Path:
-    path = Path(path)
-    name = path.name
-    for ext in (".nii.gz", ".nii"):
-        if name.endswith(ext):
-            name = name[: -len(ext)]
-            break
-    return path.with_name(name + SIDECAR_SUFFIX)
-
-
-def read_sidecar(path) -> dict | None:
-    import json
-    p = sidecar_path(path)
-    return json.loads(p.read_text()) if p.is_file() else None
+from ..io.nifti_mrs import SIDECAR_SUFFIX, read_sidecar, sidecar_path  # noqa: E402,F401  (shared with SVS)
 
 
 def write_sidecar(path, *, acquired_matrix=None, press_size_mm=None, press_center_ras=None,

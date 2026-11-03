@@ -84,6 +84,27 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
         src = view.source if view is not None else None
         return src if src is not None and src.is_dir() else None
 
+    def nifti_status(base: str, view) -> dict | None:
+        """For a NIfTI-MRS study: each file's basis (or why none fits) and its T1."""
+        if view.layout != "nifti_mrs" or study_dir(base) is None:
+            return None
+        from ..imaging.discover import detect_exam, discover_exam_inputs
+        from ..io.nifti_mrs import BasisMismatch, resolve_basis
+        from ..io.sources import nifti_mrs_files, nifti_t1
+        from ..recon.cli import _default_basis
+        d = study_dir(base)
+        files = []
+        for f in nifti_mrs_files(d):
+            try:
+                b, src = resolve_basis(f, None, _default_basis())
+                files.append({"name": f.name, "basis": b.name, "source": src, "ok": True})
+            except (BasisMismatch, FileNotFoundError) as e:
+                files.append({"name": f.name, "basis": None, "source": str(e), "ok": False})
+        exam = detect_exam(d)
+        found = discover_exam_inputs(d, exam) if exam else None
+        t1 = (found.t1 if found else None) or nifti_t1(d)
+        return {"files": files, "t1": Path(t1).name if t1 else None}
+
     def acquisitions(base: str) -> list[tuple[str, int]]:
         from ..io.sources import mrsi_acquisitions
         d = study_dir(base)
@@ -157,6 +178,7 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
              "has_svs_csv": (output_root / f"{base}_svs_results.csv").is_file(),
              "can_compute": study_dir(base) is not None,
              "acquisitions": acquisitions(base),
+             "nifti": nifti_status(base, view),
              "segmented": labels_path(output_root, base, study_dir(base)) is not None,
              # A simulated study is "segmented" by its ground-truth labels.
              "truth_labels": truth_labels(study_dir(base), base) is not None,

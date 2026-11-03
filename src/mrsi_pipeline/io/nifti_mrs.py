@@ -31,6 +31,7 @@ transpose. The third axis is the slab (``slice_thickness`` along ``normal``).
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from pathlib import Path
 
@@ -350,3 +351,100 @@ class NiftiMRS:
             dyn_ax = x.ndim - 1
         x = np.moveaxis(x, (coil_ax, dyn_ax), (-2, -1))        # (n, coils, frames)
         return [np.ascontiguousarray(x[:, c, :].T) for c in range(x.shape[1])]
+
+
+# ---- sidecar and basis choice (2026-11-02) ----------------------------------------
+#
+# A foreign NIfTI-MRS file may carry ``<stem>.geometry.json`` beside it
+# (``mrsi-nifti-geometry``): the acquired matrix and PRESS box of a grid
+# (recon/nifti_grid.py) and, for grids and single voxels alike, ``basis``: the LCModel
+# basis made for its sequence and TE (a path, relative to the sidecar).
+
+
+SIDECAR_SUFFIX = ".geometry.json"
+#: The default basis (slaser_30ms_37c_no_mm_pol_Oct_22.basis): sequence and TE.
+DEFAULT_BASIS_TE_S = 0.030
+#: sLASER as headers name it: spec2nii / Siemens "slaser", "semi-LASER", GE psds
+#: slaser_cni, probe-sl and PROBE-sL3.
+DEFAULT_BASIS_SEQUENCE = re.compile(r"s[-_ ]?laser|semi[-_ ]?laser|probe[-_ ]?sl", re.I)
+TE_TOLERANCE_S = 0.002
+
+
+def sidecar_path(path) -> Path:
+    path = Path(path)
+    name = path.name
+    for ext in (".nii.gz", ".nii"):
+        if name.endswith(ext):
+            name = name[: -len(ext)]
+            break
+    return path.with_name(name + SIDECAR_SUFFIX)
+
+
+def read_sidecar(path) -> dict | None:
+    import json
+    p = sidecar_path(path)
+    return json.loads(p.read_text()) if p.is_file() else None
+
+
+def write_sidecar_basis(path, basis) -> Path:
+    """Set (or update) the sidecar's ``basis``; relative when it sits beside the sidecar."""
+    import json
+    side = sidecar_path(path)
+    b = Path(basis).expanduser().resolve()
+    if not b.is_file():
+        raise FileNotFoundError(f"basis {b} not found")
+    rec = read_sidecar(path) or {}
+    rec["basis"] = b.name if b.parent == side.parent.resolve() else str(b)
+    side.write_text(json.dumps(rec, indent=1))
+    return side
+
+
+def sidecar_basis(path) -> Path | None:
+    rec = read_sidecar(path) or {}
+    b = rec.get("basis")
+    if not b:
+        return None
+    p = Path(b).expanduser()
+    return p if p.is_absolute() else sidecar_path(path).parent / p
+
+
+def basis_mismatch(nmrs) -> str | None:
+    """Why the default basis must not be used for ``nmrs`` (None if it may)."""
+    te = nmrs.echo_time_s
+    seq = nmrs.sequence
+    if te is None:
+        return "the header gives no EchoTime"
+    if abs(float(te) - DEFAULT_BASIS_TE_S) > TE_TOLERANCE_S:
+        return f"TE {float(te) * 1000:g} ms, the default basis is {DEFAULT_BASIS_TE_S * 1000:g} ms"
+    if not seq:
+        return "the header names no sequence"
+    if not DEFAULT_BASIS_SEQUENCE.search(seq):
+        return f"sequence {seq!r} is not sLASER, the default basis's"
+    return None
+
+
+class BasisMismatch(ValueError):
+    """The default basis does not fit this file and no other basis was given."""
+
+
+def resolve_basis(path, explicit=None, default=None) -> tuple[Path, str]:
+    """``(basis, source)`` for a NIfTI-MRS file: ``explicit`` (--basis), else the sidecar's
+    ``basis``, else ``default`` when the header's sequence and TE fit it. SpectroSurfer's
+    own exports (``SpectroSurfer_geometry``) were fitted with our basis and are not
+    checked. Raises :class:`BasisMismatch` otherwise."""
+    if explicit:
+        return Path(explicit).expanduser(), "--basis"
+    side = sidecar_basis(path)
+    if side is not None:
+        if not side.is_file():
+            raise FileNotFoundError(f"{sidecar_path(path).name}: basis {side} not found")
+        return side, f"sidecar {sidecar_path(path).name}"
+    n = NiftiMRS(path)
+    if isinstance(n.hdr.get("SpectroSurfer_geometry"), dict):
+        return Path(default), "default (SpectroSurfer export)"
+    why = basis_mismatch(n)
+    if why:
+        raise BasisMismatch(
+            f"{Path(path).name}: {why}. Set a basis for this file "
+            f"(mrsi-nifti-geometry {Path(path).name} --basis FILE) or pass --basis.")
+    return Path(default), "default"

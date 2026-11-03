@@ -135,14 +135,16 @@ def _siemens_acquisitions(root: Path) -> int:
     return siemens_acquisitions(root)
 
 
-def nifti_mrs_files(root: Path) -> list[Path]:
-    """NIfTI-MRS files under ``root`` (header intent ``mrs_v*``); header-only reads."""
+def nifti_mrs_files(root: Path, recursive: bool = True) -> list[Path]:
+    """NIfTI-MRS files under ``root`` (header intent ``mrs_v*``); header-only reads.
+    ``recursive=False``: only files directly in ``root`` (study detection, so a folder
+    of studies is not itself taken for one)."""
     try:
         import nibabel as nib
     except ImportError:
         return []
     out = []
-    for p in sorted(Path(root).rglob("*.nii*")):
+    for p in sorted(Path(root).rglob("*.nii*") if recursive else Path(root).glob("*.nii*")):
         if not p.name.endswith((".nii", ".nii.gz")):
             continue
         try:
@@ -152,6 +154,36 @@ def nifti_mrs_files(root: Path) -> list[Path]:
         if intent.startswith(b"mrs_v"):
             out.append(p)
     return out
+
+
+def nifti_mrsi_grids(root: Path) -> list[tuple[str, Path]]:
+    """``(ident, path)`` per NIfTI-MRS MRSI grid under ``root`` (more than one voxel in
+    space; single voxels go to mrsi-svs). ``ident`` is the file stem as a scan-id-safe
+    name; header-only reads."""
+    import nibabel as nib
+    out = []
+    for p in nifti_mrs_files(root):
+        try:
+            shape = nib.load(str(p)).shape[:3]
+        except Exception:
+            continue
+        if shape[0] * shape[1] * shape[2] > 1:
+            stem = p.name[: -len(".nii.gz")] if p.name.endswith(".nii.gz") else p.stem
+            ident, k = slug(stem), 2
+            while any(ident == i for i, _ in out):     # the same stem in two subfolders
+                ident, k = f"{slug(stem)}_{k}", k + 1
+            out.append((ident, p))
+    return out
+
+
+def nifti_t1(root: Path) -> Path | None:
+    """A NIfTI-MRS study's T1: a non-MRS ``.nii``/``.nii.gz`` under ``root`` whose name
+    contains "t1" (case-insensitive), e.g. ``T1w_anat.nii.gz``; None if there is none."""
+    mrs = set(nifti_mrs_files(root))
+    for p in sorted(Path(root).rglob("*.nii*")):
+        if p.name.endswith((".nii", ".nii.gz")) and p not in mrs and "t1" in p.name.lower():
+            return p
+    return None
 
 
 def _siemens_sessions_below(root: Path) -> list[Path]:
@@ -262,11 +294,16 @@ def resolve_study(root: str | Path, *, cache: Path = DEFAULT_CACHE,
         raise NotADirectoryError(f"{root} is not a directory")
     notes: list[str] = []
 
-    # 1) already canonical -> no staging.
+    # 1) already canonical -> no staging. A canonical-looking folder with no P-file
+    # (only an <exam>_*.dicom T1 beside NIfTI-MRS files) is a NIfTI-MRS study whose
+    # T1 carries the exam.
     if _is_standard(root):
-        from .config import detect_scan_id
+        from .config import detect_scan_id  # noqa: F401
         from ..imaging.discover import detect_exam
         exam = detect_exam(root) or ""
+        if not _n_canon_pfiles(root) and nifti_mrs_files(root):
+            return StagedStudy(source=root, data_dir=root, exam=exam, label=slug(root.name),
+                               layout="nifti_mrs", staged=False)
         return StagedStudy(source=root, data_dir=root, exam=exam,
                            label=root.name, layout="standard", staged=False)
 
@@ -330,7 +367,7 @@ def resolve_study(root: str | Path, *, cache: Path = DEFAULT_CACHE,
 class StudyInfo:
     """A cheap description of a source, without extracting anything."""
 
-    layout: str            # "standard" | "flywheel" | "scanner_export" | "siemens" | "unknown"
+    layout: str            # "standard" | "flywheel" | "scanner_export" | "siemens" | "nifti_mrs" | "unknown"
     exam: str | None
     label: str
     n_pfiles: int
@@ -339,7 +376,7 @@ class StudyInfo:
     path: Path | None = None
 
     def _count(self) -> str:
-        what = "Siemens SVS DICOM" if self.layout == "siemens" else "P-file"
+        what = {"siemens": "Siemens SVS DICOM", "nifti_mrs": "NIfTI-MRS file"}.get(self.layout, "P-file")
         return f"{self.n_pfiles} {what}{'s' if self.n_pfiles != 1 else ''}"
 
     def choice_label(self) -> str:
@@ -350,9 +387,13 @@ class StudyInfo:
     def summary(self) -> str:
         if self.layout == "unknown":
             return ""
-        stage = " (staged on run)" if self.layout not in ("standard", "siemens") else ""
+        stage = " (staged on run)" if self.layout not in ("standard", "siemens", "nifti_mrs") else ""
         exam = f" · exam {self.exam}" if self.exam else ""
         return f"{self.layout} · {self.label}{exam} · {self._count()}{stage}"
+
+
+def _n_canon_pfiles(root: Path) -> int:
+    return sum(1 for d in root.iterdir() if d.is_dir() and _CANON_PFILE_DIR.match(d.name))
 
 
 def detect_study(root: str | Path) -> StudyInfo:
@@ -368,8 +409,11 @@ def detect_study(root: str | Path) -> StudyInfo:
 
     if _is_standard(root):
         from ..imaging.discover import detect_exam
-        n = sum(1 for d in root.iterdir()
-                if d.is_dir() and _CANON_PFILE_DIR.match(d.name))
+        n = _n_canon_pfiles(root)
+        if not n:
+            nii = nifti_mrs_files(root, recursive=False)
+            if nii:
+                return StudyInfo("nifti_mrs", detect_exam(root), slug(root.name), len(nii), path=root)
         return StudyInfo("standard", detect_exam(root), root.name, n)
 
     exam_dir = _flywheel_exam_dir(root)
@@ -394,6 +438,10 @@ def detect_study(root: str | Path) -> StudyInfo:
     if len(below) == 1:          # a study folder with one session: that session
         return StudyInfo("siemens", None, slug(below[0].name),
                          _siemens_acquisitions(below[0]), path=below[0])
+
+    nii = nifti_mrs_files(root, recursive=False)
+    if nii:                      # NIfTI-MRS files (spec2nii conversions, other tools' exports)
+        return StudyInfo("nifti_mrs", None, slug(root.name), len(nii), path=root)
 
     return StudyInfo("unknown", None, root.name, 0)
 
@@ -491,7 +539,7 @@ def base_scan_id(root: str | Path) -> str | None:
     stages); a standard directory uses :func:`detect_scan_id`.
     """
     info = detect_study(root)
-    if info.layout in ("flywheel", "scanner_export", "siemens") and info.label:
+    if info.layout in ("flywheel", "scanner_export", "siemens", "nifti_mrs") and info.label:
         return info.label
     from .config import detect_scan_id
     return detect_scan_id(root)
@@ -516,6 +564,10 @@ def mrsi_acquisitions(root: str | Path) -> list[tuple[str, int]]:
     root = Path(root).expanduser()
     if not root.is_dir():
         return []
+
+    if detect_study(root).layout == "nifti_mrs":
+        # one per grid file; a NIfTI-MRS file has no series number (0)
+        return [(ident, 0) for ident, _p in nifti_mrsi_grids(root)]
 
     if _is_standard(root):
         from .config import mrsi_pfiles
@@ -568,6 +620,8 @@ def staged_mrsi_pfiles(staged_dir: str | Path) -> list[tuple[str, Path]]:
 
     staged_dir = Path(staged_dir).expanduser()
     pfiles = mrsi_pfiles(staged_dir)
+    if not pfiles and nifti_mrs_files(staged_dir):       # a NIfTI-MRS study, read in place
+        return nifti_mrsi_grids(staged_dir)
     pairs: list[tuple[int, int]] = []
     for p in pfiles:
         m = _CANON_PFILE_DIR.match(p.parent.name)

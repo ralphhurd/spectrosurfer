@@ -498,6 +498,19 @@ def main(argv: list[str] | None = None,
     if not pfile:
         print(f"error: no P-file found in {data_dir}", file=sys.stderr)
         return 1
+    args.basis_source = "--basis" if args.basis else "default"
+    if str(pfile).endswith((".nii", ".nii.gz")):
+        # A NIfTI-MRS grid names its own sequence and TE: the default (GE sLASER TE 30)
+        # basis is used only when they fit it, else the sidecar's basis or --basis.
+        from ..io.nifti_mrs import BasisMismatch, resolve_basis
+        try:
+            basis, args.basis_source = resolve_basis(pfile, args.basis, _default_basis())
+        except (BasisMismatch, FileNotFoundError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        args.basis = basis
+        if args.basis_source != "default":
+            print(f"# basis: {basis} ({args.basis_source})", file=sys.stderr)
     scan_id = args.scan_id or detect_scan_id(data_dir) or "scan"
     # 🔑 With several MRSI series the scan id MUST distinguish them, or series 5
     # and 6 both write <scan>_r_subcort.csv and the second silently overwrites
@@ -1364,6 +1377,7 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
             # is the version that actually produced these numbers.
             "version": next((f.version for f in (fits or []) if f.version), None),
             "basis": str(args.basis or _default_basis()),
+            "basis_source": getattr(args, "basis_source", "--basis" if args.basis else "default"),
             # --gaba-fit nomm: a second regional fit without the MM/lipid basis,
             # reported for GABA only (lcmodel/gaba_nomm.py).
             "gaba_fit": getattr(args, "gaba_fit", "default"),

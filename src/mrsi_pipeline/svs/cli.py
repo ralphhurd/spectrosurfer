@@ -331,19 +331,21 @@ def _read_nifti(series, files, args, comp_labels, labels, out_dir, scan_id,
     import types
 
     from ..io.nifti_mrs import NiftiMRS
-    from .nifti import basis_mismatch, reconstruct_nifti
+    from ..io.nifti_mrs import BasisMismatch, resolve_basis
+    from .nifti import reconstruct_nifti
     metab_path, water_path = files
     if getattr(args, "exclude_coils", None):
         print(f"error: --exclude-coils is supported for GE single voxels only (svs{series})",
               file=sys.stderr)
         return 2
     head = NiftiMRS(metab_path)
-    why = basis_mismatch(head)
-    if why and not args.basis:
-        print(f"error: svs{series} ({metab_path.name}): {why}. The default basis is GE sLASER "
-              f"TE 30 ms; pass --basis with one simulated for this sequence and TE.",
-              file=sys.stderr)
+    try:
+        basis, source = resolve_basis(metab_path, args.basis, _default_basis())
+    except (BasisMismatch, FileNotFoundError) as e:
+        print(f"error: svs{series}: {e} The default basis is GE sLASER TE 30 ms.", file=sys.stderr)
         return 2
+    # one LCModel template per run (fit_regions), so every voxel must share a basis
+    args.voxel_bases = {**getattr(args, "voxel_bases", {}), series: (Path(basis), source)}
     try:
         result, geom, m = reconstruct_nifti(
             metab_path, water_path, ecc=not args.no_ecc,
@@ -682,6 +684,21 @@ def run(args: argparse.Namespace) -> int:
                 print(f"# NOTE svs{series}: {note}.", file=sys.stderr)
 
     if not args.no_fit:
+        # The basis: --basis, else each NIfTI voxel's (its sidecar's, or the default when
+        # its sequence and TE fit). One LCModel template serves the run, so they must agree.
+        own = getattr(args, "voxel_bases", {})
+        default = Path(args.basis or _default_basis())
+        bases = {own[s][0] if s in own else default for s, _p, _k in voxels}
+        if len(bases) > 1:
+            print("error: these voxels need different bases ("
+                  + "; ".join(f"svs{s}: {own[s][0].name if s in own else default.name}"
+                              for s, _p, _k in voxels)
+                  + "); fit them in separate runs (--series).", file=sys.stderr)
+            return 2
+        args.basis = next(iter(bases))
+        for s, (b, src) in own.items():
+            if src != "default":
+                print(f"# basis svs{s}: {b} ({src})", file=sys.stderr)
         first = results[voxels[0][0]]
         # ⚠️ ECCDON=.FALSE. whenever this pipeline has already corrected.
         # control.py's default is .TRUE. to reproduce the lab's reference file

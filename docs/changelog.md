@@ -7,6 +7,36 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-11-02
 
+**NIfTI-MRS studies in the web app; a per-file basis; two example studies**
+([docs/nifti-mrs.md](nifti-mrs.md)).
+
+- **Basis** (`io/nifti_mrs.resolve_basis`): `--basis`, else the sidecar's new `basis`
+  key (`mrsi-nifti-geometry FILE --basis …`), else the default only when the header's
+  sequence and TE fit it, else refused.
+  - MRSI grids had **no** such check: a PRESS TE 35 grid was fitted with the sLASER
+    TE 30 basis without a word. Grids now get the check that single voxels had.
+  - The sLASER pattern now includes GE's `probe-sl` / `PROBE-sL3`, which it did not
+    match before.
+  - SpectroSurfer's own exports are trusted.
+  - The manifest records `basis_source`.
+  - `mrsi-svs` fits one basis per run and stops if voxels need different ones.
+- **Discovery** (`io/sources.py`): a folder of NIfTI-MRS files is a `nifti_mrs` study.
+  - Detection is non-recursive, so a folder of studies isn't taken for one.
+  - An `<exam>_*.dicom` T1 beside the files keeps the exam.
+  - Grids are listed as acquisitions with the file stem as ident (`nifti_mrsi_grids`).
+  - `mrsi-segment` also finds a NIfTI T1 named `*t1*` (`nifti_t1`).
+- **Web app:**
+  - lists and fits NIfTI-MRS studies;
+  - the study page shows each file's basis and whether there is a T1;
+  - single-voxel results with `nii_<stem>` ids are listed.
+- **Osprey basis converter** moved to `io/osprey_basis.py` (from the benchmark
+  script); its output is byte-identical.
+- **Examples** in MRS_data (`scripts/examples/make_nifti_examples.py`):
+  - `nifti-mrs sim example` and `nifti-mrs Siemens Osprey example` (header fields
+    stripped);
+  - both run in the web app. The sim example's regions match its P-file study; the
+    Siemens example gives median tNAA/tCr 1.48 over 49 voxels with its own basis.
+
 **Osprey's matched-arm Glx +2.1 on the grids comes from its L2 water removal**
 (sim_cortical_8 ablation; `osprey_mrsi_grids.m` takes a new `extraOpts` argument of
 job lines).
