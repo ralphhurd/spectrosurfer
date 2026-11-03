@@ -7,6 +7,34 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-11-02
 
+**Osprey's matched-arm Glx +2.1 on the grids comes from its L2 water removal**
+(sim_cortical_8 ablation; `osprey_mrsi_grids.m` takes a new `extraOpts` argument of
+job lines).
+
+| Matched-arm processing | Glx | tNAA | PE |
+|---|---|---|---|
+| As shipped (water + lipid removal) | +1.91 | +0.64 | −0.27 |
+| Lipid removal off | +1.88 | +0.66 | −0.27 |
+| Lipid and water removal off | −0.04 | −0.18 | +0.02 |
+
+- Errors are ratios to tCr; LCModel's regional fit gives Glx −0.04.
+- Mechanism: the subtraction over 4.2–5.1 ppm spills into the 3.6–4.3 ppm edge. Osprey's
+  CrCH2 term (3.93 ppm) then runs away (median amplitude 58, against 0), tCr collapses
+  and every ratio inflates.
+- The matched fit range (to 4.33 ppm) takes in more of the damaged edge than the
+  default 1.8–4.0 ppm.
+- The six-ways single voxels ran without Osprey's processing, so they didn't show it.
+- This water removal is the default in Osprey's GE MRSI example.
+
+**Also added:**
+- `philips_mm_vs_backgrounds.py`: Osprey's measured Philips MM (PRESS TE 20, PCC/CSO)
+  against our ACC, wm75 and putamen non-metabolite backgrounds. The measured MM has
+  broad 2.2–2.4, 3.0 and 3.9 ppm components that LCModel's simulated set lacks; our
+  spline carries them.
+- `osprey_fit_pdf.py`: representative Osprey fits beside LCModel refits of the same
+  testcsi35 sub-voxels, as a PDF. Osprey's default model fits Gln as 0, Glu low (WM
+  voxel 0.02 vs 0.72 per tCr) and mI at 1.2–1.8 vs 0.6.
+
 **Osprey-MRSI benchmark, phase 2: speed, S/N/FWHM definitions, a foreign example**
 (`scripts/benchmark/`; outputs in `~/Desktop/benchmark_speed/`, not in git).
 

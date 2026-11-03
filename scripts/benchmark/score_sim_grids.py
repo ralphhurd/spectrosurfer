@@ -171,7 +171,7 @@ def main() -> int:
     print("\nper region (mean over regions and series), estimate − truth:")
     print(summ.loc[list(SHOW)].round(3).to_string())
     names = list(SHOW)
-    palette = ("#2b6cb0", "#90cdf4", "#dd6b20", "#2f855a", "#805ad5")
+    palette = ("#2b6cb0", "#90cdf4", "#dd6b20", "#2f855a", "#805ad5", "#d53f8c", "#718096")
     fig, ax = plt.subplots(figsize=(14, 4.8))
     width = 0.84 / len(ests)
     for j, e in enumerate(ests):
@@ -185,9 +185,11 @@ def main() -> int:
     ax.axhline(0, color="#343a40", lw=1)
     ax.set_xticks(range(len(names)), names)
     ax.set_ylabel("estimate − truth (ratio to tCr)")
-    ax.legend(frameon=False, fontsize=8.5, ncol=len(ests), loc="upper center", bbox_to_anchor=(0.5, 1.12))
+    ax.legend(frameon=False, fontsize=8.5, ncol=min(4, len(ests)), loc="upper center",
+              bbox_to_anchor=(0.5, 1.12 + 0.06 * ((len(ests) - 1) // 4)))
     ax.set_title(f"sim_cortical series {', '.join(map(str, a.series))}: {len(REGIONS)} regions each; "
-                 "Osprey-MRSI native per-voxel MRSI path vs LCModel (SpectroSurfer)", fontsize=9.5, pad=30)
+                 "Osprey-MRSI native per-voxel MRSI path vs LCModel (SpectroSurfer)", fontsize=9.5,
+                 pad=30 + 18 * ((len(ests) - 1) // 4))
     ax.grid(axis="y", color="#dee2e6", lw=0.6)
     fig.tight_layout()
     out = a.out / "sim_grids_osprey_vs_lcmodel.png"
