@@ -7,6 +7,35 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-11-02
 
+**MRSinMRS builder in the browser** (`/study/<study>/mrsinmrs`, [docs/mrsinmrs.md](mrsinmrs.md)).
+The page has the shape of the document:
+- choose the columns;
+- edit cells in place, with edits saved to the study profile and tagged E, and an
+  optional "site" box that writes the value to the site profile;
+- tick figures under 2b / 4a / 4d (the cell cites "Fig. n");
+- add a methods paragraph and the single-voxel composition table (Table 2).
+
+"Generate .docx" downloads the document and writes a new file to the output root.
+`mrsi-mrsinmrs --use-selection` does the same from the CLI.
+
+Other changes:
+- **MRSinMRS 1c (model):** the scanner model and full software release now come from the
+  exam's DICOM series (e.g. "SIGNA Premier, software MR30.1_R01B_2430.c"), not the
+  P-file's system ID (a site name such as "No2"); the site profile's model is the fallback.
+  A manifest whose staged P-file has gone is matched by file name in the study, so every
+  MRSI column gets its header facts (troy's `_4_1` lost them and split into its own column).
+  Single-voxel columns fall back to the header coil name (1d) and psd (2a) like MRSI.
+- **GUI "Browse results":** on macOS the browser is opened with `open`, so it comes to
+  the front instead of a background tab; the address stays in the header as a link; a web
+  server that fails to start now says why (its log tail) instead of opening a dead tab.
+- **Layered profile:** the study profile now lays over the site profile instead of
+  replacing it.
+- **From RH's comments on the first output:**
+  - American spelling (localized, analyzed, center);
+  - single-voxel 2e reports "1 average per frame";
+  - CNI template defaults: GE UHP, CHESS (3 pulses, 75 Hz bandwidth),
+    "GE research psd slaser_cni".
+
 **Osprey-MRSI without its water/lipid removal vs SpectroSurfer**
 (`run_osprey_no_removal.sh`, `osprey_no_removal_figure.py` →
 `ideal_ref/sim_cortical_nifti/nonuis_figure/osprey_no_removal_vs_spectrosurfer.{png,pdf}`).

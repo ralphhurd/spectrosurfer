@@ -91,7 +91,7 @@ def read_acquisition_info(pfile_path: str | Path) -> dict:
         g = n._get
         cf = n.spectrometer_frequency_mhz
         return {"manufacturer": g("Manufacturer"), "field_t": round(cf / 42.577, 2), "frequency_mhz": cf,
-                "system_id": g("ManufacturersModelName"), "software": g("SoftwareVersions"),
+                "model": g("ManufacturersModelName"), "software": g("SoftwareVersions"),
                 "receive_coil": g("RxCoil"), "nex": None, "averages": None,
                 "flip_angle_deg": g("ExcitationFlipAngle"), "psd": n.sequence,
                 "series_desc": g("SeriesDescription", "ProtocolName")}

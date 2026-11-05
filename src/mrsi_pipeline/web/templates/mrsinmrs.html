@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}MRSinMRS · {{ base }} · {{ app_name }}{% endblock %}
+{% block subtitle %}{{ base }} · MRSinMRS{% endblock %}
+{% block content %}
+<p><a href="/study/{{ base }}">← {{ base }}</a></p>
+<section class="mrsinmrs" data-base="{{ base }}">
+  <div class="mi-bar">
+    <h2>MRSinMRS checklist — {{ base }}</h2>
+    <span class="mi-actions">
+      <button type="button" id="mi-save">Save edits</button>
+      <button type="button" id="mi-generate" class="primary">Generate .docx</button>
+      <span id="mi-status" class="hint"></span>
+    </span>
+  </div>
+  <p class="hint">Click a cell to edit it; edits are saved to this study's profile
+    (<code>{{ base }}_mrsinmrs_site.yaml</code>) and tagged E. Empty a cell to return to the
+    generated text. <span class="mi-check">CHECK</span> marks a site default still to confirm.
+    ☐&nbsp;site: also use the text as the site value (other columns and later exports inherit it).
+    Tick figures under 2b, 4a and 4d; the cell then cites them and they follow the table.
+    In a single-voxel column, tick the voxels it reports and press Apply: its values (2b, 2c,
+    2e, 4a–4c …) are recomputed from them, and hand edits of those items are cleared.</p>
+
+  <div class="mi-cols">Columns:
+    {% for c in check.columns %}
+    <label><input type="checkbox" class="mi-col" value="{{ c.key }}" data-i="{{ loop.index }}"
+      {% if c.key in keys %}checked{% endif %}> {{ c.name }}</label>
+    {% endfor %}
+  </div>
+
+  <div class="tablewrap">
+  <table class="mi-table">
+    <thead><tr><th>Item</th>
+      {% for c in check.columns %}<th class="mi-c{{ loop.index }}">{{ c.name }}<br>
+        {% if c.kind == "SVS" %}
+        <div class="mi-svsvox" title="the single voxels this column reports; every value in it follows the choice">
+          {% for v in c.all_scans %}<label><input type="checkbox" class="mi-svsv" data-key="{{ c.key }}" value="{{ v }}" {% if v in c.scans %}checked{% endif %}> {{ v }}</label>{% endfor %}
+        </div>
+        <div class="mi-svsbtn"><button type="button" class="mi-vall" data-key="{{ c.key }}">all</button>
+          <button type="button" class="mi-vnone" data-key="{{ c.key }}">none</button>
+          <button type="button" class="mi-vapply primary" data-key="{{ c.key }}" hidden>Apply voxel choice</button></div>
+        {% else %}<small>{{ c.kind }}: {{ c.scans[:6]|join(', ') }}{% if c.scans|length > 6 %} …{% endif %}</small>{% endif %}
+      </th>{% endfor %}
+    </tr></thead>
+    <tbody>
+    {% set ns = namespace(section='') %}
+    {% for sec, item, label in check.rows %}
+      {% if sec != ns.section %}{% set ns.section = sec %}
+      <tr class="mi-sec"><td colspan="{{ check.columns|length + 1 }}">{{ sec }}</td></tr>
+      {% endif %}
+      <tr>
+        <td class="mi-item">{{ item[1:] }}. {{ label }}</td>
+        {% for c in check.columns %}
+        {% set text, source = c.values[item] %}
+        <td class="mi-c{{ loop.index }}">
+          <div class="mi-cell{% if source == 'not recorded' %} mi-nr{% endif %}{% if 'CHECK' in text %} mi-has-check{% endif %}"
+               contenteditable="true" data-key="{{ c.key }}" data-item="{{ item }}"
+               data-orig="{{ text }}">{{ text }}</div>
+          <sup class="mi-tag">{{ tags[source] }}</sup>
+          {% if item in site_items %}<label class="mi-site" title="also use for the site"><input type="checkbox" data-key="{{ c.key }}" data-item="{{ item }}"> site</label>{% endif %}
+        </td>
+        {% endfor %}
+      </tr>
+      {% if item in figure_items %}
+      <tr class="mi-figrow">
+        <td class="mi-item"><small>figures for {{ item[1:] }}</small></td>
+        {% for c in check.columns %}
+        <td class="mi-c{{ loop.index }}"><div class="mi-thumbs">
+          {% for f in figs[c.key][item] %}
+          <label class="mi-thumb" title="{{ f.label }}"><input type="checkbox" class="mi-fig"
+            data-key="{{ c.key }}" data-item="{{ item }}" value="{{ f.id }}" {% if f.checked %}checked{% endif %}>
+            <img loading="lazy" src="/file?path={{ f.rel|urlencode }}" alt=""><span>{{ f.label }}</span></label>
+          {% else %}<span class="empty">none</span>{% endfor %}
+        </div></td>
+        {% endfor %}
+      </tr>
+      {% endif %}
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+
+  <h2>Extras</h2>
+  <p><label><input type="checkbox" id="mi-methods-on" {% if methods_on %}checked{% endif %}> Methods paragraph</label>
+     <span class="hint">built from the same facts; edit it here (saved with the study's edits)</span></p>
+  <div id="mi-methods" class="mi-methods" contenteditable="true" data-orig="{{ methods }}">{{ methods }}</div>
+  {% if voxels %}
+  <p><b>Single-voxel composition table</b> <span class="hint">(Table 2: GM / WM / CSF and structures per voxel)</span></p>
+  <div class="mi-voxels">
+    {% for v in voxels %}<label><input type="checkbox" class="mi-vox" value="{{ v }}" {% if v in composition %}checked{% endif %}> {{ v }}</label>{% endfor %}
+  </div>
+  {% endif %}
+</section>
+<script src="/static/mrsinmrs.js?v={{ asset_v }}" defer></script>
+{% endblock %}

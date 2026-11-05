@@ -2,7 +2,7 @@
 {% block title %}{{ s.label }} · {{ app_name }}{% endblock %}
 {% block subtitle %}{{ s.label }}{% endblock %}
 {% block content %}
-<p><a href="/">← all studies</a> · <a class="dl" href="/study/{{ s.base }}/bundle.zip">⬇ download everything (zip)</a></p>
+<p><a href="/">← all studies</a> · <a class="dl" href="/study/{{ s.base }}/bundle.zip">⬇ download everything (zip)</a>{% if mrsinmrs %} · <a class="dl" href="/study/{{ s.base }}/mrsinmrs">📋 MRSinMRS checklist</a>{% endif %}</p>
 
 {% if can_compute %}
 <section class="compute" data-base="{{ s.base }}"{% if active_job %} data-active="{{ active_job.id }}"{% endif %}>

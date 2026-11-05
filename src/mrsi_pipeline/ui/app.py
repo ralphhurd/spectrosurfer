@@ -640,9 +640,13 @@ class AppWindow(QWidget):
         text = self.recon.out_dir_edit.text().strip()
         out_root = Path(text).expanduser() if text else Path.home() / "Desktop" / "GUI_output"
         try:
-            self.web.open(out_root)
+            url = self.web.open(out_root)
         except (FileNotFoundError, OSError) as exc:
             QMessageBox.warning(self, "Browse results", f"Could not start the web view:\n{exc}")
+            return
+        # the address stays in the header, a click away, if the browser did not come forward
+        self.web_link.setText(f'<a href="{url}">{url}</a>')
+        self.web_link.show()
 
     def closeEvent(self, event) -> None:          # stop the local web server with the app
         self.web.stop()
@@ -708,6 +712,11 @@ class AppWindow(QWidget):
             "Starts a local SpectroSurfer web server; nothing leaves this machine.")
         self.browse_button.clicked.connect(self._browse_results)
         self.brand.layout().addWidget(self.browse_button)
+        self.web_link = QLabel()
+        self.web_link.setOpenExternalLinks(True)
+        self.web_link.setToolTip("the local web view; click to open it again")
+        self.web_link.hide()
+        self.brand.layout().addWidget(self.web_link)
         layout.addWidget(self.brand)
         layout.addWidget(self.tabs)
 
@@ -877,33 +886,58 @@ class WebLauncher:
 
     def open(self, output_root: Path) -> str:
         import subprocess
-        import webbrowser
+        import tempfile
 
         from ..web.cli import free_port
         from ..web.jobs import _resolve
 
         if not self.running():
             port = free_port()
-            self.proc = subprocess.Popen(
-                [_resolve("mrsi-web"), "--output-root", str(output_root),
-                 "--port", str(port)],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # the server's output goes to a log, so a failed start can say why
+            self.log = Path(tempfile.gettempdir()) / f"spectrosurfer_web_{port}.log"
+            with open(self.log, "w") as log:
+                self.proc = subprocess.Popen(
+                    [_resolve("mrsi-web"), "--output-root", str(output_root),
+                     "--port", str(port)],
+                    stdout=log, stderr=subprocess.STDOUT)
             self.url = f"http://127.0.0.1:{port}/"
-            self._wait_until_up(port)
-        webbrowser.open(self.url)
+            if not self._wait_until_up(port):
+                tail = self.log.read_text(errors="replace").strip().splitlines()[-8:]
+                self.stop()
+                raise OSError("the web server did not start"
+                              + (":\n" + "\n".join(tail) if tail else f" (log: {self.log})"))
+        self._show(self.url)
         return self.url
 
     @staticmethod
-    def _wait_until_up(port: int, timeout_s: float = 15.0) -> None:
+    def _show(url: str) -> None:
+        """Open ``url`` in the default browser, brought to the front. On macOS
+        ``webbrowser`` goes through AppleScript, which can leave the tab in a
+        background window or another desktop; ``open`` activates the browser."""
+        import subprocess
+        import sys
+        import webbrowser
+        if sys.platform == "darwin":
+            try:
+                if subprocess.run(["open", url], timeout=10).returncode == 0:
+                    return
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        webbrowser.open(url)
+
+    def _wait_until_up(self, port: int, timeout_s: float = 20.0) -> bool:
         import socket
         import time
         end = time.monotonic() + timeout_s
         while time.monotonic() < end:
+            if self.proc is not None and self.proc.poll() is not None:
+                return False                     # exited (bad extra, port clash, ...)
             with socket.socket() as s:
                 s.settimeout(0.3)
                 if s.connect_ex(("127.0.0.1", port)) == 0:
-                    return
+                    return True
             time.sleep(0.2)
+        return False
 
     def stop(self) -> None:
         if self.running():

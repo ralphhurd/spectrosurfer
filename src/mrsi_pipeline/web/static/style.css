@@ -106,3 +106,31 @@ a.button { display: inline-block; background: #1f4e79; color: #fff; border-radiu
            padding: .35rem .8rem; font-size: .9rem; text-decoration: none; }
 a.button:hover { background: #17385a; color: #fff; }
 form.mset a.button.download { margin-left: auto; }
+
+/* MRSinMRS builder */
+.mi-bar { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.mi-actions button { margin-left: .4rem; }
+button.primary { background: var(--accent); color: #fff; border: 1px solid var(--accent); border-radius: 4px; padding: .3rem .7rem; }
+.mi-cols, .mi-voxels { display: flex; flex-wrap: wrap; gap: .3rem 1rem; margin: .5rem 0; font-size: .9rem; }
+.mi-table td { vertical-align: top; font-size: .8rem; }
+.mi-table .mi-item { width: 13rem; color: var(--muted); }
+.mi-sec td { background: #eef2f7; font-weight: 600; color: var(--accent); }
+.mi-cell { min-height: 1.2em; padding: .1rem .2rem; border-radius: 3px; outline: none; }
+.mi-cell:hover { background: #f3f7fc; }
+.mi-cell:focus { background: #fff; box-shadow: 0 0 0 2px #b8cde4; }
+.mi-cell.mi-nr { color: #9a3412; font-style: italic; }
+.mi-cell.mi-has-check { border-left: 3px solid #d9822b; }
+.mi-cell.mi-edited { background: #fff8e1; }
+.mi-check { border-left: 3px solid #d9822b; padding-left: .2rem; }
+.mi-tag { color: #5c6773; margin-left: .15rem; }
+.mi-site { font-size: .72rem; color: var(--muted); margin-left: .3rem; white-space: nowrap; }
+.mi-thumbs { display: flex; flex-wrap: wrap; gap: .35rem; max-height: 16rem; overflow-y: auto; }
+.mi-thumb { display: flex; flex-direction: column; align-items: center; width: 92px; font-size: .68rem; text-align: center; }
+.mi-thumb img { width: 88px; height: 66px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 3px; }
+.mi-thumb input:checked ~ img { outline: 3px solid var(--accent); }
+.mi-off { display: none; }
+.mi-methods { background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: .5rem .7rem; font-size: .85rem; }
+.hint.ok { color: #2f855a; } .hint.err { color: #c53030; }
+.mi-svsvox { display: flex; flex-wrap: wrap; gap: .1rem .5rem; font-weight: 400; font-size: .72rem; color: var(--ink); margin-top: .2rem; }
+.mi-svsbtn { margin-top: .25rem; display: flex; gap: .3rem; }
+.mi-svsbtn button { font-size: .72rem; padding: .05rem .4rem; }

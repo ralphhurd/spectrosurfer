@@ -2,7 +2,7 @@
 # Edit once per site; per-study overrides: <out-root>/<study>_mrsinmrs_site.yaml.
 # Values marked CHECK are CNI defaults to confirm. Remove a key to report "not recorded".
 site: Stanford CNI                                   # CHECK
-manufacturer_model: GE SIGNA (CHECK model name)      # CHECK: the header gives only the system ID
+manufacturer_model: GE SIGNA UHP                     # used only when the exam has no DICOM (the P-file has no model)
 rf_coils: >-
   1H transmit: body coil; receive: Nova Medical 32-channel head array (CHECK)
 additional_hardware: N/A                              # e.g. dielectric pads, shim insert
@@ -19,9 +19,9 @@ basis_set: >-
 protocols:
   - match: "*CHESS*"
     sequence: >-
-      semi-LASER (sLASER), GE research sequence slaser_cni (Oz & Tkac, MRM 2011;65:901) (CHECK)
+      semi-LASER (sLASER), GE research psd slaser_cni (Oz & Tkac, MRM 2011;65:901)
     water_suppression: >-
-      CHESS (CHECK number of pulses, bandwidth); outer-volume suppression bands (CHECK)
+      CHESS (3 pulses, 75 Hz bandwidth)
   - match: "*VAPOR*"
     sequence: >-
       semi-LASER (sLASER), slaser_cni (Oz & Tkac, MRM 2011;65:901) (CHECK)

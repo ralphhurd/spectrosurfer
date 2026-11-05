@@ -63,6 +63,13 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
     app.state.jobs = jm
     app.mount("/static", StaticFiles(directory=str(_HERE / "static")), name="static")
 
+    try:                                     # the MRSinMRS builder needs the 'report' extra
+        import docx  # noqa: F401
+        import yaml  # noqa: F401
+        _has_report = True
+    except ImportError:
+        _has_report = False
+
     def rel(path: Path) -> str:
         return str(Path(path).resolve().relative_to(output_root.resolve()))
 
@@ -179,6 +186,7 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
              "can_compute": study_dir(base) is not None,
              "acquisitions": acquisitions(base),
              "nifti": nifti_status(base, view),
+             "mrsinmrs": _has_report and (view.mrsi_fits or view.has_svs),
              "segmented": labels_path(output_root, base, study_dir(base)) is not None,
              # A simulated study is "segmented" by its ground-truth labels.
              "truth_labels": truth_labels(study_dir(base), base) is not None,
@@ -410,6 +418,90 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
             return FileResponse(target, filename=target.name,
                                 media_type="application/octet-stream")
         return FileResponse(target)
+
+    # --- MRSinMRS builder (2026-11-03) -----------------------------------------
+    def _mrsinmrs_parts(base: str):
+        try:
+            from ..reporting import mrsinmrs as mm
+        except ImportError as exc:   # the 'report' extra (python-docx, pyyaml)
+            raise HTTPException(status_code=501, detail=f"MRSinMRS needs the 'report' extra: {exc}")
+        try:
+            check = mm.build(base, output_root, data_root,
+                             voxels=mm.load_selection(output_root, base).get("svs_voxels"))
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
+        return mm, check, mm.figure_candidates(check, output_root)
+
+    @app.get("/study/{base}/mrsinmrs", response_class=HTMLResponse)
+    def mrsinmrs_page(request: Request, base: str):
+        mm, check, cand = _mrsinmrs_parts(base)
+        sel = mm.load_selection(output_root, base)
+        keys = sel.get("columns") or [c.key for c in check.columns]
+        chosen = sel.get("figures") or {}
+        figs = {c.key: {item: [dict(f, rel=rel(Path(f["path"])),
+                                    checked=f["id"] in chosen.get(c.key, {}).get(item, []))
+                               for f in items]
+                        for item, items in cand[c.key].items()} for c in check.columns}
+        voxels = [v for c in check.columns if c.kind == "SVS" for v in c.scans]    # the chosen ones
+        return templates.TemplateResponse(
+            request, "mrsinmrs.html",
+            {"base": base, "check": check, "keys": keys, "figs": figs,
+             "figure_items": mm.FIGURE_ITEMS,
+             "site_items": set(mm.SITE_KEYS) | set(mm.PROTOCOL_KEYS),
+             "tags": {mm.HEADER: "H", mm.SPECTROSURFER: "S", mm.SITE: "P", mm.EDITED: "E",
+                      mm.NOT_RECORDED: "–"},
+             "voxels": voxels, "composition": sel.get("composition") or [],
+             "methods_on": bool(sel.get("methods")), "methods": mm.methods_text(check, keys)})
+
+    def _mrsinmrs_store(mm, check, base: str, body: dict) -> dict:
+        """Save the edits and the selection from the page's JSON; return the selection."""
+        edits = body.get("edits") or {}
+        site_items = [tuple(x) for x in body.get("site_items") or []]
+        methods = body.get("methods_text")
+        sel = body.get("selection") or {}
+        # a single-voxel column whose voxels changed: its edits of voxel-dependent items
+        # describe the old set, so they go (the cells are recomputed)
+        old = mm.load_selection(output_root, base).get("svs_voxels") or {}
+        for key, vox in (sel.get("svs_voxels") or {}).items():
+            col = check.column(key)
+            before = old.get(key) or (col.all_scans if col is not None else [])
+            if col is not None and set(vox or col.all_scans) != set(before):
+                for item in mm.VOXEL_ITEMS:
+                    edits.setdefault(key, {}).setdefault(item, "")
+        mm.save_edits(output_root, base, edits, site_items=site_items,
+                      methods=methods if body.get("methods_edited") else None, check=check)
+        mm.save_selection(output_root, base, sel)
+        return sel
+
+    @app.post("/study/{base}/mrsinmrs/save")
+    async def mrsinmrs_save(request: Request, base: str):
+        mm, check, _cand = _mrsinmrs_parts(base)
+        _mrsinmrs_store(mm, check, base, await request.json())
+        return JSONResponse({"ok": True})
+
+    @app.post("/study/{base}/mrsinmrs.docx")
+    async def mrsinmrs_docx(request: Request, base: str):
+        mm, check, _cand = _mrsinmrs_parts(base)
+        sel = _mrsinmrs_store(mm, check, base, await request.json())
+        from ..reporting.mrsinmrs_docx import write_docx
+        check = mm.build(base, output_root, data_root,          # with the edits just saved
+                         voxels=sel.get("svs_voxels"))
+        cand = mm.figure_candidates(check, output_root)
+        keys = [k for k in sel.get("columns") or [] if check.column(k) is not None] \
+            or [c.key for c in check.columns]
+        # figure ids map to the server's own candidates; client paths are never used
+        figures = {k: {item: [f for f in cand[k][item]
+                              if f["id"] in (sel.get("figures") or {}).get(k, {}).get(item, [])]
+                       for item in cand[k]} for k in keys}
+        chosen = {v for c in check.columns if c.kind == "SVS" and c.key in keys for v in c.scans}
+        comp_vox = [v for v in sel.get("composition") or [] if v in chosen]
+        comp = mm.svs_composition_table(output_root, base, comp_vox) if comp_vox else None
+        methods = mm.methods_text(check, keys) if sel.get("methods") else None
+        path = write_docx(check, mm.next_docx_path(output_root, base), columns=keys,
+                          figures=figures, composition=comp, methods=methods)
+        return FileResponse(path, filename=path.name,
+                            media_type="application/vnd.openxmlformats-officedocument."
+                                       "wordprocessingml.document")
 
     @app.get("/study/{base}/bundle.zip")
     def bundle(base: str):
