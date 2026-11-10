@@ -5,6 +5,24 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-11-10
+
+**Single-voxel manifest** (`<study>_svs_manifest.json`, written by `mrsi-svs`): the source
+folder as given (not the staging copy), the exam whose `<exam>_figures` holds the box and
+segmentation views, and per voxel the receive channels excluded (merged per voxel, so a
+`--series` rerun keeps the others' record). A study run from outside the data root (RH: a
+downloaded outside study on the desktop) was listed output-only with no exam, so its box /
+seg views were not found and the MRSinMRS checklist read no header or DICOM. The web app
+and the checklist now fall back to the manifest.
+
+**Prescription screenshots on the study page:** images left directly in a study's source
+folder (`.jpg` / `.png` / `.tif[f]`, e.g. the scanner screenshots `<study>_Bilat_ACC.jpg`,
+troy's `csi_prescription.jpg`) form a "Prescription" row above the figure gallery. They are
+served by `/study/<study>/source-image?name=` (only listed files; a TIFF is sent as PNG; a
+TIFF with a same-name JPEG/PNG is listed once).
+
+---
+
 ## Unreleased — 2026-11-02
 
 **MRSinMRS builder in the browser** (`/study/<study>/mrsinmrs`, [docs/mrsinmrs.md](mrsinmrs.md)).

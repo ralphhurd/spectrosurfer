@@ -19,6 +19,7 @@ two voxels and an MRSI grid has three sets of fits that never collide.
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import re
 import sys
@@ -485,6 +486,41 @@ def _add_absolute_concentrations(frame, combos, fits, voxels, geometries):
     return frame
 
 
+def write_svs_manifest(out_dir: Path, scan_id: str, source: Path, data_dir: Path,
+                       voxels: list[str], exclude_coils=None) -> Path:
+    """``<scan_id>_svs_manifest.json``: where the single voxels came from, which the
+    results tables do not say -- the source folder (as given, not a staging copy),
+    the exam (the figures are filed as ``<exam>_figures``) and, per voxel, the
+    receive channels left out. Merged per voxel, so a ``--series`` rerun keeps the
+    record of the others. The web app and the MRSinMRS checklist use it to find a
+    study outside the data root."""
+    from .. import __version__
+    from ..imaging.discover import detect_exam
+    path = out_dir / f"{scan_id}_svs_manifest.json"
+    old = {}
+    if path.is_file():
+        try:
+            old = json.loads(path.read_text())
+        except ValueError:
+            old = {}
+    per = old.get("voxels", {})
+    for v in voxels:
+        per[v] = {"exclude_coils": sorted(exclude_coils) if exclude_coils else None}
+    exam = detect_exam(data_dir) or old.get("exam")
+    out = {"pipeline_version": __version__, "data_dir": str(source), "exam": exam,
+           "figures_dir": f"{exam or scan_id}_figures", "voxels": per}
+    path.write_text(json.dumps(out, indent=2) + "\n")
+    return path
+
+
+def read_svs_manifest(out_dir: Path, scan_id: str) -> dict:
+    path = Path(out_dir) / f"{scan_id}_svs_manifest.json"
+    try:
+        return json.loads(path.read_text()) if path.is_file() else {}
+    except ValueError:
+        return {}
+
+
 def run(args: argparse.Namespace) -> int:
     from ..io.config import detect_scan_id
     from ..io.sources import resolve_data_dir
@@ -747,6 +783,9 @@ def run(args: argparse.Namespace) -> int:
             path = out_dir / f"{scan_id}_svs_results.csv"
             frame.to_csv(path, index=False)
             print(f"wrote {path}", file=sys.stderr)
+            write_svs_manifest(out_dir, scan_id, Path(args.data_dir).expanduser().resolve(),
+                               data_dir, [f"{kind}{series}" for series, _p, kind in voxels],
+                               getattr(args, "exclude_coils", None))
             print(frame.to_string(index=False))
             # Which voxel is which, for the MRSI tCr anchor -- then re-anchor this
             # study's MRSI tables, which may have been fitted before these voxels.

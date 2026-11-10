@@ -166,6 +166,9 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
                            "thumb": rel(v.get("seg") or v["box"]) if ("seg" in v or "box" in v)
                            else None, "ident": v["ident"]})
         svs_thumbs = [(f"svs{v['ident']}", v["thumb"]) for v in voxels if v["thumb"]]
+        # scanner prescription screenshots left in the study folder
+        source_imgs = [(f.stem, f"/study/{quote(base)}/source-image?name={quote(f.name)}")
+                       for f in discovery.source_images(view.source)]
         if svs_thumbs:
             rows.append({"label": "SVS", "thumbs": svs_thumbs})
         from .jobs import labels_path, truth_labels
@@ -180,6 +183,7 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
              "ref_current": _ref.label(current) if current else None,
              "ref_message": ref,
              "gallery": rows,
+             "source_images": source_imgs,
              "mrsi": mrsi,
              "svs_voxels": voxels,
              "has_svs_csv": (output_root / f"{base}_svs_results.csv").is_file(),
@@ -410,6 +414,28 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
             {"title": target.stem, "header": header, "rows": rows,
              "csv": rel(target), "back": back},
         )
+
+    @app.get("/study/{base}/source-image")
+    def source_image(base: str, name: str = Query(...)):
+        """An image from the study's own source folder (see discovery.source_images):
+        only a file that list names, so no other path on the server is reachable.
+        A TIFF is sent as PNG, which every browser shows."""
+        view = discovery.find_study(data_root, output_root, base)
+        f = next((x for x in discovery.source_images(view.source if view else None) if x.name == name), None)
+        if f is None:
+            raise HTTPException(status_code=404, detail="not found")
+        if f.suffix.lower() in (".tif", ".tiff"):
+            import io
+            try:
+                from PIL import Image
+            except ModuleNotFoundError:          # Pillow comes with matplotlib
+                return FileResponse(f, filename=f.name, media_type="application/octet-stream")
+            buf = io.BytesIO()
+            with Image.open(f) as im:
+                im.convert("RGB").save(buf, format="PNG")
+            from fastapi.responses import Response
+            return Response(buf.getvalue(), media_type="image/png")
+        return FileResponse(f)
 
     @app.get("/file")
     def file(path: str = Query(...), download: bool = False):

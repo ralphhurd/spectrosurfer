@@ -120,6 +120,19 @@
 
 <section>
   <h2>Figures</h2>
+  {% if source_images %}
+  <div class="gallery-row" title="images in the study folder (scanner prescription screenshots)">
+    <div class="row-label">Prescription</div>
+    <div class="row-items">
+      {% for caption, url in source_images %}
+      <figure>
+        <a href="{{ url }}"><img src="{{ url }}" loading="lazy" alt="{{ caption }}"></a>
+        <figcaption>{{ caption }}</figcaption>
+      </figure>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
   {% if gallery %}
   {% for row in gallery %}
   <div class="gallery-row">
@@ -134,6 +147,6 @@
     </div>
   </div>
   {% endfor %}
-  {% else %}<p class="empty">No figure panels found.</p>{% endif %}
+  {% elif not source_images %}<p class="empty">No figure panels found.</p>{% endif %}
 </section>
 {% endblock %}

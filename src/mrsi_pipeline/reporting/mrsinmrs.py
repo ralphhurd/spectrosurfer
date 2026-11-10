@@ -713,6 +713,11 @@ def build(study: str, out_root, data_root=None, site_path=None, voxels: dict | N
     reports (default: all)."""
     out_root = Path(out_root).expanduser()
     data_dir = _find_data_dir(Path(data_root).expanduser(), study) if data_root else None
+    if data_dir is None:
+        # run from outside the data root: the single-voxel manifest records the folder
+        from ..svs.cli import read_svs_manifest
+        src = read_svs_manifest(out_root, study).get("data_dir")
+        data_dir = Path(src) if src and Path(src).is_dir() else None
     site, overrides, files = site_layers(out_root, study, site_path)
     notes = [f"site profile: {', '.join(map(str, files))}" if files else
              "no site profile: hardware and acquisition items no file records are 'not recorded' "

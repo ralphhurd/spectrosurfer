@@ -143,8 +143,19 @@ def list_studies(data_root: str | Path | None, output_root: str | Path) -> list[
                                         layout=s.layout, n_sources=s.n_pfiles,
                                         source=sub)
             else:
-                views[base] = StudyView(base=base, label=base, exam=None,
-                                        layout="output-only", n_sources=0)
+                # A study run from outside the data root (a downloaded folder on
+                # the desktop): the single-voxel manifest says where it was and
+                # which exam its figures are filed under.
+                from ..svs.cli import read_svs_manifest
+                man = read_svs_manifest(output_root, base)
+                src = Path(man["data_dir"]) if man.get("data_dir") else None
+                if src is not None and src.is_dir():
+                    s = detect_study(src)
+                    views[base] = StudyView(base=base, label=base, exam=man.get("exam") or s.exam,
+                                            layout=s.layout, n_sources=s.n_pfiles, source=src)
+                else:
+                    views[base] = StudyView(base=base, label=base, exam=man.get("exam"),
+                                            layout="output-only", n_sources=0)
         for v in views.values():
             v.mrsi_fits = completed_fits(output_root, v.base)
             v.has_svs = (output_root / f"{v.base}_svs_results.csv").is_file()
@@ -388,3 +399,21 @@ def regional_table(output_root: Path, scan_id: str, mset: str = "core", alt: str
     order = {m: k for k, m in enumerate(names)}
     rows = [r for r in body if r[i] in order]
     return header, rows, source, error, note
+
+
+#: Image files a user drops into a study folder: scanner prescription screenshots
+#: (``<study>_Bilat_ACC.jpg``, troy's ``csi_prescription.jpg``) and the like.
+SOURCE_IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".tif", ".tiff")
+
+
+def source_images(source: Path | None) -> list[Path]:
+    """The images directly inside a study's source folder (not its series folders),
+    in name order. A TIFF with a JPEG/PNG of the same name beside it is the same
+    screenshot twice, so only the browser-friendly copy is listed."""
+    if source is None or not Path(source).is_dir():
+        return []
+    files = [f for f in Path(source).iterdir()
+             if f.is_file() and not f.name.startswith(".") and f.suffix.lower() in SOURCE_IMAGE_SUFFIXES]
+    web = {f.stem for f in files if f.suffix.lower() in (".jpg", ".jpeg", ".png")}
+    return sorted((f for f in files if not (f.suffix.lower() in (".tif", ".tiff") and f.stem in web)),
+                  key=lambda f: f.name.lower())
