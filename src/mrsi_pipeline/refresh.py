@@ -34,7 +34,7 @@ import pandas as pd
 
 from .analysis.gates import apply_spectrum_gate
 from .io.config import Gates
-from .lcmodel.tab import parse_tab
+from .lcmodel.basis_names import read_tab as parse_tab
 from .reporting.writer import decimals_for
 
 #: Per-region columns carried over from the existing table (not in the .tab).

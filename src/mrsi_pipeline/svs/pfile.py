@@ -54,6 +54,7 @@ from ..recon.pfile_data import (
     _BYTES_PER_COMPLEX,
     _center_frequency_mhz,
     _first_present,
+    frames_per_coil,
 )
 
 #: How much larger the unsuppressed frames must be than the suppressed ones for
@@ -150,12 +151,12 @@ def read_svs_layout(path: str | Path) -> SVSLayout:
 
     offset = int(_first_present(hdr, "rhr_rdb_hdr_off_data", "rdb_hdr_off_data"))
     points = int(_first_present(hdr, "rhr_rh_frame_size", "rh_frame_size"))
-    frames = int(_first_present(hdr, "rhr_rh_da_yres", "rh_da_yres"))
     start = int(_first_present(hdr, "rhr_rh_dab[0]_start_rcv", "rh_dab[0]_start_rcv"))
     stop = int(_first_present(hdr, "rhr_rh_dab[0]_stop_rcv", "rh_dab[0]_stop_rcv"))
     n_coils = stop - start + 1
     if n_coils < 1:
         raise ValueError(f"{path.name}: receiver range {start}..{stop} is empty")
+    frames = frames_per_coil(hdr, n_coils, points)
 
     n_average = int(_first_present(hdr, "rhi_user4", "rhr_rh_user4"))
     n_water = frames - 1 - n_average

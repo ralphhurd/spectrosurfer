@@ -1,4 +1,5 @@
-"""Browser screenshots for the manual: testcsi35 (V4) on the permitted-only roots.
+"""Browser screenshots for the manual: testcsi35 (V4) on the permitted-only roots,
+including the MRSinMRS builder.
 
 Needs mrsi-web serving those roots on port 8902 (see README.md).
 """
@@ -45,6 +46,23 @@ with sync_playwright() as p:
         el.scroll_into_view_if_needed()
         el.screenshot(path=OUT / f"{name}.png")
         print(name)
+
+    # The MRSinMRS builder (section 12), as testcsi35's saved choices leave it.
+    go("/study/testcsi35/mrsinmrs")
+    shot("web_mrsinmrs_top", 900)
+    page.locator("th:has(.mi-svsvox)").first.screenshot(path=OUT / "web_mrsinmrs_svs.png")
+    print("web_mrsinmrs_svs")
+    fig4d = page.locator("tr.mi-figrow", has=page.locator('input.mi-fig[data-item="4d"]')).first
+    fig4d.scroll_into_view_if_needed()
+    fig4d.screenshot(path=OUT / "web_mrsinmrs_figures.png"); print("web_mrsinmrs_figures")
+    box = page.evaluate("""() => {
+      const h = [...document.querySelectorAll('section.mrsinmrs h2')].find(x => x.textContent.trim() === 'Extras');
+      const end = document.querySelector('.mi-voxels') || document.getElementById('mi-methods');
+      const a = h.getBoundingClientRect(), b = end.getBoundingClientRect();
+      return {x: a.left - 8 + scrollX, y: a.top - 8 + scrollY, width: Math.max(a.width, b.width) + 16,
+              height: b.bottom - a.top + 16};
+    }""")
+    page.screenshot(path=OUT / "web_mrsinmrs_extras.png", clip=box, full_page=True); print("web_mrsinmrs_extras")
 
     go("/regional/testcsi35_8?back=testcsi35"); shot("web_regional_core", 900)
     go("/regional/testcsi35_8?back=testcsi35&set=alt&alt=GABA,%20GSH,%20Lac"); shot("web_regional_alt", 700)

@@ -41,7 +41,8 @@ from ..segmentation.structures import Segmentation
 from .control import LCModelControl
 from .raw import write_raw
 from .runner import run_control
-from .tab import TabResult, parse_tab
+from .basis_names import read_tab as parse_tab
+from .tab import TabResult
 
 
 @dataclass

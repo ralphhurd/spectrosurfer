@@ -21,7 +21,11 @@ sim_cortical --truth`).
   must have been segmented and fitted, with their SVS and megre outputs.
 - The Word template: RH's draft `~/Desktop/MRSI_Pipeline_Manual_10012026reh.docx`
   (set `MANUAL_TEMPLATE` to use another). Only its styles, numbering and page
-  setup are used; its text is discarded.
+  setup are used; its text is discarded. That draft is gone; the 11-11 manual was
+  built with `MANUAL_TEMPLATE` set to a copy of the previous manual.
+- **Before rebuilding, diff the previous manual's text against a build of this
+  script**: RH edits the delivered .docx (11-11: spelling, removed "What's new"),
+  and those edits must go into `build_manual.py` first.
 
 ## Steps
 
@@ -60,11 +64,16 @@ cd scripts/manual
    ```bash
    uv run --extra imaging --with python-pptx python anchor_assemble.py
    ```
-7. Build the manual.
+7. Write testcsi35's MRSinMRS document from its saved builder choices and render
+   its first page (section 12.6). Word must be installed.
+   ```bash
+   uv run --with pymupdf python render_mrsinmrs.py
+   ```
+8. Build the manual.
    ```bash
    uv run --extra imaging --with python-docx python build_manual.py ~/Desktop/manual_build/SpectroSurfer_Manual_<date>.docx
    ```
-8. Export the PDF through Microsoft Word, not LibreOffice, which substitutes
+9. Export the PDF through Microsoft Word, not LibreOffice, which substitutes
    fonts and repaginates. Open the .docx in Word and use **File → Save As → PDF**.
 
 Copy the result to the Desktop as a **new** file. Never overwrite an earlier
@@ -79,6 +88,7 @@ manual.
 | `shoot_web.py` | Browser (mrsi-web) screenshots |
 | `shoot_gui.py` | Desktop-app screenshots |
 | `render_panels.py` | Figure panels A–E, C+E, megre |
+| `render_mrsinmrs.py` | testcsi35's MRSinMRS document and its first page |
 | `anchor_schematic.py` | Anchor panels and numbers (read from the tables) |
 | `anchor_assemble.py` | Anchor schematic PNG and PPTX |
 | `docbuild.py` | Markdown-ish blocks to python-docx |

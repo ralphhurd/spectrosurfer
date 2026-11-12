@@ -5,6 +5,41 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-11-11
+
+**Foreign LCModel bases and older GE P-files** (RH: an outside PRESSCSI study, PRESSCSI 16x16 TE 35,
+2010–2015, fitted with that lab's `press_te35_3t_01a.basis`).
+- **Basis names mapped to ours** (`lcmodel/basis_names.py`, RH's choice). The basis has one
+  total creatine `Cre` (no PCr), `PCh`, `mI` and no glycine, so LCModel silently dropped
+  `Cre+PCr`, `GPC+Pch` and `Gly+MYO` and labelled its ratios `/Cre`; the regional tables
+  then failed. Now the CONTROL builds the sums the basis can form (`GPC+PCh`; `Gly+<myo>`
+  only with glycine; shift priors only for names it has), and every reader (`read_tab`,
+  the per-voxel CSV) reports `Cre`→`Cre+PCr` (only without PCr), `PCh`→`Pch`,
+  `GPC+PCh`→`GPC+Pch`, `mI`→`MYO`, ratio denominators alike. LCModel's files are left as
+  written; our own basis maps to itself. Without glycine there is no Gly+MYO (MYO stays).
+- **rdbm rev 20 headers** (software release 21): spec2nii's map has no `da_yres`, so frames
+  per coil come from `raw_pass_size` (`recon/pfile_data.frames_per_coil`, also the SVS
+  reader); the matrix and file-size checks still apply.
+- **T1 series names** without "T1" (`COR FSPGR 3D BRAVO`, MPRAGE, MP2RAGE, SPGR) are found
+  as the T1 (`imaging/discover._is_t1`).
+- the outside study's one session with a T1 (copied to MRS_data with its P-file and BRAVO only): segmented and
+  fitted end to end; 187 sub-voxels, FWHM 0.048 ppm, S/N 23; 11 regions.
+- **A simulated GE PRESS TE 35 basis with the water-suppression stopband**
+  (`scripts/basis_sim/press_stopband_basis.py`; RH: the large -CrCH2, 0.25–0.45 of tCr with
+  the stock basis and ~0 in our sLASER studies, is a too-broad CHESS band, not J evolution).
+  FID-A spin systems, ideal-pulse PRESS density matrix per spin (³¹P passive), the stopband
+  as a per-spin saturation before excitation (50 % at |Δ| = W/2), our metabolite names.
+  A TE1 × W grid on that session's regions picks **TE1 17.5 ms, W 185 Hz**: the 3.6–4.2 ppm residual
+  falls to the clean-band level (0.011/0.014 vs 0.020/0.018), S/N 37.5 → 46, tNAA and Glu
+  stable to cutting the fit at 3.85 ppm. TE1 is fitted, not known: Glu/tCr moves 1.24–1.75
+  over TE1 11–17.5 and Gln trades with it, so report Glx until the PRESSCSI timing is known.
+  Saved as `local_lcmodel/basis-sets/ge_press_te35_sim_te1_17.5_stop185.basis`.
+- **`LCModelControl.omit`** (`NOMIT`/`CHOMIT`): by default from the basis, `-CrCH2` for a
+  basis whose IDBASI says it models the stopband, nothing otherwise (our CONTROL unchanged).
+  that session is refit with the simulated basis (stock-basis fit kept as a backup).
+
+---
+
 ## Unreleased — 2026-11-10
 
 **Single-voxel manifest** (`<study>_svs_manifest.json`, written by `mrsi-svs`): the source

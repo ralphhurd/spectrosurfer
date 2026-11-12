@@ -110,6 +110,10 @@ class VoxelFit:
     ) -> "VoxelFit":
         """Build from one voxel's ``.csv`` plus its parsed ``.tab``."""
         columns, values = read_voxel_csv(csv_path)
+        from .basis_names import canonical_columns, naming_for_output
+        naming = naming_for_output(csv_path)          # a foreign basis's names -> ours
+        if naming is not None:
+            columns = canonical_columns(columns, naming.rename)
         return cls(
             col=int(col), row=int(row), columns=columns, values=values,
             fwhm_ppm=tab.fwhm_ppm, snr=tab.snr, version=tab.version,

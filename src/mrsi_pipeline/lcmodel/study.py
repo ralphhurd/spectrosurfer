@@ -33,7 +33,8 @@ from .assemble import VoxelFit, write_assembled_csv
 from .control import LCModelControl
 from .raw import write_raw
 from .runner import run_control
-from .tab import NoConcentrations, parse_tab
+from .basis_names import read_tab as parse_tab
+from .tab import NoConcentrations
 
 
 def positions(grid: GridSpec) -> list[tuple[int, int]]:

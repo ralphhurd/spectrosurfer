@@ -196,6 +196,11 @@ class LCModelControl:
     #: sum never costs anything and protects against the split. Contrast Glx,
     #: where Gln's truth is **not** zero and the sum inherits a real error.
     combinations: tuple[str, ...] = DEFAULT_COMBINATIONS
+    #: Components LCModel must leave out (``NOMIT``/``CHOMIT``). ``None``: decided by the
+    #: basis -- one that models the water-suppression stopband (its IDBASI says
+    #: "stopband", scripts/basis_sim/press_stopband_basis.py) drops LCModel's simulated
+    #: ``-CrCH2``, the term that otherwise stands in for the saturated Cr CH2 at 3.93 ppm.
+    omit: tuple[str, ...] | None = None
 
     nsimul: int | None = None
     chsimu: tuple[int, str] | None = None
@@ -222,6 +227,20 @@ class LCModelControl:
 
     def __post_init__(self) -> None:
         self.basis = Path(self.basis).expanduser()
+        # A foreign basis (other names, no PCr / Gly ...): the sums and priors it can
+        # form, left alone when the caller chose its own (lcmodel/basis_names.py).
+        if self.omit is None:
+            from .basis_names import basis_omits
+            self.omit = basis_omits(self.basis) if self.basis.is_file() else ()
+        if (self.combinations == DEFAULT_COMBINATIONS or self.shift_damping == DEFAULT_SHIFT_DAMPING) \
+                and self.basis.is_file():
+            from .basis_names import naming_for_basis
+            n = naming_for_basis(str(self.basis))
+            if not n.identity:
+                if self.combinations == DEFAULT_COMBINATIONS:
+                    self.combinations = n.combinations
+                if self.shift_damping == DEFAULT_SHIFT_DAMPING:
+                    self.shift_damping = tuple(ShiftDamping(m) for m in n.damped)
         self.raw = Path(self.raw).expanduser()
         if self.filh2o is not None:
             self.filh2o = Path(self.filh2o).expanduser()
@@ -253,6 +272,11 @@ class LCModelControl:
             out.append(f" NCOMBI = {len(self.combinations)}\n")
             for i, name in enumerate(self.combinations, start=1):
                 out.append(f" CHCOMB({i}) = '{name}'\n")
+
+        if self.omit:
+            out.append(f" NOMIT = {len(self.omit)}\n")
+            for i, name in enumerate(self.omit, start=1):
+                out.append(f" CHOMIT({i}) = '{name}'\n")
 
         if self.nsimul is not None:
             out.append(f" NSIMUL = {self.nsimul}\n")

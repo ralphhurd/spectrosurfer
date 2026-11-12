@@ -52,8 +52,9 @@ suppression while `*sLASER*` gives the sequence.
 
 - The FastSurfer version is the installed one when the report is written, not
   necessarily the one that segmented the study.
-- Single-voxel runs write no manifest. Their settings come from the headers, the
-  `.CONTROL`/`.tab` files and the documented SVS processing.
+- The single-voxel manifest (`<study>_svs_manifest.json`, since 2026-11-10) records only
+  the source folder, the exam and the coils left out. The settings come from the headers,
+  the `.CONTROL`/`.tab` files and the documented SVS processing.
 - 4b states the gate thresholds and counts. A study-level exclusion (e.g. a rejected
   session) is the author's to add.
 

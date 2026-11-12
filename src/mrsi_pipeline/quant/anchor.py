@@ -439,7 +439,7 @@ def recalibrate_region_pdfs(out_root: Path, scan_id: str, targets: dict[str, flo
     scales LCModel's concentration output -- so ratios and %SD are identical.
     Returns the regions refitted.
     """
-    from ..lcmodel.tab import parse_tab
+    from ..lcmodel.basis_names import read_tab as parse_tab
 
     regions_dir = Path(out_root) / f"{scan_id}_regions"
     if not regions_dir.is_dir():
@@ -465,7 +465,7 @@ def recalibrate_region_pdfs(out_root: Path, scan_id: str, targets: dict[str, flo
 
 def _recalibrate_one(regions_dir: Path, stem: str, target: float | None, binary: Path) -> bool:
     """Refit one regional control with FCALIB for ``target``; True if refitted."""
-    from ..lcmodel.tab import parse_tab
+    from ..lcmodel.basis_names import read_tab as parse_tab
 
     from ..lcmodel.gaba_nomm import SUFFIX
 

@@ -120,7 +120,7 @@ def merge_scan(out_root: Path, scan_id: str) -> str:
     import pandas as pd
 
     from ..analysis.gates import quality_last
-    from .tab import parse_tab
+    from .basis_names import read_tab as parse_tab
 
     out_root = Path(out_root)
     regions_dir = out_root / f"{scan_id}_regions"

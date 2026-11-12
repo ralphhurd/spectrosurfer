@@ -44,6 +44,22 @@ def _first_present(hdr, *names: str) -> float:
     raise ValueError(f"P-file header has none of: {names}")
 
 
+def frames_per_coil(hdr, n_coils: int, points: int) -> int:
+    """Frames per receiver (``da_yres``). spec2nii's map of the older headers
+    (rdbm rev 20, software release 21) does not include ``da_yres``; there it comes
+    from the header's raw data size (``raw_pass_size``) over coils x points x 8
+    bytes. The callers still check the count against the matrix and file size."""
+    try:
+        return int(_first_present(hdr, "rhr_rh_da_yres", "rh_da_yres"))
+    except ValueError:
+        raw = int(_first_present(hdr, "rhr_rh_raw_pass_size", "rh_raw_pass_size"))
+        per = n_coils * points * _BYTES_PER_COMPLEX
+        if raw <= 0 or raw % per:
+            raise ValueError(f"P-file header has no da_yres, and its raw data size {raw} "
+                             f"is not a whole number of {n_coils}-coil x {points}-point frames")
+        return raw // per
+
+
 #: Nominal proton frequency at 3 T (MHz, hence MHz/ppm). Only a fallback for a
 #: header that does not carry ``ps_mps_freq`` — prefer the measured value.
 DEFAULT_HZPPM = 127.765093
@@ -110,7 +126,6 @@ def read_layout(path: str | Path) -> PfileLayout:
 
     offset = int(_first_present(hdr, "rhr_rdb_hdr_off_data", "rdb_hdr_off_data"))
     points = int(_first_present(hdr, "rhr_rh_frame_size", "rh_frame_size"))
-    frames = int(_first_present(hdr, "rhr_rh_da_yres", "rh_da_yres"))
     nx = int(_first_present(hdr, "rhr_xcsi", "rh_xcsi"))
     ny = int(_first_present(hdr, "rhr_ycsi", "rh_ycsi"))
 
@@ -122,6 +137,7 @@ def read_layout(path: str | Path) -> PfileLayout:
     n_coils = stop - start + 1
     if n_coils < 1:
         raise ValueError(f"{path.name}: receiver range {start}..{stop} is empty")
+    frames = frames_per_coil(hdr, n_coils, points)
 
     layout = PfileLayout(
         offset=offset, n_coils=n_coils, frames_per_coil=frames,

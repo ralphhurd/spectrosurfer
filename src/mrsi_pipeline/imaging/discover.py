@@ -190,8 +190,14 @@ def _first_dicom_description(dicom_dir: Path) -> str:
     return ""
 
 
+#: 3D T1 sequence names that do not say "T1": GE BRAVO / (F)SPGR, Siemens MPRAGE,
+#: MP2RAGE (RH 2026-11-11: an outside study's T1 is "COR FSPGR 3D BRAVO").
+_T1_NAMES = ("t1", "bravo", "spgr", "mprage", "mp-rage", "mp2rage")
+
+
 def _is_t1(desc: str) -> bool:
-    return "t1" in desc.lower()
+    d = desc.lower()
+    return any(k in d for k in _T1_NAMES)
 
 
 def _is_phase(desc: str) -> bool:
