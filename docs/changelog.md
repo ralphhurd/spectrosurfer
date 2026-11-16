@@ -5,6 +5,33 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-11-16
+
+**MRSpecLAB benchmark on our sims** (RH; Xiao et al., Front. Neuroimaging 2025; an EPFL
+wxPython GUI around LCModel 6.3). `scripts/benchmark/mrspeclab_run.py` drives its fitting
+stage headless (its NIfTI loader, its default-control merge, its `save_raw`/`save_control`,
+our LCModel); `crlb_honesty.py` scores reported absolute SD against the SD over the 100
+draws; `fitters_bias_crlb_figure.py` draws bias and honesty for all fitters.
+- Harness check: MRSpecLAB with our basis and our control reproduces SpectroSurfer exactly.
+- Six-ways bias (ratio to tCr): MRSpecLAB default (its only 3 T basis, PRESS TE 35 by its
+  own header, plus `DKNTMN 0.25`, `NSIMUL 0`) Glx +0.48, Glu +0.33, PE +0.29, tNAA +0.15;
+  with our basis Glx +0.15. Grids (per-voxel, tissue-weighted): Glx +0.64 / +0.39.
+- CRLB honesty: LCModel 1.1–1.8 (conservative), MRSpecLAB default 1.6–2.9, Osprey default
+  0.45–1.0, Osprey matched 0.24–1.4 (overconfident). Osprey's `Model.CRLB` is in percent.
+- Gaps: no GE P-files, no ¹H MRSI from NIfTI (multi-voxel refused), no sLASER sequence,
+  7 T-only basis library, axis-aligned tissue box and one water concentration for MRSI.
+
+---
+
+## Unreleased — 2026-11-14
+
+- **`mrsi-svs` skips a P-file whose layout it cannot read** instead of stopping the study
+  (`svs/cli.discover_svs`): the voxel is named in the log (`# skipped …`) and the others are
+  fitted. Found on an outside study's SVS sessions, where `nfl_press_v1` PRESS files store 73 frames
+  against 128 suppressed averages in the header, a split the reader does not know yet.
+
+---
+
 ## Unreleased — 2026-11-11
 
 **Foreign LCModel bases and older GE P-files** (RH: an outside PRESSCSI study, PRESSCSI 16x16 TE 35,

@@ -115,6 +115,11 @@ def discover_svs(data_dir: str | Path) -> list[tuple[str, Path]]:
                 read_svs_layout(pfile)
             except NotSingleVoxel:
                 continue
+            except ValueError as exc:
+                # a layout this reader does not know (e.g. nfl_press_v1's frame split):
+                # skip that voxel, say so, and fit the others (RH, 2026-11-14, NAC study)
+                print(f"# skipped {pfile.name}: {exc}", file=sys.stderr)
+                continue
             if match:
                 found.append((int(match.group(2)), int(match.group(3)),
                               match.group(2), pfile))
