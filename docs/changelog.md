@@ -21,6 +21,16 @@ draws; `fitters_bias_crlb_figure.py` draws bias and honesty for all fitters.
 - Gaps: no GE P-files, no ¹H MRSI from NIfTI (multi-voxel refused), no sLASER sequence,
   7 T-only basis library, axis-aligned tissue box and one water concentration for MRSI.
 
+**Regional sums: binary mask vs fraction weighting** (`scripts/benchmark/binary_vs_weighted_regions.py`,
+`binary_vs_weighted_figure.py`). Prior art for pre-fit regional summing is MIDAS (Goryawala et
+al. 2016, 2018). On the six sim grids, with the same sub-voxel spectra, phase alignment,
+Cre+PCr gate and CONTROL (our rule reproduces the pipeline's regional FIDs to 1e-14):
+- binary (region ≥ 50 %, CSF ≤ 20 %, equal weights): 8 voxels, purity 0.78, S/N 26.5;
+- the same voxels fraction-weighted: purity 0.79, S/N 26.5, errors marginally smallest;
+- ours (every sub-voxel > 0.1, fraction-weighted): 36.5 voxels, purity 0.75, S/N 34
+  (+30–45 % cortical), and the only rule that fits pcc; tNAA error +0.10 vs +0.09.
+So fraction weighting over all voxels buys S/N and coverage, not purity.
+
 ---
 
 ## Unreleased — 2026-11-14
