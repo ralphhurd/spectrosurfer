@@ -5,6 +5,29 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-11-17
+
+**Where the fitters' Glx bias comes from: the non-metabolite background** (RH;
+`scripts/benchmark/background_residual_figure.py`). The six-ways background is known exactly,
+so each fitter's fitted non-metabolite signal (spline + its own MM/lipid components) is drawn
+against the truth, with the background error and the mean residual (30 draws, FWHM 0.045),
+and Glx bias plotted against the mean background error in the Glu/Gln bands. The truth is
+mapped into each fitter's frame by a scale + ppm-shift match of its noiseless data.
+- The sign and size of the Glu/Gln background error predict the Glx bias across every arm:
+  SpectroSurfer within ±0.01 tCr height (Glx −0.10 to +0.09); MRSpecLAB default (no MM/lipid
+  model) −0.17 (Glx +0.4 to +0.6); Osprey default +0.12 (Glx −0.34 to −0.56); Osprey with our
+  basis −0.16 to −0.21 (Glx +1.0 to +1.4).
+- Osprey's default MRSI procedure fits only 1.8–4.0 ppm (spline knots 0.067 ppm). Forcing
+  0.2–4.3 ppm (`osprey_procedures/3Step_Spline_invivo_Reg_Optim_MRSI_0p2-4p3.json`) does not
+  fix it: default Glx −0.50 to −0.55 (wm75 −0.14); our basis +0.6 to +1.7, with the ACC
+  background collapsing below 2 ppm. With basis and window matched to LCModel, the remaining
+  difference is Osprey's background model.
+- `osprey_six_ways_components.m` keeps Osprey's fitted spectra (data, fit, baseline, MM +
+  lipid). Run one call per MATLAB session: a second call in the same session crashes
+  (`std::exception`) after the first saves.
+- `--fitters`/`--suffix` give the four-fitter version (SpectroSurfer, Osprey default, Osprey
+  our basis 0.2–4.3 ppm, MRSpecLAB default).
+
 ## Unreleased — 2026-11-16
 
 **MRSpecLAB benchmark on our sims** (RH; Xiao et al., Front. Neuroimaging 2025; an EPFL

@@ -1,0 +1,289 @@
+"""Non-metabolite background and residual of every fitter on the six-ways sims (RH, 2026-11-17).
+
+The six-ways truth (``scripts/ideal_ref/background_six_ways.py``) is the same ACC
+metabolites under three measured non-metabolite backgrounds (spline + MM + lipid of the
+ACC, putamen and wm75 truths). Because the background is known exactly, each fitter's
+estimate of it can be compared with the truth, and the bias in a metabolite read off
+the spectral region where the background estimate goes wrong:
+
+* a  true background (black) and each fitter's fitted non-metabolite signal
+  (spline baseline + its MM / lipid components), mean over the draws;
+* b  background error = fitted - true;
+* c  mean residual (data - complete fit);
+* d  Glx bias against the mean background error in the Glu/Gln band (2.05-2.50 and
+  3.70-3.80 ppm), one point per fitter x condition.
+
+Curves are in units of the noiseless tCr (3.03 ppm) peak height. Each fitter's own data
+spectrum (noiseless) is matched to ours by scale and ppm shift, and the truth is mapped
+through that.
+
+Inputs: LCModel ``.COORD`` beside each draw; MRSpecLAB ``mrspeclab/<arm>/<cond>/<NNNNNN>/lcm.coord``
+(000000 = noiseless); Osprey ``components/osprey_<arm>.mat`` from ``osprey_six_ways_components.m``.
+
+    uv run python scripts/benchmark/background_residual_figure.py [--draws 30] [--fwhm 0.045]
+    uv run python scripts/benchmark/background_residual_figure.py --suffix _four \
+        --fitters lcm osp_default osp_wide_ourbasis msl_default
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+from mrs_core.lcmodel.coord import read_coord  # noqa: E402
+from mrs_core.lcmodel.raw import read_raw  # noqa: E402
+
+IDEAL = Path("~/Desktop/ideal_ref").expanduser()
+SET = IDEAL / "background_six_ways"
+COMP = SET / "components"
+DONORS = {"acc": (IDEAL, "acc"), "wm75": (IDEAL, "wm75"), "put": (IDEAL / "subcort", "put")}
+BG_LABEL = {"acc": "ACC background (native)", "put": "putamen background", "wm75": "wm75 background"}
+SW, HZPPM, REF = 5000.0, 127.765091, 4.65
+#: (key, bias-table name, legend label, colour, line style) -- palette as fitters_bias_crlb_figure.py
+FITTERS = [("lcm", "LCModel", "SpectroSurfer (LCModel)", "#2a78d6", "-"),
+           ("osp_default", "Osprey default", "Osprey-MRSI default", "#eb6834", "-"),
+           ("osp_ourbasis", "Osprey, our basis", "Osprey-MRSI, our basis", "#1baf7a", "--"),
+           ("osp_matched", "Osprey matched", "Osprey-MRSI, our basis + LCModel-matched", "#eda100", "-"),
+           ("osp_wide", "Osprey default, 0.2-4.3 ppm", "Osprey-MRSI default, fit 0.2–4.3 ppm", "#7b4fc9", ":"),
+           ("osp_wide_ourbasis", "Osprey, our basis, 0.2-4.3 ppm", "Osprey-MRSI, our basis, fit 0.2–4.3 ppm", "#7b4fc9", "-."),
+           ("msl_default", "MRSpecLAB default", "MRSpecLAB default (no MM/lipid model)", "#e87ba4", "-"),
+           ("msl_ourbasis", "MRSpecLAB, our basis", "MRSpecLAB, our basis + its control", "#008300", "--")]
+GLX_BAND = ((2.05, 2.50), (3.70, 3.80))
+INK, MUTED, GRID = "#212529", "#5c6773", "#e3e6ea"
+
+
+# ---------------------------------------------------------------- truth, in our FFT frame
+def _spec(fid: np.ndarray) -> np.ndarray:
+    return np.fft.fftshift(np.fft.fft(fid))
+
+
+def truth_parts(bg: str, fwhm: str) -> tuple[np.ndarray, np.ndarray]:
+    """(metabolite, background) FIDs of the condition, broadened as the noiseless.RAW."""
+    def load(d, kind):
+        p, tag = DONORS[d]
+        return np.load(p / f"ideal_{tag}_{kind}_avglw.npy")
+
+    def tcr(d):
+        from mrsi_pipeline.lcmodel.tab import parse_tab
+        return parse_tab(SET / f"tcr_{d}.tab").by_metabolite()["Cre+PCr"].concentration
+
+    metab = load("acc", "metabolites_only")
+    back = (load(bg, "clean") - load(bg, "metabolites_only")) * tcr("acc") / tcr(bg)
+    nl = read_raw(SET / bg / f"fwhm{fwhm}" / "noiseless.RAW")[0]
+    base = metab + back
+    n = 1024                                          # the Gaussian envelope, where it is well defined
+    t = np.arange(len(nl))
+    w = np.real(nl[:n] / base[:n])
+    # fit exp(-(b t)^2) to the ratio over the early points (robust to late-point division noise)
+    good = np.abs(base[:n]) > 0.05 * np.abs(base[:n]).max()
+    b = np.sqrt(max(np.polyfit(t[:n][good] ** 2, -np.log(np.clip(w[good], 1e-6, None)), 1)[0], 0.0))
+    env = np.exp(-(b * t) ** 2)
+    check = np.abs(base * env - nl).max() / np.abs(nl).max()
+    if check > 1e-3:
+        raise SystemExit(f"{bg} {fwhm}: broadening not recovered ({check:.1e})")
+    return metab * env, back * env
+
+
+def ppm_axis(n: int, sign: int) -> np.ndarray:
+    f = (np.arange(n) - n // 2) * SW / n
+    return REF + sign * f / HZPPM
+
+
+def align(p_f: np.ndarray, d_f: np.ndarray, s_ours: np.ndarray):
+    """Scale a and shift so a * Re S(p + shift) best matches the fitter's noiseless data."""
+    m = (p_f > 0.5) & (p_f < 4.1)
+    best = None
+    for sign in (1, -1):
+        ax = ppm_axis(len(s_ours), sign)
+        o = np.argsort(ax)
+        for sh in np.arange(-0.15, 0.1501, 0.001):
+            tr = np.interp(p_f[m] + sh, ax[o], s_ours.real[o])
+            a = tr @ d_f[m] / (tr @ tr)
+            r = np.sum((d_f[m] - a * tr) ** 2)
+            if best is None or r < best[0]:
+                best = (r, sign, sh, a)
+    _, sign, sh, a = best
+    ax = ppm_axis(len(s_ours), sign)
+    o = np.argsort(ax)
+    rel = best[0] / np.sum(d_f[m] ** 2)
+    return (lambda s: a * np.interp(p_f + sh, ax[o], s.real[o])), rel
+
+
+# ---------------------------------------------------------------- fitters' curves
+def _coord_stack(paths):
+    cs = [read_coord(p) for p in paths]
+    return dict(ppm=cs[0].ppm, data=np.array([c.data for c in cs]), fit=np.array([c.fit for c in cs]),
+                nonmet=np.array([c.composite() for c in cs]))
+
+
+def lcmodel(cond: str, draws: int):
+    bg, fw = cond.split("_fwhm")
+    d = SET / bg / f"fwhm{fw}"
+    nl = _coord_stack([d / "noiseless.COORD"])
+    dr = _coord_stack([d / f"r{k:03d}.COORD" for k in range(draws)])
+    return nl, dr
+
+
+def mrspeclab(arm: str, cond: str, draws: int):
+    d = SET / "mrspeclab" / arm / cond
+    nl = _coord_stack([d / "000000" / "lcm.coord"])
+    return nl, _coord_stack([d / f"{k:06d}" / "lcm.coord" for k in range(1, draws + 1)])
+
+
+def osprey(arm: str, cond: str, draws: int):
+    from scipy.io import loadmat
+    C = loadmat(COMP / f"osprey_{arm}.mat", squeeze_me=True, struct_as_record=False)["C"]
+    c = next(x for x in np.atleast_1d(C) if x.cond == cond)
+    nonmet = c.baseline + c.mmlip
+    pick = lambda a, sl: np.nan_to_num(np.atleast_2d(a.T)[sl])  # noqa: E731
+    p = np.asarray(c.ppm, float)
+    lo, hi = sorted(np.atleast_1d(c.range).astype(float))   # Osprey's fit range: the model is
+    keep = (p >= lo) & (p <= hi) & np.isfinite(np.atleast_2d(c.fit.T)[0])   # not fitted outside it
+    nd = min(draws, c.data.shape[1] - 1)
+    mk = lambda sl: dict(ppm=p[keep], data=pick(c.data, sl)[:, keep], fit=pick(c.fit, sl)[:, keep],  # noqa: E731
+                         nonmet=pick(nonmet, sl)[:, keep])
+    return mk(slice(0, 1)), mk(slice(1, nd + 1))
+
+
+def curves(key: str, cond: str, draws: int):
+    if key == "lcm":
+        return lcmodel(cond, draws)
+    src, arm = key.split("_", 1)
+    return mrspeclab(arm, cond, draws) if src == "msl" else osprey(arm, cond, draws)
+
+
+# ---------------------------------------------------------------- per fitter x condition
+def summarise(key: str, cond: str, draws: int) -> dict:
+    bg, fw = cond.split("_fwhm")
+    metab, back = truth_parts(bg, fw)
+    nl, dr = curves(key, cond, draws)
+    p = nl["ppm"]
+    o = np.argsort(p)
+    p = p[o]
+    d0 = nl["data"][0][o]
+    to_f, misfit = align(p, d0, _spec(metab + back))
+    tb = to_f(_spec(back))
+    norm = d0[(p > 2.95) & (p < 3.10)].max()          # tCr peak height of the noiseless data
+    mean = lambda a: a.mean(axis=0)[o] / norm          # noqa: E731
+    out = dict(ppm=p, true_bg=tb / norm, fit_bg=mean(dr["nonmet"]), resid=mean(dr["data"] - dr["fit"]),
+               nl_fit_bg=nl["nonmet"][0][o] / norm, misfit=misfit)
+    out["bg_err"] = out["fit_bg"] - out["true_bg"]
+    band = np.zeros_like(p, bool)
+    for lo, hi in GLX_BAND:
+        band |= (p >= lo) & (p <= hi)
+    out["glx_band_err"] = out["bg_err"][band].mean()
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--draws", type=int, default=30)
+    ap.add_argument("--fwhm", default="0.045", help="linewidth shown in panels a-c")
+    ap.add_argument("--fitters", nargs="+", metavar="KEY",
+                    help=f"subset of {[f[0] for f in FITTERS]} (drawn solid); default all")
+    ap.add_argument("--suffix", default="", help="appended to the output file names")
+    a = ap.parse_args()
+    man = json.loads((SET / "benchmark_manifest.json").read_text())
+    conds = [c["condition"] for c in man["conditions"]]
+    have = [f for f in FITTERS if f[0] == "lcm" or f[0].startswith("msl")
+            or (COMP / f"osprey_{f[0].split('_', 1)[1]}.mat").is_file()]
+    if a.fitters:
+        have = [(k, b, lab, col, "-") for k, b, lab, col, _ in have if k in a.fitters]
+    res = {(k, c): summarise(k, c, a.draws) for k, *_ in have for c in conds}
+    for (k, c), r in res.items():
+        if r["misfit"] > 0.02:
+            print(f"warning: {k} {c} truth alignment misfit {r['misfit']:.3f}")
+    bias = pd.read_csv(SET / "mrspeclab" / "six_ways_lcmodel_vs_osprey.csv")
+    wide = COMP / "six_ways_lcmodel_vs_osprey.csv"        # the 0.2-4.3 ppm Osprey arms
+    if wide.is_file():
+        w = pd.read_csv(wide)
+        bias = pd.concat([bias, w[~w.fitter.isin(bias.fitter.unique())]])
+
+    bgs = ["acc", "put", "wm75"]
+    fig = plt.figure(figsize=(14, 10.2))
+    gs = fig.add_gridspec(3, 4, width_ratios=[1.2, 1.2, 1.2, 1.05], hspace=0.34, wspace=0.3)
+    for i, bg in enumerate(bgs):
+        cond = f"{bg}_fwhm{a.fwhm}"
+        axs = [fig.add_subplot(gs[i, j]) for j in range(3)]
+        for k, _b, label, col, ls in have:
+            r = res[(k, cond)]
+            axs[0].plot(r["ppm"], r["fit_bg"], ls, color=col, lw=1.3, label=label)
+            axs[1].plot(r["ppm"], r["bg_err"], ls, color=col, lw=1.3)
+            axs[2].plot(r["ppm"], r["resid"], ls, color=col, lw=1.1)
+        r0 = res[("lcm", cond)]
+        axs[0].plot(r0["ppm"], r0["true_bg"], color=INK, lw=2.2, label="true background", zorder=5)
+        titles = ["fitted vs true background", "background error (fitted − true)",
+                  "mean residual (data − fit)"]
+        for j, ax in enumerate(axs):
+            for lo, hi in GLX_BAND:
+                ax.axvspan(lo, hi, color="#eef1f4", zorder=0)
+            if j:
+                ax.axhline(0, color=INK, lw=0.8, zorder=1)
+            ax.set_xlim(4.2, 0.2)
+            ax.set_title(f"{'abc'[j]}{i + 1}  {titles[j]}", loc="left", fontsize=9, color=INK)
+            _style(ax)
+            if i == 2:
+                ax.set_xlabel("ppm", fontsize=8.5, color=INK)
+        axs[0].set_ylabel(f"{BG_LABEL[bg]}\n× noiseless tCr height", fontsize=8.5, color=INK)
+        axs[1].set_ylim(-0.26, 0.40)
+        axs[2].set_ylim(-0.10, 0.10)
+        if i == 0:
+            handles = axs[0].get_legend_handles_labels()
+
+    ax = fig.add_subplot(gs[:, 3])
+    for k, bname, label, col, ls in have:
+        for c in conds:
+            b = bias[(bias.fitter == bname) & (bias.condition == c) & (bias.metabolite == "Glx")]
+            if b.empty:
+                continue
+            bg = c.split("_")[0]
+            mk = {"acc": "o", "put": "s", "wm75": "^"}[bg]
+            ax.plot(res[(k, c)]["glx_band_err"], b.bias.iloc[0], mk, color=col, ms=7, mec="white", mew=0.8,
+                    alpha=0.95 if c.endswith(a.fwhm) else 0.55)
+    ax.axhline(0, color=INK, lw=0.8)
+    ax.axvline(0, color=INK, lw=0.8)
+    for bg, mk in {"acc": "o", "put": "s", "wm75": "^"}.items():
+        ax.plot([], [], mk, color=MUTED, ms=7, label=BG_LABEL[bg])
+    ax.legend(loc="lower left", fontsize=7.5, frameon=False, labelcolor=INK)
+    ax.set_xlabel("mean background error, Glu/Gln bands\n(× tCr height; < 0 = underestimated)",
+                  fontsize=8.5, color=INK)
+    ax.set_ylabel("Glx bias (ratio to tCr)", fontsize=8.5, color=INK)
+    ax.set_title("d  Glx bias vs background error\n(fitter × condition; faded = other width)",
+                 loc="left", fontsize=9, color=INK)
+    _style(ax)
+    fig.legend(*handles, loc="upper center", ncol=5 if len(have) > 4 else len(have) + 1, frameon=False, fontsize=8.5, bbox_to_anchor=(0.5, 0.995),
+               labelcolor=INK)
+    fig.text(0.01, 0.005, f"Six-ways sims: ACC metabolites under three measured backgrounds (spline + MM + lipid), "
+             f"S/N 35; panels a–c at LCModel FWHM {a.fwhm} ppm, mean over {a.draws} noise draws. Gray bands: Glu/Gln "
+             "(2.05–2.50, 3.70–3.80 ppm).\nFitted non-metabolite = spline baseline + the fitter's own MM/lipid "
+             "components. Residual and background error together show where the fitter moved signal between "
+             "background and metabolites.", fontsize=7.5, color=MUTED, va="bottom")
+    fig.subplots_adjust(top=0.91, bottom=0.09, left=0.06, right=0.985)
+    out = SET / "mrspeclab"
+    for ext in ("png", "pdf"):
+        fig.savefig(out / f"background_residual_fitters{a.suffix}.{ext}", dpi=170)
+    rows = [dict(fitter=k, condition=c, glx_band_bg_err=r["glx_band_err"], align_misfit=r["misfit"])
+            for (k, c), r in res.items()]
+    pd.DataFrame(rows).to_csv(out / f"background_residual_fitters{a.suffix}.csv", index=False, float_format="%.4f")
+    print("wrote", out / f"background_residual_fitters{a.suffix}.png")
+    return 0
+
+
+def _style(ax):
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    for s in ("left", "bottom"):
+        ax.spines[s].set_color(MUTED)
+    ax.tick_params(colors=MUTED, labelcolor=INK, labelsize=8)
+    ax.grid(axis="y", color=GRID, lw=0.6)
+    ax.set_axisbelow(True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
