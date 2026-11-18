@@ -1287,6 +1287,35 @@ def _default_basis() -> Path:
     return Path(env).expanduser() if env else DEFAULT_BASIS
 
 
+#: Environment variable naming the folder of basis sets the GUI offers to pick from.
+BASIS_DIR_ENV_VAR = "MRSI_BASIS_DIR"
+#: Basis-set file suffixes (LCModel writes either case).
+BASIS_SUFFIXES = (".basis",)
+
+
+def basis_dir() -> Path:
+    """The standard basis-set folder: ``$MRSI_BASIS_DIR``, else the default basis's folder."""
+    import os
+
+    env = os.environ.get(BASIS_DIR_ENV_VAR)
+    return Path(env).expanduser() if env else _default_basis().parent
+
+
+def list_basis_sets(folder: Path | None = None) -> list[Path]:
+    """The LCModel basis sets in ``folder`` (default :func:`basis_dir`), by name.
+
+    Skips editor and backup files (``#name#``, ``name~``, ``.bak``, dot files);
+    sub-folders are not searched. A missing folder gives an empty list.
+    """
+    folder = basis_dir() if folder is None else Path(folder)
+    if not folder.is_dir():
+        return []
+    out = [f for f in folder.iterdir()
+           if f.is_file() and f.suffix.lower() in BASIS_SUFFIXES
+           and not f.name.startswith((".", "#"))]
+    return sorted(out, key=lambda f: f.name.lower())
+
+
 def _report_lipid_gate(result, settings, args) -> None:
     """Say how the lipid gate landed, because it fails QUIETLY at both ends.
 

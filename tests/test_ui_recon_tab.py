@@ -256,3 +256,50 @@ def test_figures_tab_shows_the_recons_panel_ce(qtbot, tmp_path):
     tab._selected_scan_id = "demo_8_1"
     assert tab._panel_ce_page() is not None
     assert str(tab._ce_source).endswith("demo_8_1_panelCE.png")
+
+
+def test_the_basis_list_is_the_standard_folder_without_backups(tmp_path, monkeypatch):
+    """The GUI lists the .basis files of $MRSI_BASIS_DIR (else the default basis's
+    folder), case-insensitively, and hides editor/backup files."""
+    from mrsi_pipeline.recon.cli import basis_dir, list_basis_sets
+
+    for name in ("b.basis", "A.BASIS", "c.basis~", "#c.basis#", ".hidden.basis",
+                 "d.basis.bak", "notes.txt"):
+        (tmp_path / name).write_text("x")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "e.basis").write_text("x")
+    monkeypatch.setenv("MRSI_BASIS_DIR", str(tmp_path))
+    assert basis_dir() == tmp_path
+    assert [f.name for f in list_basis_sets()] == ["A.BASIS", "b.basis"]
+    assert list_basis_sets(tmp_path / "missing") == []
+
+
+def test_the_basis_picker_starts_on_the_default_and_passes_a_choice(qtbot, tmp_path, monkeypatch):
+    """🔑 Starts on the default (no --basis, RH 2026-11-18: a PRESS basis must not
+    carry over); a listed or browsed basis goes to both the grid and SVS runs."""
+    from mrsi_pipeline.ui.recon_tab import ReconTab
+
+    other = tmp_path / "press_te35.basis"
+    other.write_text("x")
+    monkeypatch.setenv("MRSI_BASIS_DIR", str(tmp_path))
+    tab = ReconTab()
+    qtbot.addWidget(tab)
+    tab.data_dir_edit.setText(str(tmp_path))
+    assert tab.basis_combo.currentIndex() == 0 and tab.basis_path() == ""
+    assert "--basis" not in tab.build_argv()
+    tab.basis_combo.setCurrentIndex(tab.basis_combo.findData(str(other)))
+    argv = tab.build_argv()
+    assert argv[argv.index("--basis") + 1] == str(other)
+    svs = tab.build_svs_argv()
+    assert svs[svs.index("--basis") + 1] == str(other)
+
+    elsewhere = tmp_path / "far" / "x.basis"
+    elsewhere.parent.mkdir()
+    elsewhere.write_text("x")
+    monkeypatch.setattr("mrsi_pipeline.ui.recon_tab.QFileDialog.getOpenFileName",
+                        lambda *a, **k: (str(elsewhere), ""))
+    tab._browse_basis()
+    assert tab.basis_path() == str(elsewhere)
+    n = tab.basis_combo.count()
+    tab._browse_basis()                      # the same file twice: one entry
+    assert tab.basis_combo.count() == n

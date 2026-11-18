@@ -567,9 +567,19 @@ class ReconTab(QWidget):
         form = QFormLayout(box)
         form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
 
-        self.basis_edit = QLineEdit()
-        self.basis_edit.setPlaceholderText("default TE30 sLASER basis")
-        form.addRow("Basis", self.basis_edit)
+        # The standard basis folder ($MRSI_BASIS_DIR, else the default basis's own
+        # folder) fills the list; Browse… adds a file from anywhere. Always starts on
+        # the default (RH, 2026-11-18): a PRESS basis must not carry over silently.
+        self.basis_combo = QComboBox()
+        self.basis_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.basis_combo.setMinimumContentsLength(28)
+        self._fill_basis_combo()
+        basis_browse = QPushButton("Browse…")
+        basis_browse.clicked.connect(self._browse_basis)
+        basis_row = QHBoxLayout()
+        basis_row.addWidget(self.basis_combo, 1)
+        basis_row.addWidget(basis_browse)
+        form.addRow("Basis", basis_row)
 
         self.workers_spin = QSpinBox()
         self.workers_spin.setRange(1, 64)
@@ -639,6 +649,43 @@ class ReconTab(QWidget):
         self.ecc_extrapolation.setEnabled(self.ecc_zf_check.isChecked() and not poly)
 
     # --- inputs ----------------------------------------------------------
+
+    def _fill_basis_combo(self) -> None:
+        from ..recon.cli import _default_basis, basis_dir, list_basis_sets
+
+        default = _default_basis()
+        self.basis_combo.clear()
+        self.basis_combo.addItem(f"Default: {default.name}", "")
+        self.basis_combo.setItemData(0, str(default), Qt.ToolTipRole)
+        folder = basis_dir()
+        for f in list_basis_sets(folder):
+            if f.resolve() == default.resolve():
+                continue
+            self.basis_combo.addItem(f.name, str(f))
+            self.basis_combo.setItemData(self.basis_combo.count() - 1, str(f), Qt.ToolTipRole)
+        self.basis_combo.setToolTip(
+            f"LCModel basis set. Listed: the .basis files in {folder} "
+            f"(set ${'MRSI_BASIS_DIR'} to use another folder); Browse… picks one elsewhere.")
+        self.basis_combo.setCurrentIndex(0)
+
+    def _browse_basis(self) -> None:
+        from ..recon.cli import basis_dir
+
+        start = self.basis_path() or str(basis_dir())
+        path, _ = QFileDialog.getOpenFileName(self, "LCModel basis set", start,
+                                              "LCModel basis (*.basis *.BASIS);;All files (*)")
+        if not path:
+            return
+        i = self.basis_combo.findData(path)
+        if i < 0:
+            self.basis_combo.addItem(Path(path).name, path)
+            i = self.basis_combo.count() - 1
+            self.basis_combo.setItemData(i, path, Qt.ToolTipRole)
+        self.basis_combo.setCurrentIndex(i)
+
+    def basis_path(self) -> str:
+        """The chosen basis file, or ``""`` for the default."""
+        return self.basis_combo.currentData() or ""
 
     def _browse(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Study directory")
@@ -986,8 +1033,8 @@ class ReconTab(QWidget):
         scan_id = scan_id or self.scan_id_edit.text().strip()
         if scan_id:
             argv += ["--scan-id", scan_id]
-        if self.basis_edit.text().strip():
-            argv += ["--basis", self.basis_edit.text().strip()]
+        if self.basis_path():
+            argv += ["--basis", self.basis_path()]
 
         settings = self.settings()
         argv += ["--zerofill", str(settings["zerofill"])]
@@ -1076,8 +1123,8 @@ class ReconTab(QWidget):
             argv += ["--out-dir", str(self.output_root())]
         if self.scan_id_edit.text().strip():
             argv += ["--scan-id", self.scan_id_edit.text().strip()]
-        if self.basis_edit.text().strip():
-            argv += ["--basis", self.basis_edit.text().strip()]
+        if self.basis_path():
+            argv += ["--basis", self.basis_path()]
         if self.svs_ecc_check.isChecked():
             argv.append("--ecc-per-frame")
         # HSVD water removal box is shared with the grid path (unchecked by default).
