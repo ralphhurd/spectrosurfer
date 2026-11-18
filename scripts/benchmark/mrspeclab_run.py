@@ -50,7 +50,8 @@ _mu.set_debug(False)
 _mu.log_text = lambda _color, *args: print("# MRSpecLAB:", *args, file=sys.stderr)
 
 LCMODEL = Path(os.environ.get("LCMODEL_BINARY", "~/LCModel/LCModel")).expanduser()
-SIX = Path("~/Desktop/ideal_ref/background_six_ways").expanduser()
+#: the six-ways set; SIX_WAYS_SET selects another (e.g. background_six_ways_G3.85)
+SIX = Path(os.environ.get("SIX_WAYS_SET", "~/Desktop/ideal_ref/background_six_ways")).expanduser()
 GRIDS = Path("~/Desktop/ideal_ref/sim_cortical_nifti").expanduser()
 OUR_BASIS = Path("~/Desktop/local_lcmodel/basis-sets/slaser_30ms_37c_no_mm_pol_Oct_22.basis").expanduser()
 ARMS = {

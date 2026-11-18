@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 from pathlib import Path
 
@@ -25,7 +26,8 @@ from mrs_core.lcmodel.raw import read_raw
 
 from mrsi_pipeline.io.nifti_mrs import write_svs
 
-SET = Path("~/Desktop/ideal_ref/background_six_ways").expanduser()
+#: the six-ways set; SIX_WAYS_SET selects another (e.g. background_six_ways_G3.85)
+SET = Path(os.environ.get("SIX_WAYS_SET", "~/Desktop/ideal_ref/background_six_ways")).expanduser()
 TE_S, TR_S = 0.030, 2.0
 #: The simulated acquisition: the GE sLASER (testcsi35 template, psd slaser_cni).
 SEQUENCE = "slaser_cni"

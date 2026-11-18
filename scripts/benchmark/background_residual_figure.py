@@ -10,7 +10,8 @@ the spectral region where the background estimate goes wrong:
   (spline baseline + its MM / lipid components), mean over the draws;
 * b  background error = fitted - true;
 * c  mean residual (data - complete fit);
-* d  Glx bias against the mean background error in the Glu/Gln band (2.05-2.50 and
+* d  Glx (or, ``--metric mI``, mI) bias against the mean background error in that
+  metabolite's bands (Glu/Gln: 2.05-2.50 and
   3.70-3.80 ppm), one point per fitter x condition.
 
 Curves are in units of the noiseless tCr (3.03 ppm) peak height. Each fitter's own data
@@ -23,11 +24,15 @@ Inputs: LCModel ``.COORD`` beside each draw; MRSpecLAB ``mrspeclab/<arm>/<cond>/
     uv run python scripts/benchmark/background_residual_figure.py [--draws 30] [--fwhm 0.045]
     uv run python scripts/benchmark/background_residual_figure.py --suffix _four \
         --fitters lcm osp_default osp_wide_ourbasis msl_default
+    SIX_WAYS_SET=~/Desktop/ideal_ref/background_six_ways_G3.85 uv run python \
+        scripts/benchmark/background_residual_figure.py --metric mI \
+        --fitters lcm osp_default osp_wide_ourbasis msl_default msl_ourbasis
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 import matplotlib
@@ -40,7 +45,8 @@ from mrs_core.lcmodel.coord import read_coord  # noqa: E402
 from mrs_core.lcmodel.raw import read_raw  # noqa: E402
 
 IDEAL = Path("~/Desktop/ideal_ref").expanduser()
-SET = IDEAL / "background_six_ways"
+#: SIX_WAYS_SET selects another set (e.g. background_six_ways_G3.85)
+SET = Path(os.environ.get("SIX_WAYS_SET", IDEAL / "background_six_ways")).expanduser()
 COMP = SET / "components"
 DONORS = {"acc": (IDEAL, "acc"), "wm75": (IDEAL, "wm75"), "put": (IDEAL / "subcort", "put")}
 BG_LABEL = {"acc": "ACC background (native)", "put": "putamen background", "wm75": "wm75 background"}
@@ -55,6 +61,9 @@ FITTERS = [("lcm", "LCModel", "SpectroSurfer (LCModel)", "#2a78d6", "-"),
            ("msl_default", "MRSpecLAB default", "MRSpecLAB default (no MM/lipid model)", "#e87ba4", "-"),
            ("msl_ourbasis", "MRSpecLAB, our basis", "MRSpecLAB, our basis + its control", "#008300", "--")]
 GLX_BAND = ((2.05, 2.50), (3.70, 3.80))
+#: --metric -> (bias-table metabolite, its bands, text for the bands)
+METRICS = {"Glx": ("Glx", GLX_BAND, "Glu/Gln (2.05–2.50, 3.70–3.80 ppm)"),
+           "mI": ("mI", ((3.45, 3.70), (4.00, 4.12)), "mI (3.45–3.70, 4.00–4.12 ppm)")}
 INK, MUTED, GRID = "#212529", "#5c6773", "#e3e6ea"
 
 
@@ -74,7 +83,9 @@ def truth_parts(bg: str, fwhm: str) -> tuple[np.ndarray, np.ndarray]:
         return parse_tab(SET / f"tcr_{d}.tab").by_metabolite()["Cre+PCr"].concentration
 
     metab = load("acc", "metabolites_only")
-    back = (load(bg, "clean") - load(bg, "metabolites_only")) * tcr("acc") / tcr(bg)
+    own = SET / f"background_{bg}.npy"                  # an analytic set (background_six_ways --gauss)
+    back = (np.load(own) if own.is_file()
+            else (load(bg, "clean") - load(bg, "metabolites_only")) * tcr("acc") / tcr(bg))
     nl = read_raw(SET / bg / f"fwhm{fwhm}" / "noiseless.RAW")[0]
     base = metab + back
     n = 1024                                          # the Gaussian envelope, where it is well defined
@@ -159,7 +170,7 @@ def curves(key: str, cond: str, draws: int):
 
 
 # ---------------------------------------------------------------- per fitter x condition
-def summarise(key: str, cond: str, draws: int) -> dict:
+def summarise(key: str, cond: str, draws: int, bands=GLX_BAND) -> dict:
     bg, fw = cond.split("_fwhm")
     metab, back = truth_parts(bg, fw)
     nl, dr = curves(key, cond, draws)
@@ -175,9 +186,9 @@ def summarise(key: str, cond: str, draws: int) -> dict:
                nl_fit_bg=nl["nonmet"][0][o] / norm, misfit=misfit)
     out["bg_err"] = out["fit_bg"] - out["true_bg"]
     band = np.zeros_like(p, bool)
-    for lo, hi in GLX_BAND:
+    for lo, hi in bands:
         band |= (p >= lo) & (p <= hi)
-    out["glx_band_err"] = out["bg_err"][band].mean()
+    out["band_err"] = out["bg_err"][band].mean()
     return out
 
 
@@ -187,6 +198,8 @@ def main() -> int:
     ap.add_argument("--fwhm", default="0.045", help="linewidth shown in panels a-c")
     ap.add_argument("--fitters", nargs="+", metavar="KEY",
                     help=f"subset of {[f[0] for f in FITTERS]} (drawn solid); default all")
+    ap.add_argument("--metric", choices=list(METRICS), default="Glx",
+                    help="metabolite for panel d (and the gray bands)")
     ap.add_argument("--suffix", default="", help="appended to the output file names")
     a = ap.parse_args()
     man = json.loads((SET / "benchmark_manifest.json").read_text())
@@ -195,21 +208,28 @@ def main() -> int:
             or (COMP / f"osprey_{f[0].split('_', 1)[1]}.mat").is_file()]
     if a.fitters:
         have = [(k, b, lab, col, "-") for k, b, lab, col, _ in have if k in a.fitters]
-    res = {(k, c): summarise(k, c, a.draws) for k, *_ in have for c in conds}
+    res = {(k, c): summarise(k, c, a.draws, METRICS[a.metric][1]) for k, *_ in have for c in conds}
     for (k, c), r in res.items():
         if r["misfit"] > 0.02:
             print(f"warning: {k} {c} truth alignment misfit {r['misfit']:.3f}")
-    bias = pd.read_csv(SET / "mrspeclab" / "six_ways_lcmodel_vs_osprey.csv")
-    wide = COMP / "six_ways_lcmodel_vs_osprey.csv"        # the 0.2-4.3 ppm Osprey arms
-    if wide.is_file():
-        w = pd.read_csv(wide)
-        bias = pd.concat([bias, w[~w.fitter.isin(bias.fitter.unique())]])
+    # bias tables (score_six_ways.py): the main one, then any later arms scored separately
+    bias = None
+    for f in (SET / "mrspeclab" / "six_ways_lcmodel_vs_osprey.csv", COMP / "six_ways_lcmodel_vs_osprey.csv",
+              SET / "six_ways_lcmodel_vs_osprey.csv"):
+        if f.is_file():
+            w = pd.read_csv(f)
+            bias = w if bias is None else pd.concat([bias, w[~w.fitter.isin(bias.fitter.unique())]])
 
-    bgs = ["acc", "put", "wm75"]
-    fig = plt.figure(figsize=(14, 10.2))
-    gs = fig.add_gridspec(3, 4, width_ratios=[1.2, 1.2, 1.2, 1.05], hspace=0.34, wspace=0.3)
-    for i, bg in enumerate(bgs):
-        cond = f"{bg}_fwhm{a.fwhm}"
+    label_of = {c["condition"]: c["background"] for c in man["conditions"]}
+    bgs = list(dict.fromkeys(c.split("_fwhm")[0] for c in conds))
+    bgs.sort(key=lambda b: list(BG_LABEL).index(b) if b in BG_LABEL else len(BG_LABEL))   # acc, put, wm75
+    single = len(bgs) == 1                                 # one background: rows = the linewidths
+    rows_c = conds if single else [f"{bg}_fwhm{a.fwhm}" for bg in bgs]
+    marks = dict(zip(rows_c if single else bgs, "os^Dv"))
+    nrow = len(rows_c)
+    fig = plt.figure(figsize=(14, 3.4 * nrow))
+    gs = fig.add_gridspec(nrow, 4, width_ratios=[1.2, 1.2, 1.2, 1.05], hspace=0.34, wspace=0.3)
+    for i, cond in enumerate(rows_c):
         axs = [fig.add_subplot(gs[i, j]) for j in range(3)]
         for k, _b, label, col, ls in have:
             r = res[(k, cond)]
@@ -221,16 +241,18 @@ def main() -> int:
         titles = ["fitted vs true background", "background error (fitted − true)",
                   "mean residual (data − fit)"]
         for j, ax in enumerate(axs):
-            for lo, hi in GLX_BAND:
+            for lo, hi in METRICS[a.metric][1]:
                 ax.axvspan(lo, hi, color="#eef1f4", zorder=0)
             if j:
                 ax.axhline(0, color=INK, lw=0.8, zorder=1)
             ax.set_xlim(4.2, 0.2)
             ax.set_title(f"{'abc'[j]}{i + 1}  {titles[j]}", loc="left", fontsize=9, color=INK)
             _style(ax)
-            if i == 2:
+            if i == nrow - 1:
                 ax.set_xlabel("ppm", fontsize=8.5, color=INK)
-        axs[0].set_ylabel(f"{BG_LABEL[bg]}\n× noiseless tCr height", fontsize=8.5, color=INK)
+        bg, fw = cond.split("_fwhm")
+        row = f"{label_of[cond]}, FWHM {fw}" if single else BG_LABEL.get(bg, label_of[cond])
+        axs[0].set_ylabel(f"{row}\n× noiseless tCr height", fontsize=8.5, color=INK)
         axs[1].set_ylim(-0.26, 0.40)
         axs[2].set_ylim(-0.10, 0.10)
         if i == 0:
@@ -239,36 +261,40 @@ def main() -> int:
     ax = fig.add_subplot(gs[:, 3])
     for k, bname, label, col, ls in have:
         for c in conds:
-            b = bias[(bias.fitter == bname) & (bias.condition == c) & (bias.metabolite == "Glx")]
+            b = bias[(bias.fitter == bname) & (bias.condition == c) & (bias.metabolite == METRICS[a.metric][0])]
             if b.empty:
                 continue
-            bg = c.split("_")[0]
-            mk = {"acc": "o", "put": "s", "wm75": "^"}[bg]
-            ax.plot(res[(k, c)]["glx_band_err"], b.bias.iloc[0], mk, color=col, ms=7, mec="white", mew=0.8,
-                    alpha=0.95 if c.endswith(a.fwhm) else 0.55)
+            mk = marks[c] if single else marks[c.split("_fwhm")[0]]
+            ax.plot(res[(k, c)]["band_err"], b.bias.iloc[0], mk, color=col, ms=7, mec="white", mew=0.8,
+                    alpha=0.95 if single or c.endswith(a.fwhm) else 0.55)
     ax.axhline(0, color=INK, lw=0.8)
     ax.axvline(0, color=INK, lw=0.8)
-    for bg, mk in {"acc": "o", "put": "s", "wm75": "^"}.items():
-        ax.plot([], [], mk, color=MUTED, ms=7, label=BG_LABEL[bg])
-    ax.legend(loc="lower left", fontsize=7.5, frameon=False, labelcolor=INK)
-    ax.set_xlabel("mean background error, Glu/Gln bands\n(× tCr height; < 0 = underestimated)",
+    for key, mk in marks.items():
+        ax.plot([], [], mk, color=MUTED, ms=7,
+                label=f"FWHM {key.split('_fwhm')[1]}" if single else BG_LABEL.get(key, key))
+    ax.legend(loc="upper left" if a.metric == "mI" else "lower left", fontsize=7.5, frameon=False, labelcolor=INK)
+    ax.set_xlabel(f"mean background error, {a.metric} bands\n(× tCr height; < 0 = underestimated)",
                   fontsize=8.5, color=INK)
-    ax.set_ylabel("Glx bias (ratio to tCr)", fontsize=8.5, color=INK)
-    ax.set_title("d  Glx bias vs background error\n(fitter × condition; faded = other width)",
+    ax.set_ylabel(f"{a.metric} bias (ratio to tCr)", fontsize=8.5, color=INK)
+    ax.set_title(f"d  {a.metric} bias vs background error\n" + ("(fitter × linewidth)" if single else
+                 "(fitter × condition; faded = other width)"),
                  loc="left", fontsize=9, color=INK)
     _style(ax)
     fig.legend(*handles, loc="upper center", ncol=5 if len(have) > 4 else len(have) + 1, frameon=False, fontsize=8.5, bbox_to_anchor=(0.5, 0.995),
                labelcolor=INK)
-    fig.text(0.01, 0.005, f"Six-ways sims: ACC metabolites under three measured backgrounds (spline + MM + lipid), "
-             f"S/N 35; panels a–c at LCModel FWHM {a.fwhm} ppm, mean over {a.draws} noise draws. Gray bands: Glu/Gln "
-             "(2.05–2.50, 3.70–3.80 ppm).\nFitted non-metabolite = spline baseline + the fitter's own MM/lipid "
+    what = (f"ACC metabolites over a single {label_of[conds[0]]} (no MM or lipid in the truth), S/N 35; "
+            f"mean over {a.draws} noise draws" if single else
+            "Six-ways sims: ACC metabolites under three measured backgrounds (spline + MM + lipid), "
+            f"S/N 35; panels a–c at LCModel FWHM {a.fwhm} ppm, mean over {a.draws} noise draws")
+    fig.text(0.01, 0.005, f"{what}. Gray bands: {METRICS[a.metric][2]}."
+             "\nFitted non-metabolite = spline baseline + the fitter's own MM/lipid "
              "components. Residual and background error together show where the fitter moved signal between "
              "background and metabolites.", fontsize=7.5, color=MUTED, va="bottom")
-    fig.subplots_adjust(top=0.91, bottom=0.09, left=0.06, right=0.985)
+    fig.subplots_adjust(top=1 - 0.09 * 3 / nrow, bottom=0.09 * 3 / nrow, left=0.06, right=0.985)
     out = SET / "mrspeclab"
     for ext in ("png", "pdf"):
         fig.savefig(out / f"background_residual_fitters{a.suffix}.{ext}", dpi=170)
-    rows = [dict(fitter=k, condition=c, glx_band_bg_err=r["glx_band_err"], align_misfit=r["misfit"])
+    rows = [dict(fitter=k, condition=c, band_bg_err=r["band_err"], metric=a.metric, align_misfit=r["misfit"])
             for (k, c), r in res.items()]
     pd.DataFrame(rows).to_csv(out / f"background_residual_fitters{a.suffix}.csv", index=False, float_format="%.4f")
     print("wrote", out / f"background_residual_fitters{a.suffix}.png")

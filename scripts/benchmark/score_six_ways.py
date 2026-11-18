@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 import matplotlib
@@ -32,7 +33,8 @@ import pandas as pd  # noqa: E402
 
 from mrsi_pipeline.lcmodel.tab import parse_tab  # noqa: E402
 
-SET = Path("~/Desktop/ideal_ref/background_six_ways").expanduser()
+#: the six-ways set; SIX_WAYS_SET selects another (e.g. background_six_ways_G3.85)
+SET = Path(os.environ.get("SIX_WAYS_SET", "~/Desktop/ideal_ref/background_six_ways")).expanduser()
 #: shown metabolite -> (LCModel parts, Osprey parts, truth parts)
 SHOW = {
     "tNAA": (("NAA", "NAAG"), ("NAA", "NAAG"), ("NAA", "NAAG")),

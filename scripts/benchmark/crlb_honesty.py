@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -27,7 +28,8 @@ import pandas as pd
 
 from mrsi_pipeline.lcmodel.tab import parse_tab
 
-SET = Path("~/Desktop/ideal_ref/background_six_ways").expanduser()
+#: the six-ways set; SIX_WAYS_SET selects another (e.g. background_six_ways_G3.85)
+SET = Path(os.environ.get("SIX_WAYS_SET", "~/Desktop/ideal_ref/background_six_ways")).expanduser()
 #: metabolite (scorer vocabulary) -> names a fitter may use
 METS = {"NAA": ("NAA",), "tCr parts: Cr": ("Cr", "Cre"), "PCr": ("PCr",), "GPC": ("GPC",),
         "Glu": ("Glu",), "Gln": ("Gln",), "mI": ("mI", "MYO", "Ins"), "GABA": ("GABA",), "GSH": ("GSH",)}

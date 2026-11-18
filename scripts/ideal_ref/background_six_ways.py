@@ -19,6 +19,14 @@ backgrounds is what the background alone does to the fit.
 
     uv run python scripts/ideal_ref/background_six_ways.py [--draws 100] [--workers 14]
     uv run python scripts/ideal_ref/background_six_ways.py --from-disk   # no refits
+    uv run python scripts/ideal_ref/background_six_ways.py --gauss 3.85 [--from-disk]
+
+``--gauss C`` (RH, 2026-11-17): the same ACC metabolites over ONE analytic background, a
+25 Hz Gaussian at C ppm peak-matched to the ACC composite (``dkntmn_mm.gaussian_fids``, as
+Hurd et al. MRM 2026;95:1896), at the two linewidths; written to
+``background_six_ways_G<C>/`` (condition ``g<C>_fwhm<w>``, its unbroadened background FID in
+``background_g<C>.npy``). No MM or lipid in the truth, so the fitters' baseline models are
+compared on a background that is only smooth.
 
 Writes ~/Desktop/ideal_ref/background_six_ways/acc_background_six_ways.{png,csv} (mM).
 ``--from-disk`` re-reads every draw's LCModel .tab and writes the ratio-to-tCr
@@ -59,6 +67,27 @@ SNR = 35
 #: hue = background, shade = linewidth (dark = narrow)
 COLORS = {"acc": ("#08306B", "#6BAED6"), "wm75": ("#00441B", "#74C476"),
           "put": ("#7F2704", "#FD8D3C")}
+
+
+#: --gauss: donor key -> unbroadened background FID (replaces clean - metabolites)
+GAUSS_BACK: dict[str, np.ndarray] = {}
+
+
+def use_gauss(centre: float) -> None:
+    """Switch the module to the single analytic-background set."""
+    global OUT, DONORS, COLORS
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mm_basis"))
+    import dkntmn_mm
+    name = f"G{centre:.2f}"
+    if name not in dkntmn_mm.GAUSS and name not in dkntmn_mm.GAUSS_EXTRA:
+        dkntmn_mm.GAUSS_EXTRA[name] = centre
+    key = f"g{centre:.2f}".replace(".", "")
+    OUT = IDEAL / f"background_six_ways_G{centre:.2f}"
+    DONORS = {key: (IDEAL, "acc", "testcsi36_8", f"25 Hz Gaussian at {centre:.2f} ppm")}
+    COLORS = {key: ("#3B1F6B", "#A08BD0")}
+    OUT.mkdir(parents=True, exist_ok=True)
+    GAUSS_BACK[key] = dkntmn_mm.gaussian_fids("acc")[name]
+    np.save(OUT / f"background_{key}.npy", GAUSS_BACK[key])
 
 
 def load(donor: str, kind: str) -> np.ndarray:
@@ -128,7 +157,7 @@ def from_disk(ylim_mm) -> None:
                     ylabel="estimate − truth (ratio to tCr)", unit="ratio to tCr"))
     (OUT / "benchmark_manifest.json").write_text(json.dumps(dict(
         description="Simulated ACC regional spectra for an external-fitter benchmark: the ACC "
-                    "truth's metabolites under three non-metabolite backgrounds at two "
+                    f"truth's metabolites under {'; '.join(v[3] for v in DONORS.values())} at two "
                     "linewidths, S/N 35, 100 noise draws each (scripts/ideal_ref/background_six_ways.py).",
         truth_coord=str(IDEAL / "ideal_acc_avg.COORD"),
         truth_ratio_to_tcr={m: round(v, 5) for m, v in truth.items()},
@@ -157,7 +186,11 @@ def main() -> None:
     ap.add_argument("--ylim", type=float, nargs=2, default=(-3.0, 4.0))
     ap.add_argument("--from-disk", action="store_true",
                     help="no refits: ratio-to-tCr figure + benchmark manifest from the saved fits")
+    ap.add_argument("--gauss", type=float, metavar="PPM",
+                    help="single 25 Hz Gaussian background at PPM instead of the three measured ones")
     a = ap.parse_args()
+    if a.gauss is not None:
+        use_gauss(a.gauss)
     if a.from_disk:
         from_disk(tuple(a.ylim))
         return
@@ -169,14 +202,15 @@ def main() -> None:
     truth = {m: amp.get(m, 0.0) / (amp["Cre"] + amp["PCr"]) * tcr_mm for m in ROW1 + ROW2}
     for c, (x, y) in COMBOS.items():
         truth[c] = truth[x] + truth[y]
+    acc = next(iter(DONORS)) if GAUSS_BACK else "acc"   # the donor whose metabolites are used
     metab = {d: load(d, "metabolites_only") for d in DONORS}
     tcr = {d: fit(metab[d], OUT / f"tcr_{d}", ir.control_text(DONORS[d][2], DONORS[d][1]))[0]["Cre+PCr"]
            for d in DONORS}
     out = dict(truth=truth, tcr_mm=tcr_mm, cond={})
     colors, labels = {}, {}
     for d in DONORS:
-        back = (load(d, "clean") - metab[d]) * tcr["acc"] / tcr[d]
-        base = metab["acc"] + back
+        back = GAUSS_BACK[d] if GAUSS_BACK else (load(d, "clean") - metab[d]) * tcr["acc"] / tcr[d]
+        base = metab[acc] + back
         work = OUT / d
         work.mkdir(exist_ok=True)
         sigma = 1e-3 * np.abs(base[:64]).mean()

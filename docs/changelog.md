@@ -5,6 +5,30 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-11-18
+
+**Basis picker in the GUI** (RH). The Recon tab's Basis field is now a list of the `.basis`
+files in the standard folder plus a Browse… button. The folder is `$MRSI_BASIS_DIR`, else the
+default basis's own folder (`~/Desktop/local_lcmodel/basis-sets` here; `~/basis-sets` on svid3).
+Editor and backup files are hidden. It always starts on the default basis, which passes no
+`--basis` (RH: a PRESS basis must not carry over to the next study). The choice goes to both the
+grid and the single-voxel runs. Helpers: `recon.cli.basis_dir()`, `list_basis_sets()`.
+
+**Spline-only test: one 25 Hz Gaussian at 3.85 ppm as the whole background** (RH; Hurd et al.
+MRM 2026;95:1896). `background_six_ways.py --gauss 3.85` builds the set (ACC metabolites, two
+linewidths, S/N 35, 100 draws) in `background_six_ways_G3.85/`. `SIX_WAYS_SET` points
+`export_six_ways`, `mrspeclab_run`, `score_six_ways`, `crlb_honesty` and the background figure
+at it. The figure gains `--metric mI` and a single-background layout (rows = linewidths).
+- With our basis in every fitter, SpectroSurfer and Osprey (0.2–4.3 ppm) both follow the
+  Gaussian: mI −0.11 and −0.06. MRSpecLAB's spline swings negative: mI −0.41 to −0.46.
+- Osprey default invents about 0.2 × tCr of background at 2.0–2.6 ppm even here (mI +1.0,
+  GABA +0.2). MRSpecLAB default runs negative everywhere (mI −0.44).
+- So Osprey's misses on the measured backgrounds come from its MM/lipid modelling, not its
+  spline. MRSpecLAB's come from its control (DKNTMN 0.25, no simulated MM/lipid).
+
+Known failure, pre-existing (fails on c749418 too): `test_water_removal.py::
+test_grid_shape_is_preserved_and_rows_are_independent` (linearity of the HSVD fit, rtol 1e-6).
+
 ## Unreleased — 2026-11-17
 
 **Where the fitters' Glx bias comes from: the non-metabolite background** (RH;
