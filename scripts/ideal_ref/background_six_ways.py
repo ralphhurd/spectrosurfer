@@ -20,6 +20,7 @@ backgrounds is what the background alone does to the fit.
     uv run python scripts/ideal_ref/background_six_ways.py [--draws 100] [--workers 14]
     uv run python scripts/ideal_ref/background_six_ways.py --from-disk   # no refits
     uv run python scripts/ideal_ref/background_six_ways.py --gauss 3.85 [--from-disk]
+    uv run python scripts/ideal_ref/background_six_ways.py --gauss 3.85:25,2.10:50
 
 ``--gauss C`` (RH, 2026-11-17): the same ACC metabolites over ONE analytic background, a
 25 Hz Gaussian at C ppm peak-matched to the ACC composite (``dkntmn_mm.gaussian_fids``, as
@@ -73,20 +74,40 @@ COLORS = {"acc": ("#08306B", "#6BAED6"), "wm75": ("#00441B", "#74C476"),
 GAUSS_BACK: dict[str, np.ndarray] = {}
 
 
-def use_gauss(centre: float) -> None:
-    """Switch the module to the single analytic-background set."""
+def use_gauss(spec: str) -> None:
+    """Switch the module to an analytic-background set.
+
+    ``spec``: ``C`` (one 25 Hz Gaussian at C ppm) or comma-separated ``C:W`` terms (centre
+    ppm, FWHM Hz), e.g. ``3.85:25,2.10:50``. Each Gaussian is peak-matched to the ACC
+    composite on its own (``dkntmn_mm.gaussian_fids``) and the terms are summed.
+    """
     global OUT, DONORS, COLORS
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mm_basis"))
     import dkntmn_mm
-    name = f"G{centre:.2f}"
-    if name not in dkntmn_mm.GAUSS and name not in dkntmn_mm.GAUSS_EXTRA:
-        dkntmn_mm.GAUSS_EXTRA[name] = centre
-    key = f"g{centre:.2f}".replace(".", "")
-    OUT = IDEAL / f"background_six_ways_G{centre:.2f}"
-    DONORS = {key: (IDEAL, "acc", "testcsi36_8", f"25 Hz Gaussian at {centre:.2f} ppm")}
+    terms = []
+    for t in spec.split(","):
+        c, _, w = t.partition(":")
+        terms.append((float(c), float(w) if w else 25.0))
+    names = []
+    for c, w in terms:
+        name = f"G{c:.2f}" if w == 25.0 else f"G{c:.2f}w{w:g}"
+        if w == 25.0 and name not in dkntmn_mm.GAUSS:
+            dkntmn_mm.GAUSS_EXTRA[name] = c
+        elif w != 25.0:
+            dkntmn_mm.GAUSS_WIDE[name] = (c, w)
+        names.append(name)
+    if len(terms) == 1 and terms[0][1] == 25.0:            # the original single-line set
+        key, folder = f"g{terms[0][0]:.2f}".replace(".", ""), f"G{terms[0][0]:.2f}"
+    else:
+        key = "".join(f"g{c:.2f}w{w:g}".replace(".", "") for c, w in terms)
+        folder = "+".join(f"G{c:.2f}w{w:g}" for c, w in terms)
+    label = " + ".join(f"{w:g} Hz Gaussian at {c:.2f} ppm" for c, w in terms)
+    OUT = IDEAL / f"background_six_ways_{folder}"
+    DONORS = {key: (IDEAL, "acc", "testcsi36_8", label)}
     COLORS = {key: ("#3B1F6B", "#A08BD0")}
     OUT.mkdir(parents=True, exist_ok=True)
-    GAUSS_BACK[key] = dkntmn_mm.gaussian_fids("acc")[name]
+    g = dkntmn_mm.gaussian_fids("acc")
+    GAUSS_BACK[key] = sum(g[n] for n in names)
     np.save(OUT / f"background_{key}.npy", GAUSS_BACK[key])
 
 
@@ -186,8 +207,9 @@ def main() -> None:
     ap.add_argument("--ylim", type=float, nargs=2, default=(-3.0, 4.0))
     ap.add_argument("--from-disk", action="store_true",
                     help="no refits: ratio-to-tCr figure + benchmark manifest from the saved fits")
-    ap.add_argument("--gauss", type=float, metavar="PPM",
-                    help="single 25 Hz Gaussian background at PPM instead of the three measured ones")
+    ap.add_argument("--gauss", metavar="SPEC",
+                    help="analytic background instead of the three measured ones: C (25 Hz at C ppm) "
+                         "or C:W,C:W,... (centre ppm : FWHM Hz), e.g. 3.85:25,2.10:50")
     a = ap.parse_args()
     if a.gauss is not None:
         use_gauss(a.gauss)

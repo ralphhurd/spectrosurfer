@@ -5,6 +5,45 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-11-27
+
+**Fit decomposition vs truth: complete fit, background alone, metabolites alone** (RH;
+`scripts/benchmark/fit_decomposition_figure.py`). One row per fitter, all with our basis:
+SpectroSurfer, MRSpecLAB (its control), Osprey forced to 0.2–4.3 ppm, Osprey in its own
+1.8–4.0 ppm window. Each part is drawn over the truth, with fitted − true below. Drawn for a
+two-Gaussian background and for the three measured backgrounds (one figure each).
+- New neutral background: `background_six_ways.py --gauss 3.85:25,2.10:50` (25 Hz at 3.85 +
+  50 Hz at 2.10 ppm, each peak-matched; `--gauss` now takes `C:W` terms). This removes the
+  measured backgrounds' LCModel home advantage.
+- rms of fitted − true, 1.8–4.0 ppm, tCr heights (complete / background / metabolites):
+
+  | Fitter | Two Gaussians | Measured backgrounds |
+  |---|---|---|
+  | SpectroSurfer | 0.023 / 0.041 / 0.036 (Glx −0.03) | 0.010–0.020 / 0.014–0.025 / 0.015–0.023 |
+  | MRSpecLAB | 0.064 / 0.149 / 0.138 (Glx +0.48) | 0.008–0.011 / 0.034–0.039 / 0.032–0.037 |
+  | Osprey, 1.8–4.0 ppm | 0.015 / 0.095 / 0.095 (Glx +1.02) | 0.014–0.019 / 0.10–0.15 / 0.10–0.15 |
+
+- Every fitter fits the data; they differ in how they split it. Osprey hands broad background to
+  the metabolites in its own window too, so its fit window is not the cause. MRSpecLAB does
+  this only when the background is not LCModel-shaped.
+
+**Fixes and checks in `background_residual_figure.py`:**
+- The truth is now mapped into each fitter's frame by scale, ppm shift AND phase. LCModel writes
+  `.COORD` after its own fitted phase (MRSpecLAB −24°, −7.8°/ppm on the 3.85 ppm set). The
+  unphased truth had shown dispersion tails as background error; the match misfit fell from 2 %
+  to 0.01 %. Measured-set numbers barely change.
+- A closure check that fit = metabolites + background per fitter. It holds: Osprey 0.0000,
+  LCModel ≤ 0.0006 tCr height.
+- A companion `metabolite_fit_fitters*.png` (fitted vs true metabolites, error, residual). Rows
+  keep a fixed order, and single-background sets are labelled by linewidth.
+
+**Osprey export** (`osprey_six_ways_components.m`): the metabolite sum, the included basis names,
+the fitted line broadening (lorentzLB, gaussLB) and the phases (ph0, ph1).
+- Osprey's metabolite Lorentzians are ordinary (NAA and Glu about 2.5 Hz); only MM/lipid sit at
+  their 50 Hz bound.
+- Its default MRSI procedure has no MM or lipid between 0.9 and 1.7 ppm. It ties MM20/MM37/MM40
+  to the metabolites and holds the Gaussian broadening near 5.11 Hz.
+
 ## Unreleased — 2026-11-18
 
 **Basis picker in the GUI** (RH). The Recon tab's Basis field is now a list of the `.basis`

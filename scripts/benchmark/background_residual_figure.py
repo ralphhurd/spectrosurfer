@@ -53,8 +53,8 @@ BG_LABEL = {"acc": "ACC background (native)", "put": "putamen background", "wm75
 SW, HZPPM, REF = 5000.0, 127.765091, 4.65
 #: (key, bias-table name, legend label, colour, line style) -- palette as fitters_bias_crlb_figure.py
 FITTERS = [("lcm", "LCModel", "SpectroSurfer (LCModel)", "#2a78d6", "-"),
-           ("osp_default", "Osprey default", "Osprey-MRSI default", "#eb6834", "-"),
-           ("osp_ourbasis", "Osprey, our basis", "Osprey-MRSI, our basis", "#1baf7a", "--"),
+           ("osp_default", "Osprey default", "Osprey-MRSI default (its basis, fit 1.8–4.0 ppm)", "#eb6834", "-"),
+           ("osp_ourbasis", "Osprey, our basis", "Osprey-MRSI, our basis, fit 1.8–4.0 ppm", "#1baf7a", "--"),
            ("osp_matched", "Osprey matched", "Osprey-MRSI, our basis + LCModel-matched", "#eda100", "-"),
            ("osp_wide", "Osprey default, 0.2-4.3 ppm", "Osprey-MRSI default, fit 0.2–4.3 ppm", "#7b4fc9", ":"),
            ("osp_wide_ourbasis", "Osprey, our basis, 0.2-4.3 ppm", "Osprey-MRSI, our basis, fit 0.2–4.3 ppm", "#7b4fc9", "-."),
@@ -107,30 +107,59 @@ def ppm_axis(n: int, sign: int) -> np.ndarray:
 
 
 def align(p_f: np.ndarray, d_f: np.ndarray, s_ours: np.ndarray):
-    """Scale a and shift so a * Re S(p + shift) best matches the fitter's noiseless data."""
+    """Map our (unphased) spectra into a fitter's frame: scale, ppm shift and phase.
+
+    The fitter's noiseless data is matched as d = Re[a e^{i(phi0 + phi1 (p - 4.65))} S(p + shift)].
+    The phase matters: LCModel writes its .COORD data and curves AFTER its own fitted phase
+    (e.g. -24 deg, -7.8 deg/ppm for MRSpecLAB on the 3.85 ppm Gaussian), so an unphased truth
+    would show the dispersion tails of large peaks as "background error". Osprey exports the
+    unphased data with a model in the same frame, so its phase comes out ~0.
+    Returns (mapping, relative misfit, (phi0 deg, phi1 deg/ppm, shift ppm)).
+    """
     m = (p_f > 0.5) & (p_f < 4.1)
+    rel_p = p_f - 4.65
     best = None
     for sign in (1, -1):
         ax = ppm_axis(len(s_ours), sign)
         o = np.argsort(ax)
-        for sh in np.arange(-0.15, 0.1501, 0.001):
-            tr = np.interp(p_f[m] + sh, ax[o], s_ours.real[o])
-            a = tr @ d_f[m] / (tr @ tr)
-            r = np.sum((d_f[m] - a * tr) ** 2)
-            if best is None or r < best[0]:
-                best = (r, sign, sh, a)
-    _, sign, sh, a = best
+        for sh in np.arange(-0.15, 0.1501, 0.002):
+            sre = np.interp(p_f[m] + sh, ax[o], s_ours.real[o])
+            sim = np.interp(p_f[m] + sh, ax[o], s_ours.imag[o])
+            z = sre + 1j * sim
+            for ph1 in np.deg2rad(np.arange(-20.0, 20.01, 0.5)):
+                zz = z * np.exp(1j * ph1 * rel_p[m])
+                X = np.c_[zz.real, -zz.imag]               # Re(c z) with c = c1 + i c2
+                c, *_ = np.linalg.lstsq(X, d_f[m], rcond=None)
+                r = np.sum((d_f[m] - X @ c) ** 2)
+                if best is None or r < best[0]:
+                    best = (r, sign, sh, ph1, c)
+    r, sign, sh, ph1, c = best
+    # refine the first-order phase around the grid optimum
     ax = ppm_axis(len(s_ours), sign)
     o = np.argsort(ax)
-    rel = best[0] / np.sum(d_f[m] ** 2)
-    return (lambda s: a * np.interp(p_f + sh, ax[o], s.real[o])), rel
+    z = np.interp(p_f[m] + sh, ax[o], s_ours.real[o]) + 1j * np.interp(p_f[m] + sh, ax[o], s_ours.imag[o])
+    for ph in ph1 + np.deg2rad(np.arange(-0.5, 0.501, 0.02)):
+        zz = z * np.exp(1j * ph * rel_p[m])
+        X = np.c_[zz.real, -zz.imag]
+        cc, *_ = np.linalg.lstsq(X, d_f[m], rcond=None)
+        rr = np.sum((d_f[m] - X @ cc) ** 2)
+        if rr < r:
+            r, ph1, c = rr, ph, cc
+    coef = c[0] + 1j * c[1]
+
+    def to_f(spec):
+        zs = np.interp(p_f + sh, ax[o], spec.real[o]) + 1j * np.interp(p_f + sh, ax[o], spec.imag[o])
+        return (coef * np.exp(1j * ph1 * rel_p) * zs).real
+
+    return to_f, r / np.sum(d_f[m] ** 2), (float(np.degrees(np.angle(coef))), float(np.degrees(ph1)), float(sh))
 
 
 # ---------------------------------------------------------------- fitters' curves
 def _coord_stack(paths):
     cs = [read_coord(p) for p in paths]
     return dict(ppm=cs[0].ppm, data=np.array([c.data for c in cs]), fit=np.array([c.fit for c in cs]),
-                nonmet=np.array([c.composite() for c in cs]))
+                nonmet=np.array([c.composite() for c in cs]),
+                met=np.array([c.metabolite_signal() for c in cs]))
 
 
 def lcmodel(cond: str, draws: int):
@@ -152,13 +181,16 @@ def osprey(arm: str, cond: str, draws: int):
     C = loadmat(COMP / f"osprey_{arm}.mat", squeeze_me=True, struct_as_record=False)["C"]
     c = next(x for x in np.atleast_1d(C) if x.cond == cond)
     nonmet = c.baseline + c.mmlip
-    pick = lambda a, sl: np.nan_to_num(np.atleast_2d(a.T)[sl])  # noqa: E731
+    met = getattr(c, "metab", None)                    # older exports lack the metabolite sum
+    met = np.full_like(c.fit, np.nan) if met is None or np.size(met) == 0 else met
+    pick = lambda a, sl: np.nan_to_num(np.atleast_2d(a.T)[sl], nan=0.0) if a is not met \
+        else np.atleast_2d(a.T)[sl]  # noqa: E731
     p = np.asarray(c.ppm, float)
     lo, hi = sorted(np.atleast_1d(c.range).astype(float))   # Osprey's fit range: the model is
     keep = (p >= lo) & (p <= hi) & np.isfinite(np.atleast_2d(c.fit.T)[0])   # not fitted outside it
     nd = min(draws, c.data.shape[1] - 1)
     mk = lambda sl: dict(ppm=p[keep], data=pick(c.data, sl)[:, keep], fit=pick(c.fit, sl)[:, keep],  # noqa: E731
-                         nonmet=pick(nonmet, sl)[:, keep])
+                         nonmet=pick(nonmet, sl)[:, keep], met=pick(met, sl)[:, keep])
     return mk(slice(0, 1)), mk(slice(1, nd + 1))
 
 
@@ -178,13 +210,20 @@ def summarise(key: str, cond: str, draws: int, bands=GLX_BAND) -> dict:
     o = np.argsort(p)
     p = p[o]
     d0 = nl["data"][0][o]
-    to_f, misfit = align(p, d0, _spec(metab + back))
+    to_f, misfit, phase = align(p, d0, _spec(metab + back))
     tb = to_f(_spec(back))
     norm = d0[(p > 2.95) & (p < 3.10)].max()          # tCr peak height of the noiseless data
     mean = lambda a: a.mean(axis=0)[o] / norm          # noqa: E731
     out = dict(ppm=p, true_bg=tb / norm, fit_bg=mean(dr["nonmet"]), resid=mean(dr["data"] - dr["fit"]),
-               nl_fit_bg=nl["nonmet"][0][o] / norm, misfit=misfit)
+               nl_fit_bg=nl["nonmet"][0][o] / norm, misfit=misfit, phase=phase,
+               true_met=to_f(_spec(metab)) / norm, fit_met=mean(dr["met"]))
     out["bg_err"] = out["fit_bg"] - out["true_bg"]
+    out["true_all"] = out["true_bg"] + out["true_met"]          # the noiseless data, in this frame
+    out["fit_all"] = mean(dr["fit"])
+    out["met_err"] = out["fit_met"] - out["true_met"]
+    # decomposition check: fit = metabolites + background (+ nothing else), per draw
+    gap = dr["fit"] - dr["nonmet"] - dr["met"]
+    out["closure"] = float(np.nanmax(np.abs(gap.mean(axis=0)))) / norm if np.isfinite(gap).any() else np.nan
     band = np.zeros_like(p, bool)
     for lo, hi in bands:
         band |= (p >= lo) & (p <= hi)
@@ -251,7 +290,7 @@ def main() -> int:
             if i == nrow - 1:
                 ax.set_xlabel("ppm", fontsize=8.5, color=INK)
         bg, fw = cond.split("_fwhm")
-        row = f"{label_of[cond]}, FWHM {fw}" if single else BG_LABEL.get(bg, label_of[cond])
+        row = f"FWHM {fw} ppm" if single else BG_LABEL.get(bg, label_of[cond])   # single: named in the note
         axs[0].set_ylabel(f"{row}\n× noiseless tCr height", fontsize=8.5, color=INK)
         axs[1].set_ylim(-0.26, 0.40)
         axs[2].set_ylim(-0.10, 0.10)
@@ -294,11 +333,64 @@ def main() -> int:
     out = SET / "mrspeclab"
     for ext in ("png", "pdf"):
         fig.savefig(out / f"background_residual_fitters{a.suffix}.{ext}", dpi=170)
-    rows = [dict(fitter=k, condition=c, band_bg_err=r["band_err"], metric=a.metric, align_misfit=r["misfit"])
-            for (k, c), r in res.items()]
+    rows = [dict(fitter=k, condition=c, band_bg_err=r["band_err"], metric=a.metric, align_misfit=r["misfit"],
+                 closure=r["closure"], phase0_deg=r["phase"][0], phase1_deg_ppm=r["phase"][1],
+                 shift_ppm=r["phase"][2]) for (k, c), r in res.items()]
     pd.DataFrame(rows).to_csv(out / f"background_residual_fitters{a.suffix}.csv", index=False, float_format="%.4f")
     print("wrote", out / f"background_residual_fitters{a.suffix}.png")
+    for (k, c), r in res.items():
+        if not np.isfinite(r["closure"]) or r["closure"] > 0.01:
+            print(f"warning: {k} {c}: fit - (metabolites + background) up to {r['closure']:.3g} x tCr height")
+    metabolite_figure(res, have, rows_c, label_of, single, nrow, a, out)
     return 0
+
+
+def metabolite_figure(res, have, rows_c, label_of, single, nrow, a, out) -> None:
+    """Companion figure: what each fitter put into the METABOLITES.
+
+    a fitted vs true metabolite spectrum, b metabolite error (fitted - true), c mean residual.
+    data - fit = (true - fitted metabolites) + (true - fitted background) + noise, so b, c
+    and the background error of the main figure sum to zero (up to the noise mean).
+    """
+    fig = plt.figure(figsize=(12, 3.4 * nrow))
+    gs = fig.add_gridspec(nrow, 3, hspace=0.34, wspace=0.28)
+    titles = ["fitted vs true metabolites", "metabolite error (fitted − true)", "mean residual (data − fit)"]
+    for i, cond in enumerate(rows_c):
+        axs = [fig.add_subplot(gs[i, j]) for j in range(3)]
+        for k, _b, label, col, ls in have:
+            r = res[(k, cond)]
+            axs[0].plot(r["ppm"], r["fit_met"], ls, color=col, lw=1.2, label=label)
+            axs[1].plot(r["ppm"], r["met_err"], ls, color=col, lw=1.2)
+            axs[2].plot(r["ppm"], r["resid"], ls, color=col, lw=1.0)
+        r0 = res[("lcm", cond)]
+        axs[0].plot(r0["ppm"], r0["true_met"], color=INK, lw=1.0, ls=(0, (3, 2)), label="true metabolites",
+                    zorder=5)
+        for j, ax in enumerate(axs):
+            for lo, hi in METRICS[a.metric][1]:
+                ax.axvspan(lo, hi, color="#eef1f4", zorder=0)
+            if j:
+                ax.axhline(0, color=INK, lw=0.8, zorder=1)
+            ax.set_xlim(4.2, 0.2)
+            ax.set_title(f"{'abc'[j]}{i + 1}  {titles[j]}", loc="left", fontsize=9, color=INK)
+            _style(ax)
+            if i == nrow - 1:
+                ax.set_xlabel("ppm", fontsize=8.5, color=INK)
+        bg, fw = cond.split("_fwhm")
+        row = f"FWHM {fw} ppm" if single else BG_LABEL.get(bg, label_of[cond])   # single: named in the note
+        axs[0].set_ylabel(f"{row}\n× noiseless tCr height", fontsize=8.5, color=INK)
+        axs[1].set_ylim(-0.3, 0.3)
+        axs[2].set_ylim(-0.10, 0.10)
+        if i == 0:
+            handles = axs[0].get_legend_handles_labels()
+    fig.legend(*handles, loc="upper center", ncol=len(have) + 1, frameon=False, fontsize=8.5,
+               bbox_to_anchor=(0.5, 0.995), labelcolor=INK)
+    fig.text(0.01, 0.005, f"Mean over {a.draws} noise draws. Fitted metabolites = the sum of the fitter's metabolite "
+             "basis components (no spline, MM or lipid).\nMetabolite error + background error + residual = 0 "
+             f"(noise mean aside). Gray bands: {METRICS[a.metric][2]}.", fontsize=7.5, color=MUTED, va="bottom")
+    fig.subplots_adjust(top=1 - 0.09 * 3 / nrow, bottom=0.09 * 3 / nrow, left=0.07, right=0.985)
+    for ext in ("png", "pdf"):
+        fig.savefig(out / f"metabolite_fit_fitters{a.suffix}.{ext}", dpi=170)
+    print("wrote", out / f"metabolite_fit_fitters{a.suffix}.png")
 
 
 def _style(ax):
