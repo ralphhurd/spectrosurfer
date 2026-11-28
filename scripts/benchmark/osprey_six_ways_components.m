@@ -30,6 +30,13 @@ if nargin < 5 || isempty(basisFile)
     basisFile = fullfile(ospreyRoot, 'fit', 'basissets', 'mrsi', 'BASIS_GE_UnEdited_sLASER_GABA30_noMM.mat');
 end
 B0 = load(basisFile); B0 = fit_sortBasisSet(B0.BASIS);
+if any(strcmp(B0.name, 'MMexp'))
+    % A measured-MM column (mm_basis/mm_priors.py, RH 2026-11-28) fitted without mmdef: count it
+    % as a metabolite so it gets Osprey's default lineshape/shift priors (as a fixed-shape basis
+    % function; LCModel treats the same entry so). As an MM with no MMLipConfig its priors are
+    % 0 Hz with SD 0, and the first model evaluation is NaN.
+    B0.nMets = B0.nMets + B0.nMM; B0.nMM = 0;
+end
 fprintf('procedure %s\nbasis %s\n', proc, basisFile);
 
 files = dir(fullfile(niiDir, '*_draws.nii.gz'));

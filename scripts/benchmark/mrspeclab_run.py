@@ -22,7 +22,8 @@ Run with MRSpecLAB's own Python (3.11, its pinned numpy/scipy):
 
 Arms: ``default`` (its only 3 T basis, sim_slaserte35_3t.basis -- PRESS TE 35 by its own
 header -- and its default control), ``ourbasis`` (our basis, its default control),
-``matched`` (our basis, our control: a check that the harness reproduces our fits).
+``matched`` (our basis, our control: a check that the harness reproduces our fits),
+``ourbasis_mm<lit|pcc|cso>`` (our basis + a measured MM prior, its default control).
 """
 from __future__ import annotations
 
@@ -59,6 +60,11 @@ ARMS = {
     "ourbasis": (OUR_BASIS, MRSPECLAB / "lcmodel/default.CONTROL"),
     "matched": (OUR_BASIS, None),          # our control: the draw's own r000.CONTROL
 }
+#: measured-MM priors (RH, 2026-11-28; mm_basis/mm_priors.py): our basis + 'MMprior', its
+#: default control (which simulates no MM or lipid, NSIMUL 0) -- the prior is its only MM model
+for _p in ("lit", "pcc", "cso"):
+    ARMS[f"ourbasis_mm{_p}"] = (Path(f"~/Desktop/synthetic_assets/mm_priors/slaser_30ms_mm{_p}.basis").expanduser(),
+                                MRSPECLAB / "lcmodel/default.CONTROL")
 #: LCModel names -> the scorer's (Osprey) vocabulary
 RENAME = {"Cre": "Cr", "Pch": "PCh", "MYO": "mI", "ASP": "Asp", "ASC": "Asc", "Ins": "mI",
           "PCho": "PCh", "Cr+PCr": "tCr"}

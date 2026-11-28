@@ -7,7 +7,9 @@ measured backgrounds came from LCModel fits, a home advantage). All fitters use 
 * SpectroSurfer (LCModel, our control);
 * MRSpecLAB, its default control;
 * Osprey-MRSI, its default MRSI procedure forced to fit 0.2-4.3 ppm;
-* Osprey-MRSI, its default MRSI procedure in its own 1.8-4.0 ppm window.
+* Osprey-MRSI, its default MRSI procedure in its own 1.8-4.0 ppm window;
+* the same with the zero-order phase pinned to 0 (``osprey_procedures/..._ph0fixed.json``),
+  drawn when its export exists.
 
 Columns: complete fit, fitted background (spline + the fitter's MM/lipid), fitted metabolites
 (the sum of its metabolite basis components), each over the truth (black), with fitted - true
@@ -33,6 +35,9 @@ def main() -> int:
     ap.add_argument("--set", type=Path, default=Path(os.environ.get("SIX_WAYS_SET", DEFAULT_SET)))
     ap.add_argument("--fwhm", default="0.045")
     ap.add_argument("--draws", type=int, default=30)
+    ap.add_argument("--rows", nargs="+", metavar="KEY",
+                    help="fitter keys (background_residual_figure.FITTERS), one row each; default the five above")
+    ap.add_argument("--suffix", default="", help="appended to the output name, e.g. _mmprior")
     a = ap.parse_args()
     os.environ["SIX_WAYS_SET"] = str(a.set.expanduser())     # before the import: it fixes SET
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -58,10 +63,13 @@ def figure(brf, SET, cond, label, a, single) -> None:
     rows = [("lcm", "SpectroSurfer (LCModel), our basis + our control"),
             ("msl_ourbasis", "MRSpecLAB, our basis + its control"),
             ("osp_wide_ourbasis", "Osprey-MRSI, our basis, fit 0.2–4.3 ppm"),
-            ("osp_ourbasis", "Osprey-MRSI, our basis, its window 1.8–4.0 ppm")]
+            ("osp_ourbasis", "Osprey-MRSI, our basis, its window 1.8–4.0 ppm"),
+            ("osp_ph0fixed", "Osprey-MRSI, our basis, its window 1.8–4.0 ppm, ph0 fixed at 0")]
     colour = {k: c for k, _b, _l, c, _s in brf.FITTERS}
-    rows = [(k, t) for k, t in rows if k in ("lcm",) or k.startswith("msl")
-            or (brf.COMP / f"osprey_{k.split('_', 1)[1]}.mat").is_file()]
+    if a.rows:
+        long = {k: lab for k, _b, lab, _c, _s in brf.FITTERS}
+        rows = [(k, long[k]) for k in a.rows]
+    rows = [(k, t) for k, t in rows if brf.available(k)]
     res = {k: brf.summarise(k, cond, a.draws) for k, _ in rows}
     cols = [("fit_all", "true_all", "complete fit (metabolites + background)"),
             ("fit_bg", "true_bg", "background alone (spline + MM/lipid)"),
@@ -104,8 +112,8 @@ def figure(brf, SET, cond, label, a, single) -> None:
              fontsize=7.5, color=brf.MUTED, va="bottom")
     fig.subplots_adjust(top=0.95, bottom=0.085, left=0.06, right=0.99)
     out = SET / "mrspeclab"
-    name = f"fit_decomposition_ourbasis_fwhm{a.fwhm}" if single else \
-        f"fit_decomposition_ourbasis_{cond.split('_fwhm')[0]}_fwhm{a.fwhm}"
+    name = f"fit_decomposition_ourbasis{a.suffix}_fwhm{a.fwhm}" if single else \
+        f"fit_decomposition_ourbasis{a.suffix}_{cond.split('_fwhm')[0]}_fwhm{a.fwhm}"
     for ext in ("png", "pdf"):
         fig.savefig(out / f"{name}.{ext}", dpi=170)
     plt.close(fig)

@@ -55,11 +55,28 @@ SW, HZPPM, REF = 5000.0, 127.765091, 4.65
 FITTERS = [("lcm", "LCModel", "SpectroSurfer (LCModel)", "#2a78d6", "-"),
            ("osp_default", "Osprey default", "Osprey-MRSI default (its basis, fit 1.8–4.0 ppm)", "#eb6834", "-"),
            ("osp_ourbasis", "Osprey, our basis", "Osprey-MRSI, our basis, fit 1.8–4.0 ppm", "#1baf7a", "--"),
+           ("osp_ph0fixed", "Osprey, our basis, ph0 = 0", "Osprey-MRSI, our basis, fit 1.8–4.0 ppm, ph0 fixed at 0", "#b5179e", "-"),
            ("osp_matched", "Osprey matched", "Osprey-MRSI, our basis + LCModel-matched", "#eda100", "-"),
            ("osp_wide", "Osprey default, 0.2-4.3 ppm", "Osprey-MRSI default, fit 0.2–4.3 ppm", "#7b4fc9", ":"),
            ("osp_wide_ourbasis", "Osprey, our basis, 0.2-4.3 ppm", "Osprey-MRSI, our basis, fit 0.2–4.3 ppm", "#7b4fc9", "-."),
            ("msl_default", "MRSpecLAB default", "MRSpecLAB default (no MM/lipid model)", "#e87ba4", "-"),
            ("msl_ourbasis", "MRSpecLAB, our basis", "MRSpecLAB, our basis + its control", "#008300", "--")]
+#: measured-MM prior arms (RH, 2026-11-28; mm_basis/mm_priors.py, mm_prior_fits.py): the prior replaces
+#: each fitter's own MM model; 'pri_' = SpectroSurfer's LCModel with our control at DKNTMN 0.02 / 0.15
+PRIOR_LABEL = {"lit": "Landheer MM", "pcc": "Philips PCC MM", "cso": "Philips CSO MM"}
+for _p, _shade in zip(PRIOR_LABEL, ("#0b4a8f", "#4f9be8", "#93c3f5")):
+    FITTERS += [(f"pri_ss002_{_p}", f"SpectroSurfer + {PRIOR_LABEL[_p]}",
+                 f"SpectroSurfer (LCModel) + {PRIOR_LABEL[_p]} prior, DKNTMN 0.02", _shade, "-"),
+                (f"pri_ss015_{_p}", f"SpectroSurfer + {PRIOR_LABEL[_p]}, DKNTMN 0.15",
+                 f"SpectroSurfer (LCModel) + {PRIOR_LABEL[_p]} prior, DKNTMN 0.15", _shade, "--")]
+for _p, _shade in zip(PRIOR_LABEL, ("#005c00", "#2fa52f", "#86cf86")):
+    FITTERS.append((f"msl_ourbasis_mm{_p}", f"MRSpecLAB + {PRIOR_LABEL[_p]}",
+                    f"MRSpecLAB, our basis + {PRIOR_LABEL[_p]} prior, its control", _shade, "-"))
+for _p, _shade in zip(PRIOR_LABEL, ("#a3400f", "#eb6834", "#f4a77f")):
+    FITTERS.append((f"osp_mm{_p}", f"Osprey + {PRIOR_LABEL[_p]}",
+                    f"Osprey-MRSI, our basis + {PRIOR_LABEL[_p]} prior, 1.8–4.0 ppm", _shade, "-"))
+FITTERS.append(("pri_ss015_none", "SpectroSurfer, DKNTMN 0.15",
+                "SpectroSurfer (LCModel), simulated MM, DKNTMN 0.15", "#6c7a89", "--"))
 GLX_BAND = ((2.05, 2.50), (3.70, 3.80))
 #: --metric -> (bias-table metabolite, its bands, text for the bands)
 METRICS = {"Glx": ("Glx", GLX_BAND, "Glu/Gln (2.05–2.50, 3.70–3.80 ppm)"),
@@ -162,9 +179,9 @@ def _coord_stack(paths):
                 met=np.array([c.metabolite_signal() for c in cs]))
 
 
-def lcmodel(cond: str, draws: int):
+def lcmodel(cond: str, draws: int, root: Path | None = None):
     bg, fw = cond.split("_fwhm")
-    d = SET / bg / f"fwhm{fw}"
+    d = (root or SET) / bg / f"fwhm{fw}"
     nl = _coord_stack([d / "noiseless.COORD"])
     dr = _coord_stack([d / f"r{k:03d}.COORD" for k in range(draws)])
     return nl, dr
@@ -198,7 +215,21 @@ def curves(key: str, cond: str, draws: int):
     if key == "lcm":
         return lcmodel(cond, draws)
     src, arm = key.split("_", 1)
+    if src == "pri":                                   # mm_prior_fits.py: LCModel with an MM prior
+        return lcmodel(cond, draws, SET / "priors" / arm)
     return mrspeclab(arm, cond, draws) if src == "msl" else osprey(arm, cond, draws)
+
+
+def available(key: str) -> bool:
+    """Whether a fitter's curves exist for this set."""
+    if key == "lcm":
+        return True
+    src, arm = key.split("_", 1)
+    if src == "pri":
+        return (SET / "priors" / arm).is_dir()
+    if src == "msl":
+        return (SET / "mrspeclab" / arm).is_dir()
+    return (COMP / f"osprey_{arm}.mat").is_file()
 
 
 # ---------------------------------------------------------------- per fitter x condition
@@ -243,8 +274,8 @@ def main() -> int:
     a = ap.parse_args()
     man = json.loads((SET / "benchmark_manifest.json").read_text())
     conds = [c["condition"] for c in man["conditions"]]
-    have = [f for f in FITTERS if f[0] == "lcm" or f[0].startswith("msl")
-            or (COMP / f"osprey_{f[0].split('_', 1)[1]}.mat").is_file()]
+    prior = lambda k: k.startswith("pri_") or "_mm" in k  # noqa: E731  (only when asked for)
+    have = [f for f in FITTERS if available(f[0]) and (not prior(f[0]) or (a.fitters and f[0] in a.fitters))]
     if a.fitters:
         have = [(k, b, lab, col, "-") for k, b, lab, col, _ in have if k in a.fitters]
     res = {(k, c): summarise(k, c, a.draws, METRICS[a.metric][1]) for k, *_ in have for c in conds}

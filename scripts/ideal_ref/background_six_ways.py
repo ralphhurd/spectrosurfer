@@ -22,6 +22,9 @@ backgrounds is what the background alone does to the fit.
     uv run python scripts/ideal_ref/background_six_ways.py --gauss 3.85 [--from-disk]
     uv run python scripts/ideal_ref/background_six_ways.py --gauss 3.85:25,2.10:50
 
+``--mm-truth lit`` (RH, 2026-11-28): the ACC metabolites over a measured MM spectrum only
+(``mm_basis/mm_priors.py``), in ``background_six_ways_MMlit/``.
+
 ``--gauss C`` (RH, 2026-11-17): the same ACC metabolites over ONE analytic background, a
 25 Hz Gaussian at C ppm peak-matched to the ACC composite (``dkntmn_mm.gaussian_fids``, as
 Hurd et al. MRM 2026;95:1896), at the two linewidths; written to
@@ -108,6 +111,24 @@ def use_gauss(spec: str) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     g = dkntmn_mm.gaussian_fids("acc")
     GAUSS_BACK[key] = sum(g[n] for n in names)
+    np.save(OUT / f"background_{key}.npy", GAUSS_BACK[key])
+
+
+def use_mm(prior: str) -> None:
+    """Switch the module to a measured-MM truth set (RH, 2026-11-28): the ACC metabolites
+    over the measured MM spectrum ``prior`` of ``mm_basis/mm_priors.py`` (``lit`` = Landheer
+    2020), least-squares sized to the ACC truth's non-metabolite composite over 0.6-4.0 ppm;
+    no spline, no lipid. Written to ``background_six_ways_MM<prior>/`` (condition
+    ``mm<prior>_fwhm<w>``). The best case for a fitter given that MM spectrum as its prior."""
+    global OUT, DONORS, COLORS
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mm_basis"))
+    import mm_priors
+    key = f"mm{prior}"
+    OUT = IDEAL / f"background_six_ways_MM{prior}"
+    DONORS = {key: (IDEAL, "acc", "testcsi36_8", f"measured MM ({mm_priors.PRIORS[prior]})")}
+    COLORS = {key: ("#5B3A00", "#D9A441")}
+    OUT.mkdir(parents=True, exist_ok=True)
+    GAUSS_BACK[key] = mm_priors.data_fid(prior, "acc")
     np.save(OUT / f"background_{key}.npy", GAUSS_BACK[key])
 
 
@@ -210,9 +231,13 @@ def main() -> None:
     ap.add_argument("--gauss", metavar="SPEC",
                     help="analytic background instead of the three measured ones: C (25 Hz at C ppm) "
                          "or C:W,C:W,... (centre ppm : FWHM Hz), e.g. 3.85:25,2.10:50")
+    ap.add_argument("--mm-truth", metavar="PRIOR", choices=("lit", "pcc", "cso"),
+                    help="measured-MM background instead (mm_basis/mm_priors.py; lit = Landheer 2020)")
     a = ap.parse_args()
     if a.gauss is not None:
         use_gauss(a.gauss)
+    elif a.mm_truth is not None:
+        use_mm(a.mm_truth)
     if a.from_disk:
         from_disk(tuple(a.ylim))
         return
