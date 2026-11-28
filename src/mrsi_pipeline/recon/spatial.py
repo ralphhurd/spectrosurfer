@@ -29,6 +29,38 @@ from __future__ import annotations
 import numpy as np
 
 
+def reorient_freq_dir(image: np.ndarray, freq_dir: int) -> np.ndarray:
+    """Put a ``freq_dir`` 1 acquisition's image into the validated orientation.
+
+    GE's ``rhi_freq_dir`` records the operator's phase/frequency swap. Every
+    study validated against SAGE and the MATLAB has ``freq_dir`` 2; with 1
+    (testcsi54, testcsi56) the same anatomy lands on the grid rotated by 90 deg,
+    while the header corners -- and so the geometry and segmentation -- do not
+    change. Found on testcsi56 s16 (RH, 2026-11-28): a 90 x 50 mm bilateral box
+    whose signal ran 18 cells along the rows and 10 along the columns, i.e.
+    transposed against the geometry and against SAGE's own grid; square-ish
+    45 x 50 boxes hid it.
+
+    The mapping, about the isocentre index ``n / 2`` (= index 0 mod n)::
+
+        out[r, c] = image[(-c) mod n, r]
+
+    was measured, not derived: per-coil sensitivity centroids of three
+    freq_dir 1 scans against freq_dir 2 scans with the same coil and box (55_7
+    vs 56_12, 55_9 vs 56_10, 53_5 vs 54_5) correlate as AP = +axis 1
+    (r = +0.93, +0.97, +0.95) and RL = -axis 0 (r = -0.95, -0.96, -0.84); every
+    other orientation scores lower. It agrees with the features in SAGE's grid.
+    The DFT image is periodic, so the index permutation is exact.
+    """
+    if freq_dir != 1:
+        return image
+    nx, ny = image.shape[:2]
+    if nx != ny:
+        raise ValueError(f"freq_dir 1 reorientation needs a square matrix, got {nx}x{ny}")
+    flipped = image[(-np.arange(nx)) % nx]
+    return np.ascontiguousarray(np.swapaxes(flipped, 0, 1))
+
+
 def kspace_to_image(kspace: np.ndarray) -> np.ndarray:
     """Acquired k-space ``(nx, ny, t)`` -> image-space FIDs, MATLAB conventions.
 

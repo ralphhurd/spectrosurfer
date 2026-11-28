@@ -96,6 +96,11 @@ def write_pfile(
     """
     template, out_path = Path(template), Path(out_path)
     layout = read_layout(template)
+    if layout.freq_dir != 2:
+        # The recon rotates a freq_dir 1 image (spatial.reorient_freq_dir); a
+        # simulation written in this frame order would come back rotated.
+        raise ValueError(f"{template.name}: freq_dir {layout.freq_dir} template; simulate "
+                         "from a freq_dir 2 acquisition")
     header = template.open("rb").read(layout.offset)
     if len(header) != layout.offset:
         raise ValueError(f"{template.name}: header short — file truncated?")

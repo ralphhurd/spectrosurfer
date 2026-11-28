@@ -80,6 +80,11 @@ class PfileLayout:
     #: header rather than assumed: the nominal 3 T value 127.765093 was hardcoded
     #: throughout and is 0.026 % off this scanner's actual 127.798625.
     hzppm: float = DEFAULT_HZPPM
+    #: ``rhi_freq_dir``, the operator's phase/frequency swap. 2 is the
+    #: orientation every validated study was acquired in; 1 (testcsi54, 56)
+    #: puts the image on the grid rotated by 90 deg, which the recon undoes
+    #: (``spatial.reorient_freq_dir``; RH, 2026-11-28).
+    freq_dir: int = 2
 
     @property
     def acquired_frames(self) -> int:
@@ -144,6 +149,7 @@ def read_layout(path: str | Path) -> PfileLayout:
         points=points, matrix=(nx, ny),
         spectral_width=_first_present(hdr, "rhr_spectral_width", "rhr_rh_user0"),
         hzppm=_center_frequency_mhz(hdr),
+        freq_dir=int(getattr(hdr, "rhi_freq_dir", 2) or 2),
     )
 
     if frames != layout.acquired_frames + 1:

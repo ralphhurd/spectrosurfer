@@ -29,7 +29,7 @@ from .prewhiten import (
     NoiseStats, covariance_from_samples, noise_samples, roemer_weights,
     sensitivity_map,
 )
-from .spatial import kspace_to_image, zerofill_image
+from .spatial import kspace_to_image, reorient_freq_dir, zerofill_image
 
 
 @dataclass
@@ -445,7 +445,9 @@ def reconstruct_coils(
             if fermi:
                 kspace = apply_fermi(kspace, cutoff=fermi_cutoff, legacy=fermi_legacy,
                                      **({} if fermi_kt is None else {'kt': fermi_kt}))
-            yield kspace_to_image(kspace)
+            # Before anything that uses the geometry (PRESS mask, nulling, QC):
+            # a freq_dir 1 image is rotated 90 deg against it.
+            yield reorient_freq_dir(kspace_to_image(kspace), layout.freq_dir)
 
     nulling: dict | None = None
     nulled_cache: list | None = None

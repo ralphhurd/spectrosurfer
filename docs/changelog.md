@@ -5,6 +5,22 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-11-28
+
+**Fix: MRSI acquired with the phase/frequency swap was reconstructed rotated 90°** (RH;
+`recon/spatial.py::reorient_freq_dir`). GE's `rhi_freq_dir` is 2 on every study validated
+against SAGE; with 1 the image lands on the grid rotated by 90° while the header corners,
+and so the geometry and segmentation, do not change. Found on testcsi56 s16 (90 × 50 mm
+bilateral box: signal 18 cells down the rows, 10 across, against SAGE's 17-column grid).
+Near-square 45 × 50 boxes hid it, but their spectra were paired with rotated anatomy.
+- Mapping `out[r, c] = image[(-c) mod n, r]`, measured from per-coil sensitivity centroids
+  against freq_dir 2 scans with the same coil and box (AP = +axis 1, r 0.93–0.97; RL =
+  −axis 0, r −0.84 to −0.96) and matching SAGE's grid. Applied per coil right after the
+  spatial FFT, before the PRESS mask, nulling and QC. `PfileLayout.freq_dir` (0/absent → 2).
+- `sim.pfile_writer.write_pfile` refuses a freq_dir 1 template.
+- Affected: testcsi54_5, 54_7, 54_9, 56_10, 56_12, 56_16 (re-run 2026-11-28; old outputs in
+  `GUI_output/_backup_2026-11-28_freqdir_rotation`). testcsi53, 55 and slaser_cni unaffected.
+
 ## Unreleased — 2026-11-27
 
 **Fit decomposition vs truth: complete fit, background alone, metabolites alone** (RH;
