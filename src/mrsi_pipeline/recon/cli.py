@@ -600,6 +600,8 @@ def main(argv: list[str] | None = None,
         return 2
     if result.water is not None:
         print(f"# water QC: {result.water.summary()}", file=sys.stderr)
+    for warning in _acquisition_warnings(result.layout, pfile):
+        print(f"# acquisition WARNING: {warning}", file=sys.stderr)
     _report_lipid_gate(result, ecc, args)
 
     report(_STAGE_RECON, "measuring noise")
@@ -1366,6 +1368,13 @@ def _report_lipid_gate(result, settings, args) -> None:
               f"higher limit flags fewer and reaches more.", file=sys.stderr)
 
 
+def _acquisition_warnings(layout, pfile) -> list[str]:
+    """Acquisition-level warnings for the log and the manifest (never fatal)."""
+    from ..analysis.gates import freq_dir_warning
+    w = freq_dir_warning(getattr(layout, "freq_dir", None), _series_desc(pfile))
+    return [w] if w else []
+
+
 def _acquisition_info(pfile) -> dict | None:
     try:
         from ..imaging.pfile import read_acquisition_info
@@ -1441,6 +1450,9 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
             "coils_combined": (len(result.coils_used) if result.coils_used is not None
                                else result.layout.n_coils),
             "matrix": list(result.layout.matrix),
+            # GE rhi_freq_dir (2 = validated orientation; 1 = phase/frequency swap,
+            # reoriented in recon -- see spatial.reorient_freq_dir).
+            "freq_dir": getattr(result.layout, "freq_dir", None),
             "points": result.layout.points,
             "zerofill": result.zerofill,
             # What rhr_rh_user4 asked for; not used (imaging.pfile.DEFAULT_ZEROFILL).
@@ -1522,6 +1534,9 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
             "tail_start_ms": round(float(getattr(args, "noise_tail_ms", 500.0)), 1),
         },
         "quality_gate": _quality_record(_gates_from(args), _series_desc(pfile)),
+        # e.g. a subcortical scan acquired with the phase/frequency swap; the
+        # study page shows these beside the scan (web/discovery.scan_warnings).
+        "acquisition_warnings": _acquisition_warnings(result.layout, pfile),
         "water_qc": (
             None if result.water is None
             else {

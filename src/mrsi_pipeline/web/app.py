@@ -145,6 +145,7 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
             mrsi.append({"scan": scan,
                          "regions": [(discovery.region_label(p, scan), rel(p)) for p in reg],
                          "regional_csv": rel(table) if table.is_file() else None,
+                         "warnings": discovery.scan_warnings(output_root, scan),
                          "figures": [(label, rel(figs[k])) for k, label in discovery.MRSI_PANELS
                                      if k in figs]})
             thumbs = [(label, rel(figs[k])) for k, label in discovery.MRSI_PANELS

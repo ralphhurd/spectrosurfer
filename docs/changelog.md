@@ -5,7 +5,29 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
-## Unreleased — 2026-11-28
+## Unreleased — 2026-11-29
+
+**Added: a warning for subcortical MRSI acquired with the phase/frequency swap**
+(`rhi_freq_dir` 1; RH). `analysis/gates.freq_dir_warning`. It appears in three places:
+- printed by `mrsi-recon` as `# acquisition WARNING: ...`;
+- recorded in the manifest (`acquisition_warnings`, and `acquisition.freq_dir`);
+- shown beside the scan on the web study page (`web/discovery.scan_warnings`). For outputs made
+  before this release it is rechecked from the P-file header when that file is reachable.
+
+Swapping the axes changes which axis each refocusing pulse and its crushers act on, and so how
+well out-of-band water from transition-band intersections is spoiled. The swapped subcortical
+scans carry a long-lived, noise-like 3–4 ppm artifact. On the final sub-voxels, late (200–700 ms)
+high-passed 3–4 ppm power over noise (worst quarter):
+- testcsi46_4/5/6 score 9–11, against 2 for the same session's unswapped 46_12–14;
+- testcsi48_4 scores 6.6, against 2.0 for 48_6;
+- unswapped subcortical scans have a median of 2.0.
+
+ACDC-shimmed scans (much of testcsi56) push less water out of band and score low regardless.
+
+The subcortical protocol should use freq_dir 2. The recon is orientation-correct either way;
+this is about the acquisition, and it is never fatal.
+
+## 2026-11-28
 
 **Added: water-centred ECC (`--ecc-water-centred`, off by default)** (RH; `recon/ecc.py`
 `ECCSettings.water_centred`, `water_frequency`). Centres every ECC stage's water low-pass on

@@ -199,6 +199,37 @@ def svs_composition_csvs(output_root: Path, base: str) -> list[Path]:
                   + list(output_root.glob(f"{base}_spf*_composition.csv")))
 
 
+def scan_warnings(output_root: Path, scan_id: str) -> list[str]:
+    """Acquisition warnings for one MRSI scan, from its recon manifest.
+
+    Manifests written since 2026-11-29 carry ``acquisition_warnings``. Older
+    ones don't, so the check is redone from the manifest's series description
+    and the P-file header when that file is still reachable; if it isn't,
+    nothing is claimed.
+    """
+    import json
+
+    path = Path(output_root) / f"{scan_id}_recon_manifest.json"
+    try:
+        man = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return []
+    if "acquisition_warnings" in man:
+        return list(man["acquisition_warnings"] or [])
+    from ..analysis.gates import freq_dir_warning
+    fd = (man.get("acquisition") or {}).get("freq_dir")
+    if fd is None:
+        try:
+            from ..recon.pfile_data import read_layout
+            fd = read_layout(man.get("pfile", "")).freq_dir
+        except Exception:  # noqa: BLE001 - the P-file may be gone; say nothing
+            return []
+    desc = (man.get("quality_gate") or {}).get("series_desc") or \
+        (man.get("acquisition") or {}).get("series_desc") or ""
+    w = freq_dir_warning(fd, desc)
+    return [w] if w else []
+
+
 def regional_spectra(output_root: Path, scan_id: str) -> list[Path]:
     """An MRSI fit's per-anatomical-region spectra: the fit plot + numbers per
     region (acc, caud, …), from ``<scan>_regions/``. The bulky recon intermediates

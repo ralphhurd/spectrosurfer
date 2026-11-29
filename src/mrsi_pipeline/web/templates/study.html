@@ -83,6 +83,7 @@
     {% if m.regional_csv %}<a href="/regional/{{ m.scan|urlencode }}?back={{ s.base|urlencode }}">regional results</a>{% endif %}
     {% if m.regions %}<span class="sep">·</span>{% for name, path in m.regions %}<a href="/file?path={{ path|urlencode }}" title="{{ name }}.pdf — regional LCModel fit">{{ name }}</a> {% endfor %}{% endif %}
     {% if m.figures %}<span class="sep">·</span>{% for label, path in m.figures %}<a href="/file?path={{ path|urlencode }}">{{ label }}</a> {% endfor %}{% endif %}
+    {% for w in m.warnings %}<br><span class="scan-warning">⚠ {{ w }}</span>{% endfor %}
   </p>
   {% endfor %}
   {% else %}<p class="empty">No MRSI fits.</p>{% endif %}

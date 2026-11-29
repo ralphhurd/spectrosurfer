@@ -95,6 +95,31 @@ def acquisition_class(series_desc: str) -> str | None:
     return None
 
 
+def freq_dir_warning(freq_dir: int | None, series_desc: str) -> str | None:
+    """A warning for a SUBCORTICAL MRSI acquired with the phase/frequency swap.
+
+    GE ``rhi_freq_dir`` 1 changes which physical axis each refocusing pulse and
+    its crushers act on, and so how well the unwanted echo from the intersection
+    of two transition bands is spoiled. Subcortically, the high-order shim pushes
+    water out of the suppression stop band into 3-4 ppm, and the swapped scans
+    carry a long-lived, noise-like 3-4 ppm artifact (RH, 2026-11-29; Hurd,
+    "Artifacts and pitfalls in MR spectroscopy", Fig. 3.3). Measured on the final
+    sub-voxels -- late (200-700 ms) high-passed 3-4 ppm power over noise, worst
+    quarter: testcsi46_4/5/6 9-11 against 2 for the same session's unswapped
+    46_12-14; 48_4 6.6 against 2.0 for 48_6; unswapped subcortical median 2.0.
+    ACDC-shimmed scans push less water out of band and can score low anyway.
+
+    The recon itself is orientation-correct either way
+    (:func:`mrsi_pipeline.recon.spatial.reorient_freq_dir`); this is about the
+    acquisition. The subcortical protocol should use freq_dir 2.
+    """
+    if freq_dir != 1 or acquisition_class(series_desc) != "subcortical":
+        return None
+    return ("freq_dir 1 (phase/frequency swap) on a subcortical acquisition: expect a "
+            "long-lived, noise-like 3-4 ppm artifact from poorly spoiled out-of-band "
+            "water; the subcortical protocol should use freq_dir 2")
+
+
 def quality_thresholds(gates: Gates, acq_class: str | None
                        ) -> tuple[float | None, float | None, str] | None:
     """``(max_fwhm_ppm, min_snr, label)`` for one fit, or None when the gate is off.

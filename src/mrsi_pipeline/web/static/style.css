@@ -46,6 +46,8 @@ ul.fits li { padding: .15rem 0; }
 .series-line strong { margin-right: .6rem; }
 .series-line a { margin-right: .45rem; white-space: nowrap; }
 .series-line .sep { color: var(--muted); margin: 0 .35rem 0 .1rem; }
+.series-line .scan-warning { color: #8a4b00; background: #fff4e0; border: 1px solid #f0c27b;
+  border-radius: 4px; padding: .05rem .4rem; font-size: .85rem; }
 .gallery-row { display: flex; align-items: center; gap: .6rem; margin-bottom: .8rem; }
 .gallery-row .row-label { writing-mode: vertical-rl; transform: rotate(180deg); font-weight: 600;
   color: var(--muted); white-space: nowrap; flex: 0 0 auto; }
