@@ -7,6 +7,21 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-11-28
 
+**Added: water-centred ECC (`--ecc-water-centred`, off by default)** (RH; `recon/ecc.py`
+`ECCSettings.water_centred`, `water_frequency`). Centres every ECC stage's water low-pass on
+each voxel's own water frequency (peak within ±80 Hz) instead of the carrier, as SAGE does.
+Measured on testcsi56 s16 against SAGE's exports:
+- coil 14, no ZF/Fermi, ECC off ≡ our channel-14 image exactly (ky rolled +1, freq_dir
+  reorientation). SAGE's ECC phase follows a −48 Hz off-resonance water (+48 Hz slope); the
+  carrier-centred ±40 Hz filter gets +32 Hz. Water-centred, first 10 ms (water-weighted wrapped
+  rms vs SAGE): box 0.66 → 0.14 rad, top-centre 1.18 → 0.02–0.07 rad.
+- against SAGE's combined export (Fermi 75/40, ZF 32, ECC; residual |SAGE − s·ours|/|SAGE|,
+  s fitted over 0.2–4.2 ppm), per-coil brick + water-centred, no post-ZF, is the closest:
+  metabolites 0.087 (default 0.108); top-centre out-of-band 0.091 (default 0.183). On the
+  post-ZF smooth stage water-centring rings — not recommended there.
+- The bottom-left 4.3–4.0 ppm oscillation differs from SAGE (0.29–0.40) in every ECC arm: not ECC.
+Panel C captions now name the per-coil ECC stage (they read "ECC OFF" when only it ran).
+
 **Fix: MRSI acquired with the phase/frequency swap was reconstructed rotated 90°** (RH;
 `recon/spatial.py::reorient_freq_dir`). GE's `rhi_freq_dir` is 2 on every study validated
 against SAGE; with 1 the image lands on the grid rotated by 90° while the header corners,

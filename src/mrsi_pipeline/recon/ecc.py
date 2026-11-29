@@ -100,6 +100,35 @@ class ECCSettings:
     #: Degree of the spatial polynomial for the ``"poly"`` / ``"poly_eddy"``
     #: references (:func:`spatiotemporal_phase`). Ignored otherwise.
     poly_order: int = 4
+    #: Centre the water low-pass on each voxel's OWN water frequency instead of
+    #: the carrier (RH, 2026-11-28). SAGE does this: on testcsi56 s16 its ECC
+    #: phase follows a -48 Hz off-resonance water (the ~4.3 ppm out-of-band
+    #: water) at +48 Hz, while the carrier-centred +/-40 Hz filter sees only
+    #: part of it (+32 Hz) and leaves the water mis-corrected and broad. Matched
+    #: against SAGE's coil-14 exports over the first 10 ms (water-weighted
+    #: wrapped rms): box 0.66 -> 0.14 rad, top-centre 1.18 -> 0.02-0.07 rad.
+    #: See :func:`water_frequency`.
+    water_centred: bool = False
+    #: Half-width (Hz) around the carrier searched for the water peak. 80 Hz
+    #: (0.63 ppm) reaches the -48 Hz water while staying clear of Cr CH2
+    #: (3.92 ppm, -93 Hz) and Cho (-185 Hz).
+    water_search_hz: float = 80.0
+
+
+def water_frequency(fid: np.ndarray, sw: float, search_hz: float = 80.0,
+                    n_points: int = 512, pad: int = 8192) -> np.ndarray:
+    """Each voxel's residual-water frequency (Hz from the carrier), ``fid.shape[:-1]``.
+
+    The magnitude peak of the first ``n_points`` (100 ms at 5 kHz, where water
+    dominates) zero-padded to ``pad``, within ``+/- search_hz``. A voxel with no
+    water returns wherever its noise peaks -- harmless, since its ECC phase is
+    noise either way.
+    """
+    head = np.asarray(fid)[..., :n_points]
+    spec = np.abs(np.fft.fft(head, n=pad, axis=-1))
+    freq = np.fft.fftfreq(pad, 1.0 / sw)
+    keep = np.abs(freq) <= search_hz
+    return freq[keep][np.argmax(spec[..., keep], axis=-1)]
 
 
 #: Lipid band, and the residual water it has to compete with, in ppm.
@@ -494,7 +523,21 @@ def apply_ecc(
     Phase-only by construction, so ``|corrected| == |fid|`` exactly.
     """
     settings = settings or ECCSettings(**kwargs)
-    if settings.reference in POLY_REFERENCES:
+    if settings.water_centred and settings.reference in POLY_REFERENCES:
+        raise ValueError(f"water-centred ECC applies to the brick/taper/smooth references, "
+                         f"not {settings.reference!r}")
+    if settings.water_centred:
+        # Demodulate to each voxel's own water, take the reference there, and
+        # put the frequency back: the linear term then carries the water's
+        # off-resonance through the extrapolated tail as well.
+        t = np.arange(np.shape(fid)[-1]) / sw
+        ramp = 2 * np.pi * water_frequency(fid, sw, settings.water_search_hz)[..., None] * t
+        phase = ecc_phase(fid * np.exp(-1j * ramp), sw,
+                          lowpass_hz=settings.lowpass_hz,
+                          extrapolation=settings.extrapolation,
+                          floor=settings.floor,
+                          reference=settings.reference) + ramp
+    elif settings.reference in POLY_REFERENCES:
         if settings.extrapolation != "linear":
             raise ValueError(f"the {settings.reference!r} reference continues its fitted "
                              f"frequency (linear extrapolation); got "

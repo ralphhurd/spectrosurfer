@@ -198,6 +198,13 @@ def build_parser() -> argparse.ArgumentParser:
     rc.add_argument("--ecc-poly-order", type=int, default=4, metavar="N",
                     help="Spatial polynomial degree for the 'poly' / 'poly_eddy' ECC "
                          "references (default 4).")
+    rc.add_argument("--ecc-water-centred", action="store_true",
+                    help="Centre every ECC stage's water low-pass on each voxel's own "
+                         "water frequency (found within +-80 Hz) instead of the carrier, "
+                         "as SAGE does. Off-resonance residual water (the ~4.3 ppm "
+                         "out-of-band water, ~-50 Hz) is otherwise only partly inside "
+                         "the +-40 Hz filter, so its phase -- and the correction -- is "
+                         "wrong and the water stays broad. Off by default (RH, 2026-11-28).")
     rc.add_argument("--ecc-reference", default="smooth",
                     choices=("brick", "smooth", "poly", "poly_eddy"),
                     help="How ECC obtains the water phase. 'smooth' (default "
@@ -527,7 +534,8 @@ def main(argv: list[str] | None = None,
                       reference=getattr(args, "ecc_reference", "brick"),
                       poly_order=getattr(args, "ecc_poly_order", 4),
                       lipid_limit=getattr(args, "ecc_lipid_limit", None),
-                      spatial_smooth=getattr(args, "ecc_spatial_smooth", 0))
+                      spatial_smooth=getattr(args, "ecc_spatial_smooth", 0),
+                      water_centred=getattr(args, "ecc_water_centred", False))
     started = time.time()
     od_kwargs = _overdiscrete_kwargs(args, pfile)
     result = reconstruct(
@@ -810,6 +818,11 @@ def _settings_caption(args) -> str:
     else:
         fermi = "Fermi OFF"
     ecc = []
+    if getattr(args, "ecc_per_coil", False):
+        ecc.append(f"per-coil ECC, {_per_coil_reference(args)} reference")
+    if getattr(args, "ecc_water_centred", False) and (
+            args.ecc or args.ecc_zf or getattr(args, "ecc_per_coil", False)):
+        ecc.append("water-centred")
     if args.ecc:
         ecc.append(f"ECC before ZF (acquired grid, {args.ecc_extrapolation})")
     if args.ecc_zf and getattr(args, "spatial", "fermi") == "kirchner":
@@ -1475,6 +1488,8 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
             # brick = original brick-wall reference (rings: +-40 Hz sidebands);
             # smooth = taper + phase model. Changes every number in the file.
             "ecc_reference": getattr(args, "ecc_reference", "brick"),
+            # Water low-pass centred on each voxel's water, every ECC stage.
+            "ecc_water_centred": bool(getattr(args, "ecc_water_centred", False)) or None,
             # Recorded only where a polynomial reference actually ran.
             "ecc_poly_order": (getattr(args, "ecc_poly_order", 4) if any(
                 r in ("poly", "poly_eddy") for r in (

@@ -520,3 +520,33 @@ def test_recon_finds_the_base_segmentation_for_a_per_acquisition_scan_id(tmp_pat
     assert _find_labels(tmp_path, "troy_9_18_8_2") == \
         tmp_path / "troy_9_18_seg" / "troy_9_18" / SEG_RELPATH
     assert _find_labels(tmp_path, "other_8_2") is None
+
+
+def test_water_centred_ecc_tracks_off_resonance_water():
+    """RH, 2026-11-28 (testcsi56 s16 vs SAGE): residual water ~50 Hz off the
+    carrier is only partly inside the carrier-centred +/-40 Hz low-pass, so the
+    carrier-centred reference gets its phase wrong; centring the filter on the
+    voxel's own water recovers it."""
+    from mrsi_pipeline.recon.ecc import ECCSettings, apply_ecc, water_frequency
+    n = 4096
+    t = np.arange(n) / SW
+    eddy = 0.6 * np.exp(-t / 0.03)                       # rad, decays over ~30 ms
+    rng = np.random.default_rng(3)
+    fids = []
+    for f0 in (-48.0, 0.0, 30.0):
+        water = 1e3 * np.exp(2j * np.pi * f0 * t - t / 0.06 + 1j * eddy)
+        fids.append(water + rng.normal(scale=0.5, size=n) + 1j * rng.normal(scale=0.5, size=n))
+    fids = np.array(fids)
+    assert water_frequency(fids, SW) == pytest.approx([-48.0, 0.0, 30.0], abs=1.0)
+    truth = 2 * np.pi * np.array([-48.0, 0.0, 30.0])[:, None] * t + eddy
+    early = t < 0.05
+    def err(settings):
+        phase = -np.angle(apply_ecc(fids, SW, settings) / fids)
+        d = np.angle(np.exp(1j * (phase - truth)))
+        return np.sqrt((d[:, early] ** 2).mean(axis=1))
+    carrier = err(ECCSettings(reference="brick", extrapolation="linear"))
+    centred = err(ECCSettings(reference="brick", extrapolation="linear", water_centred=True))
+    assert centred[0] < 0.05 < carrier[0]                # the -48 Hz voxel
+    assert centred.max() < 0.05                          # and no harm on-resonance
+    with pytest.raises(ValueError):
+        apply_ecc(fids, SW, ECCSettings(reference="poly", water_centred=True))
