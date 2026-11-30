@@ -128,6 +128,74 @@ def split_grid(series: int, out: Path) -> list[tuple[str, int, Path, Path]]:
     return jobs
 
 
+COILS = GRIDS / "mrspeclab_coils"
+
+
+def split_coils(series: int) -> list[tuple[str, int, Path, Path]]:
+    """The per-coil 5 x 5 hand-off (``mrspeclab_grid_from_coils.py``): one multi-coil
+    single-voxel file per acquired voxel; idx = acq_row * 1000 + acq_col."""
+    d = COILS / "inputs" / f"sim_cortical_{series}"
+    man = json.loads((d / "voxels.json").read_text())
+    ctl = Path(f"~/Desktop/GUI_output/sim_cortical_{series}_fits").expanduser()
+    ctl = next(iter(sorted(ctl.glob("*.CONTROL"))))
+    return [(f"sim_cortical_{series}", v["acq_row"] * 1000 + v["acq_col"], d / v["file"], ctl)
+            for v in man["voxels"]]
+
+
+def _node(name: str):
+    """One of MRSpecLAB's processing nodes, at its default parameters, without the
+    GUI's node graph (which is what normally creates ``properties``)."""
+    import importlib
+    cls = getattr(importlib.import_module(f"nodes.{name}"), name)
+    node = cls(None, name)
+    node.properties = {p.idname: p for p in node.parameters}
+    return node
+
+
+#: its default 1H SVS pipeline (interface/pipeline_nodegraph.load_default_pipeline)
+DEFAULT_CHAIN = ("CoilCombinationAdaptive", "FreqPhaseAlignment", "EddyCurrentCorrection",
+                 "RemoveBadAverages", "Average")
+
+
+def run_chain(nii: Path, chain=DEFAULT_CHAIN, zero_pad: bool = False, self_wref: bool = False):
+    """MRSpecLAB's processStep loop: each node gets the previous output and water
+    reference; a node that returns no wref_output passes the wref through.
+
+    GE MRSI has no separate (unsuppressed) water reference, so by default there is
+    none, as when no water file is loaded: its adaptive combination then references
+    the averaged FIDs' first point (the residual water, as ours does) and its ECC
+    node skips itself.
+
+    ``self_wref`` gives the voxel's own water-suppressed per-coil signal as ``wref``
+    instead -- OFF LABEL. Its ECC removes the raw signal's smoothed phase (minus a
+    linear fit), metabolites included, not a low-passed water phase as ours does:
+    measured on sim_cortical_8 (2026-11-30) that alone moved tNAA/tCr by +0.32,
+    Glx +0.21, mI -0.09 against the same chain without ECC."""
+    data, header, _, _ = load_file(str(nii))
+    wref = load_file(str(nii))[0] if self_wref else None
+    steps, wsteps = [data], [wref]
+    for name in chain + (("ZeroPadding",) if zero_pad else ()):
+        d = {"input": steps[-1], "wref": wsteps[-1], "output": [], "wref_output": [], "header": header}
+        _node(name).process(d)
+        steps.append(d["output"])
+        wsteps.append(d["wref_output"] if len(d["wref_output"]) != 0 else d["wref"])
+    out = [x for x in steps[-1] if x is not None]
+    return out[0], header
+
+
+def fit_coils(job, arm: str, work: Path, zero_pad: bool, self_wref: bool = False) -> dict:
+    cond, idx, nii, our_ctl = job
+    basis, control = ARMS[arm]
+    result, header = run_chain(nii, zero_pad=zero_pad, self_wref=self_wref)
+    d = work / cond / f"{idx:06d}"; d.mkdir(parents=True, exist_ok=True)
+    np.save(d / "processed_fid.npy", np.asarray(result))
+    params = mrspeclab_params(basis, control, our_ctl, result)
+    _save_control(d / "lcm.CONTROL", params)
+    save_raw(str(d / "lcm.RAW"), result, seq=None)       # sLASER: not in its supported_sequences
+    subprocess.run(f'cd "{d}" && "{LCMODEL}" < lcm.CONTROL', shell=True, capture_output=True, text=True)
+    return dict(condition=cond, draw=idx, folder=str(d), seq=None)
+
+
 # ---- MRSpecLAB's fitting stage ------------------------------------------------------
 
 def mrspeclab_params(basis: Path, control: Path | None, our_control: Path, result) -> dict:
@@ -209,21 +277,33 @@ def read_table(path: Path) -> list[tuple[str, float, float]]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("what", choices=["six-ways", "grid"])
+    ap.add_argument("what", choices=["six-ways", "grid", "coils"])
     ap.add_argument("--arm", choices=list(ARMS), required=True)
     ap.add_argument("--series", type=int, nargs="+", default=[8, 9, 10, 11, 12, 13])
     ap.add_argument("--workers", type=int, default=10)
     ap.add_argument("--limit", type=int, default=None, help="first N jobs only (smoke test)")
+    ap.add_argument("--zero-pad", action="store_true",
+                    help="coils: append its ZeroPadding node (time-domain, factor 3, its default)")
+    ap.add_argument("--self-wref", action="store_true",
+                    help="coils: give the voxel's own suppressed signal as the water reference (off label; "
+                         "turns its ECC node on)")
     a = ap.parse_args()
-    root = (SIX if a.what == "six-ways" else GRIDS) / "mrspeclab"
-    inputs = root / "inputs"
-    jobs = split_six_ways(inputs) if a.what == "six-ways" else \
-        [j for s in a.series for j in split_grid(s, inputs)]
+    if a.what == "coils":
+        root = COILS
+        jobs = [j for s in a.series for j in split_coils(s)]
+    else:
+        root = (SIX if a.what == "six-ways" else GRIDS) / "mrspeclab"
+        inputs = root / "inputs"
+        jobs = split_six_ways(inputs) if a.what == "six-ways" else \
+            [j for s in a.series for j in split_grid(s, inputs)]
     if a.limit:
         jobs = jobs[: a.limit]
-    work = root / a.arm
+    arm_dir = a.arm + ("_zp" if a.zero_pad else "") + ("_selfwref" if a.self_wref else "")
+    work = root / arm_dir
+    fit = (lambda j: fit_coils(j, a.arm, work, a.zero_pad, a.self_wref)) if a.what == "coils" else \
+        (lambda j: fit_one(j, a.arm, work))
     with ThreadPoolExecutor(a.workers) as ex:
-        done = list(ex.map(lambda j: fit_one(j, a.arm, work), jobs))
+        done = list(ex.map(fit, jobs))
     rows = []
     for r in done:
         t = Path(r["folder"]) / "lcm.table"
@@ -231,7 +311,7 @@ def main() -> int:
             continue
         for met, conc, sd in read_table(t):
             rows.append(f"{r['condition']},{r['draw']},{RENAME.get(met, met)},{conc:.6g},{sd / 100:.6g}")
-    out = root / f"mrspeclab_{a.arm}_fits.csv"
+    out = root / f"mrspeclab_{arm_dir}_fits.csv"
     out.write_text("condition,draw,metabolite,amplitude,relCRLB\n" + "\n".join(rows) + "\n")
     if a.what == "grid":
         # score_sim_grids.py's per-voxel table: x, y (1-based file indices), the fits,

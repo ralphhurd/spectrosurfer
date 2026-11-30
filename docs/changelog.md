@@ -5,7 +5,35 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
-## Unreleased — 2026-11-29
+## Unreleased — 2026-11-30
+
+**Benchmark: MRSpecLAB with our basis and control, from per-coil data** (RH; scripts only,
+outputs in `~/Desktop/ideal_ref/sim_cortical_nifti/mrspeclab_coils/`).
+- `scripts/benchmark/mrspeclab_grid_from_coils.py` writes the centre 5 × 5 acquired voxels of the
+  sim_cortical P-files per coil (our spatial FT only) as single-voxel NIfTI-MRS, with each voxel's
+  footprint and tissue fractions. Acquired voxel a is zero-filled sub-voxel 2a exactly.
+- `mrspeclab_run.py coils` runs MRSpecLAB's default 1H chain headless (adaptive coil combination,
+  alignment, ECC, bad-average removal, averaging), then LCModel. `--zero-pad` appends its
+  ZeroPadding node. `--self-wref` gives the voxel's own suppressed signal as the water reference
+  (off label: its ECC then removes metabolite phase too, tNAA/tCr +0.32 on sim_cortical_8).
+- `spectrosurfer_box5.sh` runs SpectroSurfer (default and `--prewhiten`) on the same P-files, with
+  a `box5` region over the 5 × 5 footprint. Outputs stay out of GUI_output.
+- `score_mrspeclab_grid.py` and `mrspeclab_grid_figure.py` score per-voxel bias, scatter and CRLB
+  honesty against truth, and the region.
+- `mrsinmrs_compare.py` compares MRSpecLAB's GE MRSinMRS table with our checklist, item by item.
+
+Results (ratio to tCr):
+- **Per voxel, our basis and control:** MRSpecLAB's bias matches SpectroSurfer's (tNAA −0.08 vs −0.07,
+  Glx +0.08 vs +0.04, mI −0.19 vs −0.17), with larger scatter. Its default arm reaches Glx +0.75.
+- **ZeroPadding:** reported %SD is 0.4–0.6 of the true scatter.
+- **Region:** the mean of its 25 fits reaches a Glx error of 0.25, against 0.07 for our single fit
+  of the summed footprint.
+- **MRSinMRS:** its GE reader fills 8 of 22 items for testcsi35_8, several wrong (the field
+  strength is the frequency in 0.1 Hz), and none for slaser_cni.
+- **Six-ways set:** the matched arm agrees with SpectroSurfer to within 0.005. Its `.RAW` keeps
+  7 significant digits.
+
+## 2026-11-29
 
 **Added: a warning for subcortical MRSI acquired with the phase/frequency swap**
 (`rhi_freq_dir` 1; RH). `analysis/gates.freq_dir_warning`. It appears in three places:
