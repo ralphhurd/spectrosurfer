@@ -53,7 +53,7 @@ SHOW = {
 }
 TCR = {"lcmodel": ("Cre", "PCr"), "osprey": ("Cr", "PCr")}
 COND_LABEL = {"acc": "native ACC", "wm75": "wm75", "put": "putamen"}
-PALETTE = ("#2b6cb0", "#dd6b20", "#2f855a", "#805ad5")
+PALETTE = ("#2b6cb0", "#dd6b20", "#2f855a", "#805ad5", "#b5179e", "#008300", "#eda100", "#6c7a89")
 
 
 def lcmodel_ratios(man: dict) -> pd.DataFrame:

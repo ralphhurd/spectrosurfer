@@ -77,6 +77,9 @@ for _p, _shade in zip(PRIOR_LABEL, ("#a3400f", "#eb6834", "#f4a77f")):
                     f"Osprey-MRSI, our basis + {PRIOR_LABEL[_p]} prior, 1.8–4.0 ppm", _shade, "-"))
 FITTERS.append(("pri_ss015_none", "SpectroSurfer, DKNTMN 0.15",
                 "SpectroSurfer (LCModel), simulated MM, DKNTMN 0.15", "#6c7a89", "--"))
+#: spant ABfit (RH, 2026-11-30; abfit_six_ways.R): its adaptive baseline + simulated MM/lipids
+FITTERS += [("abf_ourbasis", "ABfit, our basis", "ABfit (spant), our basis + its simulated MM/lipids", "#8c564b", "-"),
+            ("abf_default", "ABfit default", "ABfit (spant) default (its simulated PRESS basis)", "#c49c94", "--")]
 GLX_BAND = ((2.05, 2.50), (3.70, 3.80))
 #: --metric -> (bias-table metabolite, its bands, text for the bands)
 METRICS = {"Glx": ("Glx", GLX_BAND, "Glu/Gln (2.05–2.50, 3.70–3.80 ppm)"),
@@ -211,12 +214,27 @@ def osprey(arm: str, cond: str, draws: int):
     return mk(slice(0, 1)), mk(slice(1, nd + 1))
 
 
+def abfit(arm: str, cond: str, draws: int):
+    """spant ABfit (abfit_six_ways.R + abfit_curves.R): its phased real spectra, 0.2-4.0 ppm."""
+    import pandas as pd
+    c = pd.read_csv(SET / "abfit" / arm / f"{cond}_curves.csv")
+    p = c[c.draw == 0].ppm.to_numpy()
+
+    def mk(ks):
+        g = [c[c.draw == k] for k in ks]
+        return dict(ppm=p, **{f: np.array([x[f].to_numpy() for x in g]) for f in ("data", "fit", "nonmet", "met")})
+    nd = min(draws, int(c.draw.max()))
+    return mk([0]), mk(range(1, nd + 1))
+
+
 def curves(key: str, cond: str, draws: int):
     if key == "lcm":
         return lcmodel(cond, draws)
     src, arm = key.split("_", 1)
     if src == "pri":                                   # mm_prior_fits.py: LCModel with an MM prior
         return lcmodel(cond, draws, SET / "priors" / arm)
+    if src == "abf":
+        return abfit(arm, cond, draws)
     return mrspeclab(arm, cond, draws) if src == "msl" else osprey(arm, cond, draws)
 
 
@@ -229,6 +247,8 @@ def available(key: str) -> bool:
         return (SET / "priors" / arm).is_dir()
     if src == "msl":
         return (SET / "mrspeclab" / arm).is_dir()
+    if src == "abf":
+        return any((SET / "abfit" / arm).glob("*_curves.csv"))
     return (COMP / f"osprey_{arm}.mat").is_file()
 
 
@@ -285,7 +305,7 @@ def main() -> int:
     # bias tables (score_six_ways.py): the main one, then any later arms scored separately
     bias = None
     for f in (SET / "mrspeclab" / "six_ways_lcmodel_vs_osprey.csv", COMP / "six_ways_lcmodel_vs_osprey.csv",
-              SET / "six_ways_lcmodel_vs_osprey.csv"):
+              SET / "six_ways_lcmodel_vs_osprey.csv", SET / "abfit" / "six_ways_lcmodel_vs_osprey.csv"):
         if f.is_file():
             w = pd.read_csv(f)
             bias = w if bias is None else pd.concat([bias, w[~w.fitter.isin(bias.fitter.unique())]])

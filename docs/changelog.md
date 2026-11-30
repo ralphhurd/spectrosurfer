@@ -7,6 +7,25 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ## Unreleased — 2026-11-30
 
+**Benchmark: ABfit (spant 4.5.0, R) added to the six-ways comparison** (RH; scripts only,
+outputs in `<set>/abfit/`).
+- `scripts/benchmark/abfit_six_ways.R` fits the six-ways NIfTI-MRS draws with ABfit in two arms:
+  - our LCModel basis plus spant's simulated MM/lipid set;
+  - spant's default (a simulated PRESS basis).
+
+  spant's `read_basis` takes names from the blank `ID` fields, so the names are taken from
+  `METABO`, and the 10 kHz basis is resampled to the data.
+- `abfit_curves.R` exports each fit's baseline, MM/lipid and metabolite curves.
+- `background_residual_figure.py` gains `abf_*` arms.
+- `score_six_ways.py`'s palette now covers 8 fitters (it raised IndexError beyond 4).
+
+Results (FWHM 0.045, ratio to tCr):
+- **Measured backgrounds:** ABfit with our basis comes nearest SpectroSurfer.
+  - Background error 0.018–0.029, against 0.014–0.025.
+  - Glx −0.15 to +0.10, against −0.10 to +0.09.
+- **Two-Gaussian background:** it misses the 3.85 ppm Gaussian (Glx −0.50, mI −0.34).
+- **ABfit's default basis:** GABA +0.5, mI +0.3 on every background.
+
 **Benchmark: MRSpecLAB with our basis and control, from per-coil data** (RH; scripts only,
 outputs in `~/Desktop/ideal_ref/sim_cortical_nifti/mrspeclab_coils/`).
 - `scripts/benchmark/mrspeclab_grid_from_coils.py` writes the centre 5 × 5 acquired voxels of the
