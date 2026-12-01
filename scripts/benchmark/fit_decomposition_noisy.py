@@ -32,6 +32,9 @@ def main() -> int:
     ap.add_argument("--draw", type=int, default=0, help="which noise draw (0-based) to show")
     ap.add_argument("--rows", nargs="+", metavar="KEY", help="fitter keys (background_residual_figure.FITTERS)")
     ap.add_argument("--suffix", default="")
+    ap.add_argument("--errors", type=int, default=0, metavar="N",
+                    help="also draw fitted - true below the background and metabolite panels: this draw "
+                         "(fitter colour) and the mean of the first N draws (black); 0 = off")
     a = ap.parse_args()
     os.environ["SIX_WAYS_SET"] = str(a.set.expanduser())
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -65,7 +68,7 @@ def figure(brf, cond, label, a, single) -> None:
     fig = plt.figure(figsize=(13, 3.0 * len(rows) + 0.9))
     gs = fig.add_gridspec(len(rows), 3, hspace=0.42, wspace=0.18)
     for i, (k, title) in enumerate(rows):
-        nl, dr = brf.curves(k, cond, a.draw + 1)
+        nl, dr = brf.curves(k, cond, max(a.draw + 1, a.errors))
         p = nl["ppm"]
         o = np.argsort(p)
         p = p[o]
@@ -75,6 +78,10 @@ def figure(brf, cond, label, a, single) -> None:
         data, fit, fbg, fmet = g("data"), g("fit"), g("nonmet"), g("met")
         tbg, tmet = to_f(brf._spec(back)) / norm, to_f(brf._spec(metab)) / norm
         resid = data - fit
+        if a.errors:
+            nd = min(a.errors, len(dr["nonmet"]))
+            ebg = (fbg - tbg, np.nanmean([dr["nonmet"][j][o] / norm - tbg for j in range(nd)], axis=0))
+            emet = (fmet - tmet, np.nanmean([dr["met"][j][o] / norm - tmet for j in range(nd)], axis=0))
         win = (p > 0.2) & (p < 4.2)
         top = np.nanmax(data[win])
         c = colour[k]
@@ -112,6 +119,15 @@ def figure(brf, cond, label, a, single) -> None:
         hi_b = np.nanmax(np.r_[tbg[win], fbg[win]])
         bx.set_ylim(lo_b - 0.15 * (hi_b - lo_b) - 0.02, hi_b + 0.25 * (hi_b - lo_b) + 0.02)
         cx.set_ylim(np.nanmin((data - fbg)[win]) - 0.05, top * 1.1)
+        if a.errors:
+            for x, err, base in ((bx, ebg, lo_b), (cx, emet, np.nanmin((data - fbg)[win]))):
+                span = np.nanmax(np.abs(np.r_[err[0][win], err[1][win]]))
+                off = base - 0.06 - span
+                x.axhline(off, color=brf.MUTED, lw=0.4)
+                x.plot(p, err[0] + off, color=c, lw=0.9)
+                x.plot(p, err[1] + off, color=brf.INK, lw=0.9)
+                x.text(4.15, off + span + 0.005, "fitted − true", fontsize=7, color=brf.MUTED, va="bottom")
+                x.set_ylim(off - span - 0.03, x.get_ylim()[1])
         if i == 0:
             ax.legend(loc="upper right", bbox_to_anchor=(1.0, 0.82), fontsize=7, frameon=False, labelcolor=brf.INK)
             for x in (bx, cx):
@@ -121,7 +137,8 @@ def figure(brf, cond, label, a, single) -> None:
     fig.text(0.01, 0.004, f"{label}, FWHM {a.fwhm} ppm, S/N 35, ACC metabolites; noise draw {a.draw} "
              "(the same draw for every fitter). Truth mapped into each fitter's frame (scale, ppm shift, "
              "phase).\nOsprey curves are drawn over its fit window only. Gray bands: Glu/Gln (2.05–2.50, "
-             "3.70–3.80 ppm). Companion of the noiseless-mean figure (fit_decomposition_figure.py).",
+             "3.70–3.80 ppm)." + (f" Below b and c: fitted − true, this draw (colour) and the mean of {a.errors} "
+             "draws (black)." if a.errors else " Companion of the noiseless-mean figure (fit_decomposition_figure.py)."),
              fontsize=7.5, color=brf.MUTED, va="bottom")
     fig.subplots_adjust(top=0.95, bottom=0.08, left=0.06, right=0.99)
     out = brf.SET / "mrspeclab"
