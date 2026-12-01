@@ -81,6 +81,9 @@ FITTERS.append(("pri_ss015_none", "SpectroSurfer, DKNTMN 0.15",
 FITTERS += [("abf_ourbasis", "ABfit, our basis", "ABfit (spant), our basis + its simulated MM/lipids", "#8c564b", "-"),
             ("abf_default", "ABfit default", "ABfit (spant) default (its simulated PRESS basis)", "#c49c94", "--")]
 GLX_BAND = ((2.05, 2.50), (3.70, 3.80))
+#: where LCModel places the fitted NAA peak with our basis (its .COORD axis); ABfit's axis is
+#: re-referenced to it for display (``abfit``)
+NAA_PPM = 2.008
 #: --metric -> (bias-table metabolite, its bands, text for the bands)
 METRICS = {"Glx": ("Glx", GLX_BAND, "Glu/Gln (2.05–2.50, 3.70–3.80 ppm)"),
            "mI": ("mI", ((3.45, 3.70), (4.00, 4.12)), "mI (3.45–3.70, 4.00–4.12 ppm)")}
@@ -215,10 +218,19 @@ def osprey(arm: str, cond: str, draws: int):
 
 
 def abfit(arm: str, cond: str, draws: int):
-    """spant ABfit (abfit_six_ways.R + abfit_curves.R): its phased real spectra, 0.2-4.0 ppm."""
+    """spant ABfit (abfit_six_ways.R + abfit_curves.R): its phased real spectra, 0.2-4.0 ppm.
+
+    spant reports the spectra on the data's own axis, not re-referenced by its fitted shift as
+    LCModel's .COORD is (NAA at 1.956 against LCModel's 2.008 on the two-Gaussian set). For
+    display the axis is re-referenced the same way: one constant per condition, putting the
+    noiseless fit's NAA peak at NAA_PPM. The truth is mapped onto each fitter's own axis
+    (``align``), so the scores do not depend on it."""
     import pandas as pd
     c = pd.read_csv(SET / "abfit" / arm / f"{cond}_curves.csv")
     p = c[c.draw == 0].ppm.to_numpy()
+    m0 = c[c.draw == 0].met.to_numpy()
+    w = (p > 1.85) & (p < 2.15)
+    p = p + (NAA_PPM - p[w][np.argmax(m0[w])])
 
     def mk(ks):
         g = [c[c.draw == k] for k in ks]
@@ -374,7 +386,10 @@ def main() -> int:
                labelcolor=INK)
     what = (f"ACC metabolites over a single {label_of[conds[0]]} (no MM or lipid in the truth), S/N 35; "
             f"mean over {a.draws} noise draws" if single else
-            "Six-ways sims: ACC metabolites under three measured backgrounds (spline + MM + lipid), "
+            ("Six-ways sims: ACC metabolites under three measured backgrounds, each re-extracted from its "
+             "averaged data after a fit with the Landheer MM prior (data − fitted metabolites, residual kept), "
+             if SET.name.endswith("_LHbg") else
+             "Six-ways sims: ACC metabolites under three measured backgrounds (spline + MM + lipid), ") +
             f"S/N 35; panels a–c at LCModel FWHM {a.fwhm} ppm, mean over {a.draws} noise draws")
     fig.text(0.01, 0.005, f"{what}. Gray bands: {METRICS[a.metric][2]}."
              "\nFitted non-metabolite = spline baseline + the fitter's own MM/lipid "

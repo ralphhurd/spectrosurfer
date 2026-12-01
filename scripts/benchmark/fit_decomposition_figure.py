@@ -6,8 +6,8 @@ measured backgrounds came from LCModel fits, a home advantage). All fitters use 
 
 * SpectroSurfer (LCModel, our control);
 * MRSpecLAB, its default control;
-* Osprey-MRSI, its default MRSI procedure forced to fit 0.2-4.3 ppm;
-* Osprey-MRSI, its default MRSI procedure in its own 1.8-4.0 ppm window;
+* Osprey-MRSI, its default MRSI procedure in its own 1.8-4.0 ppm window (the forced 0.2-4.3 ppm
+  arm was dropped, RH 2026-11-29: too far off label; still selectable with ``--rows osp_wide_ourbasis``);
 * the same with the zero-order phase pinned to 0 (``osprey_procedures/..._ph0fixed.json``),
   drawn when its export exists.
 
@@ -62,7 +62,6 @@ def figure(brf, SET, cond, label, a, single) -> None:
     import numpy as np
     rows = [("lcm", "SpectroSurfer (LCModel), our basis + our control"),
             ("msl_ourbasis", "MRSpecLAB, our basis + its control"),
-            ("osp_wide_ourbasis", "Osprey-MRSI, our basis, fit 0.2–4.3 ppm"),
             ("osp_ourbasis", "Osprey-MRSI, our basis, its window 1.8–4.0 ppm"),
             ("osp_ph0fixed", "Osprey-MRSI, our basis, its window 1.8–4.0 ppm, ph0 fixed at 0")]
     colour = {k: c for k, _b, _l, c, _s in brf.FITTERS}
