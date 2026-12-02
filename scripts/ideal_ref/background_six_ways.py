@@ -25,6 +25,11 @@ backgrounds is what the background alone does to the fit.
 ``--mm-truth lit`` (RH, 2026-11-28): the ACC metabolites over a measured MM spectrum only
 (``mm_basis/mm_priors.py``), in ``background_six_ways_MMlit/``.
 
+``--landheer-bg`` (RH, 2026-11-29): the three measured donors, but each background re-extracted
+from its averaged data with the Landheer MM prior in the fit (data - fitted metabolites, the
+residual kept; ``landheer_backgrounds.py``), in ``background_six_ways_LHbg/``. Unlike
+``--mm-truth lit`` it does not hand a Landheer-prior fitter its own basis function.
+
 ``--gauss C`` (RH, 2026-11-17): the same ACC metabolites over ONE analytic background, a
 25 Hz Gaussian at C ppm peak-matched to the ACC composite (``dkntmn_mm.gaussian_fids``, as
 Hurd et al. MRM 2026;95:1896), at the two linewidths; written to
@@ -132,6 +137,18 @@ def use_mm(prior: str) -> None:
     np.save(OUT / f"background_{key}.npy", GAUSS_BACK[key])
 
 
+#: --landheer-bg: take each donor's background from ideal_<tag>_landheer_bg_avglw.npy
+LANDHEER = False
+
+
+def use_landheer() -> None:
+    global OUT, DONORS, LANDHEER
+    LANDHEER = True
+    OUT = IDEAL / "background_six_ways_LHbg"
+    DONORS = {k: (d, tag, sess, f"{lab} (Landheer-fit extraction)") for k, (d, tag, sess, lab) in DONORS.items()}
+    OUT.mkdir(parents=True, exist_ok=True)
+
+
 def load(donor: str, kind: str) -> np.ndarray:
     d, tag, _, _ = DONORS[donor]
     return np.load(d / f"ideal_{tag}_{kind}_avglw.npy")
@@ -231,6 +248,8 @@ def main() -> None:
     ap.add_argument("--gauss", metavar="SPEC",
                     help="analytic background instead of the three measured ones: C (25 Hz at C ppm) "
                          "or C:W,C:W,... (centre ppm : FWHM Hz), e.g. 3.85:25,2.10:50")
+    ap.add_argument("--landheer-bg", action="store_true",
+                    help="the three donors' backgrounds re-extracted with the Landheer MM prior (residual kept)")
     ap.add_argument("--mm-truth", metavar="PRIOR", choices=("lit", "pcc", "cso"),
                     help="measured-MM background instead (mm_basis/mm_priors.py; lit = Landheer 2020)")
     a = ap.parse_args()
@@ -238,6 +257,8 @@ def main() -> None:
         use_gauss(a.gauss)
     elif a.mm_truth is not None:
         use_mm(a.mm_truth)
+    elif a.landheer_bg:
+        use_landheer()
     if a.from_disk:
         from_disk(tuple(a.ylim))
         return
@@ -256,7 +277,13 @@ def main() -> None:
     out = dict(truth=truth, tcr_mm=tcr_mm, cond={})
     colors, labels = {}, {}
     for d in DONORS:
-        back = GAUSS_BACK[d] if GAUSS_BACK else (load(d, "clean") - metab[d]) * tcr["acc"] / tcr[d]
+        if GAUSS_BACK:
+            back = GAUSS_BACK[d]
+        else:
+            raw_bg = load(d, "landheer_bg") if LANDHEER else load(d, "clean") - metab[d]
+            back = raw_bg * tcr["acc"] / tcr[d]
+            if LANDHEER:                    # background_residual_figure.truth_parts reads it from here
+                np.save(OUT / f"background_{d}.npy", back)
         base = metab[acc] + back
         work = OUT / d
         work.mkdir(exist_ok=True)
