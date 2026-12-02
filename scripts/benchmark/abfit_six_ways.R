@@ -8,6 +8,9 @@
 #             NSIMUL; ABfit default options (4.0-0.2 ppm, its adaptive baseline).
 #   default:  spant's own default when no basis is given (simulated PRESS brain basis at the
 #             data's TE, with MM/lipids), ABfit defaults.
+#   ourbasis_mm<lit|pcc|cso>: a measured MM prior (mm_basis/mm_priors.py, 'MMprior') replacing
+#             the simulated MM09-MM20, spant's simulated lipids kept -- as the prior arms of the
+#             other fitters (mm_prior_fits.py). Basis: ~/Desktop/synthetic_assets/mm_priors/.
 # Our basis's names are in METABO (its ID fields are blank, which spant's read_basis uses),
 # and it is sampled at 10 kHz: names are taken from METABO and the basis is resampled to the
 # data (resample_basis).
@@ -26,15 +29,23 @@ CORES <- if (length(args) > 2) as.integer(args[3]) else 6
 BF <- path.expand("~/Desktop/local_lcmodel/basis-sets/slaser_30ms_37c_no_mm_pol_Oct_22.basis")
 RENAME <- c(Cre = "Cr", Pch = "PCh", MYO = "mI", Ins = "mI", ASP = "Asp", ASC = "Asc")
 
-our_basis <- function(m) {
-  b <- read_basis(BF, sort_basis = FALSE)
-  lines <- readLines(BF)
+lcm_basis <- function(f, m) {
+  b <- read_basis(f, sort_basis = FALSE)
+  lines <- readLines(f)
   b$names <- gsub("METABO = '|'", "", regmatches(lines, regexpr("METABO = '[^']+'", lines)))
-  append_basis(resample_basis(b, m), sim_basis_mm_lip_lcm(get_acq_paras(m)))
+  resample_basis(b, m)
+}
+
+our_basis <- function(m) {
+  ml <- sim_basis_mm_lip_lcm(get_acq_paras(m))
+  if (ARM == "ourbasis") return(append_basis(lcm_basis(BF, m), ml))
+  prior <- sub("^ourbasis_mm", "", ARM)
+  pf <- path.expand(sprintf("~/Desktop/synthetic_assets/mm_priors/slaser_30ms_mm%s.basis", prior))
+  append_basis(lcm_basis(pf, m), get_basis_subset(ml, grep("^Lip", ml$names, value = TRUE)))
 }
 
 fit_one <- function(m) {
-  if (ARM == "ourbasis") fit_mrs(m, basis = our_basis(m), method = "ABFIT", progress = "none", time = FALSE)
+  if (startsWith(ARM, "ourbasis")) fit_mrs(m, basis = our_basis(m), method = "ABFIT", progress = "none", time = FALSE)
   else suppressWarnings(fit_mrs(m, method = "ABFIT", progress = "none", time = FALSE))
 }
 

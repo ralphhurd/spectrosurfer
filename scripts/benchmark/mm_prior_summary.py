@@ -40,8 +40,10 @@ PRIORS = ("none", "lit", "pcc", "cso")
 ARMS = {"SpectroSurfer": {"none": "lcm", **{p: f"pri_ss002_{p}" for p in PRIORS[1:]}},
         "SpectroSurfer, DKNTMN 0.15": {"none": "pri_ss015_none", **{p: f"pri_ss015_{p}" for p in PRIORS[1:]}},
         "MRSpecLAB": {"none": "msl_ourbasis", **{p: f"msl_ourbasis_mm{p}" for p in PRIORS[1:]}},
-        "Osprey-MRSI": {"none": "osp_ourbasis", **{p: f"osp_mm{p}" for p in PRIORS[1:]}}}
-TICK = ("SS\n0.02", "SS\n0.15", "MRSpec-\nLAB", "Osprey")
+        "Osprey-MRSI": {"none": "osp_ourbasis", **{p: f"osp_mm{p}" for p in PRIORS[1:]}},
+        #: spant ABfit (abfit_six_ways.R): prior replaces its simulated MM09-MM20, lipids kept
+        "ABfit": {"none": "abf_ourbasis", **{p: f"abf_ourbasis_mm{p}" for p in PRIORS[1:]}}}
+TICK = ("SS\n0.02", "SS\n0.15", "MRSpec-\nLAB", "Osprey", "ABfit")
 METS = ("Glx", "Glu", "Gln", "GABA", "tNAA", "mI", "GSH", "tCho")
 
 
@@ -49,7 +51,8 @@ def fits_csv(SET: Path, key: str) -> Path | None:
     src, arm = key.split("_", 1)
     return {"pri": SET / "priors" / arm / f"{arm}_fits.csv",
             "msl": SET / "mrspeclab" / f"mrspeclab_{arm}_fits.csv",
-            "osp": SET / f"osprey_{arm}" / f"osprey_{arm}_fits.csv"}[src]
+            "osp": SET / f"osprey_{arm}" / f"osprey_{arm}_fits.csv",
+            "abf": SET / "abfit" / f"abfit_{arm}_fits.csv"}[src]
 
 
 def score(set_dir: Path, fwhm: str, draws: int) -> list[dict]:
