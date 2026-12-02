@@ -158,8 +158,9 @@ systemctl --user enable --now mrsi-web
   side needs.
 - **After a code deploy:** `systemctl --user restart mrsi-web`. Status:
   `systemctl --user status mrsi-web`.
-- **On a host with a GPU, or many cores** (e.g. the CNI collaborator server: 20
-  cores, RTX PRO 2000), add `--device cuda --workers 18` to `ExecStart`.
+- **On a host with a GPU, or many cores** (e.g. cnivoxel: 20 cores, RTX PRO
+  2000), add `--device cuda --workers N` to `ExecStart`. cnivoxel is shared and
+  runs one socket app per user (`deploy_web_server.md` §9), with 12 workers each.
   - `--device` sets FastSurfer's device for browser segmentations (`cpu` by
     default, `auto` = cuda when a GPU is visible). Check FastSurfer's PyTorch
     first (`server_install.md` §5 GPU).

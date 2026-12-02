@@ -22,6 +22,12 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 to the imaging tab (2026-10-05); it now also covers the recon's own A/B/D/E and
 `mrsi-figures`. `mrsi-figures --macro` draws them.
 
+**Docs: `deploy_web_server.md` §9 now describes cnivoxel as it was installed.** The install is
+shared under `/home/ralphh/spectrosurfer`, made without sudo. Access goes to named users
+through ACLs (`grant_access.sh`), `GUI_output` is common to everyone, and each person runs
+their own web app on a socket. The section also covers the system-Python venvs and the
+rsync/ACL-mask gotcha.
+
 ## Unreleased — 2026-11-30
 
 **Benchmark: ABfit (spant 4.5.0, R) added to the six-ways comparison** (RH; scripts only,
