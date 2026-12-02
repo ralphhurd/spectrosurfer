@@ -420,7 +420,7 @@ def render_spectra_on_seg(t1: Volume, labels: Volume, geom: MRSIGeometry,
 
 def render_panel_D(t1: Volume, geom: MRSIGeometry, *, window=None, level=None,
                    clip=None, fov: float = 100.0, px: int = 400,
-                   show_subvoxels: bool = True, show_macro: bool = True,
+                   show_subvoxels: bool = True, show_macro: bool = False,
                    title: str | None = None):
     import matplotlib.pyplot as plt
 

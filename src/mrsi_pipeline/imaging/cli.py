@@ -73,6 +73,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Second view in panels A/B: the prescribed MRSI plane (default) "
                    "or the native axial.")
     p.add_argument("--no-subvoxels", action="store_true", help="Hide the 81 sub-voxel outlines in D.")
+    p.add_argument("--macro", action="store_true",
+                   help="Draw the colour-coded 3x3 macro boxes in D (off by default, as in the imaging tab).")
     p.add_argument("--export-editable", action="store_true",
                    help="Also write TIFF planes + ImageJ RoiSet.zip + JSON overlays.")
 
@@ -219,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
         t1_window=args.t1_window, t1_level=args.t1_level,
         t1_clip=tuple(args.t1_clip) if args.t1_clip else None,
         phase_range=args.phase_range, mask_frac=args.mask_frac,
-        show_subvoxels=not args.no_subvoxels, ab_plane=args.ab_plane,
+        show_subvoxels=not args.no_subvoxels, show_macro=args.macro, ab_plane=args.ab_plane,
         fov_seg=args.fov_seg,
     )
     result = generate_figures(geom, t1, phase, magnitude, opts, labels=labels)

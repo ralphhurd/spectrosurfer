@@ -22,7 +22,9 @@ class RenderOptions:
     phase_range: float = 219.0
     mask_frac: float = 0.08
     show_subvoxels: bool = True
-    show_macro: bool = True
+    #: The colour-coded 3x3 macro boxes in panel D: off by default, as in the imaging tab
+    #: (RH, 2026-10-05; CLI and recon panels too since 2026-12-02). ``mrsi-figures --macro``.
+    show_macro: bool = False
     #: Second view in panels A/B: "oblique" (the MRSI plane, default) or "axial".
     ab_plane: str = "oblique"
     #: Panel E's minimum field of view (mm). Tighter than D's -- it is a zoom on

@@ -114,3 +114,31 @@ def test_a_base_named_fit_finds_its_pfile_from_its_manifest(qtbot, tmp_path):
     tab.output_root_getter = lambda: root
     assert tab._manifest_pfile("testcsi53", staged) == staged[0][1]
     assert tab._manifest_pfile("testcsi99", staged) is None      # no manifest
+
+
+def test_choosing_another_fit_redraws_panels_from_its_own_pfile(qtbot, tmp_path, monkeypatch):
+    """Choosing another completed fit used to swap only panel C, so an export filed the
+    first series' panels A/B/D/E under the new scan id (testcsi56_16 got series 10's
+    box; RH, 2026-12-02). Now a different acquisition triggers a redraw, and the same
+    one only swaps panel C."""
+    import mrsi_pipeline.io.sources as sources
+    from mrsi_pipeline.ui.imaging_tab import ImagingTab
+
+    tab = ImagingTab()
+    qtbot.addWidget(tab)
+    tab.dir_edit.setText(str(tmp_path))
+    monkeypatch.setattr(sources, "resolve_data_dir", lambda d: (None, tmp_path, None))
+    pf = {"s_10": tmp_path / "10.7", "s_16": tmp_path / "16.7"}
+    monkeypatch.setattr(tab, "_selected_pfile", lambda staged: pf.get(tab._selected_scan_id))
+    monkeypatch.setattr(tab, "_fit_zerofill", lambda: None)
+    calls = []
+    monkeypatch.setattr(tab, "render", lambda: calls.append("render"))
+    monkeypatch.setattr(tab, "_replace_panel_c", lambda: calls.append("panel C"))
+    tab._result = object()
+    tab._vol_key = (str(pf["s_10"]), "t1", "phase", True, None)
+    tab.fit_combo.addItems(["s_10", "s_16"])
+
+    tab._on_fit_chosen(0)                     # the acquisition already drawn
+    assert calls == ["panel C"]
+    tab._on_fit_chosen(1)                     # another acquisition: redraw A/B/D/E
+    assert calls == ["panel C", "render"] and tab._exam is None

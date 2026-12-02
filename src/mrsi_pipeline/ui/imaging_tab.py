@@ -697,9 +697,37 @@ class ImagingTab(QWidget):
 
     def _on_fit_chosen(self, index: int) -> None:
         self._selected_scan_id = self.fit_combo.itemText(index) or None
-        # Swap the panel C sub-tab in place if the figures are already drawn.
-        if self._result is not None:
+        if self._result is None:
+            return
+        # ⚠️ Panels A/B/D/E are drawn from ONE acquisition's geometry. Choosing another
+        # fit used to swap only panel C, so an export then filed the first series'
+        # Rx/phase/grid/segmentation panels under the new scan id (testcsi56_16, a
+        # bilateral 90 x 50 mm box, exported with series 10's single 45 x 50 mm box;
+        # RH, 2026-12-02). Re-discover this fit's P-file and redraw when it differs.
+        if self._needs_rerender():
+            self.render()
+        else:
             self._replace_panel_c()
+
+    def _needs_rerender(self) -> bool:
+        """Whether the drawn panels belong to another acquisition (or grid) than the
+        selected fit's."""
+        drawn = self._vol_key
+        if drawn is None:
+            return False
+        data_dir = self.dir_edit.text().strip()
+        try:
+            from ..io.sources import resolve_data_dir
+            _study, staged, _ = resolve_data_dir(data_dir)
+        except Exception:                      # noqa: BLE001 - no study: nothing to compare
+            return False
+        pfile = self._selected_pfile(staged)
+        if pfile is None:                      # no per-fit acquisition: keep what is drawn
+            return False
+        if (str(pfile), self._fit_zerofill()) == (drawn[0], drawn[-1]):
+            return False
+        self._exam = None                      # render() re-discovers this fit's inputs
+        return True
 
     def _replace_panel_c(self) -> None:
         """Rebuild the Panel C and Panel CE sub-tabs for the current selection."""
@@ -836,6 +864,13 @@ class ImagingTab(QWidget):
     def _export(self):
         if self._result is None:
             return
+        # Never file one acquisition's panels under another's scan id (see _on_fit_chosen).
+        if self._needs_rerender():
+            self.render()
+            if self._result is None or self._needs_rerender():
+                self.status.setText("Export stopped: the panels could not be redrawn for "
+                                    f"{self._selected_scan_id}.")
+                return
         start = default_gui_output_dir(self.dir_edit.text())
         Path(start).mkdir(parents=True, exist_ok=True)  # create the default GUI_out
         d = QFileDialog.getExistingDirectory(self, "Export figures to…", start)

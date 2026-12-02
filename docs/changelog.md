@@ -5,6 +5,23 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-12-02
+
+**Fixed: the imaging tab exported one series' panels A/B/D/E under another series' name**
+(RH: testcsi56_16).
+- **The bug:** choosing another completed fit in the tab's picker swapped only panel C.
+  Panels A (Rx), B (phase), D (grid) and E (segmentation) stayed drawn from the acquisition
+  first discovered, and Export filed them under the newly selected scan id. testcsi56_16, a
+  bilateral 90 × 50 mm box, was exported with series 10's single 45 × 50 mm box.
+- **The fix:** picking a fit of another acquisition (or grid) now redraws from that fit's own
+  P-file. Export checks again and redraws first if the selection has moved.
+- testcsi56_16's panels were redrawn; the wrong ones are kept in
+  `_backup_2026-12-02_testcsi56_16_panels/`.
+
+**Changed: panel D's 3 × 3 macro boxes are off by default everywhere.** This already applied
+to the imaging tab (2026-10-05); it now also covers the recon's own A/B/D/E and
+`mrsi-figures`. `mrsi-figures --macro` draws them.
+
 ## Unreleased — 2026-11-30
 
 **Benchmark: ABfit (spant 4.5.0, R) added to the six-ways comparison** (RH; scripts only,
