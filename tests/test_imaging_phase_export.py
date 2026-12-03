@@ -81,6 +81,8 @@ def test_anat_label():
     assert _anat_label([-1, 0, 0]) == "L"
     assert _anat_label([1, 0, 0]) == "R"
     assert _anat_label([0, 0.972, 0.234]) == "A/S"  # ACPC-oblique vertical
+    assert _anat_label([0, 0.985, 0.17]) == "A/S"   # testcsi56: 9.8 deg tilt
+    assert _anat_label([0, 0.998, 0.06]) == "A"     # 3.4 deg: still plain axial-ish
 
 
 def _plane():

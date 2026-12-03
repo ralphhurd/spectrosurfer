@@ -22,6 +22,13 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 to the imaging tab (2026-10-05); it now also covers the recon's own A/B/D/E and
 `mrsi-figures`. `mrsi-figures --macro` draws them.
 
+**Fixed: panel edge labels missed moderate AC-PC tilts** (RH: testcsi56 read "A" at the top
+where testcsi53 reads "A/S"). The images were already resliced along the true plane; only the
+label was wrong. A secondary direction is now named once its component reaches 0.1 (about
+5.7 degrees of tilt); the cutoff was 0.2 (11.5 degrees). testcsi56 is tilted 9.8 degrees,
+testcsi53 13.5. Of 89 fits checked, only testcsi54_5/7/9 and testcsi56_10/12/16 change (top
+A -> A/S).
+
 **Docs: `deploy_web_server.md` §9 now describes cnivoxel as it was installed.** The install is
 shared under `/home/ralphh/spectrosurfer`, made without sudo. Access goes to named users
 through ACLs (`grant_access.sh`), `GUI_output` is common to everyone, and each person runs

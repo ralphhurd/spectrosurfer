@@ -112,8 +112,13 @@ def _show_gray(ax, plane: Plane, win: Window):
     return im
 
 
-def _anat_label(vec, thr: float = 0.2) -> str:
-    """Anatomical label for a RAS direction (e.g. 'A', 'A/S', 'L'), major axes first."""
+def _anat_label(vec, thr: float = 0.1) -> str:
+    """Anatomical label for a RAS direction (e.g. 'A', 'A/S', 'L'), major axes first.
+
+    A minor axis is named once its component reaches ``thr``: 0.1 is a tilt of about
+    5.7 degrees. It was 0.2 (11.5 degrees), which labelled testcsi56's 9.8 degree
+    AC-PC-oblique plane plain "A" while testcsi53's 13.5 degree plane read "A/S".
+    """
     axes = [("R", "L", vec[0]), ("A", "P", vec[1]), ("S", "I", vec[2])]
     parts = [pos if c > 0 else neg
              for pos, neg, c in sorted(axes, key=lambda t: -abs(t[2])) if abs(c) >= thr]
