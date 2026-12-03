@@ -1,3 +1,5 @@
+// Mount prefix of this workspace (/w/scratch), '' for the single app.
+const ROOT = (document.body && document.body.dataset.root) || '';
 // Compute controls for the study page: POST a job, then stream its log over SSE.
 (function () {
   const section = document.querySelector('section.compute');
@@ -16,7 +18,7 @@
     logEl.textContent = '';
     statusEl.textContent = 'starting…';
     statusEl.className = 'jobstatus running';
-    const es = new EventSource(`/jobs/${id}/stream`);
+    const es = new EventSource(`${ROOT}/jobs/${id}/stream`);
     es.onmessage = (e) => {
       logEl.textContent += e.data + '\n';
       logEl.scrollTop = logEl.scrollHeight;
@@ -73,13 +75,13 @@
       form.append('base', base);
       if (action === 'segment') {
         if (btn.dataset.resegment === 'true') form.append('resegment', 'true');
-        submit('/jobs/segment', form);
+        submit(ROOT + '/jobs/segment', form);
       } else if (action === 'fit-mrsi') {
         section.querySelectorAll('input[name=ident]:checked').forEach(c => form.append('idents', c.value));
-        submit('/jobs/fit', form);
+        submit(ROOT + '/jobs/fit', form);
       } else if (action === 'fit-svs') {
         form.append('svs', 'true');
-        submit('/jobs/fit', form);
+        submit(ROOT + '/jobs/fit', form);
       }
       return;
     }

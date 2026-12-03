@@ -4,15 +4,21 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{{ app_name }}{% endblock %}</title>
-  <link rel="icon" href="/static/favicon.ico" sizes="any">
-  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
-  <link rel="stylesheet" href="/static/style.css?v={{ asset_v }}">
-  <script src="/static/app.js?v={{ asset_v }}" defer></script>
+  <link rel="icon" href="{{ u('') }}/static/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="{{ u('') }}/static/apple-touch-icon.png">
+  <link rel="stylesheet" href="{{ u('') }}/static/style.css?v={{ asset_v }}">
+  <script src="{{ u('') }}/static/app.js?v={{ asset_v }}" defer></script>
 </head>
-<body>
+<body data-root="{{ u('') }}">
   <header>
-    <a class="brand" href="/"><img class="brand-icon" src="/static/spectrosurfer_icon_64.png" alt="">{{ app_name }}</a>
+    <a class="brand" href="{{ u('') }}/"><img class="brand-icon" src="{{ u('') }}/static/spectrosurfer_icon_64.png" alt="">{{ app_name }}</a>
     <span class="sub">{% block subtitle %}{% endblock %}</span>
+    {% if workspace %}{% set links = switch_links(request) %}
+    <nav class="workspaces" aria-label="Workspace">
+      {% for w in links %}<a class="ws ws-{{ w.name }}{% if w.active %} active{% endif %}" href="{{ w.href }}"{% if w.active %} aria-current="page"{% endif %}>{{ w.label }}</a>{% endfor %}
+      <span class="ws-writes ws-{{ workspace.name }}">jobs write to {{ workspace.writes_to }}</span>
+    </nav>
+    {% endif %}
   </header>
   <main>
     {% block content %}{% endblock %}

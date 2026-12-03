@@ -2,13 +2,13 @@
 {% block title %}{{ title }}{% endblock %}
 {% block subtitle %}regional results{% endblock %}
 {% block content %}
-<p><a href="/study/{{ back }}">← {{ back }}</a>
-   · <a class="dl" href="/file?path={{ csv|urlencode }}&download=true">⬇ full table</a>
-   {% if xlsx %}· <a class="dl" href="/file?path={{ xlsx|urlencode }}&download=true">⬇ .xlsx (highlighted)</a>{% endif %}</p>
+<p><a href="{{ u('') }}/study/{{ back }}">← {{ back }}</a>
+   · <a class="dl" href="{{ u('') }}/file?path={{ csv|urlencode }}&download=true">⬇ full table</a>
+   {% if xlsx %}· <a class="dl" href="{{ u('') }}/file?path={{ xlsx|urlencode }}&download=true">⬇ .xlsx (highlighted)</a>{% endif %}</p>
 {% if hi_cells %}<p class="hint"><span class="exceeds">highlighted</span> delta cells exceed the
 estimate's own SD (conc_mM_est × %SD / 100) against the reference.</p>{% endif %}
 <h2>{{ title }}</h2>
-<form class="mset" method="get" action="/regional/{{ scan }}">
+<form class="mset" method="get" action="{{ u('') }}/regional/{{ scan }}">
   <input type="hidden" name="back" value="{{ back }}">
   <span class="label">Metabolites:</span>
   <label><input type="radio" name="set" value="core" {% if mset == "core" %}checked{% endif %} onchange="this.form.submit()"> Core</label>
@@ -18,7 +18,7 @@ estimate's own SD (conc_mM_est × %SD / 100) against the reference.</p>{% endif 
   <label><input type="radio" name="set" value="all" {% if mset == "all" %}checked{% endif %} onchange="this.form.submit()"> All</label>
   <button type="submit">Show</button>
   {% if not error %}
-  <a class="button download" href="/regional/{{ scan }}/csv?set={{ mset }}&alt={{ alt|urlencode }}"
+  <a class="button download" href="{{ u('') }}/regional/{{ scan }}/csv?set={{ mset }}&alt={{ alt|urlencode }}"
      title="The rows shown ({{ mset }}{% if mset == 'alt' %}: {{ alt }}{% endif %}), flags included">⬇ Download CSV</a>
   {% endif %}
 </form>

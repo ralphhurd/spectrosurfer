@@ -2,7 +2,7 @@
 {% block title %}MRSinMRS · {{ base }} · {{ app_name }}{% endblock %}
 {% block subtitle %}{{ base }} · MRSinMRS{% endblock %}
 {% block content %}
-<p><a href="/study/{{ base }}">← {{ base }}</a></p>
+<p><a href="{{ u('') }}/study/{{ base }}">← {{ base }}</a></p>
 <section class="mrsinmrs" data-base="{{ base }}">
   <div class="mi-bar">
     <h2>MRSinMRS checklist — {{ base }}</h2>
@@ -68,7 +68,7 @@
           {% for f in figs[c.key][item] %}
           <label class="mi-thumb" title="{{ f.label }}"><input type="checkbox" class="mi-fig"
             data-key="{{ c.key }}" data-item="{{ item }}" value="{{ f.id }}" {% if f.checked %}checked{% endif %}>
-            <img loading="lazy" src="/file?path={{ f.rel|urlencode }}" alt=""><span>{{ f.label }}</span></label>
+            <img loading="lazy" src="{{ u('') }}/file?path={{ f.rel|urlencode }}" alt=""><span>{{ f.label }}</span></label>
           {% else %}<span class="empty">none</span>{% endfor %}
         </div></td>
         {% endfor %}
@@ -90,5 +90,5 @@
   </div>
   {% endif %}
 </section>
-<script src="/static/mrsinmrs.js?v={{ asset_v }}" defer></script>
+<script src="{{ u('') }}/static/mrsinmrs.js?v={{ asset_v }}" defer></script>
 {% endblock %}

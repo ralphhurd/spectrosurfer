@@ -31,7 +31,7 @@ def test_the_window_is_branded(qtbot):
     qtbot.addWidget(win)
     assert win.windowTitle() == f"{APP_NAME} {__version__}"
     assert not win.windowIcon().isNull()
-    assert win.tabs.cornerWidget() is win.version_label        # version stays top-right
+    assert win.tabs.cornerWidget().isAncestorOf(win.version_label)  # beside the workspace        # version stays top-right
     assert win.brand.name.text() == APP_NAME                    # header above the tabs
     assert win.brand.icon.width() == BrandHeader.SIZE
 

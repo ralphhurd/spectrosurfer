@@ -2,7 +2,7 @@
 {% block title %}{{ title }}{% endblock %}
 {% block subtitle %}results{% endblock %}
 {% block content %}
-<p><a href="/study/{{ back }}">← {{ back }}</a> · <a class="dl" href="/file?path={{ csv|urlencode }}&download=true">⬇ CSV</a></p>
+<p><a href="{{ u('') }}/study/{{ back }}">← {{ back }}</a> · <a class="dl" href="{{ u('') }}/file?path={{ csv|urlencode }}&download=true">⬇ CSV</a></p>
 <h2>{{ title }}</h2>
 {% include "_datatable.html" %}
 {% endblock %}

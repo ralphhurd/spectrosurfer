@@ -559,7 +559,7 @@ def test_the_version_is_visible_IN_the_window_not_only_in_its_title(qtbot):
     qtbot.addWidget(win)
     assert __version__ in win.windowTitle()
     assert win.version_label.text() == __version__
-    assert win.tabs.cornerWidget() is win.version_label
+    assert win.tabs.cornerWidget().isAncestorOf(win.version_label)  # beside the workspace
 
 
 def test_results_uses_the_shown_fits_own_pfile(qtbot, tmp_path):

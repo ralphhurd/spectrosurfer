@@ -40,23 +40,63 @@ def _safe(output_root: Path, rel: str) -> Path:
 
 
 def create_app(data_root: str | Path | None, output_root: str | Path, *,
-               device: str = "cpu", workers: int | None = None) -> FastAPI:
+               device: str = "cpu", workers: int | None = None,
+               workspace=None, jobs: JobManager | None = None,
+               switcher: list | None = None) -> FastAPI:
+    """The app for one output tree.
+
+    With ``workspace`` (a :class:`mrsi_pipeline.workspaces.Workspace`) it is one of
+    several mounted by :func:`create_root_app` under ``/w/<name>/``. ``jobs`` is then
+    the queue they share, and ``switcher`` lists the workspaces for the header.
+    Without one, it is the single app served at ``/``, exactly as before workspaces.
+    """
     output_root = Path(output_root).expanduser()
     data_root = Path(data_root).expanduser() if data_root else None
+    baseline_root = workspace.baseline_root if workspace is not None else None
+    ws_name = workspace.name if workspace is not None else ""
     from .. import APP_NAME, __version__
+    from jinja2 import pass_context
     templates = Jinja2Templates(directory=str(_HERE / "templates"))
+
+    @pass_context
+    def u(ctx, path: str) -> str:
+        """``path`` under this app's mount point (``/w/scratch``), or as is at ``/``."""
+        req = ctx.get("request")
+        return (req.scope.get("root_path", "") if req is not None else "") + path
+
+    def switch_links(request: Request) -> list[dict]:
+        """The header's workspace links: Common <-> Scratch keep the page (same raw
+        data), Private (other raw data) goes to its study list."""
+        if not switcher:
+            return []
+        root = request.scope.get("root_path", "")
+        here = request.url.path[len(root):] if request.url.path.startswith(root) else "/"
+        q = f"?{request.url.query}" if request.url.query else ""
+        links = []
+        for w in switcher:
+            keep = here if (w.name != "private" and ws_name != "private") else "/"
+            links.append({"name": w.name, "label": w.label, "active": w.name == ws_name,
+                          "href": f"/w/{w.name}{keep}" + (q if keep == here else "")})
+        return links
+
+    def redirect(request: Request, path: str) -> RedirectResponse:
+        return RedirectResponse(request.scope.get("root_path", "") + path, status_code=303)
+
     # Cache-buster for /static: the newest static file's mtime, so a browser that
     # cached app.js/style.css picks up a deploy instead of running the old script
     # (the version string does not change between deploys).
     static_dir = Path(__file__).with_name("static")
     asset_v = max((int(f.stat().st_mtime) for f in static_dir.iterdir() if f.is_file()),
                   default=0)
-    templates.env.globals.update(app_name=APP_NAME, version=__version__, asset_v=asset_v)
-    jm = JobManager(data_root, output_root)
+    templates.env.globals.update(app_name=APP_NAME, version=__version__, asset_v=asset_v,
+                                 u=u, workspace=workspace, switch_links=switch_links)
+    own_jobs = jobs is None
+    jm = jobs if jobs is not None else JobManager(data_root, output_root)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        jm.start()               # spin up the single job worker on the running loop
+        if own_jobs:             # a shared queue is started by the root app
+            jm.start()           # spin up the single job worker on the running loop
         yield
 
     app = FastAPI(title=APP_NAME, version=__version__, lifespan=lifespan)
@@ -176,10 +216,15 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
         from ..quant import reference as _ref
         current = next((_ref.current(output_root, m["scan"]) for m in mrsi
                         if _ref.current(output_root, m["scan"])), None)
+        common = _common_fits(base)
         return templates.TemplateResponse(
             request, "study.html",
             {"s": view,
              "ref_scans": _reference_scans(),
+             "ref_common": [c["scan"] for c in common],
+             "common": common,
+             "can_promote": bool(workspace is not None and workspace.can_promote
+                                 and (view.mrsi_fits or view.has_svs)),
              "ref_tables": _reference_tables(),
              "ref_current": _ref.label(current) if current else None,
              "ref_message": ref,
@@ -192,18 +237,44 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
              "acquisitions": acquisitions(base),
              "nifti": nifti_status(base, view),
              "mrsinmrs": _has_report and (view.mrsi_fits or view.has_svs),
-             "segmented": labels_path(output_root, base, study_dir(base)) is not None,
+             "segmented": (labels_path(output_root, base, study_dir(base)) is not None
+                           or (baseline_root is not None
+                               and labels_path(baseline_root, base, study_dir(base)) is not None)),
              # A simulated study is "segmented" by its ground-truth labels.
              "truth_labels": truth_labels(study_dir(base), base) is not None,
-             "jobs": [j.snapshot() for j in jm.recent() if j.base == base],
+             "jobs": [j.snapshot() for j in jm.recent() if j.base == base and j.workspace == ws_name],
              # A job for this study still queued/running: the page re-attaches to it
              # (so leaving and coming back doesn't lose it), and one for another
              # study means a new click will queue.
              "active_job": next((j.snapshot() for j in reversed(jm.active())
-                                 if j.base == base), None),
+                                 if j.base == base and j.workspace == ws_name), None),
              "busy_with": next((j.title for j in jm.active()
-                                if j.base != base and j.state == "running"), None)},
+                                if (j.base != base or j.workspace != ws_name)
+                                and j.state == "running"), None)},
         )
+
+    def _common_fits(base: str) -> list[dict]:
+        """Scratch: the common tree's fits of ``base``, linked into ``/w/common/``."""
+        if baseline_root is None or not baseline_root.is_dir():
+            return []
+        view = discovery.find_study(None, baseline_root, base)
+        if view is None:
+            return []
+        only = len(view.mrsi_fits) == 1
+        out = []
+        for scan in view.mrsi_fits:
+            def crel(p: Path) -> str:
+                return str(Path(p).resolve().relative_to(baseline_root.resolve()))
+            table = baseline_root / f"{scan}_regional_results.csv"
+            figs = discovery.scan_figures(baseline_root, view.figures_dir, scan, only)
+            out.append({"scan": scan,
+                        "regional": f"/w/common/regional/{quote(scan)}?back={quote(base)}"
+                                    if table.is_file() else None,
+                        "regions": [(discovery.region_label(p, scan), f"/w/common/file?path={quote(crel(p))}")
+                                    for p in discovery.regional_pdfs(baseline_root, scan)],
+                        "figures": [(label, f"/w/common/file?path={quote(crel(figs[k]))}")
+                                    for k, label in discovery.MRSI_PANELS if k in figs]})
+        return out
 
     # --- reference comparison (quant/reference.py) ------------------------
     def _reference_scans() -> list[str]:
@@ -216,8 +287,9 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
         return sorted(p.name for p in d.glob("*.csv")) if d.is_dir() else []
 
     @app.post("/reference/{base}")
-    def set_reference(base: str, kind: str = Form(...), scan: str = Form(default=""),
-                      table: str = Form(default="")):
+    def set_reference(request: Request, base: str, kind: str = Form(...),
+                      scan: str = Form(default=""), table: str = Form(default=""),
+                      cscan: str = Form(default="")):
         """Apply (or clear) a reference for every MRSI scan of ``base``."""
         from ..quant import reference as _ref
         scans = _ref.study_scans(output_root, base)
@@ -229,6 +301,12 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
             if scan not in _reference_scans():
                 raise HTTPException(status_code=400, detail="unknown reference scan")
             choice = {"kind": "scan", "scan": scan}
+        elif kind == "common":
+            # Scratch: the agreed fit of a scan in the common tree (read-only).
+            if baseline_root is None or cscan not in [c["scan"] for c in _common_fits(base)]:
+                raise HTTPException(status_code=400, detail="unknown common scan")
+            choice = {"kind": "scan", "scan": cscan, "root": str(baseline_root),
+                      "label": f"common {cscan}"}
         elif kind == "table":
             # A bare name from the references folder, never a client-supplied path.
             if table not in _reference_tables() or Path(table).name != table:
@@ -245,8 +323,10 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
                              else _ref.apply_reference(output_root, s, choice))
             except Exception as exc:  # noqa: BLE001 -- show it on the page
                 notes.append(f"{s}: {exc}")
-        return RedirectResponse(f"/study/{quote(base)}?ref={quote(' | '.join(notes))}",
-                                status_code=303)
+        return redirect(request, f"/study/{quote(base)}?ref={quote(' | '.join(notes))}")
+
+    def _ws_tag() -> str:
+        return f" [{workspace.label}]" if workspace is not None else ""
 
     # --- compute (Phase 2) -------------------------------------------------
     @app.post("/jobs/segment")
@@ -259,8 +339,8 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
             raise HTTPException(status_code=400,
                                 detail="simulated study: fits use its ground-truth labels")
         verb = "Re-segment" if resegment else "Segment"
-        job = Job(id=jm.new_id(), kind="segment", base=base,
-                  title=f"{verb} {base} (FastSurfer, {device})",
+        job = Job(id=jm.new_id(), kind="segment", base=base, workspace=ws_name,
+                  title=f"{verb} {base} (FastSurfer, {device})" + _ws_tag(),
                   build=lambda: segment_steps(base, sdir, output_root, device=device,
                                               resegment=resegment))
         jm.submit(job)
@@ -277,10 +357,10 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
         if not picked and not svs:
             raise HTTPException(status_code=400, detail="pick an MRSI acquisition or single-voxel")
         what = ", ".join(picked) + (" + single-voxel" if svs else "") if picked else "single-voxel"
-        job = Job(id=jm.new_id(), kind="fit", base=base,
-                  title=f"Fit {base}: {what}",
+        job = Job(id=jm.new_id(), kind="fit", base=base, workspace=ws_name,
+                  title=f"Fit {base}: {what}" + _ws_tag(),
                   build=lambda: fit_steps(base, sdir, output_root, picked, svs,
-                                          workers=workers))
+                                          workers=workers, baseline_root=baseline_root))
         jm.submit(job)
         return JSONResponse({"id": job.id})
 
@@ -566,4 +646,67 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
             headers={"Content-Disposition": f'attachment; filename="{base}_results.zip"'},
         )
 
+    # --- promote a scratch study to the common outputs (workspaces.py) -------
+    def _promotion(base: str):
+        if workspace is None or not workspace.can_promote:
+            raise HTTPException(status_code=404, detail="promotion is offered in Scratch only")
+        from .. import workspaces as _ws
+        view = discovery.find_study(data_root, output_root, base)
+        if view is None:
+            raise HTTPException(status_code=404, detail="study not found")
+        plan = _ws.plan_promotion(base, output_root, baseline_root, view.figures_dir, view.exam)
+        if not plan.copies:
+            raise HTTPException(status_code=404, detail="nothing of this study in your scratch outputs")
+        return _ws, view, plan
+
+    @app.get("/study/{base}/promote", response_class=HTMLResponse)
+    def promote_page(request: Request, base: str):
+        _ws, view, plan = _promotion(base)
+        return templates.TemplateResponse(
+            request, "promote.html",
+            {"base": base, "plan": plan,
+             "new": [str(t.relative_to(baseline_root)) for t in plan.new],
+             "replaced": [str(t.relative_to(baseline_root)) for t in plan.replaced],
+             "common_root": str(baseline_root)})
+
+    @app.post("/study/{base}/promote")
+    def promote_do(request: Request, base: str, note: str = Form(default="")):
+        _ws, view, plan = _promotion(base)
+        entry = _ws.promote(base, output_root, baseline_root, view.figures_dir, view.exam, note=note)
+        msg = (f"promoted {entry['files']} files from {entry['user']}'s scratch"
+               + (f"; {entry['replaced']} replaced, backed up in {entry['backup']}"
+                  if entry["replaced"] else ""))
+        return RedirectResponse(f"/w/common/study/{quote(base)}?ref={quote(msg)}", status_code=303)
+
     return app
+
+
+def create_root_app(wss: list, *, device: str = "cpu", workers: int | None = None) -> FastAPI:
+    """Several workspaces in one app: each at ``/w/<name>/``, one shared job queue.
+
+    The URL names the workspace (no cookie), so a page left open in another tab can
+    only ever post into the tree it was showing. ``/`` and links from before
+    workspaces (``/study/...``) redirect into Common.
+    """
+    from .. import APP_NAME, __version__
+    first = wss[0]
+    jm = JobManager(first.data_root, first.output_root)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        jm.start()
+        yield
+
+    root = FastAPI(title=APP_NAME, version=__version__, lifespan=lifespan)
+    root.state.jobs = jm
+    for w in wss:
+        root.mount(f"/w/{w.name}", create_app(w.data_root, w.output_root, device=device,
+                                                workers=workers, workspace=w, jobs=jm,
+                                                switcher=wss), name=w.name)
+
+    @root.get("/{path:path}")
+    def to_common(request: Request, path: str):
+        q = f"?{request.url.query}" if request.url.query else ""
+        return RedirectResponse(f"/w/{first.name}/{path}{q}", status_code=307)
+
+    return root

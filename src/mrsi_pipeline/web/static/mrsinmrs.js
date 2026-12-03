@@ -1,3 +1,4 @@
+// ROOT (the workspace mount prefix) comes from app.js, loaded first by base.html.
 // MRSinMRS builder page: edit cells, pick columns / figures / extras, save, generate .docx.
 (function () {
   const root = document.querySelector('section.mrsinmrs');
@@ -82,7 +83,7 @@
       say('pick at least one voxel', 'err'); return;
     }
     say('updating the single-voxel column…');
-    try { await post(`/study/${encodeURIComponent(base)}/mrsinmrs/save`); location.reload(); }
+    try { await post(`${ROOT}/study/${encodeURIComponent(base)}/mrsinmrs/save`); location.reload(); }
     catch (e) { say('error: ' + e.message, 'err'); }
   }));
 
@@ -97,14 +98,14 @@
 
   document.getElementById('mi-save').addEventListener('click', async () => {
     say('saving…');
-    try { await post(`/study/${encodeURIComponent(base)}/mrsinmrs/save`); say('saved', 'ok'); location.reload(); }
+    try { await post(`${ROOT}/study/${encodeURIComponent(base)}/mrsinmrs/save`); say('saved', 'ok'); location.reload(); }
     catch (e) { say('error: ' + e.message, 'err'); }
   });
 
   document.getElementById('mi-generate').addEventListener('click', async () => {
     say('building the document…');
     try {
-      const r = await post(`/study/${encodeURIComponent(base)}/mrsinmrs.docx`);
+      const r = await post(`${ROOT}/study/${encodeURIComponent(base)}/mrsinmrs.docx`);
       const blob = await r.blob();
       const m = /filename="?([^";]+)"?/.exec(r.headers.get('Content-Disposition') || '');
       const name = m ? m[1] : `${base}_MRSinMRS.docx`;

@@ -271,7 +271,8 @@ class ImagingTab(QWidget):
         return s
 
     def _browse_dir(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Choose exam data directory")
+        d = QFileDialog.getExistingDirectory(self, "Choose exam data directory",
+                                             getattr(self, "browse_start", ""))
         if d:
             self.dir_edit.setText(d)
 
@@ -871,7 +872,9 @@ class ImagingTab(QWidget):
                 self.status.setText("Export stopped: the panels could not be redrawn for "
                                     f"{self._selected_scan_id}.")
                 return
-        start = default_gui_output_dir(self.dir_edit.text())
+        getter = getattr(self, "output_root_getter", None)
+        root = getter() if callable(getter) else None
+        start = str(root) if root else default_gui_output_dir(self.dir_edit.text())
         Path(start).mkdir(parents=True, exist_ok=True)  # create the default GUI_out
         d = QFileDialog.getExistingDirectory(self, "Export figures to…", start)
         if not d:

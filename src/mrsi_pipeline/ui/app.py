@@ -580,8 +580,12 @@ class MainWindow(QWidget):
         getter = getattr(self, "default_export_dir_getter", None)
         base = getter() if callable(getter) else None
         if not base:
-            from .imaging_tab import default_gui_output_dir
-            base = default_gui_output_dir(self.data_dir_edit.text().strip())
+            root = self.output_root_getter() if getattr(self, "output_root_getter", None) else None
+            if root:
+                base = str(root)
+            else:
+                from .imaging_tab import default_gui_output_dir
+                base = default_gui_output_dir(self.data_dir_edit.text().strip())
         Path(base).mkdir(parents=True, exist_ok=True)
         start = str(Path(base) / default_name)
         path, _ = QFileDialog.getSaveFileName(
@@ -637,16 +641,41 @@ class AppWindow(QWidget):
                 "  uv run --extra gui --extra imaging --extra web python -m mrsi_pipeline.ui.app\n"
                 "or run in a terminal:\n  uv run --extra web mrsi-web --open")
             return
+        from .. import workspaces as _ws
+        w = self.workspace()
         text = self.recon.out_dir_edit.text().strip()
-        out_root = Path(text).expanduser() if text else Path.home() / "Desktop" / "GUI_output"
+        # In Common a typed output folder is the tree to browse (as before workspaces);
+        # in Scratch/Private the field holds the private tree, and Common is the default.
+        common = (Path(text).expanduser() if (text and w.name == _ws.COMMON)
+                  else Path.home() / "Desktop" / "GUI_output")
         try:
-            url = self.web.open(out_root)
+            # all three workspaces, opened on the active one
+            url = self.web.open(common, private_root=_ws.LOCAL_PRIVATE_ROOT, workspace=w.name)
         except (FileNotFoundError, OSError) as exc:
             QMessageBox.warning(self, "Browse results", f"Could not start the web view:\n{exc}")
             return
         # the address stays in the header, a click away, if the browser did not come forward
         self.web_link.setText(f'<a href="{url}">{url}</a>')
         self.web_link.show()
+
+    def workspace(self):
+        """The active :class:`~mrsi_pipeline.workspaces.Workspace`."""
+        return self._workspaces[max(0, self.workspace_combo.currentIndex())]
+
+    def _on_workspace(self, _idx: int = 0) -> None:
+        """Point every tab at the active workspace's output root and raw-data root."""
+        from .. import workspaces as _ws
+        w = self.workspace()
+        if w.name != _ws.COMMON:
+            _ws.ensure_private(_ws.LOCAL_PRIVATE_ROOT)
+        # Common keeps the field empty: the built-in default (~/Desktop/GUI_output).
+        self.recon.out_dir_edit.setText("" if w.name == _ws.COMMON else str(w.output_root))
+        start = str(w.data_root) if w.data_root else ""
+        for tab in (self.recon, self.anatomy, self.imaging):
+            tab.browse_start = start
+        colour = {"scratch": "#ffe3a3", "private": "#d9f0dd"}.get(w.name)
+        self.workspace_combo.setStyleSheet(f"QComboBox {{ background: {colour}; }}" if colour else "")
+        self._settings.setValue("workspace", w.name)
 
     def closeEvent(self, event) -> None:          # stop the local web server with the app
         self.web.stop()
@@ -698,7 +727,28 @@ class AppWindow(QWidget):
             f"mrsi-lcmodel-pipeline {__version__}. Output trees record this in "
             f"the recon manifest as pipeline_version — check it before pooling "
             f"studies, because 0.9.0 re-baselined every fitted number.")
-        self.tabs.setCornerWidget(self.version_label)
+        # Workspace (workspaces.py): Common / Scratch / Private, beside the version
+        # so a screenshot says which tree a picture came from.
+        from PySide6.QtWidgets import QComboBox, QHBoxLayout
+        from .. import workspaces as _ws
+        self._workspaces = _ws.workspaces(Path.home() / "Desktop" / "MRS_data",
+                                          Path.home() / "Desktop" / "GUI_output",
+                                          _ws.LOCAL_PRIVATE_ROOT)
+        self.workspace_combo = QComboBox()
+        for w in self._workspaces:
+            self.workspace_combo.addItem(w.label, w.name)
+        self.workspace_combo.setToolTip(
+            "Common: the shared raw data and agreed outputs (synced).\n"
+            "Scratch: the shared raw data, written to your private outputs "
+            f"({_ws.LOCAL_PRIVATE_ROOT}/GUI_output; never synced).\n"
+            "Private: your own raw data and outputs.")
+        corner = QWidget()
+        row = QHBoxLayout(corner)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(QLabel("Workspace"))
+        row.addWidget(self.workspace_combo)
+        row.addWidget(self.version_label)
+        self.tabs.setCornerWidget(corner)
         # The brand heads the window, for the same reason: a grab() should say
         # which software it is, not only which version.
         self.brand = BrandHeader()
@@ -758,6 +808,21 @@ class AppWindow(QWidget):
         # per-tab "completed fit" pull-down overrides which one is shown.
         self.segmentation.pfile_getter = self.recon.current_pfile
         self.imaging.series_getter = self.recon.current_series
+
+        # The common tree, while Scratch is active: its segmentation and SVS anchor
+        # are reused, read only.
+        baseline = lambda: self.workspace().baseline_root  # noqa: E731
+        self.anatomy.baseline_root_getter = baseline
+        self.recon.baseline_root_getter = baseline
+        from PySide6.QtCore import QSettings
+        # An ini file (not the macOS plist), so tests can point it at a temp folder.
+        self._settings = QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope,
+                                   "SpectroSurfer", "SpectroSurfer")
+        saved = self._settings.value("workspace", "common")
+        idx = max(0, self.workspace_combo.findData(saved))
+        self.workspace_combo.setCurrentIndex(idx)
+        self.workspace_combo.currentIndexChanged.connect(self._on_workspace)
+        self._on_workspace(idx)
         # ⚠️ EVERY tab that names the study needs the scan id: Results looks the
         # study CSV up by it, so a stale one opens the wrong study -- or none.
         self.recon.series_changed_hook = self._refresh_scan_ids
@@ -884,21 +949,27 @@ class WebLauncher:
     def running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
 
-    def open(self, output_root: Path) -> str:
+    def open(self, output_root: Path, private_root: Path | None = None,
+             workspace: str | None = None) -> str:
         import subprocess
         import tempfile
 
         from ..web.cli import free_port
         from ..web.jobs import _resolve
 
+        args = [str(output_root)] + ([str(private_root)] if private_root else [])
+        if self.running() and getattr(self, "_args", None) != args:
+            self.stop()                          # another tree: restart on it
         if not self.running():
+            self._args = args
             port = free_port()
             # the server's output goes to a log, so a failed start can say why
             self.log = Path(tempfile.gettempdir()) / f"spectrosurfer_web_{port}.log"
             with open(self.log, "w") as log:
                 self.proc = subprocess.Popen(
                     [_resolve("mrsi-web"), "--output-root", str(output_root),
-                     "--port", str(port)],
+                     "--port", str(port)]
+                    + (["--private-root", str(private_root)] if private_root else []),
                     stdout=log, stderr=subprocess.STDOUT)
             self.url = f"http://127.0.0.1:{port}/"
             if not self._wait_until_up(port):
@@ -906,8 +977,9 @@ class WebLauncher:
                 self.stop()
                 raise OSError("the web server did not start"
                               + (":\n" + "\n".join(tail) if tail else f" (log: {self.log})"))
-        self._show(self.url)
-        return self.url
+        url = self.url + (f"w/{workspace}/" if private_root and workspace else "")
+        self._show(url)
+        return url
 
     @staticmethod
     def _show(url: str) -> None:

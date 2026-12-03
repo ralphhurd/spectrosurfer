@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Promote {{ base }} · {{ app_name }}{% endblock %}
+{% block subtitle %}Promote {{ base }} to the common outputs{% endblock %}
+{% block content %}
+<p><a href="{{ u('') }}/study/{{ base }}">← {{ base }} (scratch)</a></p>
+<section>
+  <h2>Promote {{ base }} to the common outputs</h2>
+  <p>This copies your scratch outputs of <strong>{{ base }}</strong> into the shared outputs
+    (<code>{{ common_root }}</code>), where everyone sees them as the agreed fit.
+    {% if replaced %}The <strong>{{ replaced|length }}</strong> common files it replaces are backed up first
+    (<code>_backup_&lt;date&gt;_promote_{{ base }}</code>);{% endif %}
+    nothing is deleted, and the promotion is logged in <code>{{ base }}_promotions.json</code>.</p>
+  <form method="post" action="{{ u('') }}/study/{{ base }}/promote">
+    <label>Note (why, what changed): <input type="text" name="note" size="60"></label>
+    <button type="submit">Promote {{ plan.copies|length }} files</button>
+  </form>
+  {% if replaced %}<h3>Replaces ({{ replaced|length }})</h3>
+  <ul class="files">{% for f in replaced %}<li><code>{{ f }}</code></li>{% endfor %}</ul>{% endif %}
+  {% if new %}<h3>New in common ({{ new|length }})</h3>
+  <ul class="files">{% for f in new %}<li><code>{{ f }}</code></li>{% endfor %}</ul>{% endif %}
+</section>
+{% endblock %}

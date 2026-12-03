@@ -136,3 +136,18 @@ button.primary { background: var(--accent); color: #fff; border: 1px solid var(-
 .mi-svsvox { display: flex; flex-wrap: wrap; gap: .1rem .5rem; font-weight: 400; font-size: .72rem; color: var(--ink); margin-top: .2rem; }
 .mi-svsbtn { margin-top: .25rem; display: flex; gap: .3rem; }
 .mi-svsbtn button { font-size: .72rem; padding: .05rem .4rem; }
+
+/* Workspaces (workspaces.py): Common / Scratch / Private switcher in the header. */
+header nav.workspaces { margin-left: auto; display: flex; align-items: center; gap: .3rem; flex-wrap: wrap; }
+header nav.workspaces a.ws { color: #fff; text-decoration: none; padding: .2rem .65rem; border-radius: 999px;
+  border: 1px solid rgba(255,255,255,.45); font-size: .85rem; }
+header nav.workspaces a.ws:hover { background: rgba(255,255,255,.12); }
+header nav.workspaces a.ws.active { background: #fff; color: var(--accent); font-weight: 600; }
+header nav.workspaces a.ws-scratch.active { background: #ffe3a3; color: #5a3d00; border-color: #ffe3a3; }
+header nav.workspaces a.ws-private.active { background: #d9f0dd; color: #1d4d27; border-color: #d9f0dd; }
+header .ws-writes { font-size: .8rem; color: #cfe0f0; margin-left: .4rem; }
+header .ws-writes.ws-scratch, header .ws-writes.ws-private { color: #ffe3a3; }
+.common-fits { border-left: 3px solid var(--line); padding: .2rem 0 .2rem .8rem; margin: .6rem 0; }
+.common-fits h3 { font-size: .95rem; margin: .2rem 0; }
+.ws-tag { font-size: .72rem; background: #e8eef5; color: var(--accent); padding: .05rem .4rem; border-radius: 4px; }
+ul.files { font-size: .85rem; columns: 2; }

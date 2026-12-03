@@ -62,6 +62,27 @@ def _resolve(program: str) -> str:
     raise FileNotFoundError(f"{program} not found next to {sys.executable} or on PATH")
 
 
+def seed_svs_anchor(base: str, common_root: Path, out_root: Path) -> list[Path]:
+    """Scratch: copy the common tree's single-voxel anchor files when scratch has none.
+
+    The MRSI mM estimate (``conc_mM_est``) is anchored to the session's SVS tCr, read
+    from the same output tree (quant/anchor.py). A scratch MRSI fit would otherwise
+    have no mM, and so nothing to compare with the agreed fit. Only the small
+    top-level ``<base>_svs*`` tables are copied, never over a scratch file.
+    """
+    common_root, out_root = Path(common_root), Path(out_root)
+    if (out_root / f"{base}_svs_results.csv").is_file():
+        return []
+    copied = []
+    for f in sorted(common_root.glob(f"{base}_svs*")):
+        t = out_root / f.name
+        if f.is_file() and not t.exists():
+            out_root.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, t)
+            copied.append(t)
+    return copied
+
+
 @dataclass
 class Step:
     label: str
@@ -84,7 +105,8 @@ def segment_steps(base: str, study_dir: Path, out_root: Path, *,
 
 
 def fit_steps(base: str, study_dir: Path, out_root: Path,
-              idents: list[str], do_svs: bool, *, workers: int | None = None) -> list[Step]:
+              idents: list[str], do_svs: bool, *, workers: int | None = None,
+              baseline_root: Path | None = None) -> list[Step]:
     """Per ident: project the one segmentation onto its grid, then recon+fit.
 
     Mirrors ``ui/recon_tab.py:_run_acquisitions`` / ``_project_argv``. Staging is
@@ -93,6 +115,12 @@ def fit_steps(base: str, study_dir: Path, out_root: Path,
     """
     steps: list[Step] = []
     labels = labels_path(out_root, base, study_dir)
+    if labels is None and baseline_root is not None:
+        # Scratch: reuse the common tree's segmentation (read only) rather than
+        # re-running FastSurfer for every experiment.
+        labels = labels_path(baseline_root, base, study_dir)
+    if baseline_root is not None and idents and not do_svs:
+        seed_svs_anchor(base, baseline_root, out_root)
     if idents:
         from ..io.sources import acquisition_scan_id, resolve_data_dir, staged_mrsi_pfiles
 
@@ -133,6 +161,7 @@ class Job:
     kind: str                       # "segment" | "fit"
     base: str
     title: str
+    workspace: str = ""             # the workspace it writes into ("" = single app)
     state: str = "queued"           # queued | running | done | failed
     log: list[str] = field(default_factory=list)
     returncode: int | None = None
@@ -140,7 +169,7 @@ class Job:
     build: object = None            # callable() -> list[Step], run in the worker
 
     def snapshot(self) -> dict:
-        return {"id": self.id, "kind": self.kind, "base": self.base,
+        return {"id": self.id, "kind": self.kind, "base": self.base, "workspace": self.workspace,
                 "title": self.title, "state": self.state,
                 "returncode": self.returncode, "lines": len(self.log)}
 

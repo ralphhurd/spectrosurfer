@@ -15,6 +15,23 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+@pytest.fixture(autouse=True)
+def _isolated_workspace(tmp_path_factory, monkeypatch):
+    """Keep tests off the real private workspace and saved GUI settings.
+
+    The desktop GUI restores its last workspace from QSettings and creates
+    ``~/Desktop/MRS_scratch`` when Scratch/Private is active (workspaces.py).
+    """
+    root = tmp_path_factory.mktemp("ws")
+    import mrsi_pipeline.workspaces as ws
+    monkeypatch.setattr(ws, "LOCAL_PRIVATE_ROOT", root / "MRS_scratch")
+    try:
+        from PySide6.QtCore import QSettings
+    except ImportError:
+        return
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(root / "settings"))
+
+
 def _fmt(v: float | str) -> str:
     return v if isinstance(v, str) else f"{v:.6f}"
 

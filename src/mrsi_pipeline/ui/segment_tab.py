@@ -65,6 +65,10 @@ class SegmentTab(QWidget):
         #: the pipeline reads generated files from there, so a tab writing
         #: somewhere else would produce a study that cannot be analysed.
         self.output_root_getter = None
+        #: The common output tree while the Scratch workspace is active (AppWindow).
+        self.baseline_root_getter = None
+        #: Where the folder dialogs start: the active workspace's raw-data root.
+        self.browse_start = ""
         #: The scan id WE filled in, so a user's own is never overwritten.
         self._auto_scan_id = ""
         self._worker = None
@@ -192,7 +196,7 @@ class SegmentTab(QWidget):
 
     def _browse_data_dir(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "Choose the study directory",
-                                             self.data_dir_edit.text().strip())
+                                             self.data_dir_edit.text().strip() or self.browse_start)
         if d:
             self.data_dir_edit.setText(d)
 
@@ -287,7 +291,15 @@ class SegmentTab(QWidget):
         if not root or not scan_id:
             return None
         cached = root / f"{scan_id}_seg" / scan_id / SEG_RELPATH
-        return cached if cached.is_file() else None
+        if cached.is_file():
+            return cached
+        # Scratch workspace: reuse the common tree's segmentation, read only.
+        base = self.baseline_root_getter() if self.baseline_root_getter else None
+        if base is not None:
+            common = Path(base) / f"{scan_id}_seg" / scan_id / SEG_RELPATH
+            if common.is_file():
+                return common
+        return None
 
     def _scan_id_is_auto(self) -> bool:
         """Is the scan id still ours to manage, or did the user type one?"""

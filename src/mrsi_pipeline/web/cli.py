@@ -58,6 +58,12 @@ def build_parser() -> argparse.ArgumentParser:
                         "server shared by several logins. Its folder must be "
                         "private (0700; created so if missing). Reach it with ssh "
                         "-L 8888:PATH user@server. Replaces --host/--port.")
+    p.add_argument("--private-root", type=Path, default=None, metavar="DIR",
+                   help="Your private area (created 0700, holding MRS_data/ and "
+                        "GUI_output/). Adds the Scratch (common raw data -> your "
+                        "outputs) and Private (your raw data -> your outputs) "
+                        "workspaces beside Common, switched in the page header. "
+                        "Without it the app serves the one Common tree, as before.")
     return p
 
 
@@ -136,6 +142,22 @@ def data_root_for(arg: Path | None) -> Path | None:
     return LOCAL_DATA_ROOT if LOCAL_DATA_ROOT.is_dir() else None
 
 
+def build_app(args):
+    """The app for ``args``: one tree at ``/``, or the workspaces under ``/w/<name>/``."""
+    from ..segmentation.fastsurfer import resolve_device
+    from .app import create_app, create_root_app
+    device = resolve_device(args.device)
+    data_root = data_root_for(args.data_root)
+    if args.private_root is None:
+        return create_app(data_root, args.output_root, device=device, workers=args.workers), device
+    from ..workspaces import ensure_private, workspaces
+    ensure_private(args.private_root)
+    wss = workspaces(data_root, args.output_root, args.private_root)
+    print("SpectroSurfer web: workspaces " + ", ".join(
+        f"{w.label} ({w.data_root or '-'} -> {w.output_root})" for w in wss), flush=True)
+    return create_root_app(wss, device=device, workers=args.workers), device
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -145,10 +167,7 @@ def main(argv=None) -> int:
             "the web GUI needs the 'web' extra (fastapi, uvicorn, jinja2).\n"
             "  uv run --extra web mrsi-web ..."
         )
-    from ..segmentation.fastsurfer import resolve_device
-    from .app import create_app
-
-    device = resolve_device(args.device)
+    app, device = build_app(args)
     print(f"SpectroSurfer web: FastSurfer device {device}"
           + (f" (from {args.device})" if args.device == "auto" else ""), flush=True)
 
@@ -156,8 +175,6 @@ def main(argv=None) -> int:
         if args.open:
             raise SystemExit("error: --open cannot reach a socket; tunnel to it instead")
         path = prepare_socket(args.socket)
-        app = create_app(data_root_for(args.data_root), args.output_root, device=device,
-                         workers=args.workers)
         sock = bind_private_socket(path)
         print(f"SpectroSurfer web: unix socket {path}\n{tunnel_hint(path)}", flush=True)
         try:
@@ -169,8 +186,6 @@ def main(argv=None) -> int:
 
     port = args.port or free_port(args.host)
     url = f"http://{args.host}:{port}/"
-    app = create_app(data_root_for(args.data_root), args.output_root, device=device,
-                     workers=args.workers)
     print(f"SpectroSurfer web: {url}", flush=True)
     if args.open:
         import threading

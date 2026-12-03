@@ -2,7 +2,7 @@
 {% block title %}{{ s.label }} · {{ app_name }}{% endblock %}
 {% block subtitle %}{{ s.label }}{% endblock %}
 {% block content %}
-<p><a href="/">← all studies</a> · <a class="dl" href="/study/{{ s.base }}/bundle.zip">⬇ download everything (zip)</a>{% if mrsinmrs %} · <a class="dl" href="/study/{{ s.base }}/mrsinmrs">📋 MRSinMRS checklist</a>{% endif %}</p>
+<p><a href="{{ u('') }}/">← all studies</a> · <a class="dl" href="{{ u('') }}/study/{{ s.base }}/bundle.zip">⬇ download everything (zip)</a>{% if mrsinmrs %} · <a class="dl" href="{{ u('') }}/study/{{ s.base }}/mrsinmrs">📋 MRSinMRS checklist</a>{% endif %}{% if can_promote %} · <a class="dl promote" href="{{ u('') }}/study/{{ s.base }}/promote">⇪ promote to common…</a>{% endif %}</p>
 
 {% if can_compute %}
 <section class="compute" data-base="{{ s.base }}"{% if active_job %} data-active="{{ active_job.id }}"{% endif %}>
@@ -79,24 +79,38 @@
   <h2>MRSI fits</h2>
   {% if mrsi %}
   {% for m in mrsi %}
-  <p class="series-line"><a href="/results/{{ m.scan }}" title="sub-voxel results"><strong>{{ m.scan }}</strong></a>
-    {% if m.regional_csv %}<a href="/regional/{{ m.scan|urlencode }}?back={{ s.base|urlencode }}">regional results</a>{% endif %}
-    {% if m.regions %}<span class="sep">·</span>{% for name, path in m.regions %}<a href="/file?path={{ path|urlencode }}" title="{{ name }}.pdf — regional LCModel fit">{{ name }}</a> {% endfor %}{% endif %}
-    {% if m.figures %}<span class="sep">·</span>{% for label, path in m.figures %}<a href="/file?path={{ path|urlencode }}">{{ label }}</a> {% endfor %}{% endif %}
+  <p class="series-line"><a href="{{ u('') }}/results/{{ m.scan }}" title="sub-voxel results"><strong>{{ m.scan }}</strong></a>
+    {% if m.regional_csv %}<a href="{{ u('') }}/regional/{{ m.scan|urlencode }}?back={{ s.base|urlencode }}">regional results</a>{% endif %}
+    {% if m.regions %}<span class="sep">·</span>{% for name, path in m.regions %}<a href="{{ u('') }}/file?path={{ path|urlencode }}" title="{{ name }}.pdf — regional LCModel fit">{{ name }}</a> {% endfor %}{% endif %}
+    {% if m.figures %}<span class="sep">·</span>{% for label, path in m.figures %}<a href="{{ u('') }}/file?path={{ path|urlencode }}">{{ label }}</a> {% endfor %}{% endif %}
     {% for w in m.warnings %}<br><span class="scan-warning">⚠ {{ w }}</span>{% endfor %}
   </p>
   {% endfor %}
-  {% else %}<p class="empty">No MRSI fits.</p>{% endif %}
+  {% else %}<p class="empty">No MRSI fits{% if common %} in your scratch outputs yet{% endif %}.</p>{% endif %}
+  {% if common %}
+  <div class="common-fits">
+    <h3>Common (agreed) fits <span class="hint">read-only, from the shared outputs</span></h3>
+    {% for c in common %}
+    <p class="series-line"><strong>{{ c.scan }}</strong> <span class="ws-tag">common</span>
+      {% if c.regional %}<a href="{{ c.regional }}">regional results</a>{% endif %}
+      {% if c.regions %}<span class="sep">·</span>{% for name, href in c.regions %}<a href="{{ href }}">{{ name }}</a> {% endfor %}{% endif %}
+      {% if c.figures %}<span class="sep">·</span>{% for label, href in c.figures %}<a href="{{ href }}">{{ label }}</a> {% endfor %}{% endif %}
+    </p>
+    {% endfor %}
+  </div>
+  {% endif %}
   {% if mrsi %}
-  <form class="reference" method="post" action="/reference/{{ s.base|urlencode }}">
+  <form class="reference" method="post" action="{{ u('') }}/reference/{{ s.base|urlencode }}">
     <span class="lbl">Reference:</span>
-    <select name="kind" onchange="this.form.scan.disabled = this.value !== 'scan'; this.form.table.disabled = this.value !== 'table';">
+    <select name="kind" onchange="this.form.scan.disabled = this.value !== 'scan'; this.form.table.disabled = this.value !== 'table'; if (this.form.cscan) this.form.cscan.disabled = this.value !== 'common';">
       <option value="truth">ideal sim truth</option>
       <option value="scan">another scan</option>
+      {% if ref_common %}<option value="common">the common (agreed) fit</option>{% endif %}
       <option value="table"{% if not ref_tables %} disabled{% endif %}>reference table</option>
       <option value="clear">clear</option>
     </select>
     <select name="scan" disabled>{% for sc in ref_scans %}<option>{{ sc }}</option>{% endfor %}</select>
+    {% if ref_common %}<select name="cscan" disabled title="the common tree's fit of this study">{% for sc in ref_common %}<option>{{ sc }}</option>{% endfor %}</select>{% endif %}
     <select name="table" disabled title="CSVs (structure, metabolite, mM) in the output folder's references/">{% for t in ref_tables %}<option>{{ t }}</option>{% endfor %}</select>
     <button type="submit">Apply</button>
     <span class="hint">{% if ref_current %}current: <strong>{{ ref_current }}</strong> — {% endif %}adds delta mM to the regional
@@ -109,7 +123,7 @@
 <section>
   <h2>Single voxel</h2>
   {% if has_svs_csv %}
-  <p><a href="/svs/{{ s.base }}">Results table</a></p>
+  <p><a href="{{ u('') }}/svs/{{ s.base }}">Results table</a></p>
   {% endif %}
   {% for v in svs_voxels %}
   <p class="series-line"><strong>{{ v.label }}</strong>
@@ -141,7 +155,7 @@
     <div class="row-items">
       {% for caption, path in row.thumbs %}
       <figure>
-        <a href="/file?path={{ path|urlencode }}"><img src="/file?path={{ path|urlencode }}" loading="lazy" alt="{{ path.split('/')[-1] }}"></a>
+        <a href="{{ u('') }}/file?path={{ path|urlencode }}"><img src="{{ u('') }}/file?path={{ path|urlencode }}" loading="lazy" alt="{{ path.split('/')[-1] }}"></a>
         <figcaption>{{ caption }}</figcaption>
       </figure>
       {% endfor %}

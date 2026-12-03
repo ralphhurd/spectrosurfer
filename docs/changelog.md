@@ -22,6 +22,26 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 to the imaging tab (2026-10-05); it now also covers the recon's own A/B/D/E and
 `mrsi-figures`. `mrsi-figures --macro` draws them.
 
+**New: workspaces — Common, Scratch and Private** (RH: everyone needs to switch between a
+login-specific area and the common input/output; experiments shouldn't be synced).
+- **Common:** the shared raw data and the agreed outputs, as before.
+- **Scratch:** the shared raw data, written to your private outputs.
+- **Private:** your own raw data and outputs.
+- **Web:** `mrsi-web --private-root DIR` serves them at `/w/common/`, `/w/scratch/` and
+  `/w/private/`, with header buttons and one job queue. Without the flag the app is unchanged
+  (svid3).
+  - A scratch study page shows the common fits read-only.
+  - "the common (agreed) fit" can be the reference, giving a delta in mM.
+  - Scratch fits reuse the common segmentation and seed the SVS tCr anchor from the common
+    tables.
+  - **Promote to common** copies a scratch study into the common tree: it backs up what it
+    replaces (`_backup_<date>_promote_<study>/`), logs `<study>_promotions.json`, and never
+    deletes.
+- **Desktop:** a Workspace selector beside the version. Scratch and Private write to
+  `~/Desktop/MRS_scratch/GUI_output`, which is outside every sync. Browse results opens the
+  same workspaces.
+- **Docs:** user guide `docs/cnivoxel_web.md`. Code: `workspaces.py`, `web/app.create_root_app`.
+
 **Fixed: panel edge labels missed moderate AC-PC tilts** (RH: testcsi56 read "A" at the top
 where testcsi53 reads "A/S"). The images were already resliced along the true plane; only the
 label was wrong. A secondary direction is now named once its component reaches 0.1 (about

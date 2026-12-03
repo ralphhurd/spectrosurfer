@@ -688,7 +688,9 @@ class ReconTab(QWidget):
         return self.basis_combo.currentData() or ""
 
     def _browse(self) -> None:
-        path = QFileDialog.getExistingDirectory(self, "Study directory")
+        path = QFileDialog.getExistingDirectory(self, "Study directory",
+                                                self.data_dir_edit.text().strip()
+                                                or getattr(self, "browse_start", ""))
         if path:
             self.data_dir_edit.setText(path)
 
@@ -1212,6 +1214,12 @@ class ReconTab(QWidget):
 
         labels = self.labels_getter() if self.labels_getter else None
         base = self.scan_id_edit.text().strip() or "scan"
+        common = self.baseline_root_getter() if getattr(self, "baseline_root_getter", None) else None
+        if common is not None and self.output_root() is not None:
+            # Scratch: the MRSI mM anchor (session SVS tCr) is read from this tree,
+            # so seed it from the common tree's single-voxel tables (web/jobs.py).
+            from ..web.jobs import seed_svs_anchor
+            seed_svs_anchor(base, Path(common), self.output_root())
         # One study output root for every acquisition, taken from the RAW study
         # dir (not the staged temp tree), so the region files and the fits land
         # together where Results looks for them.

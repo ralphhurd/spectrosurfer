@@ -59,7 +59,7 @@ def label(ref: dict) -> str:
     if ref["kind"] == "truth":
         return "ideal sim truth"
     if ref["kind"] == "scan":
-        return f"scan {ref['scan']}"
+        return ref.get("label") or f"scan {ref['scan']}"
     return ref.get("label") or f"table {Path(ref['path']).name}"
 
 
@@ -90,9 +90,12 @@ def reference_values(ref: dict, frame: pd.DataFrame, out_root: Path) -> pd.Serie
                              str(r["metabolite"]))[1]
         return frame.apply(one, axis=1).astype(float)
     if ref["kind"] == "scan":
-        src = Path(out_root) / f"{ref['scan']}_regional_results_all.csv"
+        # ``root``: a scan in another output tree (Scratch compared with the common
+        # tree's agreed fit, workspaces.py); else this tree.
+        tree = Path(ref.get("root") or out_root)
+        src = tree / f"{ref['scan']}_regional_results_all.csv"
         if not src.is_file():
-            src = Path(out_root) / f"{ref['scan']}_regional_results.csv"
+            src = tree / f"{ref['scan']}_regional_results.csv"
         other = pd.read_csv(src)
         if "conc_mM_est" not in other:
             raise ValueError(f"{ref['scan']} has no conc_mM_est (fit its single voxels first)")
