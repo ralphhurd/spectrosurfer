@@ -186,3 +186,26 @@ def test_exam_named_panel_ce_from_a_gui_export_is_listed(out_tree):
     (figs / "20099_panelCE.png").write_bytes(PNG)
     names = [p.name for p in figure_pngs(out_tree, "20099_figures", "demo")]
     assert "20099_panelCE.png" in names
+
+
+def test_two_raw_folders_with_one_study_name_are_flagged(tmp_path):
+    """list_studies keeps the first folder of a name; the second would share its
+    outputs, so the study list warns (CNI admin review, 2026-12-03)."""
+    import gzip
+
+    def pz(p, exam, series):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(p, "w") as z:
+            z.writestr(f"{exam}_{series}_1_pfile.7/P{10000 + series}.7.gz", gzip.compress(b"P"))
+
+    data = tmp_path / "MRS_data"
+    pz(data / "cni" / "spectrowips" / "testcsi53" / "32599" / "acq" / "32599_5_1_pfile.7.zip", 32599, 5)
+    pz(data / "copy" / "spectrowips" / "testcsi53" / "32599" / "acq" / "32599_5_1_pfile.7.zip", 32599, 5)
+    pz(data / "cni" / "spectrowips" / "testcsi57" / "unknown" / "acq" / "34812_11_1_pfile.7.zip", 34812, 11)
+    out = tmp_path / "GUI_output"
+    out.mkdir()
+    views = {v.base: v for v in list_studies(data, out)}
+    assert set(views) == {"testcsi53", "testcsi57"}
+    assert len(views["testcsi53"].duplicates) == 1 and not views["testcsi57"].duplicates
+    page = TestClient(create_app(data, out)).get("/").text
+    assert "Two raw folders share a study name" in page and "⚠ duplicate" in page

@@ -207,6 +207,26 @@ def _is_standard(root: Path) -> bool:
                                      for d in dirs)
 
 
+def _session_dir(z: Path, root: Path) -> Path | None:
+    """The Flywheel session (exam) directory holding acquisition zip ``z``.
+
+    Flywheel downloads are ``<subject>/<session>/<acquisition>/<zip>``. The session
+    is normally the exam number (``32599``): the nearest all-digit ancestor. A
+    session with no exam label is exported as ``unknown`` (testcsi57, 2026-12-03);
+    that directory is the session too, when the zip is exam-named and it lies at or
+    under ``root``. The exam itself is read from the zip names either way.
+    """
+    for anc in z.parents:                        # nearest all-digit ancestor
+        if anc.name.isdigit():
+            return anc
+    if not (_PFILE_ZIP.match(z.name) or _DICOM_ZIP.match(z.name)):
+        return None
+    sess = z.parent.parent
+    if sess.name.lower() == "unknown" and (sess == root or root in sess.parents):
+        return sess
+    return None
+
+
 def _flywheel_exam_dir(root: Path) -> Path | None:
     """The ``<exam>`` directory of a Flywheel download at/under ``root``.
 
@@ -217,12 +237,7 @@ def _flywheel_exam_dir(root: Path) -> Path | None:
     zips = list(root.rglob("*_pfile.7.zip")) + list(root.rglob("*.dicom.zip"))
     if not zips:
         return None
-    exam_dirs = set()
-    for z in zips:
-        for anc in z.parents:                    # nearest all-digit ancestor
-            if anc.name.isdigit():
-                exam_dirs.add(anc)
-                break
+    exam_dirs = {d for z in zips if (d := _session_dir(z, root)) is not None}
     return exam_dirs.pop() if len(exam_dirs) == 1 else None
 
 
@@ -703,12 +718,8 @@ def enumerate_studies(root: str | Path) -> list[StudyInfo]:
     if not root.is_dir():
         return []
 
-    exam_dirs: set[Path] = set()
-    for z in list(root.rglob("*_pfile.7.zip")) + list(root.rglob("*.dicom.zip")):
-        for anc in z.parents:                    # nearest all-digit ancestor
-            if anc.name.isdigit():
-                exam_dirs.add(anc)
-                break
+    exam_dirs = {d for z in list(root.rglob("*_pfile.7.zip")) + list(root.rglob("*.dicom.zip"))
+                 if (d := _session_dir(z, root)) is not None}
     if len(exam_dirs) > 1:
         out = []
         for ed in sorted(exam_dirs, key=lambda p: (p.parent.name, p.name)):

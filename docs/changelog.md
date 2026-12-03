@@ -5,6 +5,41 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased — 2026-12-03
+
+From the CNI admins' multi-user review of cnivoxel (2026-12-03) and testcsi57.
+
+**Fixed: a Flywheel session named `unknown` was not a study** (testcsi57). Flywheel
+exports a session with no exam label as `<subject>/unknown/<acquisition>/`. Discovery only
+took an all-digit exam folder, so testcsi57 was missing from the study list. An `unknown`
+session is now that subject's study, with the exam (34812) read from the zip names.
+
+**Fixed: promoting over a common file another user owns stopped half done.** The copy
+wrote the contents, then failed setting the file times, which only the owner may do. The
+remaining files weren't copied and the promotion wasn't logged. Promotion now writes a
+temporary file beside each target and renames it into place, which needs only write
+access to the folder.
+
+**Changed: Scratch and Private have separate output folders,** `<private>/scratch/GUI_output`
+and `<private>/private/GUI_output`. A study is keyed by its folder name, so a Private study
+named like a Common one mixed its fits, segmentation and SVS anchor with the Scratch
+experiments, and promotion could carry Private-data results into Common. An older shared
+`<private>/GUI_output` moves to `scratch/` on the next start (an empty one is removed).
+
+**New: one writer per common study.** A Common job, or a promotion, holds
+`GUI_output/.locks/<study>.lock`. A second person's job on that study doesn't start, and its
+log names who holds the lock and since when.
+
+**New: one FastSurfer on the GPU at a time, across users.** A `cuda` segmentation waits on
+`/run/lock/spectrosurfer-gpu.lock` (or `$SPECTROSURFER_GPU_LOCK`), and the job log says
+"Waiting for the GPU". It only applies if an admin has created the file; without it nothing
+waits.
+
+**New: the study list warns when two raw folders share a study name.** Only the first is
+used, and both would write the same outputs.
+
+---
+
 ## Unreleased — 2026-12-02
 
 **Fixed: the imaging tab exported one series' panels A/B/D/E under another series' name**

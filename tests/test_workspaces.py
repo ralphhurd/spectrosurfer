@@ -41,10 +41,13 @@ def test_workspaces_without_a_private_root_is_common_only(tmp_path):
     assert only.name == ws.COMMON and only.baseline_root is None and not only.can_promote
 
 
-def test_three_workspaces_share_one_private_output(tmp_path):
+def test_scratch_and_private_write_to_separate_outputs(tmp_path):
+    """A Private study named like a Common one must not mix with the Scratch
+    experiments on the Common data (CNI admin review, 2026-12-03)."""
     common, scratch, private = ws.workspaces(tmp_path / "data", tmp_path / "out", tmp_path / "me")
     assert scratch.data_root == common.data_root == tmp_path / "data"
-    assert scratch.output_root == private.output_root == tmp_path / "me" / "GUI_output"
+    assert scratch.output_root == tmp_path / "me" / "scratch" / "GUI_output"
+    assert private.output_root == tmp_path / "me" / "private" / "GUI_output"
     assert private.data_root == tmp_path / "me" / "MRS_data"
     assert scratch.baseline_root == tmp_path / "out" and scratch.can_promote
     assert not private.can_promote          # private raw data never reaches the common tree
@@ -53,10 +56,26 @@ def test_three_workspaces_share_one_private_output(tmp_path):
 def test_private_root_is_created_owner_only_and_refused_when_open(tmp_path):
     root = ws.ensure_private(tmp_path / "me")
     assert stat.S_IMODE(root.stat().st_mode) == 0o700
-    assert (root / "MRS_data").is_dir() and (root / "GUI_output").is_dir()
+    assert (root / "MRS_data").is_dir()
+    assert (root / "scratch" / "GUI_output").is_dir() and (root / "private" / "GUI_output").is_dir()
     os.chmod(root, 0o755)
     with pytest.raises(SystemExit, match="accessible to other users"):
         ws.ensure_private(root)
+
+
+def test_the_old_shared_private_output_becomes_scratch(tmp_path):
+    root = tmp_path / "me"
+    (root / "GUI_output").mkdir(parents=True)
+    os.chmod(root, 0o700)
+    (root / "GUI_output" / "demo_8_1_r_subcort.csv").write_text("x")
+    ws.ensure_private(root)
+    assert (root / "scratch" / "GUI_output" / "demo_8_1_r_subcort.csv").read_text() == "x"
+    assert not (root / "GUI_output").exists()
+    empty = tmp_path / "you"
+    (empty / "GUI_output").mkdir(parents=True)
+    os.chmod(empty, 0o700)
+    ws.ensure_private(empty)
+    assert not (empty / "GUI_output").exists()
 
 
 def test_study_outputs_are_the_study_and_its_exam_only(tmp_path):
@@ -87,6 +106,62 @@ def test_promote_backs_up_what_it_replaces_and_logs(tmp_path):
     assert again["replaced"] == again["files"]                          # counted before copying
     assert again["backup"] != entry["backup"]                           # never overwrites a backup
     assert len(json.loads((common / "demo_promotions.json").read_text())) == 2
+
+
+def test_promote_replaces_common_files_owned_by_someone_else(tmp_path, monkeypatch):
+    """On cnivoxel the common files are often another user's: write access to the
+    folder is enough, but setting a file's times needs its owner. Promotion must not
+    stop half done there (CNI admin review, 2026-12-03)."""
+    common = _tree(tmp_path / "common", naa="4.2")
+    scratch = _tree(tmp_path / "scratch", naa="5.0")
+    theirs = {str(p) for p in common.rglob("*") if p.is_file()}
+    real_utime = os.utime
+
+    def utime(path, *a, **k):                    # EPERM on files "we don't own"
+        if str(path) in theirs:
+            raise PermissionError(1, "Operation not permitted", str(path))
+        return real_utime(path, *a, **k)
+
+    monkeypatch.setattr(os, "utime", utime)
+    src = scratch / "demo_8_1_regional_results.csv"
+    os.utime(src, (1_000_000_000, 1_000_000_000))
+    entry = ws.promote("demo", scratch, common, "20099_figures", "20099", user="hw")
+    dst = common / "demo_8_1_regional_results.csv"
+    assert dst.read_text().endswith("5.0\n") and entry["files"] == entry["replaced"]
+    assert int(dst.stat().st_mtime) == 1_000_000_000              # the source's times kept
+    assert stat.S_IMODE(dst.stat().st_mode) & 0o060 == 0o060      # group can still write
+    assert not [p for p in common.rglob(".*") if p.is_file()]     # no temporary files left
+    assert json.loads((common / "demo_promotions.json").read_text())[-1]["user"] == "hw"
+
+
+def test_a_common_study_has_one_writer_at_a_time(tmp_path):
+    """Two people fitting the same common study would mix its files (CNI admin's
+    review, 2026-12-03): the second is told who holds it, and it frees on close."""
+    held = ws.lock_study(tmp_path, "demo", "Fit demo: 8_1")
+    assert stat.S_IMODE((tmp_path / ".locks" / "demo.lock").stat().st_mode) & 0o060
+    with pytest.raises(ws.StudyBusy, match=r"demo is being written by .*Fit demo: 8_1"):
+        ws.lock_study(tmp_path, "demo")
+    ws.lock_study(tmp_path, "other").close()     # another study is free
+    held.close()
+    ws.lock_study(tmp_path, "demo").close()
+
+
+def test_a_busy_common_study_job_is_refused_not_run(tmp_path):
+    import asyncio
+    held = ws.lock_study(tmp_path, "demo", "alice's fit")
+    ran = []
+
+    async def go():
+        jm = jobs.JobManager(None, tmp_path)
+        job = jobs.Job(id="j1", kind="fit", base="demo", title="Fit demo", lock_root=tmp_path,
+                       build=lambda: ran.append(1) or [])
+        await jm._run(job)
+        return job
+
+    job = asyncio.run(go())
+    held.close()
+    assert job.state == "failed" and not ran
+    assert any("being written by" in line and "alice's fit" in line for line in job.log)
 
 
 def test_scratch_fit_reuses_common_segmentation_and_svs_anchor(tmp_path, monkeypatch):
@@ -120,7 +195,7 @@ from mrsi_pipeline.web.app import create_root_app  # noqa: E402
 def roots(tmp_path):
     common = _tree(tmp_path / "GUI_output", naa="4.2")
     me = ws.ensure_private(tmp_path / "me")
-    _tree(me / "GUI_output", naa="5.0")
+    _tree(me / "scratch" / "GUI_output", naa="5.0")
     return common, me
 
 
@@ -143,7 +218,7 @@ def test_switcher_and_links_carry_the_workspace(client):
     page = client.get("/w/scratch/study/demo").text
     assert 'href="/w/common/study/demo"' in page          # same study, other workspace
     assert 'href="/w/private/"' in page                   # private: other raw data -> its list
-    assert "jobs write to your private outputs" in page
+    assert "jobs write to your scratch outputs" in page
     assert 'data-root="/w/scratch"' in page
     assert 'href="/w/scratch/file?path=' in page          # its own files under its own prefix
     assert client.get("/w/scratch/static/app.js").status_code == 200
@@ -164,7 +239,7 @@ def test_compare_scratch_with_the_common_fit(client, roots):
                     follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"].startswith("/w/scratch/study/demo")
     import pandas as pd
-    t = pd.read_csv(me / "GUI_output" / "demo_8_1_regional_results_all.csv")
+    t = pd.read_csv(me / "scratch" / "GUI_output" / "demo_8_1_regional_results_all.csv")
     assert t["delta_mM"].iloc[0] == pytest.approx(0.8)    # 5.0 scratch - 4.2 common
     assert "common demo_8_1" in client.get("/w/scratch/study/demo").text
     # the common tree is untouched by a scratch comparison
@@ -175,7 +250,7 @@ def test_promote_page_then_promote(client, roots):
     common, me = roots
     # compared with the common fit first: that comparison must not travel into common
     client.post("/w/scratch/reference/demo", data={"kind": "common", "cscan": "demo_8_1"})
-    assert (me / "GUI_output" / "demo_8_1_reference.json").is_file()
+    assert (me / "scratch" / "GUI_output" / "demo_8_1_reference.json").is_file()
     page = client.get("/w/scratch/study/demo/promote").text
     assert "demo_8_1_regional_results.csv" in page and "Replaces" in page
     r = client.post("/w/scratch/study/demo/promote", data={"note": "better ECC"},
@@ -212,7 +287,7 @@ def test_a_scratch_job_writes_only_to_scratch(client, roots, tmp_path, monkeypat
                 break
         snap = c.get(f"/w/scratch/jobs/{jid}").json()
         assert snap["workspace"] == "scratch" and "[Scratch]" in snap["title"]
-    assert captured["out"] == me / "GUI_output" and captured["baseline"] == common
+    assert captured["out"] == me / "scratch" / "GUI_output" and captured["baseline"] == common
 
 
 def test_desktop_workspace_switch_points_the_tabs_at_the_tree(qtbot, tmp_path):
@@ -224,7 +299,7 @@ def test_desktop_workspace_switch_points_the_tabs_at_the_tree(qtbot, tmp_path):
     win.workspace_combo.setCurrentIndex(win.workspace_combo.findData(ws.SCRATCH))
     scratch = win.workspace()
     assert scratch.name == ws.SCRATCH
-    assert win.recon.output_root() == ws.LOCAL_PRIVATE_ROOT / "GUI_output"
+    assert win.recon.output_root() == ws.LOCAL_PRIVATE_ROOT / "scratch" / "GUI_output"
     assert win.anatomy.output_root() == win.recon.output_root()      # one tree for every stage
     assert win.recon.browse_start.endswith("MRS_data")
     assert win.anatomy.baseline_root_getter() == scratch.baseline_root
@@ -232,6 +307,7 @@ def test_desktop_workspace_switch_points_the_tabs_at_the_tree(qtbot, tmp_path):
     win.workspace_combo.setCurrentIndex(win.workspace_combo.findData(ws.PRIVATE))
     assert win.recon.browse_start == str(ws.LOCAL_PRIVATE_ROOT / "MRS_data")
     assert win.anatomy.baseline_root_getter() is None
+    assert win.recon.output_root() == ws.LOCAL_PRIVATE_ROOT / "private" / "GUI_output"
     # the choice is remembered for the next start
     again = AppWindow()
     qtbot.addWidget(again)

@@ -8,9 +8,13 @@ Three, shared by the web app and the desktop GUI:
   fitting choices on the cohort, which never touch the agreed fits;
 * **Private** -- your private raw data -> the same private outputs: your own studies.
 
-The private root holds ``MRS_data/`` and ``GUI_output/``. Scratch and Private share that
-output folder, so a study fitted in either shows in both. Nothing goes from Private
-input to the common outputs: others could not open the raw data behind them.
+The private root holds ``MRS_data/``, ``scratch/GUI_output/`` and ``private/GUI_output/``.
+Scratch and Private have separate output folders (CNI admin review, 2026-12-03): a
+study is keyed only by its folder name, so a Private study named like a Common one
+would otherwise mix its fits, segmentation and SVS anchor with the Scratch
+experiments on the Common data, and promotion could carry Private-data results into
+the common tree. Nothing goes from Private input to the common outputs: others could
+not open the raw data behind them.
 
 A scratch result worth keeping is **promoted**. :func:`promote` copies one study's
 outputs into the common tree, backing up whatever it replaces and logging who
@@ -18,11 +22,13 @@ promoted what and when. Nothing is ever deleted.
 """
 from __future__ import annotations
 
+import contextlib
 import getpass
 import json
 import os
 import shutil
 import stat
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,7 +37,7 @@ COMMON, SCRATCH, PRIVATE = "common", "scratch", "private"
 LABELS = {COMMON: "Common", SCRATCH: "Scratch", PRIVATE: "Private"}
 #: Where each workspace's jobs write, in words (the web header and the GUI say it).
 WRITES_TO = {COMMON: "the common outputs (shared with everyone)",
-             SCRATCH: "your private outputs", PRIVATE: "your private outputs"}
+             SCRATCH: "your scratch outputs", PRIVATE: "your private outputs"}
 #: The desktop default private root: outside ~/Desktop/GUI_output, so no output sync
 #: ever picks it up.
 LOCAL_PRIVATE_ROOT = Path.home() / "Desktop" / "MRS_scratch"
@@ -59,10 +65,29 @@ class Workspace:
         return self.name == SCRATCH and self.baseline_root is not None
 
 
-def private_dirs(private_root: Path) -> tuple[Path, Path]:
-    """``(MRS_data, GUI_output)`` under the private root."""
+def private_dirs(private_root: Path) -> tuple[Path, Path, Path]:
+    """``(MRS_data, scratch outputs, private outputs)`` under the private root."""
     root = Path(private_root).expanduser()
-    return root / "MRS_data", root / "GUI_output"
+    return root / "MRS_data", root / "scratch" / "GUI_output", root / "private" / "GUI_output"
+
+
+def _migrate_shared_output(root: Path) -> None:
+    """Before 2026-12-03 Scratch and Private shared ``<root>/GUI_output``.
+
+    An empty one is removed; one with results becomes the Scratch outputs (most of
+    what was fitted there were experiments on the common data), unless Scratch
+    already has outputs, when it is left where it is for the user to sort out.
+    """
+    old = root / "GUI_output"
+    if not old.is_dir():
+        return
+    if not any(old.iterdir()):
+        old.rmdir()
+        return
+    _data, scratch, _private = private_dirs(root)
+    if not scratch.exists():
+        scratch.parent.mkdir(exist_ok=True)
+        old.rename(scratch)
 
 
 def ensure_private(private_root: Path) -> Path:
@@ -81,8 +106,9 @@ def ensure_private(private_root: Path) -> Path:
         raise SystemExit(
             f"error: {root} is accessible to other users (mode {mode:o}); a private "
             f"workspace must be private.\n  chmod 700 {root}")
+    _migrate_shared_output(root)
     for d in private_dirs(root):
-        d.mkdir(exist_ok=True)
+        d.mkdir(parents=True, exist_ok=True)
     return root
 
 
@@ -94,8 +120,8 @@ def workspaces(common_data: Path | None, common_out: Path,
     out = [Workspace(COMMON, common_data, common_out)]
     if private_root is None:
         return out
-    pdata, pout = private_dirs(private_root)
-    out.append(Workspace(SCRATCH, common_data, pout, baseline_root=common_out))
+    pdata, sout, pout = private_dirs(private_root)
+    out.append(Workspace(SCRATCH, common_data, sout, baseline_root=common_out))
     out.append(Workspace(PRIVATE, pdata, pout))
     return out
 
@@ -107,6 +133,51 @@ def login_name() -> str:
         return pwd.getpwuid(os.getuid()).pw_name
     except (ImportError, KeyError):
         return getpass.getuser()
+
+
+# --- one writer per common study ----------------------------------------------
+
+class StudyBusy(RuntimeError):
+    """Another user's job is writing this common study."""
+
+
+LOCK_DIR = ".locks"
+
+
+def lock_study(out_root: Path, base: str, what: str = ""):
+    """Take ``<out_root>/.locks/<base>.lock`` for one job, or raise :class:`StudyBusy`.
+
+    Each person's app runs one job at a time, but nothing stopped two people fitting
+    the same common study together, both writing its ``<base>_*`` files (CNI admin's
+    review, 2026-12-03). Returns the open lock file: the lock is held until it is
+    closed, or the process dies. Whoever holds it is written inside, so the second
+    person is told who is fitting and since when.
+    """
+    import fcntl
+    d = Path(out_root) / LOCK_DIR
+    d.mkdir(exist_ok=True)
+    path = d / f"{base}.lock"
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o664)
+        writable = True
+    except PermissionError:                      # someone else's file, no write: lock only
+        fd, writable = os.open(path, os.O_RDONLY), False
+    fh = os.fdopen(fd, "r+b" if writable else "rb")
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        fh.seek(0)
+        holder = fh.read().decode(errors="replace").strip() or "another user"
+        fh.close()
+        raise StudyBusy(f"{base} is being written by {holder}. Try again when that job "
+                        f"is done.") from None
+    if writable:
+        fh.seek(0)
+        fh.truncate()
+        fh.write(f"{login_name()} (since {time.strftime('%Y-%m-%d %H:%M')}"
+                 f"{': ' + what if what else ''})".encode())
+        fh.flush()
+    return fh
 
 
 # --- promotion ---------------------------------------------------------------
@@ -187,6 +258,33 @@ def plan_promotion(base: str, src_out: Path, dst_out: Path, figures_dir: str | N
     return plan
 
 
+def _replace_file(src: Path, dst: Path) -> None:
+    """Put a copy of ``src`` at ``dst`` without needing to own ``dst``.
+
+    On a shared tree the common file being replaced is often someone else's. Copying
+    over it (``shutil.copy2``) writes the contents and then fails setting the times,
+    which only the owner may do, so a promotion stopped half done (CNI admin's review,
+    2026-12-03). A temporary file beside the target, renamed over it, needs only
+    write access to the folder; it is the promoter's own, so the source's times can
+    be kept, and it picks up the folder's default ACL.
+    """
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{dst.name}.", dir=dst.parent)
+    try:
+        # mkstemp makes 0600; under a default ACL that would set the mask to ---
+        # and shut the other users out, so open the group class first.
+        os.fchmod(fd, 0o664)
+        with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
+            shutil.copyfileobj(inp, out)
+        st = os.stat(src)
+        os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
+        os.replace(tmp, dst)
+    except BaseException:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+        raise
+
+
 def promote(base: str, src_out: Path, dst_out: Path, figures_dir: str | None = None,
             exam: str | None = None, *, user: str | None = None, note: str = "") -> dict:
     """Copy study ``base``'s outputs into the common tree; back up what they replace.
@@ -214,8 +312,7 @@ def promote(base: str, src_out: Path, dst_out: Path, figures_dir: str | None = N
             b.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(t, b)
     for s, t in plan.copies:
-        t.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(s, t)
+        _replace_file(s, t)
     if plan.skipped_references:
         from .quant.reference import clear_reference
         for scan in plan.skipped_references:

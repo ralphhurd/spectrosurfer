@@ -739,9 +739,10 @@ class AppWindow(QWidget):
             self.workspace_combo.addItem(w.label, w.name)
         self.workspace_combo.setToolTip(
             "Common: the shared raw data and agreed outputs (synced).\n"
-            "Scratch: the shared raw data, written to your private outputs "
-            f"({_ws.LOCAL_PRIVATE_ROOT}/GUI_output; never synced).\n"
-            "Private: your own raw data and outputs.")
+            "Scratch: the shared raw data, written to your scratch outputs "
+            f"({_ws.LOCAL_PRIVATE_ROOT}/scratch/GUI_output; never synced).\n"
+            "Private: your own raw data and outputs "
+            f"({_ws.LOCAL_PRIVATE_ROOT}/MRS_data, private/GUI_output).")
         corner = QWidget()
         row = QHBoxLayout(corner)
         row.setContentsMargins(0, 0, 0, 0)

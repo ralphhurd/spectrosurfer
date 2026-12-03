@@ -30,6 +30,10 @@ class StudyView:
     #: or a Flywheel ``<subject>/<exam>`` dir nested deeper (``cni/spectrowips/
     #: testcsi35/25838``). What segment/fit jobs are pointed at.
     source: Path | None = None
+    #: Other raw folders under the data root with the same study name. Only the
+    #: first (``source``) is used, and they would share its outputs, so the study
+    #: list warns (CNI admin review, 2026-12-03).
+    duplicates: list[Path] = field(default_factory=list)
 
     @property
     def n_mrsi(self) -> int:
@@ -76,6 +80,28 @@ def find_siemens_sessions(folder: Path) -> list[Path]:
     return _find(folder)
 
 
+def _related(a: Path | None, b: Path | None) -> bool:
+    """The same raw folder, or one inside the other (a subject and its exam dir)."""
+    if a is None or b is None:
+        return True
+    a, b = Path(a).resolve(), Path(b).resolve()
+    return a == b or a in b.parents or b in a.parents
+
+
+def _put(views: dict, v: StudyView) -> None:
+    """Add ``v`` unless its name is taken; a different folder of that name is noted."""
+    have = views.get(v.base)
+    if have is None:
+        views[v.base] = v
+    else:
+        _note_duplicate(have, v.source)
+
+
+def _note_duplicate(have: StudyView, source: Path | None) -> None:
+    if not _related(have.source, source) and all(not _related(d, source) for d in have.duplicates):
+        have.duplicates.append(Path(source))
+
+
 def list_studies(data_root: str | Path | None, output_root: str | Path) -> list[StudyView]:
     """Every study that has something to show, newest label last (sorted).
 
@@ -92,19 +118,21 @@ def list_studies(data_root: str | Path | None, output_root: str | Path) -> list[
             base = s.label  # scanner-export/standard: the dir name is the scan id
             # First found wins: the same subject can sit in two trees (e.g. a
             # compacted copy beside the original); either holds the same data.
-            views.setdefault(base, StudyView(base=base, label=s.label, exam=s.exam,
-                                             layout=s.layout, n_sources=s.n_pfiles,
-                                             source=s.path))
+            _put(views, StudyView(base=base, label=s.label, exam=s.exam,
+                                  layout=s.layout, n_sources=s.n_pfiles, source=s.path))
         # enumerate_studies is Flywheel-first and skips a top-level scanner-export
         # or standard study dir (like troy) when a Flywheel tree sits beside it.
         # Scan the immediate subdirectories to pick those up too, so an unfitted
         # study is still reachable to segment/fit from the browser.
         for sub in sorted(data_root_p.iterdir()):
-            if not sub.is_dir() or sub.name in views:
+            if not sub.is_dir():
+                continue
+            if sub.name in views:
+                _note_duplicate(views[sub.name], sub)
                 continue
             s = detect_study(sub)
             if s.layout in ("scanner_export", "standard", "nifti_mrs"):
-                views.setdefault(s.label, StudyView(
+                _put(views, StudyView(
                     base=s.label, label=s.label, exam=s.exam, layout=s.layout,
                     n_sources=s.n_pfiles, source=sub))
             elif s.layout in ("siemens", "unknown"):
@@ -113,18 +141,21 @@ def list_studies(data_root: str | Path | None, output_root: str | Path) -> list[
                 # its own study, reachable to compute like a top-level one.
                 if s.layout == "unknown":
                     for child in sorted(sub.iterdir()):
-                        if not child.is_dir() or child.name in views:
+                        if not child.is_dir():
+                            continue
+                        if child.name in views:
+                            _note_duplicate(views[child.name], child)
                             continue
                         cs = detect_study(child)
                         if cs.layout in ("scanner_export", "standard", "nifti_mrs"):
-                            views.setdefault(cs.label, StudyView(
+                            _put(views, StudyView(
                                 base=cs.label, label=cs.label, exam=cs.exam,
                                 layout=cs.layout, n_sources=cs.n_pfiles, source=child))
                 # Siemens sessions: the folder itself, or sessions a few levels
                 # down (``Siemens piglet PRESS/No-Surgery``), one entry each.
                 for child in find_siemens_sessions(sub):
                     cs = detect_study(child)
-                    views.setdefault(cs.label, StudyView(
+                    _put(views, StudyView(
                         base=cs.label, label=cs.label, exam=None, layout="siemens",
                         n_sources=cs.n_pfiles, source=child))
 

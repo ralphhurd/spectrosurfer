@@ -151,3 +151,7 @@ header .ws-writes.ws-scratch, header .ws-writes.ws-private { color: #ffe3a3; }
 .common-fits h3 { font-size: .95rem; margin: .2rem 0; }
 .ws-tag { font-size: .72rem; background: #e8eef5; color: var(--accent); padding: .05rem .4rem; border-radius: 4px; }
 ul.files { font-size: .85rem; columns: 2; }
+/* two raw folders with one study name (discovery.StudyView.duplicates) */
+.warn { background: #fff4e0; border: 1px solid #e3b36b; border-radius: 6px; padding: .5rem .8rem; margin: .6rem 0; font-size: .88rem; }
+.warn ul { margin: .3rem 0 0; padding-left: 1.2rem; }
+.warn-tag { font-size: .72rem; color: #9a5b00; font-weight: 600; white-space: nowrap; }

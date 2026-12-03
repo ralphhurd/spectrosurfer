@@ -6,6 +6,19 @@
 {% if not studies %}
   <p class="empty">No fitted studies found under the output root yet.</p>
 {% else %}
+{% set dups = studies | selectattr("duplicates") | list %}
+{% if dups %}
+<div class="warn">
+  <b>Two raw folders share a study name.</b> Only the first is listed and fitted, and
+  both would write the same outputs. Rename or remove the extra copy:
+  <ul>
+  {% for s in dups %}
+    <li><b>{{ s.base }}</b>: using <code>{{ s.source }}</code>; also
+      {% for d in s.duplicates %}<code>{{ d }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</li>
+  {% endfor %}
+  </ul>
+</div>
+{% endif %}
 <table class="studies">
   <thead>
     <tr><th>Study</th><th>Exam</th><th>Source</th><th>MRSI fits</th><th>Single-voxel</th><th></th></tr>
@@ -13,7 +26,7 @@
   <tbody>
     {% for s in studies %}
     <tr>
-      <td><a href="{{ u('') }}/study/{{ s.base }}">{{ s.label }}</a></td>
+      <td><a href="{{ u('') }}/study/{{ s.base }}">{{ s.label }}</a>{% if s.duplicates %} <span class="warn-tag" title="another raw folder has this name">⚠ duplicate</span>{% endif %}</td>
       <td>{{ s.exam or "—" }}</td>
       <td>{{ s.layout }}{% if s.n_sources %} ({{ s.n_sources }}){% endif %}</td>
       <td>{{ s.n_mrsi }}</td>

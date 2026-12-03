@@ -162,6 +162,9 @@ class Job:
     base: str
     title: str
     workspace: str = ""             # the workspace it writes into ("" = single app)
+    #: The shared output tree it writes, when other people's apps write it too
+    #: (Common on a multi-user server): the job holds that study's lock there.
+    lock_root: Path | None = None
     state: str = "queued"           # queued | running | done | failed
     log: list[str] = field(default_factory=list)
     returncode: int | None = None
@@ -229,6 +232,23 @@ class JobManager:
     async def _run(self, job: Job) -> None:
         job.state = "running"
         job.log.append(f"# {job.title}")
+        lock = None
+        if job.lock_root is not None:
+            from ..workspaces import StudyBusy, lock_study
+            try:
+                lock = lock_study(job.lock_root, job.base, job.title)
+            except StudyBusy as exc:
+                job.log.append(f"not started: {exc}")
+                job.state = "failed"
+                job.returncode = -1
+                return
+        try:
+            await self._run_steps(job)
+        finally:
+            if lock is not None:
+                lock.close()
+
+    async def _run_steps(self, job: Job) -> None:
         try:
             steps: list[Step] = await asyncio.to_thread(job.build)
         except Exception as exc:  # staging/discovery can fail on a bad source

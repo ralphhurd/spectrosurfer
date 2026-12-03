@@ -33,6 +33,7 @@ oblique study and not on the orthogonal one. See ``docs/segmentation-local.md``.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import subprocess
@@ -289,6 +290,35 @@ def _run_streaming(cmd, cwd, env, timeout: float, progress) -> tuple[int, str]:
     return proc.returncode, "\n".join(lines)
 
 
+#: A machine-wide lock so only one FastSurfer uses the GPU at a time, across every
+#: user's app (CNI admin review, 2026-12-03: two at once can run the 16 GB card out
+#: of memory). An admin creates it at boot, owned by root and world-readable
+#: (``/etc/tmpfiles.d/spectrosurfer.conf``: ``f /run/lock/spectrosurfer-gpu.lock 0644
+#: root root -``); it is opened read-only, which is enough for ``flock`` and works
+#: under ``fs.protected_regular``. Without the file (the Mac, svid3) nothing waits.
+GPU_LOCK_ENV = "SPECTROSURFER_GPU_LOCK"
+GPU_LOCK = Path("/run/lock/spectrosurfer-gpu.lock")
+
+
+@contextlib.contextmanager
+def gpu_turn(device: str, progress=None):
+    """Hold the machine's GPU lock while a ``cuda`` segmentation runs."""
+    lock = Path(os.environ.get(GPU_LOCK_ENV) or GPU_LOCK)
+    if not str(device).startswith("cuda") or not lock.is_file():
+        yield
+        return
+    import fcntl
+    with open(lock, "rb") as fh:                 # read-only, never O_CREAT
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Waiting for the GPU: another segmentation is running ...", flush=True)
+            if progress:
+                progress(0.0, "waiting for the GPU")
+            fcntl.flock(fh, fcntl.LOCK_EX)
+        yield                                    # released when fh closes, or the process dies
+
+
 def segment(
     t1_dir: Path,
     out_dir: Path,
@@ -338,7 +368,8 @@ def segment(
     if threads:
         cmd += ["--threads", str(threads)]
     env = dict(os.environ, PYTHONPATH=str(home))
-    code, log = _run_streaming(cmd, str(home), env, timeout, progress)
+    with gpu_turn(device, progress):
+        code, log = _run_streaming(cmd, str(home), env, timeout, progress)
     if code != 0 or not labels.exists():
         tail = "\n".join(log.strip().splitlines()[-15:])
         raise FastSurferError(

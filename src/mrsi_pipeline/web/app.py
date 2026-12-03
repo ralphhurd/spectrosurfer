@@ -54,6 +54,9 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
     data_root = Path(data_root).expanduser() if data_root else None
     baseline_root = workspace.baseline_root if workspace is not None else None
     ws_name = workspace.name if workspace is not None else ""
+    # Common on a multi-user server: other people's apps write the same tree, so a
+    # job takes its study's lock there (workspaces.lock_study).
+    lock_root = output_root if workspace is not None and workspace.name == "common" else None
     from .. import APP_NAME, __version__
     from jinja2 import pass_context
     templates = Jinja2Templates(directory=str(_HERE / "templates"))
@@ -339,7 +342,7 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
             raise HTTPException(status_code=400,
                                 detail="simulated study: fits use its ground-truth labels")
         verb = "Re-segment" if resegment else "Segment"
-        job = Job(id=jm.new_id(), kind="segment", base=base, workspace=ws_name,
+        job = Job(id=jm.new_id(), kind="segment", base=base, workspace=ws_name, lock_root=lock_root,
                   title=f"{verb} {base} (FastSurfer, {device})" + _ws_tag(),
                   build=lambda: segment_steps(base, sdir, output_root, device=device,
                                               resegment=resegment))
@@ -357,7 +360,7 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
         if not picked and not svs:
             raise HTTPException(status_code=400, detail="pick an MRSI acquisition or single-voxel")
         what = ", ".join(picked) + (" + single-voxel" if svs else "") if picked else "single-voxel"
-        job = Job(id=jm.new_id(), kind="fit", base=base, workspace=ws_name,
+        job = Job(id=jm.new_id(), kind="fit", base=base, workspace=ws_name, lock_root=lock_root,
                   title=f"Fit {base}: {what}" + _ws_tag(),
                   build=lambda: fit_steps(base, sdir, output_root, picked, svs,
                                           workers=workers, baseline_root=baseline_root))
@@ -672,7 +675,15 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
     @app.post("/study/{base}/promote")
     def promote_do(request: Request, base: str, note: str = Form(default="")):
         _ws, view, plan = _promotion(base)
-        entry = _ws.promote(base, output_root, baseline_root, view.figures_dir, view.exam, note=note)
+        try:                                     # not while someone fits it in Common
+            lock = _ws.lock_study(baseline_root, base, "promoting from scratch")
+        except _ws.StudyBusy as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        try:
+            entry = _ws.promote(base, output_root, baseline_root, view.figures_dir, view.exam,
+                                note=note)
+        finally:
+            lock.close()
         msg = (f"promoted {entry['files']} files from {entry['user']}'s scratch"
                + (f"; {entry['replaced']} replaced, backed up in {entry['backup']}"
                   if entry["replaced"] else ""))

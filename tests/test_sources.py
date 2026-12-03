@@ -302,3 +302,23 @@ def test_scanner_export_is_restaged_fresh(tmp_path, monkeypatch):
     s = S.resolve_study(root, cache=cache)
     assert sorted(p.name for p in s.data_dir.iterdir()) == ["34502_26_1_pfile.7"]
     assert (root / "P54272.7").exists()                 # the source is untouched
+
+
+def test_flywheel_session_named_unknown_is_a_study(tmp_path):
+    """Flywheel exports a session with no exam label as ``unknown`` (testcsi57):
+    it is still that subject's study, and the exam comes from the zip names."""
+    from mrsi_pipeline.io.sources import detect_study, enumerate_studies
+
+    exam = 34812
+    tree = tmp_path / "spectrowips"
+    _write_pfile_zip(tree / "testcsi57" / "unknown" / "R_Subcort_sLASER_30"
+                     / f"{exam}_11_1_pfile.7.zip", exam, 11)
+    _write_pfile_zip(tree / "testcsi53" / "32599" / "acq" / "32599_5_1_pfile.7.zip", 32599, 5)
+
+    info = detect_study(tree / "testcsi57")
+    assert info.layout == "flywheel" and info.exam == str(exam)
+    assert info.label == "testcsi57" and info.n_pfiles == 1
+    found = {(i.label, i.exam) for i in enumerate_studies(tree)}
+    assert found == {("testcsi57", str(exam)), ("testcsi53", "32599")}
+    s = resolve_study(tree / "testcsi57", cache=tmp_path / "cache", force=True)
+    assert s.layout == "flywheel" and s.label == "testcsi57" and s.exam == str(exam)
