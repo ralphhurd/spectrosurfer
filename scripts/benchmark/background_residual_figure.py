@@ -174,6 +174,7 @@ def align(p_f: np.ndarray, d_f: np.ndarray, s_ours: np.ndarray):
         zs = np.interp(p_f + sh, ax[o], spec.real[o]) + 1j * np.interp(p_f + sh, ax[o], spec.imag[o])
         return (coef * np.exp(1j * ph1 * rel_p) * zs).real
 
+    to_f.gain = float(abs(coef))          # the fitter's amplitude scale relative to ours
     return to_f, r / np.sum(d_f[m] ** 2), (float(np.degrees(np.angle(coef))), float(np.degrees(ph1)), float(sh))
 
 
