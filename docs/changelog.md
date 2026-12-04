@@ -5,6 +5,14 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased
+
+- **cnivoxel cutover (2026-12-04, CNI admins):** SpectroSurfer runs from the root-owned
+  `/opt/spectrosurfer` as system services `mrsi-web@<login>`, with the common trees in
+  `/home/spectrosurfer` (group `mrs`). Docs follow: `deploy_web_server.md` §9 (layout,
+  the system unit, deploying with `sudo /opt/spectrosurfer/bin/deploy <v>`, backup) and
+  `cnivoxel_web.md` (access comes from an admin; no user unit to install). No code change.
+
 ## 0.11.0 — 2026-12-04
 
 Cut for the root-owned cnivoxel install (CNI admins, 2026-12-04). It collects **every

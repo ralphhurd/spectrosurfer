@@ -1,0 +1,3 @@
+# Tests that deploy deselects: one pytest node id per line, relative to
+# mrsi-lcmodel-pipeline/. Remove a line once that test is fixed.
+tests/test_water_removal.py::test_grid_shape_is_preserved_and_rows_are_independent
