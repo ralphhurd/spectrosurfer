@@ -109,3 +109,22 @@ def synthetic_scan(tmp_path, write_lcmodel_csv, write_segmentation_txt):
     write_segmentation_txt(tmp_path / f"{scan}_percentages_gm.txt", [0.8, 0.8, 0.8, 0.8])
     write_segmentation_txt(tmp_path / f"{scan}_percentages_wm.txt", [0.2, 0.2, 0.2, 0.2])
     return tmp_path, scan
+
+
+def _have_qt() -> bool:
+    try:
+        import PySide6  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def pytest_collection_modifyitems(config, items):
+    """A server install has no Qt (no ``gui`` extra; run with ``-p no:pytest-qt``):
+    skip the desktop-GUI tests instead of erroring on their ``qtbot`` fixture."""
+    if _have_qt():
+        return
+    skip = pytest.mark.skip(reason="desktop GUI test: PySide6 not installed")
+    for item in items:
+        if "qtbot" in getattr(item, "fixturenames", ()) or "needs_qt" in item.keywords:
+            item.add_marker(skip)

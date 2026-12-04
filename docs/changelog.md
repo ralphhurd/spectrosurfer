@@ -5,7 +5,19 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
-## Unreleased — 2026-12-03
+## 0.11.0 — 2026-12-04
+
+Cut for the root-owned cnivoxel install (CNI admins, 2026-12-04). It collects **every
+"Unreleased" entry below, back to 0.10.0** (2026-09-28). Outputs made before this
+still record `pipeline_version` 0.10.0 even when the code had moved on: check their
+dates against those entries before pooling them with 0.11.0 fits. Recon defaults
+changed twice in that span: joint HSVD has been off by default since 2026-10-13 and
+per-coil ECC since 2026-10-18.
+
+Also: the test suite runs on a server install without Qt (no `gui` extra):
+`pytest -p no:pytest-qt` skips the desktop-GUI tests instead of erroring.
+
+## 2026-12-03
 
 From the CNI admins' multi-user review of cnivoxel (2026-12-03) and testcsi57.
 

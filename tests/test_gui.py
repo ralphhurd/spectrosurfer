@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 pytest.importorskip("pytestqt")
+pytest.importorskip("PySide6")    # a server install has no Qt (no `gui` extra)
 
 from mrsi_pipeline.ui.app import MainWindow
 

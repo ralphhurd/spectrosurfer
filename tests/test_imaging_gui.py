@@ -40,6 +40,8 @@ def test_is_phase_recognizes_shim_and_hos_labels():
 def test_default_gui_output_dir():
     from pathlib import Path
 
+    pytest.importorskip("PySide6")                 # ui/ imports Qt
+
     from mrsi_pipeline.ui.imaging_tab import default_gui_output_dir
 
     # One fixed, syncable location regardless of where the source study sits.
