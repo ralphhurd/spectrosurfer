@@ -5,13 +5,22 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
-## Unreleased
+## 0.11.1 — 2026-12-04
 
+The first release deployed with the new `sudo /opt/spectrosurfer/bin/deploy` on
+cnivoxel. **No change to any pipeline result:** outputs from 0.11.0 and 0.11.1 can be
+pooled. What it adds:
+
+- `deploy/{build.sh,test.sh,known-failures.txt}`: the cnivoxel build and test recipe,
+  kept in the repo so it can change without an admin.
+- `scripts/benchmark/`: the in vivo test-retest benchmark of the four fitters
+  (`invivo_testretest_set.py`, `testretest_decomposition_figure.py`,
+  `background_between_subjects_figure.py`). Analysis scripts only.
 - **cnivoxel cutover (2026-12-04, CNI admins):** SpectroSurfer runs from the root-owned
   `/opt/spectrosurfer` as system services `mrsi-web@<login>`, with the common trees in
   `/home/spectrosurfer` (group `mrs`). Docs follow: `deploy_web_server.md` §9 (layout,
   the system unit, deploying with `sudo /opt/spectrosurfer/bin/deploy <v>`, backup) and
-  `cnivoxel_web.md` (access comes from an admin; no user unit to install). No code change.
+  `cnivoxel_web.md` (access comes from an admin; no user unit to install).
 
 ## 0.11.0 — 2026-12-04
 
