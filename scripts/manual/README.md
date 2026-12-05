@@ -7,8 +7,10 @@ folder **outside the repo**, `~/Desktop/manual_build` by default (set
 none of it may be committed. `.gitignore` already blocks `*.png`, `*.docx` and
 `*.pdf`.
 
-**Only the seven matched volunteers (V2–V8) may appear.** `_common.PERMITTED`
-lists their sessions. The examples are testcsi35 (V4) and testcsi39 (V5).
+**Only testcsi volunteer sessions may appear** (RH, 2026-12-04: all of them have
+full permission; until then only V2–V8). `_common.PERMITTED` lists every
+`testcsi<N>` study under the data root, with its exam number. The examples are
+testcsi35 (V4) and testcsi39 (V5).
 The simulated study `sim_cortical` (`_common.SIMS`, synthetic, no subject) is the
 example for the reference comparison and the simulated-studies section; its
 outputs must carry the ideal-sim-truth reference (`mrsi-reference --scan
@@ -40,9 +42,16 @@ cd scripts/manual
    ```bash
    uv run python make_roots.py
    ```
-2. Serve those roots in a second terminal, and leave it running for step 3.
+   Then fit testcsi35 series 8 in the Scratch workspace (`~/Desktop/manual_build/private`),
+   with water-centred ECC, and compare it with the common fit: the example for
+   sections 11.9 and 11.10 (about 5 minutes).
    ```bash
-   uv run --extra web mrsi-web --data-root ~/Desktop/manual_build/data --output-root ~/Desktop/manual_build/out --port 8902
+   uv run --extra imaging python scratch_fit.py
+   ```
+2. Serve those roots, with the private root so every page has the workspaces, in a
+   second terminal, and leave it running for step 3.
+   ```bash
+   uv run --extra web mrsi-web --data-root ~/Desktop/manual_build/data --output-root ~/Desktop/manual_build/out --private-root ~/Desktop/manual_build/private --port 8902
    ```
 3. Take the browser screenshots. Needs Playwright and an installed Chrome.
    ```bash
@@ -85,6 +94,7 @@ manual.
 |---|---|
 | `_common.py` | Paths, the permitted sessions, Qt helpers |
 | `make_roots.py` | Permitted-only data and output roots |
+| `scratch_fit.py` | The Scratch example: testcsi35_8 refitted, compared with the common fit |
 | `shoot_web.py` | Browser (mrsi-web) screenshots |
 | `shoot_gui.py` | Desktop-app screenshots |
 | `render_panels.py` | Figure panels A–E, C+E, megre |

@@ -230,6 +230,12 @@ def create_app(data_root: str | Path | None, output_root: str | Path, *,
                                  and (view.mrsi_fits or view.has_svs)),
              "ref_tables": _reference_tables(),
              "ref_current": _ref.label(current) if current else None,
+             # The selector opens on the reference in force ("common" = a scan in
+             # another tree), so the form and the "current:" line agree.
+             "ref_kind": (None if not current else
+                          "common" if current.get("kind") == "scan" and current.get("root")
+                          else current.get("kind")),
+             "ref_sel_scan": (current or {}).get("scan"),
              "ref_message": ref,
              "gallery": rows,
              "source_images": source_imgs,

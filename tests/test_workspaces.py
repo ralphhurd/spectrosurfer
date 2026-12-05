@@ -241,7 +241,11 @@ def test_compare_scratch_with_the_common_fit(client, roots):
     import pandas as pd
     t = pd.read_csv(me / "scratch" / "GUI_output" / "demo_8_1_regional_results_all.csv")
     assert t["delta_mM"].iloc[0] == pytest.approx(0.8)    # 5.0 scratch - 4.2 common
-    assert "common demo_8_1" in client.get("/w/scratch/study/demo").text
+    page = client.get("/w/scratch/study/demo").text
+    assert "common demo_8_1" in page
+    # the selector opens on the reference in force, not on "ideal sim truth"
+    assert '<option value="common" selected>' in page
+    assert '<option value="truth">' in page
     # the common tree is untouched by a scratch comparison
     assert "delta_mM" not in pd.read_csv(common / "demo_8_1_regional_results_all.csv")
 

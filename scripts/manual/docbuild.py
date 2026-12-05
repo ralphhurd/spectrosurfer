@@ -112,6 +112,8 @@ def table(doc, rows, widths=None, bold_rows=()):
             cell.text = ""
             p = cell.paragraphs[0]
             runs(p, str(val), size=9)
+            if len(rows) <= 12 and i < len(rows) - 1:
+                p.paragraph_format.keep_with_next = True   # a short table stays on one page
             if i == 0 or i in bold_rows:
                 for r in p.runs:
                     r.bold = True

@@ -5,6 +5,21 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## 0.11.2 — 2026-12-04
+
+**Fix: a multi-echo QSM series was taken as the T1.** 0.11.0 added BRAVO/SPGR names to
+T1 detection (`imaging/discover.py`), and "FSPGR ME QSM 1x1x1.6" matched. For the 12
+sessions with one (testcsi25–40), Figure 2 (desktop Figures tab, `mrsi-figures`, the
+browser) failed with "multiple components per slice position", and a new segmentation
+would have started from the QSM series. QSM/SWI/multi-echo series are now excluded and
+those sessions get the T1 they had before 0.11.0. No existing segmentation was
+affected (all were made before the change). Among real T1s the order is unchanged, so
+testcsi28/32/46 keep the series their 2026-09 segmentations were made from.
+
+- Study page: the Reference selector opens on the reference in use, not "ideal sim truth".
+- `scripts/manual/`: the 2026-12-04 manual (0.11.1/0.11.2: workspaces and promotion,
+  cnivoxel, every testcsi study as an example) and its build fixes.
+
 ## 0.11.1 — 2026-12-04
 
 The first release deployed with the new `sudo /opt/spectrosurfer/bin/deploy` on

@@ -34,7 +34,7 @@ for text, size, color, bold in (
         ("Integrates FastSurfer segmentation, optimal spectroscopic reconstruction, "
          "bias-reduced LCModel fitting and spectroscopy-centric multiparametric analysis.",
          11, "444444", False),
-        ("Version 0.10.0 · November 2026", 10, "777777", False)):
+        ("Version 0.11.1 · December 2026", 10, "777777", False)):
     q = doc.add_paragraph(); q.alignment = WD_ALIGN_PARAGRAPH.CENTER
     r = q.add_run(text); r.font.size = Pt(size); r.bold = bold
     if color:
@@ -63,7 +63,14 @@ bullets(doc, [
 ])
 para(doc, "The **Browse results** button (top right of every tab) opens the same output in a "
      "web browser: every study, its tables, fit PDFs and figures, with downloads. The "
-     "browser is also how you work on a remote server (section 11).")
+     "browser is also how you work on the group's server, cnivoxel (sections 4 and 11).")
+para(doc, "The **Workspace** selector beside the version chooses where the app reads and "
+     "writes: **Common** (the shared studies and agreed results), **Scratch** (experiments on "
+     "the shared studies, kept apart) or **Private** (your own data). Section 11.9 describes "
+     "them.")
+para(doc, "This manual describes **SpectroSurfer 0.11.1**. Every result records the "
+     "`pipeline_version` that made it, and `docs/changelog.md` lists what changed between "
+     "versions.")
 image(doc, S / "gui_recon.png", 6.0,
       "The SpectroSurfer window: brand header with Browse results, the four tabs, and the "
       "version at the right of the tab bar.")
@@ -117,14 +124,22 @@ para(doc, "Choose the study folder on any tab; the others follow, and fill in th
 # ---------------------------------------------------------------- 4
 h1(doc, "4. Running remotely")
 para(doc, "On a server, the same pipeline runs from the browser, with nothing installed on "
-     "your own computer. On svid3 it is always running; connect through an SSH tunnel "
-     "and open the page:")
+     "your own computer. The group's server is **cnivoxel** (`cnivoxel.stanford.edu`), a "
+     "workstation with a GPU, shared by several people. Each person has their own copy of "
+     "the web app, run as them: ask the CNI admins for a cnivoxel login and to be added to "
+     "SpectroSurfer (the group `mrs`). Then, on the Stanford VPN, keep this tunnel open "
+     "and browse http://localhost:8888/:")
 code(doc, """
-ssh -N -L 8888:localhost:8888 svid3
-# then browse http://localhost:8888/
+ssh -N -L 8888:/home/<login>/.spectrosurfer/web.sock \\
+    <login>@cnivoxel.stanford.edu
 """)
-para(doc, "You need the Stanford VPN and a login on the server. Section 11 describes every "
-     "page, and how to segment and fit from the browser.")
+para(doc, "The tunnel reaches a private socket that only you can open; the app has no "
+     "login of its own. On cnivoxel every page offers the three workspaces (section 11.9): "
+     "experiment in **Scratch**, and promote a result to **Common** when it should become "
+     "the agreed fit. Section 11 describes every page, and how to segment and fit from the "
+     "browser.")
+para(doc, "svid3, the older server, runs a single shared copy: "
+     "`ssh -N -L 8888:localhost:8888 svid3`, then the same address.")
 
 # ---------------------------------------------------------------- 5
 h1(doc, "5. Anatomy", page_break=True)
@@ -572,13 +587,14 @@ bullets(doc, [
     "the app closes. Nothing leaves your machine. The address then stays beside the button "
     "as a link, in case the browser window did not come forward; if the server cannot start, "
     "the app says why. From a terminal: `uv run --extra web mrsi-web --open`.",
-    "**On svid3** — the browser is always running there. Open the tunnel "
-    "(`ssh -N -L 8888:localhost:8888 svid3`) and go to http://localhost:8888/.",
+    "**On cnivoxel** — your own copy is always running. Open the tunnel of section 4 and "
+    "go to http://localhost:8888/. (svid3: `ssh -N -L 8888:localhost:8888 svid3`.)",
     "**On another server** — Appendix A7 shows how to start it, and how to run it as a "
     "service.",
 ])
 para(doc, "⚠ The browser has no login of its own: the server's VPN and SSH login are the "
-     "protection. Anyone who can reach it can see and download every study.")
+     "protection. On cnivoxel each person's app listens on a socket only they can open; "
+     "on svid3 anyone who can reach the port can see and download every study.")
 h2(doc, "11.2 The study list")
 image(doc, S / "web_index.png", 6.0, "The study list: one row per study, with its exam "
       "number, source layout and number of P-files, how many MRSI fits it has, whether "
@@ -637,7 +653,10 @@ para(doc, "One job runs at a time; further requests queue. The log streams on th
      "while a job runs, earlier jobs are listed under **Recent jobs**, and when a job "
      "finishes its results and figures appear. Fits from the browser always use the "
      "default settings (section 6.2); for other settings use the desktop app or the "
-     "command line.")
+     "command line, in Scratch (section 11.9).")
+para(doc, "On a shared server, two people's jobs never write one common study at once: a "
+     "Common fit of a study someone else is fitting waits, and the log says who holds it. "
+     "Segmentations take turns on the one GPU (the log says \"Waiting for the GPU\").")
 h2(doc, "11.5 Regional results")
 para(doc, "**regional results** opens the region-by-metabolite table for one MRSI fit.")
 image(doc, S / "web_regional_core.png", 6.0, "testcsi35_8, Core metabolites. Cortical "
@@ -677,7 +696,60 @@ bullets(doc, [
     "**No per-ROI summary** — the tissue-weighted summary of section 7 is a desktop and "
     "command-line step (`mrsi-pipeline`).",
     "**One server process** — the job queue and live logs live in memory, so run a single "
-    "browser server.",
+    "browser server per person.",
+])
+
+h2(doc, "11.9 Workspaces: Common, Scratch and Private")
+image(doc, S / "web_switcher.png", 6.4, "The header in Scratch: the three workspaces, and "
+      "where this workspace's jobs write.")
+para(doc, "The header's three buttons choose the workspace, and the label beside them says "
+     "where jobs will write. Each button opens the same page in the other workspace.")
+table(doc, [
+    ["workspace", "raw data from", "results go to", "who sees them"],
+    ["Common", "the shared studies", "the shared outputs", "everyone"],
+    ["Scratch", "the shared studies", "your scratch outputs", "only you"],
+    ["Private", "your own studies", "your private outputs", "only you"],
+], widths=[1.2, 1.7, 2.1, 1.5])
+bullets(doc, [
+    "**Common** holds the agreed fits, the ones the group compares, reports and syncs. "
+    "Re-fitting a study here replaces its results for everyone, so do it only when you mean "
+    "it, for example after a pipeline update everyone has agreed to apply.",
+    "**Scratch** is for experiments: other recon or fitting choices, another basis, a "
+    "re-segmentation. It reads the same studies as Common but writes only to your own "
+    "folder, and it reuses the study's common segmentation, so a fit doesn't re-run "
+    "FastSurfer. Nothing in Scratch is synced.",
+    "**Private** is for your own data: put a study folder in your private data folder "
+    "(`~/mrs/MRS_data` on cnivoxel) and it is listed there. Private results can't be "
+    "promoted, because others couldn't open the raw data behind them.",
+])
+para(doc, "**Desktop app.** The same three choices are the **Workspace** selector beside the "
+     "version. Scratch and Private write to `~/Desktop/MRS_scratch` (its `scratch/` and "
+     "`private/` folders), outside `~/Desktop/GUI_output`, so the output syncs never pick them "
+     "up; Browse results opens the browser on the same workspace.")
+image(doc, S / "web_scratch_study.png", 6.4, "testcsi35 in Scratch: the scratch fit "
+      "(series 8 refitted with water-centred ECC), and below it the study's **Common (agreed) "
+      "fits**, read-only, with their regional tables and figures.")
+para(doc, "**Comparing with the agreed fit.** A scratch study page lists the common fits under "
+     "**Common (agreed) fits**. Under the MRSI fits, set **Reference** to \"common "
+     "<scan>\" and click **Apply**: each regional table then gains the agreed fit's mM and "
+     "the difference, with differences beyond the estimate's own SD highlighted (section 14). "
+     "This changes only your scratch tables.")
+image(doc, S / "web_scratch_regional.png", 6.4, "testcsi35_8 in Scratch, compared with "
+      "\"common testcsi35_8\": ref_mM, delta_mM and the highlighted differences.")
+
+h2(doc, "11.10 Promoting a scratch result to Common")
+para(doc, "When an experiment should become the agreed fit, open the study in Scratch and "
+     "click **⇪ promote to common…**.")
+image(doc, S / "web_promote.png", 5.2, "The promotion page lists every file it will copy, "
+      "and every common file it will replace.")
+bullets(doc, [
+    "Add a note (what changed and why), then confirm.",
+    "The common files it replaces are first backed up to "
+    "`_backup_<date>_promote_<study>/` in the shared outputs.",
+    "The promotion is logged in `<study>_promotions.json`: who, when, from where, the "
+    "pipeline version and your note. Nothing is deleted.",
+    "Agree on it first: a promotion changes what everyone sees, and what gets synced and "
+    "reported.",
 ])
 
 # ---------------------------------------------------------------- 12
@@ -690,8 +762,8 @@ para(doc, "The **MRSinMRS** checklist (Minimum Reporting Standards for in vivo M
 h2(doc, "12.1 Opening the builder")
 para(doc, "On a study page, click **MRSinMRS checklist**. The page has the shape of the "
      "document: the checklist table, figure choices under the items that take figures, and "
-     "the extras below. The server needs the `report` extra (python-docx), which svid3 "
-     "has.")
+     "the extras below. The server needs the `report` extra (python-docx), which cnivoxel "
+     "and svid3 have.")
 image(doc, S / "web_mrsinmrs_top.png", 6.5, "The MRSinMRS builder for testcsi35: column "
       "choices, the table with one column per acquisition type, and the source tag under "
       "each cell.")
@@ -831,16 +903,21 @@ table(doc, [
 ], widths=[1.6, 4.9])
 para(doc, "Every command takes `--help`. The scan id and exam are found from the study when "
      "not given.")
-h2(doc, "13.1 On a server (tcsh)")
+h2(doc, "13.1 On cnivoxel (bash)")
+para(doc, "The installed version is on the path after `. /opt/spectrosurfer/env.sh`; no "
+     "`uv run` is needed. Write experiments to your scratch outputs, as here; write the "
+     "shared outputs (`/home/spectrosurfer/GUI_output`) only for agreed fits.")
 code(doc, """
-cd ~/mrsi-lcmodel-pipeline
-foreach d ( ~/MRS_data/cni/spectrowips/* )
-  echo "=== $d:t ==="
-  uv run mrsi-segment --data-dir $d --out-dir ~/GUI_output
-  uv run mrsi-recon   --data-dir $d --out-dir ~/GUI_output
-  uv run mrsi-svs     --data-dir $d --out-dir ~/GUI_output
-end
+. /opt/spectrosurfer/env.sh
+OUT=~/mrs/scratch/GUI_output
+for d in /home/spectrosurfer/MRS_data/cni/spectrowips/testcsi3*/ ; do
+  mrsi-segment --data-dir "$d" --out-dir $OUT || true
+  mrsi-recon   --data-dir "$d" --out-dir $OUT || true
+  mrsi-svs     --data-dir "$d" --out-dir $OUT || true
+done
 """)
+para(doc, "On svid3 (tcsh), run from `~/mrsi-lcmodel-pipeline` with `uv run` and a "
+     "`foreach d ( ~/MRS_data/cni/spectrowips/* ) … end` loop.")
 h2(doc, "13.2 Batching on the Mac (bash/zsh)")
 code(doc, """
 for d in ~/Desktop/MRS_data/cni/spectrowips/*/ ; do
@@ -903,6 +980,8 @@ bullets(doc, [
     "`wm_frac`, in mM per tissue volume like `conc_mM_est`.",
     "**Another scan in the output folder** — its `conc_mM_est`, matched by structure and "
     "metabolite: for example, a control, or the same subject's first session.",
+    "**The common (agreed) fit** — in Scratch, \"common <scan>\": the same scan's fit in "
+    "the shared outputs, read-only (section 11.9).",
     "**A reference table** — a CSV with columns `structure, metabolite, mM` (plus an "
     "optional `label`), e.g. literature or group values.",
     "**Clear the reference** — removes the columns and the `.xlsx`.",
@@ -1094,7 +1173,9 @@ uv sync --extra gui --extra imaging --extra web --extra report
 para(doc, "Fitting needs LCModel and the TE30 sLASER basis (`$LCMODEL_BINARY`, "
      "`$MRSI_BASIS`); segmentation needs FastSurfer (`$FASTSURFER_HOME`). On a headless "
      "server omit `--extra gui`. The `report` extra (python-docx) writes the MRSinMRS "
-     "checklist. `docs/server_install.md` covers servers step by step.")
+     "checklist. `docs/server_install.md` covers servers step by step. On cnivoxel nothing "
+     "needs installing: SpectroSurfer is installed in `/opt/spectrosurfer`, and new versions "
+     "are deployed there (`docs/deploy_web_server.md` §9).")
 h2(doc, "A7. Running the browser on a server")
 code(doc, """
 uv run --extra web --extra imaging mrsi-web \\
@@ -1109,6 +1190,9 @@ bullets(doc, [
     "interface.",
     "`--socket PATH` — a private unix socket instead of a port, for a server shared by "
     "several logins (`docs/multiuser_server.md`).",
+    "`--private-root DIR` — adds the Scratch and Private workspaces (section 11.9), with "
+    "your own data and outputs under `DIR`. cnivoxel runs every user's app with "
+    "`--socket ~/.spectrosurfer/web.sock --private-root ~/mrs`, as a system service.",
     "To keep it running, install it as a systemd user service (`docs/web_server.md`). "
     "Compute needs LCModel, the basis and FastSurfer in the service's environment.",
 ])

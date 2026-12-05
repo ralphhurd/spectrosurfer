@@ -18,6 +18,8 @@ lbl = win.anatomy.out_label          # display only: the default root, not the s
 lbl.setText = lambda _t: QLabel.setText(lbl, str(GUI_OUTPUT))
 unfocusable(win)
 win.resize(1100, 860); win.show()
+# Common, whatever workspace the app last saved; then point it at the scratch copy.
+win.workspace_combo.setCurrentIndex(win.workspace_combo.findData("common")); pump(app, 0.3)
 win.recon.out_dir_edit.setText(str(ROOT_OUT))
 
 

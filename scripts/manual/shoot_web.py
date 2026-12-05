@@ -1,21 +1,29 @@
 """Browser screenshots for the manual: testcsi35 (V4) on the permitted-only roots,
-including the MRSinMRS builder.
+including the MRSinMRS builder and the workspaces (Common / Scratch, promotion).
 
-Needs mrsi-web serving those roots on port 8902 (see README.md).
+Needs mrsi-web serving those roots, with the private root, on port 8902 (README.md),
+and scratch_fit.py run first. The promotion page is only opened, never submitted.
 """
 
 from playwright.sync_api import sync_playwright
 
 from _common import SHOTS, SHOWN_DATA, SHOWN_OUT
 
-BASE = "http://127.0.0.1:8902"
+import os
+BASE = os.environ.get("MANUAL_WEB", "http://127.0.0.1:8902")
 OUT = SHOTS
 OUT.mkdir(parents=True, exist_ok=True)
 
-# The demo trees live in a scratch folder; show readers the default locations.
+# The demo trees live in a scratch folder; show readers the default locations
+# (the desktop app's: GUI_output, and ~/Desktop/MRS_scratch for Scratch/Private).
+SHOWN_PRIVATE = "~/Desktop/MRS_scratch"
 ROOTS_JS = f"""
-for (const c of document.querySelectorAll('p.roots code')) {{
-  c.textContent = c.textContent.endsWith('/data') ? '{SHOWN_DATA}' : '{SHOWN_OUT}';
+for (const c of document.querySelectorAll('p.roots code, code')) {{
+  const t = c.textContent;
+  const m = t.match(/\\/private\\/(scratch\\/GUI_output|private\\/GUI_output|MRS_data)(.*)$/);
+  if (m) c.textContent = '{SHOWN_PRIVATE}/' + m[1] + m[2];
+  else if (/manual_build\\/data$/.test(t)) c.textContent = '{SHOWN_DATA}';
+  else if (/manual_build\\/out/.test(t)) c.textContent = t.replace(/^.*manual_build\\/out/, '{SHOWN_OUT}');
 }}
 """
 
@@ -23,8 +31,8 @@ with sync_playwright() as p:
     browser = p.chromium.launch(channel="chrome")
     page = browser.new_page(viewport={"width": 1280, "height": 800}, device_scale_factor=2)
 
-    def go(path):
-        page.goto(BASE + path)
+    def go(path, ws="common"):
+        page.goto(f"{BASE}/w/{ws}{path}")
         page.wait_for_load_state("networkidle")
         page.evaluate(ROOTS_JS)
 
@@ -90,4 +98,21 @@ with sync_playwright() as p:
         hide.forEach(i => { const c = row.children[i]; if (c) c.style.display = 'none'; });
     }""", KEEP)
     shot("web_sim_regional_ref", 1000)
+
+    # Workspaces (section 11.9): the header, testcsi35 in Scratch with its common fits,
+    # the comparison with the agreed fit, and the promotion page (opened, not submitted).
+    go("/study/testcsi35", "scratch")
+    page.screenshot(path=OUT / "web_switcher.png",
+                    clip={"x": 0, "y": 0, "width": 1280, "height": 64}); print("web_switcher")
+    shot("web_scratch_study", 900)
+    go("/regional/testcsi35_8?back=testcsi35", "scratch")
+    page.evaluate("""keep => {
+      const t = document.querySelector('table'); if (!t) return;
+      const heads = [...t.querySelectorAll('thead th, tr:first-child th')].map(h => h.textContent.trim());
+      const hide = heads.map((h, i) => keep.includes(h) ? -1 : i).filter(i => i >= 0);
+      for (const row of t.querySelectorAll('tr'))
+        hide.forEach(i => { const c = row.children[i]; if (c) c.style.display = 'none'; });
+    }""", KEEP)
+    shot("web_scratch_regional", 900)
+    go("/study/testcsi35/promote", "scratch"); shot("web_promote", 560)
     browser.close()

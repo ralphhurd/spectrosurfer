@@ -195,9 +195,25 @@ def _first_dicom_description(dicom_dir: Path) -> str:
 _T1_NAMES = ("t1", "bravo", "spgr", "mprage", "mp-rage", "mp2rage")
 
 
+#: Gradient-echo series that are NOT anatomical T1s although "FSPGR" matches:
+#: the multi-echo QSM/SWI scans of testcsi25-40 ("FSPGR ME QSM 1x1x1.6"). Taking
+#: one as the T1 broke Figure 2 for every session that has one (12-04).
+_NOT_T1 = ("qsm", "swi", "swan", " me ", "multi-echo", "multiecho", "megre", "r2*")
+
+
 def _is_t1(desc: str) -> bool:
-    d = desc.lower()
+    d = f" {desc.lower()} "
+    if any(k in d for k in _NOT_T1):
+        return False
     return any(k in d for k in _T1_NAMES)
+
+
+def _t1_rank(sd) -> tuple:
+    """Order T1 candidates: a description that says "T1" before BRAVO/SPGR names, then
+    by folder name. ⚠️ The name order is lexical (``<exam>_12_1`` before ``<exam>_2_1``)
+    and is kept on purpose: the cached segmentations of testcsi28/32/46 (2026-09) were
+    made from the T1 it picks, so the figures must overlay that same series."""
+    return ("t1" not in sd.description.lower(), sd.path.name)
 
 
 def _is_phase(desc: str) -> bool:
@@ -253,6 +269,7 @@ def discover_exam_inputs(data_dir: str | Path, exam: str) -> ExamInputs:
             result.t1_candidates.append(sd)
 
     if result.t1_candidates:
+        result.t1_candidates.sort(key=_t1_rank)
         result.t1 = result.t1_candidates[0].path
     if result.phase_candidates:
         # Candidates stay listed finest-first for the GUI's choice; the DEFAULT

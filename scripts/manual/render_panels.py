@@ -20,7 +20,13 @@ w.recon.data_dir_edit.setText(str(DATA_ROOT / "testcsi39"))
 pump(app, 2)
 img = w.imaging; img.refresh_fits()
 img.fit_combo.setCurrentText("testcsi39_8"); img._selected_scan_id = "testcsi39_8"
-img.discover(); img.render(); pump(app, 1)
+img.discover(); img.render()
+for _ in range(240):                                   # the render runs in the background
+    pump(app, 0.5)
+    if getattr(img, "_result", None) is not None:
+        break
+else:
+    raise SystemExit("the panels did not render within 2 minutes")
 print("phase used:", img.phase_combo.currentText())
 
 PANELS39.mkdir(parents=True, exist_ok=True)

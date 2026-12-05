@@ -18,8 +18,22 @@ for d in (ROOT_DATA, ROOT_OUT):
         shutil.rmtree(d)        # only ever our own scratch copy: symlinks and clones
     d.mkdir(parents=True)
 
-for study in PERMITTED:
-    (ROOT_DATA / study).symlink_to(DATA_ROOT / study)
+for study, exam in PERMITTED.items():
+    src = DATA_ROOT / study
+    exams = [d for d in src.iterdir() if d.is_dir() and d.name.isdigit()]
+    if len(exams) > 1:
+        # Several exam folders (testcsi54: 34635 + 34636) make the study ambiguous at
+        # its own level; mirror only the exam the outputs come from, as real folders
+        # with linked files (Path.rglob does not follow a nested folder symlink).
+        for f in (src / exam).rglob("*"):
+            dst = ROOT_DATA / study / exam / f.relative_to(src / exam)
+            if f.is_dir():
+                dst.mkdir(parents=True, exist_ok=True)
+            else:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.symlink_to(f)
+    else:
+        (ROOT_DATA / study).symlink_to(src)
 # The sims keep their container layout (mrsi_sims/<study> beside truth/), which is
 # how the browser finds them and their ground-truth labels.
 (ROOT_DATA / SIMS_ROOT.name).mkdir()

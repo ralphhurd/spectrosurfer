@@ -102,16 +102,18 @@
   {% if mrsi %}
   <form class="reference" method="post" action="{{ u('') }}/reference/{{ s.base|urlencode }}">
     <span class="lbl">Reference:</span>
+    {% set k = ref_kind if ref_kind in ('truth', 'scan', 'common', 'table') else 'truth' %}
+    {% if k == 'common' and not ref_common %}{% set k = 'truth' %}{% endif %}
     <select name="kind" onchange="this.form.scan.disabled = this.value !== 'scan'; this.form.table.disabled = this.value !== 'table'; if (this.form.cscan) this.form.cscan.disabled = this.value !== 'common';">
-      <option value="truth">ideal sim truth</option>
-      <option value="scan">another scan</option>
-      {% if ref_common %}<option value="common">the common (agreed) fit</option>{% endif %}
-      <option value="table"{% if not ref_tables %} disabled{% endif %}>reference table</option>
+      <option value="truth"{% if k == 'truth' %} selected{% endif %}>ideal sim truth</option>
+      <option value="scan"{% if k == 'scan' %} selected{% endif %}>another scan</option>
+      {% if ref_common %}<option value="common"{% if k == 'common' %} selected{% endif %}>the common (agreed) fit</option>{% endif %}
+      <option value="table"{% if k == 'table' %} selected{% endif %}{% if not ref_tables %} disabled{% endif %}>reference table</option>
       <option value="clear">clear</option>
     </select>
-    <select name="scan" disabled>{% for sc in ref_scans %}<option>{{ sc }}</option>{% endfor %}</select>
-    {% if ref_common %}<select name="cscan" disabled title="the common tree's fit of this study">{% for sc in ref_common %}<option>{{ sc }}</option>{% endfor %}</select>{% endif %}
-    <select name="table" disabled title="CSVs (structure, metabolite, mM) in the output folder's references/">{% for t in ref_tables %}<option>{{ t }}</option>{% endfor %}</select>
+    <select name="scan"{% if k != 'scan' %} disabled{% endif %}>{% for sc in ref_scans %}<option{% if k == 'scan' and sc == ref_sel_scan %} selected{% endif %}>{{ sc }}</option>{% endfor %}</select>
+    {% if ref_common %}<select name="cscan"{% if k != 'common' %} disabled{% endif %} title="the common tree's fit of this study">{% for sc in ref_common %}<option{% if k == 'common' and sc == ref_sel_scan %} selected{% endif %}>{{ sc }}</option>{% endfor %}</select>{% endif %}
+    <select name="table"{% if k != 'table' %} disabled{% endif %} title="CSVs (structure, metabolite, mM) in the output folder's references/">{% for t in ref_tables %}<option>{{ t }}</option>{% endfor %}</select>
     <button type="submit">Apply</button>
     <span class="hint">{% if ref_current %}current: <strong>{{ ref_current }}</strong> — {% endif %}adds delta mM to the regional
       tables; cells beyond the estimate's own SD are highlighted (and in the .xlsx)</span>
