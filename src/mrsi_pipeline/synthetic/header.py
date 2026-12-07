@@ -44,7 +44,19 @@ ALLOWLIST: tuple[str, ...] = (
     "rhi_user13", "rhi_user20", "rhi_te", "rhi_tr", "rhi_psdname",
     # series description: decides cortical vs subcortical (analysis/gates.acquisition_class)
     "rhs_se_desc",
+    # layout fields other GE readers need although ours does not (2026-12-06): spant's
+    # read_pfile takes MRSI vs SVS from csi_dims and the frame count from nechoes, sums
+    # the coils over all four receiver ranges, and reads the water-frame count from
+    # rh_user19. Without them a sim P-file is read as a broken single voxel.
+    "rhr_rh_nechoes", "rhr_csi_dims", "rhr_zcsi", "rhr_rh_user19",
+    "rhr_rh_dab[1]_start_rcv", "rhr_rh_dab[1]_stop_rcv",
+    "rhr_rh_dab[2]_start_rcv", "rhr_rh_dab[2]_stop_rcv",
+    "rhr_rh_dab[3]_start_rcv", "rhr_rh_dab[3]_stop_rcv",
 )
+
+#: The fields added on 2026-12-06 (``scripts/synthetic/refresh_sim_headers.py`` copies
+#: them from the template into sim P-files built before that).
+OUTSIDE_READER_FIELDS: tuple[str, ...] = ALLOWLIST[ALLOWLIST.index("rhr_rh_nechoes"):]
 
 #: Identity fields set to fixed synthetic values (strings are NUL-padded).
 SYNTHETIC: dict[str, object] = {

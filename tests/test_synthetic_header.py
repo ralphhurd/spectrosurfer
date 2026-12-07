@@ -31,6 +31,7 @@ def _fake_pfile(path):
     h.rhr_rh_rdbm_rev = REV
     h.rhr_rdb_hdr_off_data = DATA_OFFSET
     h.rhr_rh_frame_size, h.rhr_rh_da_yres, h.rhr_xcsi, h.rhr_ycsi = 8, 3, 2, 1
+    h.rhr_csi_dims, h.rhr_rh_nechoes = 2, 1
     setattr(h, "rhr_rh_dab[0]_start_rcv", 0)
     setattr(h, "rhr_rh_dab[0]_stop_rcv", 1)
     h.rhr_spectral_width, h.rhr_rh_ps_mps_freq = 5000.0, 1277986250
@@ -70,6 +71,19 @@ def test_rebuilt_copy_keeps_data_and_layout(tmp_path):
         assert (bytes(va) == bytes(vb)) if hasattr(va, "_length_") else va == vb, name
     assert b.rhe_ex_no == 9901
     assert bytes(b.rhe_patname).startswith(b"SYNTH")
+
+
+def test_rebuilt_header_keeps_what_outside_readers_need(tmp_path):
+    """spant's read_pfile takes MRSI vs SVS from csi_dims and the frame count from
+    nechoes; a sim with them zeroed is read as a broken single voxel (2026-12-06)."""
+    from mrsi_pipeline.imaging.pfile import _read_header
+    from mrsi_pipeline.synthetic.header import OUTSIDE_READER_FIELDS
+
+    assert {"rhr_csi_dims", "rhr_rh_nechoes", "rhr_zcsi", "rhr_rh_user19"} <= set(OUTSIDE_READER_FIELDS)
+    tpl = _fake_pfile(tmp_path / "P00001.7")
+    out = write_rebuilt_copy(tpl, tmp_path / "out" / "P00001.7")
+    b = _read_header(out)
+    assert (b.rhr_csi_dims, b.rhr_rh_nechoes, b.rhr_xcsi, b.rhr_ycsi) == (2, 1, 2, 1)
 
 
 def test_phi_scan_finds_and_clears(tmp_path):
