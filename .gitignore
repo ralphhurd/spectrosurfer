@@ -79,3 +79,7 @@ htmlcov/
 *.mgz
 *.nii
 *.nii.gz
+
+# local tooling: Claude Code worktrees + launch config; Word lock files
+.claude/
+~$*
