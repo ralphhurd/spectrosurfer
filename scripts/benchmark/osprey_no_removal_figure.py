@@ -26,7 +26,10 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 D = Path("~/Desktop/ideal_ref/sim_cortical_nifti/nonuis_figure").expanduser()
-MET = ["tNAA", "tCho", "Glu", "Gln", "Glx", "mI", "Gly+mI", "GABA", "GSH", "PE"]
+#: benchmark figures report Gly+MYO, not myo-inositol alone: the fitters do not separate Gly from
+#: myo-inositol reliably (RH, 2026-12-06). It is NOT Ins, so it is labelled as what it is.
+SHOWN = {"Gly+mI": "Gly+MYO"}
+MET = ["tNAA", "tCho", "Glu", "Gln", "Glx", "Gly+mI", "GABA", "GSH", "PE"]
 #: (column in the CSV, legend label, colour, shipped-arm column for the open diamond)
 EST = [("LCModel regional-sum fit", "SpectroSurfer: LCModel regional-sum fit", "#1f4e8c", None),
        ("LCModel per-voxel mean", "SpectroSurfer: LCModel per-voxel, tissue-weighted", "#7fb2e5", None),
@@ -69,7 +72,7 @@ def main() -> int:
     ax.axhline(0, color="#212529", lw=1)
     ax.axhspan(-0.1, 0.1, color="#e9ecef", zorder=0)
     ax.set_ylim(*YLIM)
-    ax.set_xticks(range(len(MET)), [f"{m}\n{truth[m]:.2f}" for m in MET])
+    ax.set_xticks(range(len(MET)), [f"{SHOWN.get(m, m)}\n{truth[m]:.2f}" for m in MET])
     ax.set_ylabel("estimate − truth (ratio to tCr)")
     ax.grid(axis="y", color="#dee2e6", lw=0.6)
     ax.legend(frameon=False, fontsize=8, ncol=3, loc="upper center", bbox_to_anchor=(0.5, 1.2))

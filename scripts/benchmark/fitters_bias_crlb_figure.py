@@ -31,7 +31,10 @@ FITTERS = [("LCModel", "SpectroSurfer (LCModel)", "SpectroSurfer (LCModel, our b
            ("Osprey matched", "Osprey matched", "Osprey-MRSI, our basis + LCModel-matched settings", "#eda100", "^"),
            ("MRSpecLAB default", "MRSpecLAB default", "MRSpecLAB default (its 3 T PRESS TE 35 basis + default control)", "#e87ba4", "v"),
            ("MRSpecLAB, our basis", "MRSpecLAB, our basis", "MRSpecLAB, our basis + its default control", "#008300", "P")]
-BIAS_METS = ["tNAA", "tCho", "Glu", "Gln", "Glx", "mI", "Gly+mI", "GABA", "GSH", "PE", "Tau", "Asp", "Asc"]
+BIAS_METS = ["tNAA", "tCho", "Glu", "Gln", "Glx", "Gly+mI", "GABA", "GSH", "PE", "Tau", "Asp", "Asc"]
+#: benchmark figures report Gly+MYO, not myo-inositol alone: the fitters do not separate Gly from
+#: myo-inositol reliably (RH, 2026-12-06). It is NOT Ins, so it is labelled as what it is.
+SHOWN = {"Gly+mI": "Gly+MYO"}
 HON_METS = ["NAA", "Cr", "PCr", "GPC", "Glu", "Gln", "mI", "GABA", "GSH"]
 INK, MUTED, GRID = "#212529", "#5c6773", "#e3e6ea"
 
@@ -62,7 +65,7 @@ def main() -> int:
         a1.plot(x, mean, mk, color=col, ms=6.5, mec="white", mew=1.0, zorder=3, label=label)
     a1.axhline(0, color=INK, lw=1, zorder=1)
     a1.axhspan(-0.1, 0.1, color="#eef1f4", zorder=0)
-    a1.set_xticks(range(len(BIAS_METS)), [f"{m}\n{truth.get(m, np.nan):.2f}" for m in BIAS_METS])
+    a1.set_xticks(range(len(BIAS_METS)), [f"{SHOWN.get(m, m)}\n{truth.get(m, np.nan):.2f}" for m in BIAS_METS])
     a1.set_ylabel("bias: estimate − truth\n(ratio to tCr)", color=INK, fontsize=9)
     a1.set_xlim(-0.6, len(BIAS_METS) - 0.4)
     _style(a1)
@@ -82,7 +85,7 @@ def main() -> int:
     a2.axhspan(0.8, 1.25, color="#eef1f4", zorder=0)
     a2.set_ylim(0.1, 10)
     a2.set_yticks([0.1, 0.25, 0.5, 1, 2, 4, 10], ["0.1", "0.25", "0.5", "1", "2", "4", "10"])
-    a2.set_xticks(range(len(HON_METS)), HON_METS)
+    a2.set_xticks(range(len(HON_METS)), [{"mI": "MYO"}.get(m, m) for m in HON_METS])
     a2.set_xlim(-0.6, len(HON_METS) - 0.4)
     a2.set_ylabel("CRLB honesty: reported SD ÷\nSD over draws (log)", color=INK, fontsize=9)
     a2.text(len(HON_METS) - 0.45, 6.5, "conservative (CRLB too large)", ha="right", fontsize=8, color=MUTED)
@@ -95,7 +98,7 @@ def main() -> int:
                bbox_to_anchor=(0.5, 1.0), labelcolor=INK)
     fig.text(0.01, 0.005, "Truth: ACC, putamen and wm75 measured backgrounds × 2 linewidths, built with our measured "
              "37 °C sLASER TE 30 basis (an LCModel home advantage).\nMRSpecLAB with our basis + our control "
-             "equals SpectroSurfer exactly (not drawn). Osprey default has no Gln/GPC CRLB rows.",
+             "equals SpectroSurfer exactly (not drawn). Osprey default has no Gln/GPC CRLB rows. Gly+MYO is reported because the fitters do not separate Gly from myo-inositol reliably; panel b shows MYO alone (a sum has no single CRLB).",
              fontsize=7.5, color=MUTED, va="bottom")
     fig.tight_layout(rect=(0, 0.035, 1, 0.92))
     for ext in ("png", "pdf"):
