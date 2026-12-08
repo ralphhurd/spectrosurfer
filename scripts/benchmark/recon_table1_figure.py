@@ -19,7 +19,11 @@ per voxel then averaged, with SpectroSurfer's default for reference. Writes
 mean of the per-voxel truths (mean of ratios), the others against the regional truth; the
 truth line is drawn per box.
 
-    uv run python scripts/benchmark/recon_table1_figure.py [--full-spant]
+``--lcmodel``: the full-spant figure with LCModel as the only fitter -- SpectroSurfer native,
+and spant's plain and Hamming + zero-fill recons each on our regional sum and per voxel then
+averaged. Writes ``recon_benchmark/draws/full_spant_lcmodel_table1.*``.
+
+    uv run python scripts/benchmark/recon_table1_figure.py [--full-spant | --recon-story | --lcmodel]
 """
 from __future__ import annotations
 
@@ -61,6 +65,16 @@ STORY_ARMS = [
     ("abfit_fit_of_avg_zf", "hybrid: spant Hamming + zero-fill + ABfit on our regional sum", "#e8bf8f",
      "ABfit hybrid, Hamming+ZF sum"),
 ]
+#: --lcmodel: the full-spant figure with LCModel as the only fitter (RH 2026-12-08): the recon
+#: and the way the region is formed vary, the fitter does not
+LCM_ARMS = [
+    ("ss_default", "SpectroSurfer native: recon + LCModel on the regional sum", "#2a78d6", "SpectroSurfer native"),
+    ("spant_default", "spant recon + LCModel on our regional sum", "#f47230", "spant recon, our sum"),
+    ("lcm_avg_of_fits", "spant recon + LCModel per voxel, then averaged", "#f2a600", "spant recon, per voxel"),
+    ("spant_zf", "spant Hamming + zero-fill + LCModel on our regional sum", "#d6407f", "spant Hamming+ZF, our sum"),
+    ("lcm_avg_of_fits_zf", "spant Hamming + zero-fill + LCModel per voxel, then averaged", "#f3a3c4",
+     "spant Hamming+ZF, per voxel"),
+]
 REGIONS = [("acc", "ACC"), ("wm75", "White matter\n(wm75)"), ("rmidfront", "R middle\nfrontal"),
            ("supfront", "Superior\nfrontal")]
 METS = [("Glu+Gln", "Glx"), ("GSH", "GSH"), ("GABA", "GABA")]
@@ -72,9 +86,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--full-spant", action="store_true")
     ap.add_argument("--recon-story", action="store_true")
+    ap.add_argument("--lcmodel", action="store_true", help="full-spant figure, LCModel fits only")
     args = ap.parse_args()
-    story = args.recon_story
-    full = args.full_spant or story
+    story, lcm = args.recon_story, args.lcmodel
+    full = args.full_spant or story or lcm
     s = pd.read_csv(OUT / "draws_summary.csv")
     stem, arm_set = "recon_table1", ARMS
     if full:
@@ -84,7 +99,8 @@ def main() -> int:
         zf = OUT / "full_spant_zf" / "full_spant_summary.csv"
         if zf.exists():
             s = pd.concat([s, pd.read_csv(zf)]).drop_duplicates(["arm", "structure", "metabolite"])
-        stem, arm_set = ("recon_story_table1", STORY_ARMS) if story else ("full_spant_table1", FULL_ARMS)
+        stem, arm_set = (("recon_story_table1", STORY_ARMS) if story else
+                         ("full_spant_lcmodel_table1", LCM_ARMS) if lcm else ("full_spant_table1", FULL_ARMS))
     arms = [a for a in arm_set if a[0] in set(s.arm)]
     n = int(s[s.arm.isin([a for a, *_ in arms])].n.min())
 
@@ -135,7 +151,13 @@ def main() -> int:
     fig.legend(h, labels,
                ncol=2 if story else 3 if full else 4, loc="upper center",
                bbox_to_anchor=(0.5, 1.0), frameon=False, fontsize=8, labelcolor=INK)
-    note = ("\nspant recon = read_mrs + comb_coils, 16×16" + ("; Hamming + zero-fill = apodise_xy + zf_xy to 32×32" if story else "")
+    if lcm:
+        note = ("\nspant recon = read_mrs + comb_coils, 16×16; Hamming + zero-fill = apodise_xy + zf_xy to 32×32. Every arm "
+                "fitted by the same LCModel basis/control. Per voxel then averaged: each voxel fitted, ratios averaged with "
+                "our tissue weights,\nscored against the mean of the per-voxel truths; regional sums against the regional "
+                "truth.")
+    else:
+      note = ("\nspant recon = read_mrs + comb_coils, 16×16" + ("; Hamming + zero-fill = apodise_xy + zf_xy to 32×32" if story else "")
             + ". ABfit with our basis + spant's simulated MM/lipids. spant has no "
             "regional layer: its native route fits each voxel and the user averages;\nhere the average uses our voxels and "
             "tissue weights. Per-voxel arms are scored against the mean of the per-voxel truths, regional sums against the "
