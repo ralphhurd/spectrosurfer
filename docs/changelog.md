@@ -5,6 +5,18 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## 0.11.3 — 2026-12-08
+
+**No change to any pipeline result:** outputs from 0.11.2 and 0.11.3 can be pooled.
+
+- Synthetic P-files: the de-identified header keeps the layout fields other GE readers
+  need (`csi_dims`, `nechoes`, `zcsi`, `rh_user19`, receiver ranges 1–3), so spant reads
+  the sims; `scripts/synthetic/refresh_sim_headers.py` patches sims built before this
+  (header bytes only, data checked by sha256). Our own reader never used these fields.
+- Benchmark scripts: the recon benchmark against spant (recon only, and spant's full
+  pipeline with ABfit; Table 1, calibration and example-fit figures), the ACC MRSI vs SVS
+  test-retest repeatability, and Gly+MYO labelling in the fitter figures.
+
 ## 0.11.2 — 2026-12-04
 
 **Fix: a multi-echo QSM series was taken as the T1.** 0.11.0 added BRAVO/SPGR names to
