@@ -55,6 +55,9 @@ def fits_csv(SET: Path, key: str) -> Path | None:
             "abf": SET / "abfit" / f"abfit_{arm}_fits.csv"}[src]
 
 
+import paper_tables as pt  # noqa: E402
+
+
 def score(set_dir: Path, fwhm: str, draws: int) -> list[dict]:
     os.environ["SIX_WAYS_SET"] = str(set_dir)
     import background_residual_figure as brf
@@ -80,6 +83,9 @@ def score(set_dir: Path, fwhm: str, draws: int) -> list[dict]:
                 rms = {f"rms_{n}": float(np.sqrt(np.nanmean((r[f] - r[t])[k] ** 2)))
                        for n, f, t in (("complete", "fit_all", "true_all"), ("background", "fit_bg", "true_bg"),
                                        ("metabolites", "fit_met", "true_met"))}
+                # the same rms with the truth mapped on the mean of the draws (paper_tables.draw_aligned)
+                rms.update({f"rms_{n}_d": v for n, v in zip(("complete", "background", "metabolites"),
+                            (lambda d: (d["all_d"], d["bg_d"], d["met_d"]))(pt.draw_aligned(brf, key, cond, draws)))})
                 rat = lcm if key == "lcm" else ssw.osprey_ratios(fits_csv(set_dir, key))
                 rat = rat[(rat.condition == cond) & (rat.draw > 0)]
                 bias = {f"bias_{m}": float(rat[rat.metabolite == m].ratio.mean() - truth[m]) for m in METS}

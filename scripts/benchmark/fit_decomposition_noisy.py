@@ -35,6 +35,11 @@ def main() -> int:
     ap.add_argument("--errors", type=int, default=0, metavar="N",
                     help="also draw fitted - true below the background and metabolite panels: this draw "
                          "(fitter colour) and the mean of the first N draws (black); 0 = off")
+    ap.add_argument("--align", choices=("noiseless", "draws"), default="noiseless",
+                    help="map the truth into each fitter's frame on its noiseless fit, or on the mean of its "
+                         "first --align-draws draws (paper_tables.draw_aligned; immune to the noiseless fit "
+                         "settling at another phase than the noisy draws)")
+    ap.add_argument("--align-draws", type=int, default=30)
     a = ap.parse_args()
     os.environ["SIX_WAYS_SET"] = str(a.set.expanduser())
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -68,12 +73,15 @@ def figure(brf, cond, label, a, single) -> None:
     fig = plt.figure(figsize=(13, 3.0 * len(rows) + 0.9))
     gs = fig.add_gridspec(len(rows), 3, hspace=0.42, wspace=0.18)
     for i, (k, title) in enumerate(rows):
-        nl, dr = brf.curves(k, cond, max(a.draw + 1, a.errors))
+        nd_load = max(a.draw + 1, a.errors, a.align_draws if a.align == "draws" else 0)
+        nl, dr = brf.curves(k, cond, nd_load)
         p = nl["ppm"]
         o = np.argsort(p)
         p = p[o]
-        to_f, _m, _ph = brf.align(p, nl["data"][0][o], brf._spec(metab + back))
-        norm = nl["data"][0][o][(p > 2.95) & (p < 3.10)].max()
+        ref = (nl["data"][0][o] if a.align == "noiseless"
+               else dr["data"][: a.align_draws].mean(axis=0)[o])
+        to_f, _m, _ph = brf.align(p, ref, brf._spec(metab + back))
+        norm = ref[(p > 2.95) & (p < 3.10)].max()
         g = lambda key: dr[key][a.draw][o] / norm            # noqa: E731
         data, fit, fbg, fmet = g("data"), g("fit"), g("nonmet"), g("met")
         tbg, tmet = to_f(brf._spec(back)) / norm, to_f(brf._spec(metab)) / norm
@@ -133,11 +141,13 @@ def figure(brf, cond, label, a, single) -> None:
             for x in (bx, cx):
                 x.legend(loc="upper right", fontsize=7, frameon=False, labelcolor=brf.INK)
         if True:
-            ax.set_ylabel("× noiseless tCr height", fontsize=7.5, color=brf.INK)
+            ax.set_ylabel("× noiseless tCr height" if a.align == "noiseless" else "× tCr height (mean of draws)",
+                          fontsize=7.5, color=brf.INK)
     fig.text(0.01, 0.004, f"{label}, FWHM {a.fwhm} ppm, S/N 35, ACC metabolites; noise draw {a.draw} "
-             "(the same draw for every fitter). Truth mapped into each fitter's frame (scale, ppm shift, "
-             "phase).\nOsprey curves are drawn over its fit window only. Gray bands: Glu/Gln (2.05–2.50, "
-             "3.70–3.80 ppm)." + (f" Below b and c: fitted − true, this draw (colour) and the mean of {a.errors} "
+             "(same draw for every fitter). Truth mapped into each fitter's frame (scale, ppm shift, "
+             "phase)" + (f" on its {a.align_draws}-draw mean" if a.align == "draws" else "")
+             + ".\nOsprey curves are drawn over its fit window only. Gray bands: Glu/Gln (2.05–2.50, "
+             "3.70–3.80 ppm)." + (f" Below b and c: fitted − true, this draw (color) and the mean of {a.errors} "
              "draws (black)." if a.errors else " Companion of the noiseless-mean figure (fit_decomposition_figure.py)."),
              fontsize=7.5, color=brf.MUTED, va="bottom")
     fig.subplots_adjust(top=0.95, bottom=0.08, left=0.06, right=0.99)
