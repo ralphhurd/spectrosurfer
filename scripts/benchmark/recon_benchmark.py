@@ -11,10 +11,18 @@ SVS anchor, scored against the truth by ``mrsi-synth-score``. Only the recon var
     spant_default  spant read_mrs + comb_coils, plain 16x16 FFT
     spant_gls      spant read_mrs + comb_coils_mrsi_gls
     spant_zf       spant comb_coils + apodise_xy (Hamming) + zf_xy x2 (32x32)
+    orchestra_default  GE Orchestra (MATLAB SDK 3.0.3) Spectro.Mcsi spatial recon per channel,
+                   our coil combination, 16x16 (no calibration scan in the protocol, so
+                   GE's own Accumulate cannot run; stops before its apodizing spectral step)
+    orchestra_filter   the same, with Orchestra's spectral filter applied to the FIDs, as its
+                   SpectralTransform would (what the GE product path does to the fit)
 
 spant attaches no geometry, so its volume is written as NIfTI-MRS with OUR geometry
 (``read_mrsi_geometry`` at its grid size) and fitted with ``mrsi-recon --pfile grid.nii.gz``
 -- the import path that applies no further processing (``recon/nifti_grid.py``).
+Orchestra runs on cnivoxel (``orchestra_recon.m`` + ``orchestra_combine.py``; the SDK is
+GE-licensed and installed only there): the P-file is copied to a private directory, the
+combined volume comes back, and it is wrapped the same way.
 
 Orientation and FID convention are found, not assumed: each spant volume is compared, as
 complex FIDs per voxel, with our unfiltered recon on the same grid over the 8 flips/
@@ -36,6 +44,7 @@ import json
 import shutil
 import subprocess
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -63,6 +72,8 @@ ARMS = {
     "spant_default": ("spant", 16, "default"),
     "spant_gls": ("spant", 16, "gls"),
     "spant_zf": ("spant", 32, "zf"),
+    "orchestra_default": ("orchestra", 16, "default"),
+    "orchestra_filter": ("orchestra", 16, "filter"),
 }
 
 
@@ -111,16 +122,25 @@ def _transform(v, tr, fx, fy, cj, dx, dy):
 MAPPING = (0, 0, 1, 0, 0, 1)
 
 
-def to_our_grid(v: np.ndarray, ref: np.ndarray, floor: float | None) -> tuple[np.ndarray, float]:
+#: Orchestra (after its Orient step) [x, y] -> our [row, col]: a transpose, no conjugation
+#: (median |corr| 1.0000 on series 8, runner-up 0.963)
+MAPPING_ORCHESTRA = (1, 0, 0, 0, 0, 0)
+
+
+def to_our_grid(v: np.ndarray, ref: np.ndarray, floor: float | None,
+                expected: tuple | None = MAPPING) -> tuple[np.ndarray, float]:
     scores = {k: _corr(ref, _transform(v, *k))
               for k in itertools.product((0, 1), (0, 1), (0, 1), (0, 1), (-1, 0, 1), (-1, 0, 1))}
     best = max(scores, key=scores.get)
-    if best != MAPPING:
+    if expected is None:
+        raise RuntimeError(f"orientation not fixed yet: best transform {best} ({scores[best]:.4f}); "
+                           f"runner-up {sorted(scores.values())[-2]:.4f}")
+    if best != expected:
         raise RuntimeError(f"orientation: best transform {best} ({scores[best]:.4f}) is not the "
-                           f"expected {MAPPING} ({scores[MAPPING]:.4f})")
+                           f"expected {expected} ({scores[expected]:.4f})")
     if floor is not None and scores[best] < floor:
         raise RuntimeError(f"orientation: correlation {scores[best]:.4f} below {floor}")
-    return np.ascontiguousarray(_transform(v, *MAPPING)), scores[best]
+    return np.ascontiguousarray(_transform(v, *expected)), scores[best]
 
 
 def spant_grid(src: Path, scan: str, arm: str, grid: int, work: Path) -> tuple[Path, float]:
@@ -149,6 +169,84 @@ def spant_grid(src: Path, scan: str, arm: str, grid: int, work: Path) -> tuple[P
     return nii, corr
 
 
+# ---- Orchestra volume (on cnivoxel) -> our grid ------------------------------------------
+
+ORCH_HOST = "cnivoxel"
+ORCH_DIR = "orchestra_bench"                 # under the remote home, mode 700
+ORCH_PY = "/opt/spectrosurfer/app/mrsi-lcmodel-pipeline/.venv/bin/python"
+_orch_lock = threading.Lock()                # one MATLAB at a time; both arms share a run
+
+
+def _ssh(*cmd: str) -> str:
+    r = subprocess.run(["ssh", "-n", ORCH_HOST, " ".join(cmd)], capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError(f"ssh {ORCH_HOST} {' '.join(cmd)[:120]} failed: {r.stdout[-800:]}{r.stderr[-800:]}")
+    return r.stdout
+
+
+def orchestra_volume(src: Path, scan: str, work: Path) -> tuple[np.ndarray, dict]:
+    """Orchestra's per-channel recon of ``src``, combined by our code: [x, y, points].
+
+    Cached in ``<out>/_orchestra`` (``work`` is ``<out>/<arm>/_spant``), so the two
+    Orchestra arms share one run per scan."""
+    cache = work.parent.parent / "_orchestra"
+    cache.mkdir(exist_ok=True)
+    npy, js = cache / f"orchestra_{scan}.npy", cache / f"orchestra_{scan}.json"
+    with _orch_lock:
+        if not npy.exists():
+            stem = f"{ORCH_DIR}/{scan}"
+            _ssh(f"mkdir -p {ORCH_DIR} && chmod 700 {ORCH_DIR}")
+            subprocess.run(["scp", "-q", str(HERE / "orchestra_recon.m"),
+                            str(HERE / "orchestra_combine.py"), str(src),
+                            f"{ORCH_HOST}:{ORCH_DIR}/"], check=True)
+            remote_p = f"{ORCH_DIR}/{scan}.7"
+            _ssh(f"mv {ORCH_DIR}/{Path(src).name} {remote_p}")
+            try:
+                out = _ssh(f"cd {ORCH_DIR} && ORCH_FILE=$HOME/{remote_p} ORCH_OUT=$HOME/{stem} "
+                           f"timeout 1800 matlab -batch orchestra_recon 2>&1")
+                if "ORCHESTRA_RECON_OK" not in out:
+                    raise RuntimeError(f"orchestra_recon.m: {out[-800:]}")
+                _ssh(f"cd {ORCH_DIR} && {ORCH_PY} -I orchestra_combine.py $HOME/{stem}")
+                subprocess.run(["scp", "-q", f"{ORCH_HOST}:{stem}_combined.npy", str(npy)], check=True)
+                subprocess.run(["scp", "-q", f"{ORCH_HOST}:{stem}.json", str(js)], check=True)
+            finally:
+                _ssh(f"rm -f $HOME/{remote_p} $HOME/{stem}_coils.bin $HOME/{stem}_combined.npy "
+                     f"$HOME/{stem}.json")
+    return np.load(npy), json.loads(js.read_text())
+
+
+def orchestra_grid(src: Path, scan: str, arm: str, grid: int, work: Path) -> tuple[Path, float]:
+    """Orchestra's recon of P-file ``src`` as a NIfTI-MRS grid with our geometry."""
+    v, meta = orchestra_volume(src, scan, work)
+    p = meta["params"]
+    if arm == "filter":
+        filt = np.asarray(meta["spectral_filter"], float)
+        if not np.isclose(filt[0], 1.0):
+            raise RuntimeError(f"Orchestra spectral filter starts at {filt[0]}, not 1")
+        v = v * filt[: v.shape[-1]].astype(np.float32)
+    ref = reconstruct(src, zerofill=grid, fermi=False, ecc_zf=None)
+    vol, corr = to_our_grid(v, np.asarray(ref.volume), 0.99 if arm == "default" else None,
+                            expected=MAPPING_ORCHESTRA)
+    # one global factor to our recon's amplitude, as for spant (no ratio or mM changes)
+    scale = float(np.abs(np.asarray(ref.volume)[..., 0]).max() / np.abs(vol[..., 0]).max())
+    vol = vol * scale
+    g = ref.geometry
+    if not np.isclose(float(p["spectralBandwidthHz"]), ref.layout.spectral_width):
+        raise RuntimeError(f"Orchestra bandwidth {p['spectralBandwidthHz']} != {ref.layout.spectral_width}")
+    dwell = 1.0 / float(p["spectralBandwidthHz"])
+    nii = work / f"{scan}_orchestra_{arm}.nii.gz"
+    write_mrsi(nii, vol, g, dwell_s=dwell,
+               spectrometer_frequency_mhz=ref.hzppm or ref.layout.hzppm,
+               echo_time_s=g.te_ms / 1000.0, repetition_time_s=g.tr_ms / 1000.0,
+               original_file=Path(src).name, manufacturer="GE",
+               user={"SpectroSurfer_recon": ({"tool": f"GE Orchestra MATLAB SDK {meta['sdk']}",
+                                              "arm": arm, "orientation_corr": corr,
+                                              "scale": scale,
+                                              "coil_combination": "SpectroSurfer combine_coils"},
+                                             "external recon (recon_benchmark.py)")})
+    return nii, corr
+
+
 # ---- one arm ------------------------------------------------------------------------------
 
 def prepare_root(root: Path, grid: int, log: Path) -> None:
@@ -170,7 +268,8 @@ def fit_pfile(arm: str, src: Path, scan: str, root: Path, log: Path, workers: in
     if kind == "ss":
         corr, flags = None, list(extra)
     else:
-        src, corr = spant_grid(src, scan, extra, grid, root / "_spant")
+        make = spant_grid if kind == "spant" else orchestra_grid
+        src, corr = make(src, scan, extra, grid, root / "_spant")
         flags = ["--zerofill", str(grid), "--no-ecc-zf"]
     run("mrsi-recon", "--data-dir", STUDY, "--pfile", src, "--scan-id", scan,
         "--out-dir", root, "--workers", str(workers), "--no-spectra-png", *flags, log=log)
@@ -199,7 +298,12 @@ def main() -> int:
             rows += list(pool.map(lambda s: fit_series(arm, s, root, log), a.series))
         run("mrsi-synth-score", SIMS, root, log=log)
         print(f"{arm}: done", flush=True)
-    pd.DataFrame(rows).to_csv(OUT / "orientation.csv", index=False)
+    new = pd.DataFrame(rows)
+    f = OUT / "orientation.csv"
+    if f.exists():                        # keep the arms this run did not touch
+        old = pd.read_csv(f)
+        new = pd.concat([old[~old.arm.isin(new.arm)], new], ignore_index=True)
+    new.to_csv(f, index=False)
     collect()
     return 0
 

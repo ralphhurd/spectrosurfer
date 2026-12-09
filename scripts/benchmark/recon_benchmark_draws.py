@@ -186,6 +186,8 @@ def main() -> int:
         with ThreadPoolExecutor(a.jobs) as pool:
             list(pool.map(one, rb.ARMS))
         shutil.rmtree(pf.parent)
+        for f in (OUT / "_orchestra").glob(f"orchestra_{scan}.*"):   # shared by both arms
+            f.unlink()
         print(f"{scan}: done", flush=True)
     print(summarise().round(4).to_string(index=False))
     return 0

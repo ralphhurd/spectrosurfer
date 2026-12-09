@@ -75,6 +75,18 @@ LCM_ARMS = [
     ("lcm_avg_of_fits_zf", "spant Hamming + zero-fill + LCModel per voxel, then averaged", "#f3a3c4",
      "spant Hamming+ZF, per voxel"),
 ]
+#: --ge-tools: GE Orchestra's recon beside ours and spant's, LCModel on our regional sum for
+#: every arm (RH 2026-12-08). Orchestra = its Spectro.Mcsi spatial recon + our coil
+#: combination (no calibration scan in the protocol); "+ its spectral filter" = what its
+#: SpectralTransform does to the FIDs before the product output.
+GE_ARMS = [
+    ("ss_default", "SpectroSurfer native (default recon)", "#2a78d6", "SpectroSurfer native"),
+    ("ss_matched", "SpectroSurfer 16×16, no filter or ECC", "#8cc0f0", "SS 16×16"),
+    ("spant_default", "spant recon, 16×16", "#f47230", "spant 16×16"),
+    ("spant_zf", "spant Hamming + zero-fill 32", "#d6407f", "spant Hamming+ZF"),
+    ("orchestra_default", "GE Orchestra recon, 16×16 (our coil combine)", "#16865a", "Orchestra 16×16"),
+    ("orchestra_filter", "  + Orchestra's spectral filter (product path)", "#86d1a6", "Orchestra + filter"),
+]
 REGIONS = [("acc", "ACC"), ("wm75", "White matter\n(wm75)"), ("rmidfront", "R middle\nfrontal"),
            ("supfront", "Superior\nfrontal")]
 METS = [("Glu+Gln", "Glx"), ("GSH", "GSH"), ("GABA", "GABA")]
@@ -87,11 +99,13 @@ def main() -> int:
     ap.add_argument("--full-spant", action="store_true")
     ap.add_argument("--recon-story", action="store_true")
     ap.add_argument("--lcmodel", action="store_true", help="full-spant figure, LCModel fits only")
+    ap.add_argument("--ge-tools", action="store_true", help="GE Orchestra vs SpectroSurfer vs spant recon")
     args = ap.parse_args()
+    ge = args.ge_tools
     story, lcm = args.recon_story, args.lcmodel
     full = args.full_spant or story or lcm
     s = pd.read_csv(OUT / "draws_summary.csv")
-    stem, arm_set = "recon_table1", ARMS
+    stem, arm_set = ("recon_tools_table1", GE_ARMS) if ge else ("recon_table1", ARMS)
     if full:
         f = pd.read_csv(OUT / "full_spant" / "full_spant_summary.csv")
         s = pd.concat([s[s.arm == "ss_default"], f[f.arm != "spant_default"], f[f.arm == "spant_default"]])
@@ -149,9 +163,14 @@ def main() -> int:
            plt.Line2D([], [], color="white", lw=1.6))]
     labels += ["truth (that box's own target)" if full else "truth", "mean over the draws (white tick)"]
     fig.legend(h, labels,
-               ncol=2 if story else 3 if full else 4, loc="upper center",
+               ncol=2 if story else 3 if (full or ge) else 4, loc="upper center",
                bbox_to_anchor=(0.5, 1.0), frameon=False, fontsize=8, labelcolor=INK)
-    if lcm:
+    if ge:
+        note = ("\nOrchestra = GE Orchestra MATLAB SDK 3.0.3 Spectro.Mcsi (baseline correction, orient, spatial FFT, no "
+                "spatial filter) per channel, then our coil combination: GE's own needs a calibration scan the protocol does "
+                "not acquire.\n+ spectral filter = Orchestra's apodization (≈ 4 Hz) applied to the FIDs, as its product "
+                "path does before the fit. spant recon = read_mrs + comb_coils; Hamming + zero-fill = apodise_xy + zf_xy.")
+    elif lcm:
         note = ("\nspant recon = read_mrs + comb_coils, 16×16; Hamming + zero-fill = apodise_xy + zf_xy to 32×32. Every arm "
                 "fitted by the same LCModel basis/control. Per voxel then averaged: each voxel fitted, ratios averaged with "
                 "our tissue weights,\nscored against the mean of the per-voxel truths; regional sums against the regional "
@@ -168,7 +187,7 @@ def main() -> int:
              + "Box: mean ± SD over the draws; white tick: mean; black bar: truth; stalk: bias (mean − truth)."
              + note,
              fontsize=7, color=MUTED)
-    fig.subplots_adjust(left=0.055, right=0.995, top=0.80, bottom=0.24 if full else 0.17, wspace=0.28)
+    fig.subplots_adjust(left=0.055, right=0.995, top=0.80, bottom=0.24 if (full or ge) else 0.17, wspace=0.28)
     for ext in ("png", "pdf"):
         fig.savefig(OUT / f"{stem}.{ext}", dpi=200)
 
