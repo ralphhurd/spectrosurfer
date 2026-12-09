@@ -48,10 +48,13 @@ _OUTPUTS = {"FILTAB": ".tab", "FILPS": ".PS", "FILCSV": ".csv", "FILCOO": ".COOR
 def nomm_control(text: str, stem: Path) -> str:
     """``text`` (a regional .CONTROL) with every MM/lipid term omitted, their sums
     dropped, and its outputs pointed at ``stem`` + extension."""
-    keep, combos = [], []
+    keep, combos, omitted = [], [], []
     for line in text.splitlines():
         key = line.strip().split("=")[0].strip().upper()
-        if key == "NOMIT" or key.startswith("CHOMIT") or key == "NCOMBI":
+        if key.startswith("CHOMIT"):            # keep the control's own omissions (GSSG, -CrCH2)
+            omitted.append(line.split("=", 1)[1].strip().strip("'"))
+            continue
+        if key == "NOMIT" or key == "NCOMBI":
             continue
         if key.startswith("CHCOMB"):
             if not any(t in line for t in OMIT):
@@ -63,7 +66,8 @@ def nomm_control(text: str, stem: Path) -> str:
             line = re.sub(r"'\s*$", " [no MM/lipid basis: GABA fit]'", line.rstrip())
         keep.append(line)
     extra = [f" NCOMBI = {len(combos)}"] + [f" CHCOMB({i}) = {c}" for i, c in enumerate(combos, 1)]
-    extra += [f" NOMIT = {len(OMIT)}"] + [f" CHOMIT({i}) = '{m}'" for i, m in enumerate(OMIT, 1)]
+    omit = list(dict.fromkeys(omitted + list(OMIT)))
+    extra += [f" NOMIT = {len(omit)}"] + [f" CHOMIT({i}) = '{m}'" for i, m in enumerate(omit, 1)]
     end = max(i for i, ln in enumerate(keep) if re.match(r"\s*\$END", ln))
     return "\n".join(keep[:end] + extra + keep[end:]) + "\n"
 

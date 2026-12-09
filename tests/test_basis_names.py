@@ -66,3 +66,23 @@ def test_a_stopband_basis_omits_crch2_and_ours_does_not(tmp_path):
     assert " NOMIT = 1\n CHOMIT(1) = '-CrCH2'\n" in text
     assert "NOMIT" not in LCModelControl(basis=plain, raw=tmp_path / "x.RAW", title="t").render()
     assert "NOMIT" not in LCModelControl(basis=sim, raw=tmp_path / "x.RAW", title="t", omit=()).render()
+
+
+def test_gssg_is_omitted_when_the_basis_also_has_gsh(tmp_path):
+    from mrsi_pipeline.lcmodel.basis_names import basis_omits
+    both = _basis(tmp_path, ["Cre", "PCr", "GSH", "GSSG"], "both.basis")
+    only = _basis(tmp_path, ["Cre", "PCr", "GSSG"], "only.basis")
+    assert basis_omits(str(both)) == ("GSSG",) and basis_omits(str(only)) == ()
+    text = LCModelControl(basis=both, raw=tmp_path / "x.RAW", title="t").render()
+    assert " NOMIT = 1\n CHOMIT(1) = 'GSSG'\n" in text
+    assert "NRATIO" not in text                       # LCModel's built-in priors stay on
+    assert "NOMIT" not in LCModelControl(basis=both, raw=tmp_path / "x.RAW", title="t", omit=()).render()
+
+
+def test_gaba_nomm_keeps_the_controls_own_omissions(tmp_path):
+    from mrsi_pipeline.lcmodel.gaba_nomm import OMIT, nomm_control
+    both = _basis(tmp_path, ["Cre", "PCr", "GSH", "GSSG"], "both.basis")
+    text = nomm_control(LCModelControl(basis=both, raw=tmp_path / "x.RAW", title="t").render(),
+                        tmp_path / "out")
+    assert f" NOMIT = {len(OMIT) + 1}" in text and " CHOMIT(1) = 'GSSG'" in text
+    assert text.count("NOMIT") == 1

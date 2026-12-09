@@ -113,6 +113,8 @@ def _reference_control() -> LCModelControl:
         # default list misses on a spelling mismatch — so reproducing the legacy
         # file byte for byte means switching that off, not weakening the check.
         combinations=(),
+        # The legacy control fitted GSSG; it has been omitted by default since 2026-12-09.
+        omit=(),
     )
 
 

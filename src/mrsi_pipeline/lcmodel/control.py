@@ -199,7 +199,9 @@ class LCModelControl:
     #: Components LCModel must leave out (``NOMIT``/``CHOMIT``). ``None``: decided by the
     #: basis -- one that models the water-suppression stopband (its IDBASI says
     #: "stopband", scripts/basis_sim/press_stopband_basis.py) drops LCModel's simulated
-    #: ``-CrCH2``, the term that otherwise stands in for the saturated Cr CH2 at 3.93 ppm.
+    #: ``-CrCH2``, the term that otherwise stands in for the saturated Cr CH2 at 3.93 ppm;
+    #: and GSSG is always dropped when the basis also has GSH (2026-12-09, see
+    #: :func:`~.basis_names.basis_omits`). Pass ``omit=()`` to fit every basis component.
     omit: tuple[str, ...] | None = None
 
     nsimul: int | None = None

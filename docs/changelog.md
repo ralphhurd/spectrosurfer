@@ -5,6 +5,30 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased
+
+**Changes fit results: GSSG is omitted from the LCModel basis by default** (RH,
+2026-12-09). Outputs fitted before and after should not be pooled for GSH; other
+metabolites move little (in vivo, within ~0.01 / tCr).
+
+- Every control now carries `NOMIT`/`CHOMIT 'GSSG'` when the basis has both GSH and
+  GSSG (`lcmodel/basis_names.basis_omits`); `omit=()` restores the old behaviour.
+  GSSG can't be told apart from GSH at 3 T and has no prior, while LCModel's built-in
+  `GSH/Gln+GSH = .286 +- .126` prior pulls GSH down, so it collected that glutathione:
+  0.007–0.012 / tCr in the simulations (truth 0), 0.012–0.024 in vivo with a
+  test-retest CV of 130–180 %. GSH now reads about that much higher.
+- Evidence (V3–V8 test-retest, ACC/WM/frontal MRSI regions and the ACC SVS voxel,
+  `scripts/benchmark/priors_invivo_testretest.py`): within-subject SD of GSH 15 % lower,
+  Glx 8 % lower, the rest unchanged.
+- LCModel's built-in ratio priors stay on. Turning them all off (`NRATIO=0`) made the
+  same test-retest about 10 % worse for most metabolites, although in the simulations it
+  cost little; an explicit `CHRATO` list does not reproduce the built-in priors, so
+  "drop only the GSH prior" is not offered.
+- GABA no-MM refit (`lcmodel/gaba_nomm`) now keeps the control's own omissions (GSSG,
+  and `-CrCH2` for a stopband basis) instead of replacing them.
+- Benchmark scripts: noise-free GSH truth sweep, priors on/off and prior/basis-variant
+  refits of the 50 noise draws, and the in vivo check above.
+
 ## 0.11.3 — 2026-12-08
 
 **No change to any pipeline result:** outputs from 0.11.2 and 0.11.3 can be pooled.

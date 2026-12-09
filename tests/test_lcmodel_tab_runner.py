@@ -285,6 +285,7 @@ def test_fit_reproduces_the_reference_result(tmp_path):
         # The reference predates dropping the MM30 simulation, so reinstate it
         # here — this must stay a test of the driver, not of that decision.
         nsimul=MM30_NSIMUL, chsimu=MM30_CHSIMU, chrato=MM30_CHRATO,
+        omit=(),          # the reference fitted GSSG (omitted by default since 2026-12-09)
     )
     got = fit(ctl)
     ref = parse_tab(REF_TAB)

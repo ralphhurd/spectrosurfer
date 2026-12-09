@@ -150,11 +150,25 @@ def read_tab(path: str | Path):
 
 @functools.lru_cache(maxsize=64)
 def basis_omits(path: str | Path) -> tuple[str, ...]:
-    """LCModel components to omit for this basis: ``-CrCH2`` when the basis models the
-    water-suppression stopband (its IDBASI says so), else none."""
+    """LCModel components to omit for this basis.
+
+    * ``-CrCH2`` when the basis models the water-suppression stopband (its IDBASI says so).
+    * ``GSSG`` whenever the basis has both GSH and GSSG (RH, 2026-12-09). GSSG cannot be
+      told apart from GSH at 3 T, and it has no prior while LCModel's built-in
+      ``GSH/Gln+GSH`` prior pulls GSH down, so it collected the glutathione the prior
+      pushed out: fitted 0.007-0.012 / tCr in the simulations, whose truth has none, and
+      0.012-0.024 in vivo with a test-retest CV of 130-180 %. Omitting it improved the
+      V3-V8 within-subject SD (GSH 15 %, Glx 8 %; scripts/benchmark/priors_invivo_testretest.py)
+      and raises GSH by about what GSSG held. The built-in ratio priors stay on: turning
+      them off made test-retest about 10 % worse for most metabolites in the same check.
+    """
     try:
         head = Path(path).read_text(errors="replace")[:4000]
     except OSError:
         return ()
     m = re.search(r"IDBASI\s*=\s*'([^']*)'", head)
-    return ("-CrCH2",) if m and "stopband" in m.group(1).lower() else ()
+    omit = ("-CrCH2",) if m and "stopband" in m.group(1).lower() else ()
+    names = set(basis_metabolites(path))
+    if {"GSH", "GSSG"} <= names:
+        omit += ("GSSG",)
+    return omit
