@@ -10,7 +10,9 @@ know about. This module goes the other way:
    to ``rhr_rdb_hdr_off_data``);
 2. copy in only :data:`ALLOWLIST` -- the fields SpectroSurfer reads to find the
    data and its geometry, collected from the code (``recon/pfile_data``,
-   ``imaging/pfile``, ``svs/pfile``, ``imaging/discover``, ``io/sources``);
+   ``imaging/pfile``, ``svs/pfile``, ``imaging/discover``, ``io/sources``), plus
+   the fields and the few unnamed byte ranges (:data:`UNNAMED_SPANS`, sequence
+   constants) that outside GE readers -- spant, Orchestra -- need;
 3. set :data:`SYNTHETIC` identity fields to fixed, obviously synthetic values.
 
 Every other byte stays zero. :func:`check_rebuilt` asserts that, and
@@ -52,11 +54,41 @@ ALLOWLIST: tuple[str, ...] = (
     "rhr_rh_dab[1]_start_rcv", "rhr_rh_dab[1]_stop_rcv",
     "rhr_rh_dab[2]_start_rcv", "rhr_rh_dab[2]_stop_rcv",
     "rhr_rh_dab[3]_start_rcv", "rhr_rh_dab[3]_stop_rcv",
+    # GE Orchestra (MATLAB SDK 3.0.3, 2026-12-08): Pfile.Load divides by the pass,
+    # slice and readout counts (all zero -> floating-point exception), and
+    # Spectro.Mcsi.Parameters takes the temperature (ppm reference) from rh_user7 and the
+    # FOV from dfov. Found by delta debugging against the template header; with these
+    # plus UNNAMED_SPANS a sim gives Orchestra output bit-identical to the full header.
+    "rhr_rh_npasses", "rhr_rh_nslices", "rhr_rh_da_xres", "rhr_rh_user7", "rhi_dfov",
 )
 
-#: The fields added on 2026-12-06 (``scripts/synthetic/refresh_sim_headers.py`` copies
-#: them from the template into sim P-files built before that).
-OUTSIDE_READER_FIELDS: tuple[str, ...] = ALLOWLIST[ALLOWLIST.index("rhr_rh_nechoes"):]
+#: Fields added on 2026-12-06 for spant (``scripts/synthetic/refresh_sim_headers.py``
+#: copies them from the template into sim P-files built before that).
+SPANT_FIELDS: tuple[str, ...] = ALLOWLIST[ALLOWLIST.index("rhr_rh_nechoes"):
+                                          ALLOWLIST.index("rhr_rh_npasses")]
+#: Fields added on 2026-12-08 for GE Orchestra.
+ORCHESTRA_FIELDS: tuple[str, ...] = ALLOWLIST[ALLOWLIST.index("rhr_rh_npasses"):]
+OUTSIDE_READER_FIELDS: tuple[str, ...] = SPANT_FIELDS + ORCHESTRA_FIELDS
+
+#: Header bytes Orchestra needs that spec2nii's struct does not name, per header
+#: revision (``int(rhr_rh_rdbm_rev)``): ``(start, stop, what)``. All three are
+#: sequence constants, identical in every rev-28 P-file on the Mac (254 checked,
+#: CSI and SVS; the first span differs between CSI and SVS), so copying them from the
+#: template carries nothing about the subject.
+UNNAMED_SPANS: dict[int, tuple[tuple[int, int, str], ...]] = {
+    28: ((134, 138, "two shorts after rh_data_collect_type (0x2023/0x0083, 2018)"),
+         (1396, 1400, "int32 = 1"),
+         (36912, 36924, "three float32 = 1.0")),
+}
+
+
+def unnamed_spans(header) -> tuple[tuple[int, int], ...]:
+    """The :data:`UNNAMED_SPANS` byte ranges for ``header``'s revision."""
+    rev = int(header.rhr_rh_rdbm_rev)
+    if rev not in UNNAMED_SPANS:
+        raise ValueError(f"no UNNAMED_SPANS for header revision {header.rhr_rh_rdbm_rev}: "
+                         "find what outside readers need before building sims from it")
+    return tuple((a, b) for a, b, _ in UNNAMED_SPANS[rev])
 
 #: Identity fields set to fixed synthetic values (strings are NUL-padded).
 SYNTHETIC: dict[str, object] = {
@@ -124,6 +156,8 @@ def rebuild(template: str | Path, *, overrides: dict[str, object] | None = None,
     for name in keep:
         f = fields[name]
         buf[f.offset:f.offset + f.size] = raw[f.offset:f.offset + f.size]
+    for a, b in unnamed_spans(hdr):
+        buf[a:b] = raw[a:b]
     for name, value in {**SYNTHETIC, **(overrides or {})}.items():
         if name not in fields:
             raise KeyError(f"unknown header field {name!r}")
@@ -132,11 +166,13 @@ def rebuild(template: str | Path, *, overrides: dict[str, object] | None = None,
 
 
 def allowed_spans(template: str | Path, extra: tuple[str, ...] = ()) -> list[tuple[int, int]]:
-    """Byte spans a rebuilt header may populate: allowlist + synthetic + ``extra``."""
+    """Byte spans a rebuilt header may populate: allowlist + unnamed spans + synthetic +
+    ``extra``."""
     _, hdr = template_header(template)
     fields = _fields(hdr)
     names = (*ALLOWLIST, *SYNTHETIC, *extra)
-    return sorted((fields[n].offset, fields[n].offset + fields[n].size) for n in names)
+    return sorted([(fields[n].offset, fields[n].offset + fields[n].size) for n in names]
+                  + list(unnamed_spans(hdr)))
 
 
 def check_rebuilt(header: bytes, template: str | Path, extra: tuple[str, ...] = ()) -> None:

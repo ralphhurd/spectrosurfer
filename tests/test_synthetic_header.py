@@ -41,7 +41,13 @@ def _fake_pfile(path):
     h.rhe_patid = b"MRN12345678"
     h.rhe_hospname = b"Somewhere General"
     h.rhe_ex_no = 25844
+    h.rhr_rh_npasses, h.rhr_rh_nslices, h.rhr_rh_da_xres = 1, 1, 8
+    h.rhr_rh_user7, h.rhi_dfov = 37.0, 160.0
     raw = bytearray(bytes(h))
+    raw[134:138] = bytes.fromhex("2320e207")        # the rev-28 UNNAMED_SPANS
+    raw[1396:1400] = (1).to_bytes(4, "little")
+    raw[36912:36924] = np.ones(3, "<f4").tobytes()
+    raw[136 + 4000] = 0x5A                           # unnamed junk outside them
     raw += b"operator: SECRET-OPERATOR" + bytes(DATA_OFFSET - len(raw) - 25)
     data = np.arange(2 * 8 * 3 * 2 * 2, dtype="<i4").tobytes()
     path.write_bytes(bytes(raw) + data)
@@ -84,6 +90,33 @@ def test_rebuilt_header_keeps_what_outside_readers_need(tmp_path):
     out = write_rebuilt_copy(tpl, tmp_path / "out" / "P00001.7")
     b = _read_header(out)
     assert (b.rhr_csi_dims, b.rhr_rh_nechoes, b.rhr_xcsi, b.rhr_ycsi) == (2, 1, 2, 1)
+
+
+def test_rebuilt_header_keeps_what_orchestra_needs(tmp_path):
+    """GE Orchestra's Pfile.Load divides by npasses/nslices/da_xres (FPE when zero) and
+    needs the unnamed rev-28 spans; its Mcsi parameters read rh_user7 and dfov (2026-12-08)."""
+    from mrsi_pipeline.imaging.pfile import _read_header
+    from mrsi_pipeline.synthetic.header import ORCHESTRA_FIELDS, OUTSIDE_READER_FIELDS
+
+    assert set(ORCHESTRA_FIELDS) <= set(OUTSIDE_READER_FIELDS)
+    tpl = _fake_pfile(tmp_path / "P00001.7")
+    out = write_rebuilt_copy(tpl, tmp_path / "out" / "P00001.7")
+    b = _read_header(out)
+    assert (b.rhr_rh_npasses, b.rhr_rh_nslices, b.rhr_rh_da_xres) == (1, 1, 8)
+    assert (b.rhr_rh_user7, b.rhi_dfov) == (37.0, 160.0)
+    t, o = tpl.read_bytes(), out.read_bytes()
+    for lo, hi in ((134, 138), (1396, 1400), (36912, 36924)):
+        assert o[lo:hi] == t[lo:hi] and any(t[lo:hi])
+    assert o[136 + 4000] == 0                        # other unnamed bytes still dropped
+
+
+def test_unknown_revision_has_no_unnamed_spans(tmp_path):
+    from mrsi_pipeline.synthetic.header import unnamed_spans
+
+    class H:
+        rhr_rh_rdbm_rev = 31.0
+    with pytest.raises(ValueError, match="UNNAMED_SPANS"):
+        unnamed_spans(H())
 
 
 def test_phi_scan_finds_and_clears(tmp_path):
