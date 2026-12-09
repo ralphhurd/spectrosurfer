@@ -5,7 +5,7 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
-## Unreleased
+## 0.11.4 — 2026-12-09
 
 **Changes fit results: GSSG is omitted from the LCModel basis by default** (RH,
 2026-12-09). Outputs fitted before and after should not be pooled for GSH; other
