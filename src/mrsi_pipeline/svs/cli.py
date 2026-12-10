@@ -237,6 +237,10 @@ def build_parser() -> argparse.ArgumentParser:
     f = p.add_argument_group("fitting and anatomy")
     f.add_argument("--basis", type=Path, help="LCModel basis; defaults to $MRSI_BASIS.")
     f.add_argument("--lcmodel", type=Path, help="LCModel binary.")
+    f.add_argument("--ratio-priors", dest="ratio_priors",
+                   action=argparse.BooleanOptionalAction, default=True,
+                   help="LCModel's built-in soft constraints (ratio priors). On by "
+                        "default; --no-ratio-priors writes NRATIO=0.")
     f.add_argument("--labels", type=Path,
                    help="Labelled volume for the tissue composition. Defaults to "
                         "the one mrsi-segment cached under --out-dir.")
@@ -750,7 +754,8 @@ def run(args: argparse.Namespace) -> int:
         template = LCModelControl(
             basis=args.basis or _default_basis(), raw=Path("/dev/null"),
             title=scan_id, hzpppm=first.hzppm, eccdon=args.no_ecc,
-            deltat=1.0 / first.spectral_width, nunfil=first.points)
+            deltat=1.0 / first.spectral_width, nunfil=first.points,
+            ratio_priors=getattr(args, "ratio_priors", True))
         fits = fit_regions(combos, template, out_dir / f"{scan_id}_svs",
                            scan_id=scan_id, binary=args.lcmodel,
                            note="single voxel")

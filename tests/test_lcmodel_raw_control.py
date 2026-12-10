@@ -223,3 +223,15 @@ def test_basis_falls_back_but_honours_the_environment(tmp_path, monkeypatch):
 
     monkeypatch.setenv(BASIS_ENV_VAR, "~/basis-sets/sequence.basis")
     assert _default_basis().is_absolute()  # ~ expanded, not passed to LCModel raw
+
+
+def test_ratio_priors_on_by_default_and_off_writes_nratio_zero(tmp_path):
+    """LCModel's built-in soft constraints: NRATIO left unset (priors on) unless
+    ratio_priors=False, which writes NRATIO=0 before DKNTMN."""
+    kw = dict(basis=tmp_path / "b", raw=tmp_path / "a", title="t")
+    assert "NRATIO" not in LCModelControl(**kw).render()
+    text = LCModelControl(**kw, ratio_priors=False).render()
+    assert " NRATIO=0\n" in text
+    assert text.index("NRATIO=0") < text.index("DKNTMN=")
+    with pytest.raises(ValueError):
+        LCModelControl(**kw, ratio_priors=False, chrato=(1, "GSH/Gln+GSH = .286 +- .126"))

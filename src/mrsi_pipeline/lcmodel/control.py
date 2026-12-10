@@ -204,6 +204,13 @@ class LCModelControl:
     #: :func:`~.basis_names.basis_omits`). Pass ``omit=()`` to fit every basis component.
     omit: tuple[str, ...] | None = None
 
+    #: LCModel's built-in soft constraints: its default ratio priors (GSH/(Gln+GSH),
+    #: NAAG/NAA, ... each a Gaussian prior on a concentration ratio; NRATIO left unset).
+    #: ``False`` writes ``NRATIO=0``, every prior off. On by default (0.11.4): off, the
+    #: 50-draw sims gain no SD and GSH RMSE worsens; on, GSH follows Gln by +0.007-0.020
+    #: per Gln x0.5 -> x1.5 (scripts/benchmark/noisy_truth_sweep.py, 2026-12-09).
+    ratio_priors: bool = True
+
     nsimul: int | None = None
     chsimu: tuple[int, str] | None = None
     chrato: tuple[int, str] | None = None
@@ -243,6 +250,8 @@ class LCModelControl:
                     self.combinations = n.combinations
                 if self.shift_damping == DEFAULT_SHIFT_DAMPING:
                     self.shift_damping = tuple(ShiftDamping(m) for m in n.damped)
+        if not self.ratio_priors and self.chrato is not None:
+            raise ValueError("chrato sets a ratio prior; it cannot be combined with ratio_priors=False")
         self.raw = Path(self.raw).expanduser()
         if self.filh2o is not None:
             self.filh2o = Path(self.filh2o).expanduser()
@@ -290,6 +299,8 @@ class LCModelControl:
             idx, text = self.chrato
             out.append(f" CHRATO({idx}) = '{text}' \n")
 
+        if not self.ratio_priors:
+            out.append(" NRATIO=0\n")
         out.append(f" DKNTMN={self.dkntmn:9.2f}\n")
         out.append(f" NSDSH={len(self.shift_damping):6d}\n")
         for i, sd in enumerate(self.shift_damping, start=1):

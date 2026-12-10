@@ -535,6 +535,20 @@ class ReconTab(QWidget):
             "one LCModel fit per region.")
         form.addRow(self.gaba_nomm_check)
 
+        self.ratio_priors_check = QCheckBox("LCModel soft constraints (ratio priors)")
+        self.ratio_priors_check.setChecked(True)
+        self.ratio_priors_check.setToolTip(
+            "LCModel's built-in ratio priors: soft Gaussian constraints on "
+            "concentration ratios such as GSH/(Gln+GSH) (0.286 +/- 0.126) and "
+            "NAAG/NAA. ON by default. Untick to fit without them (passes "
+            "--no-ratio-priors, NRATIO=0) -- applies to the grid, regional and "
+            "single-voxel fits.\n\n"
+            "With them on, GSH partly follows Gln (+0.007 to +0.020 GSH/tCr when "
+            "Gln goes x0.5 -> x1.5 in the 50-draw sims); off, GSH no longer "
+            "follows Gln, but the sims show no precision gain and a worse GSH "
+            "RMSE. Untick Reuse when changing it, or the old fits are kept.")
+        form.addRow(self.ratio_priors_check)
+
         self.fermi_check.toggled.connect(self._sync_enabled)
         self.spatial_combo.currentIndexChanged.connect(self._sync_enabled)
         self.ecc_zf_check.toggled.connect(self._sync_enabled)
@@ -962,6 +976,7 @@ class ReconTab(QWidget):
             "ecc_lipid_ratio": self.ecc_lipid_ratio.value(),
             "remove_water": self.remove_water_check.isChecked(),
             "gaba_nomm": self.gaba_nomm_check.isChecked(),
+            "ratio_priors": self.ratio_priors_check.isChecked(),
             "workers": self.workers_spin.value(),
             "reuse": self.reuse_check.isChecked(),
         }
@@ -976,6 +991,7 @@ class ReconTab(QWidget):
             "ecc_lipid": self.ecc_lipid_check,
             "remove_water": self.remove_water_check,
             "gaba_nomm": self.gaba_nomm_check,
+            "ratio_priors": self.ratio_priors_check,
         }
         for key, widget in mapping.items():
             if key in values:
@@ -1072,6 +1088,7 @@ class ReconTab(QWidget):
                     else "--no-remove-water")
         # Explicit both ways, like HSVD: the run never depends on the CLI default.
         argv += ["--gaba-fit", "nomm" if settings.get("gaba_nomm", False) else "default"]
+        argv.append("--ratio-priors" if settings.get("ratio_priors", True) else "--no-ratio-priors")
         argv += ["--ecc-extrapolation", settings["ecc_extrapolation"],
                  "--ecc-reference", settings.get("ecc_reference", "brick"),
                  "--ecc-poly-order", str(settings.get("ecc_poly_order", 4)),
@@ -1132,6 +1149,8 @@ class ReconTab(QWidget):
         # HSVD water removal box is shared with the grid path (unchecked by default).
         if self.remove_water_check.isChecked():
             argv.append("--remove-water")
+        # Shared with the grid path, explicit both ways.
+        argv.append("--ratio-priors" if self.ratio_priors_check.isChecked() else "--no-ratio-priors")
         argv += self._quality_gate_argv(self.gates())
         return argv
 
