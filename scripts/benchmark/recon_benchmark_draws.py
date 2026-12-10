@@ -154,7 +154,10 @@ def main() -> int:
     ap.add_argument("--draws", type=int, default=50)
     ap.add_argument("--jobs", type=int, default=3, help="arms fitted at once per draw")
     ap.add_argument("--summary-only", action="store_true")
+    ap.add_argument("--skip-arms", nargs="*", default=[], metavar="ARM",
+                    help="leave these arms out of this run (e.g. orchestra_* while cnivoxel is unreachable)")
     a = ap.parse_args()
+    arms = [arm for arm in rb.ARMS if arm not in a.skip_arms]
     if a.summary_only:
         print(summarise().round(4).to_string(index=False))
         return 0
@@ -173,7 +176,7 @@ def main() -> int:
         (OUT / arm / "_spant").mkdir(parents=True, exist_ok=True)
         seed_root(arm, OUT / arm, scans)
     for d, scan in enumerate(scans, 1):
-        if all((OUT / arm / f"{scan}_regional_results_all.csv").exists() for arm in rb.ARMS):
+        if all((OUT / arm / f"{scan}_regional_results_all.csv").exists() for arm in arms):
             continue
         pf = write_draw(k0, sigma, SEED0 + d, chol, tpl, kw, desc,
                         OUT / "_pfiles" / scan / f"P{SERIES:05d}.7")
@@ -184,7 +187,7 @@ def main() -> int:
                 rb.fit_pfile(arm, pf, scan, root, OUT / f"{arm}.log")
             prune(root, scan)
         with ThreadPoolExecutor(a.jobs) as pool:
-            list(pool.map(one, rb.ARMS))
+            list(pool.map(one, arms))
         shutil.rmtree(pf.parent)
         for f in (OUT / "_orchestra").glob(f"orchestra_{scan}.*"):   # shared by both arms
             f.unlink()
