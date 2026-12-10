@@ -87,6 +87,16 @@ GE_ARMS = [
     ("orchestra_default", "GE Orchestra recon, 16×16 (our coil combine)", "#16865a", "Orchestra 16×16"),
     ("orchestra_filter", "  + Orchestra's spectral filter (product path)", "#86d1a6", "Orchestra + filter"),
 ]
+#: --ecc64: ECC at 64 beside the default, with per-coil ECC on as the matched control (RH
+#: 2026-12-10). The table adds calibration (reported / empirical SD) per metabolite.
+ECC64_ARMS = [
+    ("ss_matched", "SpectroSurfer 16×16, no filter or ECC", "#8cc0f0", "SS 16×16"),
+    ("ss_default", "SpectroSurfer default (Fermi + ZF32 + smooth ZF-ECC, per-coil ECC off)", "#2a78d6",
+     "default"),
+    ("ss_default_pcon", "  default + per-coil ECC", "#1b4f8f", "default + per-coil"),
+    ("ss_ecc64", "ECC at 64, brick, per-coil ECC", "#e07b10", "ECC64 brick"),
+    ("ss_ecc64s", "ECC at 64, smooth, per-coil ECC", "#f2b870", "ECC64 smooth"),
+]
 REGIONS = [("acc", "ACC"), ("wm75", "White matter\n(wm75)"), ("rmidfront", "R middle\nfrontal"),
            ("supfront", "Superior\nfrontal")]
 METS = [("Glu+Gln", "Glx"), ("GSH", "GSH"), ("GABA", "GABA")]
@@ -100,12 +110,14 @@ def main() -> int:
     ap.add_argument("--recon-story", action="store_true")
     ap.add_argument("--lcmodel", action="store_true", help="full-spant figure, LCModel fits only")
     ap.add_argument("--ge-tools", action="store_true", help="GE Orchestra vs SpectroSurfer vs spant recon")
+    ap.add_argument("--ecc64", action="store_true", help="ECC at 64 vs the default (+ calibration)")
     args = ap.parse_args()
-    ge = args.ge_tools
+    ge, e64 = args.ge_tools, args.ecc64
     story, lcm = args.recon_story, args.lcmodel
     full = args.full_spant or story or lcm
     s = pd.read_csv(OUT / "draws_summary.csv")
-    stem, arm_set = ("recon_tools_table1", GE_ARMS) if ge else ("recon_table1", ARMS)
+    stem, arm_set = (("recon_tools_table1", GE_ARMS) if ge else ("recon_ecc64_table1", ECC64_ARMS) if e64
+                     else ("recon_table1", ARMS))
     if full:
         f = pd.read_csv(OUT / "full_spant" / "full_spant_summary.csv")
         s = pd.concat([s[s.arm == "ss_default"], f[f.arm != "spant_default"], f[f.arm == "spant_default"]])
@@ -163,13 +175,17 @@ def main() -> int:
            plt.Line2D([], [], color="white", lw=1.6))]
     labels += ["truth (that box's own target)" if full else "truth", "mean over the draws (white tick)"]
     fig.legend(h, labels,
-               ncol=2 if story else 3 if (full or ge) else 4, loc="upper center",
+               ncol=2 if story else 3 if (full or ge or e64) else 4, loc="upper center",
                bbox_to_anchor=(0.5, 1.0), frameon=False, fontsize=8, labelcolor=INK)
     if ge:
         note = ("\nOrchestra = GE Orchestra MATLAB SDK 3.0.3 Spectro.Mcsi (baseline correction, orient, spatial FFT, no "
                 "spatial filter) per channel, then our coil combination: GE's own needs a calibration scan the protocol does "
                 "not acquire.\n+ spectral filter = Orchestra's apodization (≈ 4 Hz) applied to the FIDs, as its product "
                 "path does before the fit. spant recon = read_mrs + comb_coils; Hamming + zero-fill = apodise_xy + zf_xy.")
+    elif e64:
+        note = ("\nECC at 64 = zero-fill 16 -> 64, ECC on every fine sub-voxel (its full water phase), Gaussian SRF onto the "
+                "32 grid with the Fermi 75/40 PSF, then ECC on the output (recon/overdiscrete.py, --spatial kirchner "
+                "--b0-source ecc).\nper-coil = per-coil ECC inside the coil combination (off by default since 2026-10-18).")
     elif lcm:
         note = ("\nspant recon = read_mrs + comb_coils, 16×16; Hamming + zero-fill = apodise_xy + zf_xy to 32×32. Every arm "
                 "fitted by the same LCModel basis/control. Per voxel then averaged: each voxel fitted, ratios averaged with "
@@ -187,7 +203,7 @@ def main() -> int:
              + "Box: mean ± SD over the draws; white tick: mean; black bar: truth; stalk: bias (mean − truth)."
              + note,
              fontsize=7, color=MUTED)
-    fig.subplots_adjust(left=0.055, right=0.995, top=0.80, bottom=0.24 if (full or ge) else 0.17, wspace=0.28)
+    fig.subplots_adjust(left=0.055, right=0.995, top=0.80, bottom=0.24 if (full or ge or e64) else 0.17, wspace=0.28)
     for ext in ("png", "pdf"):
         fig.savefig(OUT / f"{stem}.{ext}", dpi=200)
 
@@ -201,6 +217,8 @@ def main() -> int:
             for m, name in METS:
                 row[f"{name} bias"] = d.loc[m].bias_ratio
                 row[f"{name} SD"] = d.loc[m].empirical_sd
+                if e64:
+                    row[f"{name} cal"] = d.loc[m].calibration
             rows.append(row)
     t = pd.DataFrame(rows)
     t.to_csv(OUT / f"{stem}.csv", index=False)
@@ -208,7 +226,8 @@ def main() -> int:
     fmt["S/N"] = fmt["S/N"].map("{:.0f}".format)
     fmt["FWHM (ppm)"] = fmt["FWHM (ppm)"].map("{:.3f}".format)
     for c in fmt.columns[4:]:
-        fmt[c] = fmt[c].map(("{:+.2f}" if c.endswith("bias") else "{:.3f}").format)
+        fmt[c] = fmt[c].map(("{:+.2f}" if c.endswith("bias") else "{:.2f}" if c.endswith("cal")
+                             else "{:.3f}").format)
     md = ["| " + " | ".join(fmt.columns) + " |", "|" + "---|" * len(fmt.columns)]
     md += ["| " + " | ".join(map(str, r)) + " |" for r in fmt.itertuples(index=False)]
     (OUT / f"{stem}.md").write_text("\n".join(md) + "\n")

@@ -69,6 +69,14 @@ ARMS = {
     # ablation ladder (2026-12-06): zero-fill alone, then + Fermi, then + post-ZF ECC = default
     "ss_zf32": ("ss", 32, ["--no-fermi", "--no-ecc-zf"]),
     "ss_fermi_zf32": ("ss", 32, ["--no-ecc-zf"]),
+    # ECC at 64 (2026-12-10, RH): zero-fill to 64, ECC on every fine sub-voxel, Gaussian SRF
+    # onto the 32 grid (recon/overdiscrete.py). It needs per-coil ECC (docs/overdiscrete.md),
+    # which the default has had off since 10-18, so the default with it on is the control.
+    "ss_default_pcon": ("ss", 32, ["--ecc-per-coil"]),
+    "ss_ecc64": ("ss", 32, ["--spatial", "kirchner", "--b0-source", "ecc", "--od-ecc-reference", "brick",
+                            "--ecc-per-coil"]),
+    "ss_ecc64s": ("ss", 32, ["--spatial", "kirchner", "--b0-source", "ecc", "--od-ecc-reference", "smooth",
+                             "--ecc-per-coil"]),
     "spant_default": ("spant", 16, "default"),
     "spant_gls": ("spant", 16, "gls"),
     "spant_zf": ("spant", 32, "zf"),
