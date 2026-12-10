@@ -19,7 +19,7 @@ summaries.
 #: 0.11.0 (2026-12-04): collects every "Unreleased" change since 0.10.0 (recon
 #: defaults moved again: joint HSVD off 10-13, per-coil ECC off 10-18), so outputs
 #: made from here on are told apart from 0.10.0 ones; cut for the cnivoxel /opt install.
-__version__ = "0.11.4"
+__version__ = "0.11.5"
 
 #: Display name. The package, repository and console scripts keep their
 #: ``mrsi-*`` names; this is what windows, the web app and the manual show.

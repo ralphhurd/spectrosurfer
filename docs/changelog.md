@@ -5,6 +5,22 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## 0.11.5 — 2026-12-10
+
+**No change to default results.** LCModel's built-in ratio priors (soft constraints)
+can now be switched off.
+
+- `mrsi-recon` and `mrsi-svs` take `--ratio-priors` / `--no-ratio-priors` (default on).
+  Off writes `NRATIO=0` into every sub-voxel, regional and single-voxel control
+  (`LCModelControl.ratio_priors`).
+- Recon & fit page: an "LCModel soft constraints (ratio priors)" box, ticked by default,
+  passing the flag explicitly either way to the grid and single-voxel runs. Untick Reuse
+  when changing it.
+- Recorded in the recon manifest (`lcmodel.ratio_priors`) and the MRSinMRS fitting-model
+  text ("LCModel ratio priors off (NRATIO=0)").
+- Benchmark: `recon_benchmark_draws.py --skip-arms`; Figures 2-3 draw-aligned scoring
+  (`fit_decomposition_noisy.py --align draws`, `paper_tables.py`).
+
 ## 0.11.4 — 2026-12-09
 
 **Changes fit results: GSSG is omitted from the LCModel basis by default** (RH,
