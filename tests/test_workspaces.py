@@ -135,7 +135,7 @@ def test_promote_replaces_common_files_owned_by_someone_else(tmp_path, monkeypat
 
 
 def test_a_common_study_has_one_writer_at_a_time(tmp_path):
-    """Two people fitting the same common study would mix its files (CNI admin's
+    """Two people fitting the same common study would mix its files (CNI admin
     review, 2026-12-03): the second is told who holds it, and it frees on close."""
     held = ws.lock_study(tmp_path, "demo", "Fit demo: 8_1")
     assert stat.S_IMODE((tmp_path / ".locks" / "demo.lock").stat().st_mode) & 0o060

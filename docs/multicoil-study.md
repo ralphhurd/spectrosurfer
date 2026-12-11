@@ -211,7 +211,7 @@ the same to within ±0.03 Hz.
      motion), which this model doesn't include.
 
    The decisive data are a default–default repeat and counterbalanced order,
-   with a field map before each run (`reports/Paper 1 scanner to-do.md`).
+   with a field map before each run (scanner to-do list, kept outside the repo).
 
 ### Default lock-down: overall absolute bias (2026-10-10)
 

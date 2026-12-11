@@ -1175,7 +1175,7 @@ para(doc, "Fitting needs LCModel and the TE30 sLASER basis (`$LCMODEL_BINARY`, "
      "server omit `--extra gui`. The `report` extra (python-docx) writes the MRSinMRS "
      "checklist. `docs/server_install.md` covers servers step by step. On cnivoxel nothing "
      "needs installing: SpectroSurfer is installed in `/opt/spectrosurfer`, and new versions "
-     "are deployed there (`docs/deploy_web_server.md` §9).")
+     "are deployed there.")
 h2(doc, "A7. Running the browser on a server")
 code(doc, """
 uv run --extra web --extra imaging mrsi-web \\
@@ -1189,7 +1189,7 @@ bullets(doc, [
     "`--host` — loopback by default; reach it through an SSH tunnel. Never bind a public "
     "interface.",
     "`--socket PATH` — a private unix socket instead of a port, for a server shared by "
-    "several logins (`docs/multiuser_server.md`).",
+    "several logins.",
     "`--private-root DIR` — adds the Scratch and Private workspaces (section 11.9), with "
     "your own data and outputs under `DIR`. cnivoxel runs every user's app with "
     "`--socket ~/.spectrosurfer/web.sock --private-root ~/mrs`, as a system service.",

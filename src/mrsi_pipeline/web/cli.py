@@ -7,7 +7,7 @@ Binds to loopback by default. On the server, pass ``--host`` to bind the VPN
 interface (never a public one); the server's own VPN + login gate access. On a
 server SHARED by several logins, use ``--socket`` instead: the app has no login of
 its own, so any local user could reach another's ``127.0.0.1`` port, while a socket
-file in a private (0700) folder only its owner can open (docs/multiuser_server.md).
+file in a private (0700) folder only its owner can open.
 Locally, ``--open`` opens the default browser once the server is up, and the data
 root falls back to ``~/Desktop/MRS_data`` when that folder exists.
 """

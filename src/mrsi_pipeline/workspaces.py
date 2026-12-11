@@ -148,7 +148,7 @@ def lock_study(out_root: Path, base: str, what: str = ""):
     """Take ``<out_root>/.locks/<base>.lock`` for one job, or raise :class:`StudyBusy`.
 
     Each person's app runs one job at a time, but nothing stopped two people fitting
-    the same common study together, both writing its ``<base>_*`` files (CNI admin's
+    the same common study together, both writing its ``<base>_*`` files (CNI admin
     review, 2026-12-03). Returns the open lock file: the lock is held until it is
     closed, or the process dies. Whoever holds it is written inside, so the second
     person is told who is fitting and since when.
@@ -263,7 +263,7 @@ def _replace_file(src: Path, dst: Path) -> None:
 
     On a shared tree the common file being replaced is often someone else's. Copying
     over it (``shutil.copy2``) writes the contents and then fails setting the times,
-    which only the owner may do, so a promotion stopped half done (CNI admin's review,
+    which only the owner may do, so a promotion stopped half done (the CNI admins' review,
     2026-12-03). A temporary file beside the target, renamed over it, needs only
     write access to the folder; it is the promoter's own, so the source's times can
     be kept, and it picks up the folder's default ACL.

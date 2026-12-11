@@ -7,7 +7,7 @@ run; every analysis compares the two with ECC on and off.
 
 **troy is not cleared for figures.** Use these numbers for the method; figures
 need the planned acquisitions in permitted volunteers. Background and results:
-`reports/CSF nulling water suppression prior art.md`, and the 2026-09-23
+the prior-art notes (kept outside the repo), and the 2026-09-23
 session note on the ECC reference.
 
 ## Sessions (`_common.SESSIONS`)

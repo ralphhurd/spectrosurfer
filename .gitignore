@@ -83,3 +83,8 @@ htmlcov/
 # local tooling: Claude Code worktrees + launch config; Word lock files
 .claude/
 ~$*
+
+# Planning notes, paper drafts and server-ops docs live outside the repo
+# (~/Desktop/spectrosurfer-private); keep them out of git.
+reports/
+research_notes/
