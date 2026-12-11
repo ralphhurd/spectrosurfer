@@ -80,7 +80,7 @@ def read_control(path) -> dict:
         key, idx, val = m.group(1).upper(), m.group(2), m.group(3).strip().strip("'")
         if key in ("CHCOMB", "CHSIMU") and idx:
             out[key].append(val)
-        elif key in ("PPMST", "PPMEND", "DKNTMN", "SDDEGZ", "SDDEGP", "NSIMUL", "DELTAT", "NUNFIL", "NRATIO",
+        elif key in ("PPMST", "PPMEND", "DKNTMN", "SDDEGZ", "SDDEGP", "NSIMUL", "DELTAT", "NUNFIL", "NRATIO", "NNORAT",
                      "HZPPPM", "WCONC", "ATTH2O", "ATTMET"):
             try:
                 out[key] = float(val)
@@ -138,7 +138,9 @@ def _fit_model_text(ctl: dict, site: dict) -> str:
             f"({site.get('basis_set') or 'basis description not recorded'}); fit range {rng[0]:g}–{rng[1]:g} ppm; "
             f"spline baseline DKNTMN {ctl.get('DKNTMN', DEFAULT_CONTROL['DKNTMN']):g} ppm; MM/lipids: {mm}"
             + (f"; sums {sums}" if sums else "")
-            + ("; LCModel ratio priors off (NRATIO=0)" if ctl.get("NRATIO") == 0 else ""))
+            + ("; LCModel ratio priors off (NRATIO=0)" if ctl.get("NRATIO") == 0
+               else "; LCModel metabolite ratio priors off (NORATO), Lip/MM and -CrCH2 priors kept"
+               if ctl.get("NNORAT") else ""))
 
 
 # ---- site profile ---------------------------------------------------------------

@@ -535,18 +535,19 @@ class ReconTab(QWidget):
             "one LCModel fit per region.")
         form.addRow(self.gaba_nomm_check)
 
-        self.ratio_priors_check = QCheckBox("LCModel soft constraints (ratio priors)")
+        self.ratio_priors_check = QCheckBox("LCModel metabolite soft constraints (ratio priors)")
         self.ratio_priors_check.setChecked(True)
         self.ratio_priors_check.setToolTip(
-            "LCModel's built-in ratio priors: soft Gaussian constraints on "
-            "concentration ratios such as GSH/(Gln+GSH) (0.286 +/- 0.126) and "
-            "NAAG/NAA. ON by default. Untick to fit without them (passes "
-            "--no-ratio-priors, NRATIO=0) -- applies to the grid, regional and "
-            "single-voxel fits.\n\n"
+            "LCModel's built-in metabolite ratio priors: soft Gaussian constraints "
+            "on Asp, GABA, Glc, Scyllo, Tau (each /Big3) and "
+            "GSH/(Gln+GSH) (0.286 +/- 0.126). ON by default. Untick to fit without "
+            "them (passes --no-ratio-priors) -- applies to the grid, regional and "
+            "single-voxel fits. The Lip/MM and -CrCH2/tCr priors always stay on.\n\n"
             "With them on, GSH partly follows Gln (+0.007 to +0.020 GSH/tCr when "
-            "Gln goes x0.5 -> x1.5 in the 50-draw sims); off, GSH no longer "
-            "follows Gln, but the sims show no precision gain and a worse GSH "
-            "RMSE. Untick Reuse when changing it, or the old fits are kept.")
+            "Gln goes x0.5 -> x1.5 in the 50-draw sims). With every prior off, GSH "
+            "no longer followed Gln, with no precision gain and a worse GSH RMSE "
+            "(metabolite-only off not yet simulated). Untick Reuse when changing "
+            "it, or the old fits are kept.")
         form.addRow(self.ratio_priors_check)
 
         self.fermi_check.toggled.connect(self._sync_enabled)

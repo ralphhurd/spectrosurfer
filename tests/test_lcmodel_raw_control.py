@@ -225,13 +225,21 @@ def test_basis_falls_back_but_honours_the_environment(tmp_path, monkeypatch):
     assert _default_basis().is_absolute()  # ~ expanded, not passed to LCModel raw
 
 
-def test_ratio_priors_on_by_default_and_off_writes_nratio_zero(tmp_path):
-    """LCModel's built-in soft constraints: NRATIO left unset (priors on) unless
-    ratio_priors=False, which writes NRATIO=0 before DKNTMN."""
+def test_ratio_priors_off_drops_only_the_metabolite_priors(tmp_path):
+    """Priors on: nothing written. Off: NNORAT/NORATO names the metabolite priors
+    (GSH, GABA, ...) and NRATIO is never written, so the Lip/MM priors stay on."""
+    from mrsi_pipeline.lcmodel.control import MM30_CHRATO, METABOLITE_PRIORS
     kw = dict(basis=tmp_path / "b", raw=tmp_path / "a", title="t")
-    assert "NRATIO" not in LCModelControl(**kw).render()
+    on = LCModelControl(**kw).render()
+    assert "NRATIO" not in on and "NORATO" not in on
     text = LCModelControl(**kw, ratio_priors=False).render()
-    assert " NRATIO=0\n" in text
-    assert text.index("NRATIO=0") < text.index("DKNTMN=")
+    assert "NRATIO" not in text
+    assert f" NNORAT={len(METABOLITE_PRIORS)}\n" in text
+    assert " NORATO(6)='GSH'\n" in text and " NORATO(2)='GABA'\n" in text
+    assert "-CrCH2" not in METABOLITE_PRIORS          # the Cr CH2 prior always stays on
+    assert not any(n.startswith(("Lip", "MM")) for n in METABOLITE_PRIORS)
+    assert text.index("NNORAT=") < text.index("DKNTMN=")
     with pytest.raises(ValueError):
         LCModelControl(**kw, ratio_priors=False, chrato=(1, "GSH/Gln+GSH = .286 +- .126"))
+    # an MM prior is still allowed alongside
+    assert "MM30/MM09" in LCModelControl(**kw, ratio_priors=False, chrato=MM30_CHRATO).render()

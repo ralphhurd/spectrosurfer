@@ -5,6 +5,19 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased
+
+**No change to default results.** `--no-ratio-priors` (and the Recon & fit page box, now
+"LCModel metabolite soft constraints") drops only LCModel's *metabolite* ratio priors —
+Asp, GABA, Glc, Scyllo, Tau (each /Big3), GSH/(Gln+GSH), NAAG/NAA — via
+`NNORAT`/`NORATO` (`lcmodel/control.py:METABOLITE_PRIORS`). The six Lip/MM priors and
+-CrCH2/totCr always stay on (a CH2 lost to the water stopband is the stopband basis's
+job, not a freed prior). In 0.11.5 it wrote `NRATIO=0`, which also freed the Lip/MM terms.
+LCModel's manual lists older defaults (12 priors, no GSH); the 6.3-1N/1R code has 13,
+the last GSH/(Gln+GSH) = 0.286 ± 0.126. Checked in LCModel's printout: switched off,
+only the six Lip/MM priors (and -CrCH2/totCr) are used. Fits made with 0.11.5's `--no-ratio-priors` are
+all-priors-off; refit them without `--reuse`.
+
 ## 0.11.5 — 2026-12-10
 
 **No change to default results.** LCModel's built-in ratio priors (soft constraints)

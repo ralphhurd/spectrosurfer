@@ -239,8 +239,9 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--lcmodel", type=Path, help="LCModel binary.")
     f.add_argument("--ratio-priors", dest="ratio_priors",
                    action=argparse.BooleanOptionalAction, default=True,
-                   help="LCModel's built-in soft constraints (ratio priors). On by "
-                        "default; --no-ratio-priors writes NRATIO=0.")
+                   help="LCModel's built-in metabolite soft constraints (ratio priors). "
+                        "On by default; --no-ratio-priors drops only the metabolite "
+                        "priors (NORATO); the Lip/MM and -CrCH2 priors always stay on.")
     f.add_argument("--labels", type=Path,
                    help="Labelled volume for the tissue composition. Defaults to "
                         "the one mrsi-segment cached under --out-dir.")
