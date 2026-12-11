@@ -5,7 +5,7 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
-## Unreleased
+## 0.11.6 — 2026-12-10
 
 **No change to default results.** `--no-ratio-priors` (and the Recon & fit page box, now
 "LCModel metabolite soft constraints") drops only LCModel's *metabolite* ratio priors —
