@@ -5,7 +5,7 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
-## Unreleased
+## 0.11.7 — 2026-12-11
 
 **CHANGES DEFAULT RESULTS.** LCModel's metabolite ratio priors (Asp, GABA, Glc, Scyllo, Tau
 over Big3; GSH/(Gln+GSH) = 0.286 ± 0.126; NAAG/NAA) are now **off by default**
