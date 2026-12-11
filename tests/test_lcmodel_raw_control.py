@@ -115,6 +115,8 @@ def _reference_control() -> LCModelControl:
         combinations=(),
         # The legacy control fitted GSSG; it has been omitted by default since 2026-12-09.
         omit=(),
+        # ...and kept LCModel's metabolite ratio priors (off by default since 0.11.7).
+        ratio_priors=True,
     )
 
 
@@ -230,9 +232,9 @@ def test_ratio_priors_off_drops_only_the_metabolite_priors(tmp_path):
     (GSH, GABA, ...) and NRATIO is never written, so the Lip/MM priors stay on."""
     from mrsi_pipeline.lcmodel.control import MM30_CHRATO, METABOLITE_PRIORS
     kw = dict(basis=tmp_path / "b", raw=tmp_path / "a", title="t")
-    on = LCModelControl(**kw).render()
+    on = LCModelControl(**kw, ratio_priors=True).render()
     assert "NRATIO" not in on and "NORATO" not in on
-    text = LCModelControl(**kw, ratio_priors=False).render()
+    text = LCModelControl(**kw).render()               # off by default since 0.11.7
     assert "NRATIO" not in text
     assert f" NNORAT={len(METABOLITE_PRIORS)}\n" in text
     assert " NORATO(6)='GSH'\n" in text and " NORATO(2)='GABA'\n" in text

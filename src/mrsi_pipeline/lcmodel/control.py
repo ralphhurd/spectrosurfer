@@ -219,11 +219,11 @@ class LCModelControl:
     #: each a Gaussian prior on a concentration ratio). ``False`` writes
     #: ``NNORAT``/``NORATO`` = :data:`METABOLITE_PRIORS`, dropping only those; the
     #: Lip/MM priors are never turned off (2026-12-10; 0.11.5 wrote NRATIO=0, which
-    #: also freed the Lip/MM terms and moved the baseline below 1.8 ppm). On by
-    #: default (0.11.4): with every prior off the 50-draw sims gained no SD and GSH
-    #: RMSE worsened; on, GSH follows Gln by +0.007-0.020 per Gln x0.5 -> x1.5
-    #: (scripts/benchmark/noisy_truth_sweep.py, 2026-12-09).
-    ratio_priors: bool = True
+    #: also freed the Lip/MM terms and moved the baseline below 1.8 ppm). OFF by
+    #: default since 0.11.7 (RH 2026-12-11): on, GSH follows Gln by +0.007-0.020 per
+    #: Gln x0.5 -> x1.5; metabolite-only off removes that, and V3-V8 test-retest SD
+    #: is unchanged except Gln 1.15x / Glx 1.08x (scripts/benchmark/priors_metab_off.py).
+    ratio_priors: bool = False
 
     nsimul: int | None = None
     chsimu: tuple[int, str] | None = None

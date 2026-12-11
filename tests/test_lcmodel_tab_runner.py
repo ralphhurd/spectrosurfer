@@ -286,6 +286,7 @@ def test_fit_reproduces_the_reference_result(tmp_path):
         # here — this must stay a test of the driver, not of that decision.
         nsimul=MM30_NSIMUL, chsimu=MM30_CHSIMU, chrato=MM30_CHRATO,
         omit=(),          # the reference fitted GSSG (omitted by default since 2026-12-09)
+        ratio_priors=True,  # ...with the metabolite priors on (off by default since 0.11.7)
     )
     got = fit(ctl)
     ref = parse_tab(REF_TAB)

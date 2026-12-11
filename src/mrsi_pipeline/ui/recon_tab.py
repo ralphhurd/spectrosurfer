@@ -536,18 +536,18 @@ class ReconTab(QWidget):
         form.addRow(self.gaba_nomm_check)
 
         self.ratio_priors_check = QCheckBox("LCModel metabolite soft constraints (ratio priors)")
-        self.ratio_priors_check.setChecked(True)
+        self.ratio_priors_check.setChecked(False)
         self.ratio_priors_check.setToolTip(
             "LCModel's built-in metabolite ratio priors: soft Gaussian constraints "
             "on Asp, GABA, Glc, Scyllo, Tau (each /Big3) and "
-            "GSH/(Gln+GSH) (0.286 +/- 0.126). ON by default. Untick to fit without "
-            "them (passes --no-ratio-priors) -- applies to the grid, regional and "
-            "single-voxel fits. The Lip/MM and -CrCH2/tCr priors always stay on.\n\n"
+            "GSH/(Gln+GSH) (0.286 +/- 0.126). OFF by default (since 0.11.7). Tick "
+            "to fit with them (passes --ratio-priors) -- applies to the grid, "
+            "regional and single-voxel fits. The Lip/MM and -CrCH2/tCr priors "
+            "always stay on.\n\n"
             "With them on, GSH partly follows Gln (+0.007 to +0.020 GSH/tCr when "
-            "Gln goes x0.5 -> x1.5 in the 50-draw sims). With every prior off, GSH "
-            "no longer followed Gln, with no precision gain and a worse GSH RMSE "
-            "(metabolite-only off not yet simulated). Untick Reuse when changing "
-            "it, or the old fits are kept.")
+            "Gln goes x0.5 -> x1.5 in the 50-draw sims); off, it does not. V3-V8 "
+            "test-retest SD is the same either way except Gln (x1.15) and Glx "
+            "(x1.08) when off. Untick Reuse when changing it, or the old fits are kept.")
         form.addRow(self.ratio_priors_check)
 
         self.fermi_check.toggled.connect(self._sync_enabled)
@@ -1089,7 +1089,7 @@ class ReconTab(QWidget):
                     else "--no-remove-water")
         # Explicit both ways, like HSVD: the run never depends on the CLI default.
         argv += ["--gaba-fit", "nomm" if settings.get("gaba_nomm", False) else "default"]
-        argv.append("--ratio-priors" if settings.get("ratio_priors", True) else "--no-ratio-priors")
+        argv.append("--ratio-priors" if settings.get("ratio_priors", False) else "--no-ratio-priors")
         argv += ["--ecc-extrapolation", settings["ecc_extrapolation"],
                  "--ecc-reference", settings.get("ecc_reference", "brick"),
                  "--ecc-poly-order", str(settings.get("ecc_poly_order", 4)),

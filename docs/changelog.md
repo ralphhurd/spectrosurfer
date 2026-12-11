@@ -5,6 +5,19 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased
+
+**CHANGES DEFAULT RESULTS.** LCModel's metabolite ratio priors (Asp, GABA, Glc, Scyllo, Tau
+over Big3; GSH/(Gln+GSH) = 0.286 ± 0.126; NAAG/NAA) are now **off by default**
+(`LCModelControl.ratio_priors=False`; `mrsi-recon`/`mrsi-svs` default `--no-ratio-priors`;
+GUI box unticked). The Lip/MM and -CrCH2/totCr priors stay on. Reason (RH 2026-12-11): with
+them on, GSH partly follows Gln (+0.007–0.020 GSH/tCr for Gln ×0.5→×1.5 in noisy sims); off,
+it does not. V3–V8 test-retest within-subject SD is unchanged (GSH 1.02×, GABA 1.02×, tNAA
+1.00×, Glu 1.01×) except Gln 1.15× and Glx 1.08×; GSH reads 0.004–0.014 higher in vivo
+(`scripts/benchmark/priors_metab_off.py`). `--ratio-priors` restores the old fit. Existing
+fits are not poolable with new ones for GSH, GABA or Gln: refit without `--reuse`.
+cpb-mrs builds its controls with this class and inherits the default.
+
 ## 0.11.6 — 2026-12-10
 
 **No change to default results.** `--no-ratio-priors` (and the Recon & fit page box, now

@@ -310,12 +310,13 @@ def build_parser() -> argparse.ArgumentParser:
                           "GABA overestimate by 60-70 %% but worsens Glu/Gln, so "
                           "only GABA is taken from it (lcmodel/gaba_nomm.py).")
     fit.add_argument("--ratio-priors", dest="ratio_priors",
-                     action=argparse.BooleanOptionalAction, default=True,
+                     action=argparse.BooleanOptionalAction, default=False,
                      help="LCModel's built-in metabolite soft constraints (ratio priors "
-                          "on Asp, GABA, Glc, Scyllo, Tau, GSH/(Gln+GSH)). On by "
-                          "default; --no-ratio-priors drops only these (NNORAT/NORATO) in "
-                          "every sub-voxel and regional control -- the Lip/MM and -CrCH2 priors always "
-                          "stay on. Refit without --reuse after changing it.")
+                          "on Asp, GABA, Glc, Scyllo, Tau, GSH/(Gln+GSH)). OFF by default "
+                          "(since 0.11.7): these are dropped (NNORAT/NORATO) in every "
+                          "sub-voxel and regional control; --ratio-priors keeps them. The "
+                          "Lip/MM and -CrCH2 priors always stay on. Refit without --reuse "
+                          "after changing it.")
     fit.add_argument("--no-aggregate", action="store_true",
                      help="Stop after writing the study CSV; skip the ROI join.")
     fit.add_argument("--nifti-mrs", action="store_true",
@@ -672,7 +673,7 @@ def main(argv: list[str] | None = None,
         basis=basis_path, raw=Path("/dev/null"), title=scan_id,
         hzpppm=result.hzppm,
         deltat=1.0 / result.layout.spectral_width, nunfil=result.layout.points,
-        ratio_priors=getattr(args, "ratio_priors", True))
+        ratio_priors=getattr(args, "ratio_priors", False))
     if not template.ratio_priors:
         print("# LCModel metabolite ratio priors OFF (NORATO; Lip/MM priors kept)", file=sys.stderr)
     started = time.time()
@@ -1455,7 +1456,7 @@ def _write_manifest(path: Path, args, pfile: Path, result, noise, csv_path: Path
             # reported for GABA only (lcmodel/gaba_nomm.py).
             "gaba_fit": getattr(args, "gaba_fit", "default"),
             # LCModel's metabolite ratio priors (False = NORATO; Lip/MM kept).
-            "ratio_priors": getattr(args, "ratio_priors", True),
+            "ratio_priors": getattr(args, "ratio_priors", False),
         },
         "acquisition": {
             "coils": result.layout.n_coils,

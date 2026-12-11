@@ -206,7 +206,9 @@ def test_real_fit_of_a_small_grid(tmp_path):
 
     fid, _ = read_raw(BENCH / "bench_base.RAW")
     grid = GridSpec(col_min=13, col_max=14, row_min=13, row_max=13)
-    template = LCModelControl(basis=BASIS, raw=tmp_path / "x", title="t")
+    # The pinned FWHM comes from a fit with the metabolite priors on (off by default
+    # since 0.11.7; off reads 0.048) -- this tests the driver, not that default.
+    template = LCModelControl(basis=BASIS, raw=tmp_path / "x", title="t", ratio_priors=True)
 
     out = fit_study(np.array([fid, fid]), grid, template, tmp_path,
                     scan_id="real", workers=2)

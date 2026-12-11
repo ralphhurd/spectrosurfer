@@ -257,17 +257,17 @@ def test_a_multi_subject_dump_shows_a_subject_picker(qtbot, tmp_path):
 
 
 def test_ratio_priors_box_speaks_both_ways(qtbot):
-    """LCModel soft constraints on by default; both argvs always carry an explicit
-    --ratio-priors / --no-ratio-priors, so a run never depends on the CLI default."""
+    """Metabolite soft constraints off by default (0.11.7); both argvs always carry an
+    explicit --ratio-priors / --no-ratio-priors, so a run never depends on the CLI default."""
     tab = ReconTab()
     qtbot.addWidget(tab)
-    assert tab.settings()["ratio_priors"] is True
-    assert "--ratio-priors" in tab.build_argv() and "--no-ratio-priors" not in tab.build_argv()
-    assert "--ratio-priors" in tab.build_svs_argv()
-
-    tab.ratio_priors_check.setChecked(False)
+    assert tab.settings()["ratio_priors"] is False
     assert "--no-ratio-priors" in tab.build_argv() and "--ratio-priors" not in tab.build_argv()
     assert "--no-ratio-priors" in tab.build_svs_argv()
 
-    tab.apply_settings({"ratio_priors": True})
-    assert tab.ratio_priors_check.isChecked()
+    tab.ratio_priors_check.setChecked(True)
+    assert "--ratio-priors" in tab.build_argv() and "--no-ratio-priors" not in tab.build_argv()
+    assert "--ratio-priors" in tab.build_svs_argv()
+
+    tab.apply_settings({"ratio_priors": False})
+    assert not tab.ratio_priors_check.isChecked()
