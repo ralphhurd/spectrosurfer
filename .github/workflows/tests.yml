@@ -1,8 +1,7 @@
 # Run the test suite on every push to main and every pull request.
 #
-# mrs-core is a path dependency (../mrs-core), so it is checked out beside this
-# repo. It is private: the checkout uses a READ-ONLY deploy key on mrs-core whose
-# private half is this repo's MRS_CORE_DEPLOY_KEY secret (set up 2026-10-01).
+# mrs-core is a path dependency (../mrs-core), so its public repo
+# (ralphhurd/spectrosurfer-core) is checked out beside this one as mrs-core.
 #
 # The runner has no LCModel, FastSurfer, basis set or study data; the tests that need
 # them skip (they check for the files), so CI covers everything else.
@@ -37,9 +36,8 @@ jobs:
 
       - uses: actions/checkout@v7
         with:
-          repository: ralphhurd/mrs-core
+          repository: ralphhurd/spectrosurfer-core
           path: mrs-core
-          ssh-key: ${{ secrets.MRS_CORE_DEPLOY_KEY }}
 
       - name: Qt runtime libraries (offscreen)
         run: |

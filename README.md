@@ -50,11 +50,17 @@ New to Python / setting up a fresh machine? See **[INSTALL.md](INSTALL.md)** for
 step-by-step instructions (no prior Python needed — `uv` installs it for you).
 For a headless Linux server, see **[docs/server_install.md](docs/server_install.md)**.
 
-For an already-set-up dev machine:
+The shared recon/LCModel core is a separate package, installed from a sibling folder
+named `mrs-core`, so clone both side by side:
 
 ```bash
+git clone https://github.com/ralphhurd/spectrosurfer-core.git mrs-core
+git clone https://github.com/ralphhurd/spectrosurfer.git mrsi-lcmodel-pipeline
+cd mrsi-lcmodel-pipeline
 uv sync --extra gui --extra imaging --extra dev
 ```
+
+Fitting also needs LCModel (not bundled) and an LCModel basis set for your sequence.
 
 ## Run
 
