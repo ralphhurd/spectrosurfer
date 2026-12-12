@@ -169,7 +169,7 @@ def basis_omits(path: str | Path) -> tuple[str, ...]:
     water-suppression stopband (its IDBASI says so).
 
     The basis decides which metabolites are fitted (RH, 2026-12-12, 0.12.0). The
-    standard basis ``slaser_30ms_37c_no_mm_pol_Oct_22_std.basis`` has no GSSG; the
+    standard basis ``slaser_30ms_37c_std.basis`` has no GSSG; the
     ``_GSSG`` alternate does, and a fit with it reports GSH, GSSG and ``GSH+GSSG``
     (:func:`extra_combinations`). From 0.11.4 to 0.11.7 GSSG was instead omitted
     (``CHOMIT``) from any basis holding GSH as well: it collected the glutathione that

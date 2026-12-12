@@ -286,7 +286,7 @@ sequence, and it is *not* in this repository — it is a ~10 MB binary file that
 must be copied across with the code:
 
 ```bash
-rsync -av ~/Desktop/local_lcmodel/basis-sets/slaser_30ms_37c_no_mm_pol_Oct_22_{std,GSSG}.basis \
+rsync -av ~/Desktop/local_lcmodel/basis-sets/slaser_30ms_37c_{std,GSSG}.basis \
       user@server:~/basis-sets/
 ```
 
@@ -297,7 +297,7 @@ offered in the GUI's basis picker, and a fit with it reports GSH, GSSG and GSH+G
 Point the tools at it with `$MRSI_BASIS`, or per-run with `--basis`:
 
 ```bash
-export MRSI_BASIS=~/basis-sets/slaser_30ms_37c_no_mm_pol_Oct_22_std.basis
+export MRSI_BASIS=~/basis-sets/slaser_30ms_37c_std.basis
 ```
 
 > ⚠️ The built-in fallback is a **macOS Desktop path** from the development
@@ -640,7 +640,7 @@ name every path explicitly:
 ```bash
 ssh user@server 'sh -s' <<'SH'
 UV=$HOME/.local/bin/uv
-BASIS=$HOME/basis-sets/slaser_30ms_37c_no_mm_pol_Oct_22_std.basis
+BASIS=$HOME/basis-sets/slaser_30ms_37c_std.basis
 cd $HOME/mrsi-lcmodel-pipeline || exit 1
 mkdir -p $HOME/out_sims_reduced
 for d in $HOME/mrsi_data_sims_reduced/*/ ; do
@@ -931,7 +931,7 @@ Use absolute paths and explicit flags for remote one-liners:
 ```bash
 ssh user@server 'cd ~/mrsi-lcmodel-pipeline && ~/.local/bin/uv run mrsi-recon \
     --data-dir ~/mrsi_data/testcsi_test --out-dir ~/out \
-    --basis ~/basis-sets/slaser_30ms_37c_no_mm_pol_Oct_22_std.basis'
+    --basis ~/basis-sets/slaser_30ms_37c_std.basis'
 ```
 
 The startup-file entries are still worth having — they apply when you log in and

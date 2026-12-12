@@ -11,11 +11,11 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 which metabolites are fitted (RH 2026-12-12). Before, `basis_omits()` silently wrote
 `CHOMIT='GSSG'` for any basis that held GSH as well (0.11.4–0.11.7); that rule is gone.
 
-- **Standard basis:** `slaser_30ms_37c_no_mm_pol_Oct_22_std.basis`, the stock set without GSSG,
+- **Standard basis:** `slaser_30ms_37c_std.basis`, the stock set without GSSG,
   is the new default (`recon/cli.py:DEFAULT_BASIS`; set `$MRSI_BASIS` to it on servers). It
   was written with `scripts/basis_sim/strip_basis_metabolite.py --drop GSSG`, which removes
   exactly that block, so every other line is unchanged.
-- **Alternate basis:** `slaser_30ms_37c_no_mm_pol_Oct_22_GSSG.basis`, a byte copy of the old
+- **Alternate basis:** `slaser_30ms_37c_GSSG.basis`, a byte copy of the old
   default, sits beside it and is offered in the GUI basis picker.
 - **Glutathione sum:** any basis with both glutathione forms (ours or foreign) adds the
   reported sum `GSH+GSSG` beside GSH and GSSG (`basis_names.extra_combinations`). A caller's

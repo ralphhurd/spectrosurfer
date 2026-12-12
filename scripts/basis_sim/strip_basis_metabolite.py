@@ -3,7 +3,7 @@
     uv run python scripts/basis_sim/strip_basis_metabolite.py --drop GSSG in.basis out.basis
 
 Why (RH, 2026-12-12): the fit should use what the basis contains. The standard basis
-(``slaser_30ms_37c_no_mm_pol_Oct_22_std.basis``) is the stock set without GSSG; the
+(``slaser_30ms_37c_std.basis``) is the stock set without GSSG; the
 ``_GSSG`` alternate keeps it, and a fit with it reports GSH, GSSG and GSH+GSSG. Before
 0.12.0 the pipeline instead wrote ``CHOMIT='GSSG'`` for every basis holding both.
 

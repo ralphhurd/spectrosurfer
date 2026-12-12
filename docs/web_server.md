@@ -120,7 +120,7 @@ After=network-online.target
 [Service]
 WorkingDirectory=/home/lcmuser/mrsi-lcmodel-pipeline
 Environment=LCMODEL_BINARY=/home/lcmuser/LCModel/LCModel
-Environment=MRSI_BASIS=/home/lcmuser/basis-sets/slaser_30ms_37c_no_mm_pol_Oct_22_std.basis
+Environment=MRSI_BASIS=/home/lcmuser/basis-sets/slaser_30ms_37c_std.basis
 Environment=FASTSURFER_HOME=/home/lcmuser/FastSurfer
 Environment=PATH=/home/lcmuser/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/home/lcmuser/.local/bin/uv run --extra web --extra imaging mrsi-web \
@@ -218,7 +218,7 @@ inherits**, so set them before launching (csh syntax on svid3):
 
 ```csh
 setenv LCMODEL_BINARY  /home/lcmuser/LCModel/LCModel
-setenv MRSI_BASIS      /home/lcmuser/slaser_30ms_37c_no_mm_pol_Oct_22_std.basis
+setenv MRSI_BASIS      /home/lcmuser/slaser_30ms_37c_std.basis
 setenv FASTSURFER_HOME /home/lcmuser/FastSurfer
 uv run --extra web --extra imaging mrsi-web \
     --data-root /home/lcmuser/MRS_data --output-root /home/lcmuser/GUI_output \

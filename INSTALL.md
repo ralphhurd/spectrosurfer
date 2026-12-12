@@ -198,7 +198,7 @@ If you downloaded a ZIP, download the newer ZIP and re-run `uv sync`.
 - **Nothing appears / data errors** — make sure the folder contains
   `<scan_id>_r_subcort_fixed.csv` and one or more
   `<scan_id>_percentages_<region>.txt` files (see [`data/README.md`](data/README.md)).
-- **`LCModel Error: basis set not found: …/slaser_30ms_37c_no_mm_pol_Oct_22_std.basis`**
+- **`LCModel Error: basis set not found: …/slaser_30ms_37c_std.basis`**
   — the LCModel basis set is a ~10 MB binary that is **not** in this repository, so
   it has to be copied to your machine separately (ask the owner for the `.basis`
   file). The path in the error is the built-in fallback with *your* home folder in
@@ -207,13 +207,13 @@ If you downloaded a ZIP, download the newer ZIP and re-run `uv sync`.
     configuration is needed:
     ```bash
     mkdir -p ~/Desktop/local_lcmodel/basis-sets
-    mv ~/Downloads/slaser_30ms_37c_no_mm_pol_Oct_22_std.basis ~/Desktop/local_lcmodel/basis-sets/
+    mv ~/Downloads/slaser_30ms_37c_std.basis ~/Desktop/local_lcmodel/basis-sets/
     ```
   - **Preferred** — store the file anywhere and point `$MRSI_BASIS` at it (add it to
     your login shell's profile so it persists — see *Environment variables don't
     take effect* below), or pass `--basis /path/to/file.basis` per run:
     ```bash
-    echo 'export MRSI_BASIS="$HOME/basis-sets/slaser_30ms_37c_no_mm_pol_Oct_22_std.basis"' >> ~/.zshrc
+    echo 'export MRSI_BASIS="$HOME/basis-sets/slaser_30ms_37c_std.basis"' >> ~/.zshrc
     source ~/.zshrc
     ```
   The `_std` basis has no GSSG; the `_GSSG` alternate (same set plus GSSG, also

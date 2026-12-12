@@ -1302,7 +1302,7 @@ BASIS_ENV_VAR = "MRSI_BASIS"
 #: ~10 MB binary that cannot live in the repository, so every other host has to
 #: be told where its copy is. See ``docs/server_install.md`` §4.
 DEFAULT_BASIS = (Path.home() / "Desktop/local_lcmodel/basis-sets"
-                 / "slaser_30ms_37c_no_mm_pol_Oct_22_std.basis")
+                 / "slaser_30ms_37c_std.basis")
 
 
 def _default_basis() -> Path:
