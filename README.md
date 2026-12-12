@@ -61,6 +61,10 @@ uv sync --extra gui --extra imaging --extra dev
 ```
 
 Fitting also needs LCModel (not bundled) and an LCModel basis set for your sequence.
+The default is `slaser_30ms_37c_std.basis` (sLASER TE 30, 37 °C, no GSSG; available
+from the author). Point `$MRSI_BASIS` at your copy, or pass `--basis`. The optional
+`slaser_30ms_37c_GSSG.basis` adds GSSG, and a fit with it also reports GSH+GSSG;
+keep it in the same folder and the GUI basis picker offers it.
 
 ## Run
 
