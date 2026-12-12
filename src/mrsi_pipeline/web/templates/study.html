@@ -129,7 +129,7 @@
   {% endif %}
   {% for v in svs_voxels %}
   <p class="series-line"><strong>{{ v.label }}</strong>
-    {% for label, href in v.links %}<a href="{{ href }}">{{ label }}</a> {% endfor %}
+    {% for label, href in v.links %}<a href="{{ u('') }}{{ href }}">{{ label }}</a> {% endfor %}
   </p>
   {% endfor %}
   {% if not svs_voxels and not has_svs_csv %}<p class="empty">No single-voxel fits.</p>{% endif %}
@@ -143,7 +143,7 @@
     <div class="row-items">
       {% for caption, url in source_images %}
       <figure>
-        <a href="{{ url }}"><img src="{{ url }}" loading="lazy" alt="{{ caption }}"></a>
+        <a href="{{ u('') }}{{ url }}"><img src="{{ u('') }}{{ url }}" loading="lazy" alt="{{ caption }}"></a>
         <figcaption>{{ caption }}</figcaption>
       </figure>
       {% endfor %}

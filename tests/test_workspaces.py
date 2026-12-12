@@ -206,6 +206,19 @@ def client(roots):
         yield c
 
 
+def test_scratch_svs_links_stay_in_scratch(roots):
+    """2026-12-12: the single-voxel fit links were bare /file?path=..., which the root app
+    sends to Common, so Scratch showed Common's (older) SVS fits."""
+    common, me = roots
+    for root in (common, me / "scratch" / "GUI_output"):
+        (root / "demo_svs").mkdir()
+        (root / "demo_svs" / "demo_svs3.pdf").write_bytes(b"%PDF " + root.name.encode())
+    with TestClient(create_root_app(ws.workspaces(None, common, me))) as c:
+        page = c.get("/w/scratch/study/demo").text
+        assert 'href="/w/scratch/file?path=demo_svs/demo_svs3.pdf"' in page
+        assert 'href="/file?path=demo_svs' not in page
+
+
 def test_root_and_old_links_land_in_common(client):
     r = client.get("/", follow_redirects=False)
     assert r.status_code == 307 and r.headers["location"] == "/w/common/"
