@@ -51,7 +51,7 @@ def nomm_control(text: str, stem: Path) -> str:
     keep, combos, omitted = [], [], []
     for line in text.splitlines():
         key = line.strip().split("=")[0].strip().upper()
-        if key.startswith("CHOMIT"):            # keep the control's own omissions (GSSG, -CrCH2)
+        if key.startswith("CHOMIT"):            # keep the control's own omissions (-CrCH2, a caller's)
             omitted.append(line.split("=", 1)[1].strip().strip("'"))
             continue
         if key == "NOMIT" or key == "NCOMBI":

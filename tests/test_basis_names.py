@@ -68,21 +68,36 @@ def test_a_stopband_basis_omits_crch2_and_ours_does_not(tmp_path):
     assert "NOMIT" not in LCModelControl(basis=sim, raw=tmp_path / "x.RAW", title="t", omit=()).render()
 
 
-def test_gssg_is_omitted_when_the_basis_also_has_gsh(tmp_path):
-    from mrsi_pipeline.lcmodel.basis_names import basis_omits
-    both = _basis(tmp_path, ["Cre", "PCr", "GSH", "GSSG"], "both.basis")
-    only = _basis(tmp_path, ["Cre", "PCr", "GSSG"], "only.basis")
-    assert basis_omits(str(both)) == ("GSSG",) and basis_omits(str(only)) == ()
-    text = LCModelControl(basis=both, raw=tmp_path / "x.RAW", title="t").render()
-    assert " NOMIT = 1\n CHOMIT(1) = 'GSSG'\n" in text
-    assert "NRATIO" not in text                       # LCModel's built-in priors stay on
-    assert "NOMIT" not in LCModelControl(basis=both, raw=tmp_path / "x.RAW", title="t", omit=()).render()
+def test_gssg_is_fitted_and_summed_when_the_basis_has_it(tmp_path):
+    """0.12.0 (RH 2026-12-12): the basis decides. No hidden GSSG omit; a basis with both
+    glutathione forms reports GSH, GSSG and GSH+GSSG; the standard basis has no GSSG."""
+    from mrsi_pipeline.lcmodel.basis_names import basis_omits, extra_combinations
+    both = _basis(tmp_path, ["Cre", "PCr", "GPC", "Pch", "MYO", "Gly", "GSH", "GSSG"], "both.basis")
+    std = _basis(tmp_path, ["Cre", "PCr", "GPC", "Pch", "MYO", "Gly", "GSH"], "std.basis")
+    assert basis_omits(str(both)) == () and basis_omits(str(std)) == ()
+    assert extra_combinations(str(both)) == ("GSH+GSSG",) and extra_combinations(str(std)) == ()
+    c = LCModelControl(basis=both, raw=tmp_path / "x.RAW", title="t")
+    assert c.combinations == DEFAULT_COMBINATIONS + ("GSH+GSSG",)
+    text = c.render()
+    assert "NOMIT" not in text and "'GSH+GSSG'" in text
+    s = LCModelControl(basis=std, raw=tmp_path / "x.RAW", title="t")
+    assert s.combinations == DEFAULT_COMBINATIONS and "GSSG" not in s.render()
+    # a caller's own combinations are left alone
+    assert LCModelControl(basis=both, raw=tmp_path / "x.RAW", title="t",
+                          combinations=("NAA+NAAG",)).combinations == ("NAA+NAAG",)
+
+
+def test_a_foreign_basis_with_both_glutathione_forms_gets_the_sum(tmp_path):
+    b = _basis(tmp_path, ["Ala", "Cre", "GABA", "Gln", "Glu", "GPC", "PCh", "mI", "NAA", "NAAG",
+                          "GSH", "GSSG"])
+    c = LCModelControl(basis=b, raw=tmp_path / "x.RAW", title="t")
+    assert c.combinations[-1] == "GSH+GSSG" and "GPC+PCh" in c.combinations
 
 
 def test_gaba_nomm_keeps_the_controls_own_omissions(tmp_path):
     from mrsi_pipeline.lcmodel.gaba_nomm import OMIT, nomm_control
     both = _basis(tmp_path, ["Cre", "PCr", "GSH", "GSSG"], "both.basis")
-    text = nomm_control(LCModelControl(basis=both, raw=tmp_path / "x.RAW", title="t").render(),
-                        tmp_path / "out")
+    text = nomm_control(LCModelControl(basis=both, raw=tmp_path / "x.RAW", title="t",
+                                       omit=("GSSG",)).render(), tmp_path / "out")
     assert f" NOMIT = {len(OMIT) + 1}" in text and " CHOMIT(1) = 'GSSG'" in text
     assert text.count("NOMIT") == 1

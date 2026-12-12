@@ -210,9 +210,11 @@ class LCModelControl:
     #: Components LCModel must leave out (``NOMIT``/``CHOMIT``). ``None``: decided by the
     #: basis -- one that models the water-suppression stopband (its IDBASI says
     #: "stopband", scripts/basis_sim/press_stopband_basis.py) drops LCModel's simulated
-    #: ``-CrCH2``, the term that otherwise stands in for the saturated Cr CH2 at 3.93 ppm;
-    #: and GSSG is always dropped when the basis also has GSH (2026-12-09, see
-    #: :func:`~.basis_names.basis_omits`). Pass ``omit=()`` to fit every basis component.
+    #: ``-CrCH2``, the term that otherwise stands in for the saturated Cr CH2 at 3.93 ppm.
+    #: GSSG is fitted whenever the basis has it (0.12.0; 0.11.4-0.11.7 omitted it when GSH
+    #: was present): the standard basis has none, the ``_GSSG`` alternate adds it and the
+    #: ``GSH+GSSG`` sum (:func:`~.basis_names.extra_combinations`). Pass ``omit=()`` to fit
+    #: every basis component.
     omit: tuple[str, ...] | None = None
 
     #: LCModel's built-in metabolite soft constraints (GSH/(Gln+GSH), GABA/Big3, ...
@@ -257,13 +259,17 @@ class LCModelControl:
             self.omit = basis_omits(self.basis) if self.basis.is_file() else ()
         if (self.combinations == DEFAULT_COMBINATIONS or self.shift_damping == DEFAULT_SHIFT_DAMPING) \
                 and self.basis.is_file():
-            from .basis_names import naming_for_basis
+            from .basis_names import extra_combinations, naming_for_basis
+            default_combinations = self.combinations == DEFAULT_COMBINATIONS
             n = naming_for_basis(str(self.basis))
             if not n.identity:
-                if self.combinations == DEFAULT_COMBINATIONS:
+                if default_combinations:
                     self.combinations = n.combinations
                 if self.shift_damping == DEFAULT_SHIFT_DAMPING:
                     self.shift_damping = tuple(ShiftDamping(m) for m in n.damped)
+            if default_combinations:          # GSH+GSSG when the basis fits both
+                self.combinations = tuple(self.combinations) + tuple(
+                    c for c in extra_combinations(str(self.basis)) if c not in self.combinations)
         if (not self.ratio_priors and self.chrato is not None
                 and self.chrato[1].split("/")[0].strip() in METABOLITE_PRIORS):
             raise ValueError("chrato sets a metabolite ratio prior; it cannot be combined "

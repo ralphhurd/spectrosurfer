@@ -22,7 +22,7 @@ set -e
 
 TRUTH=${TRUTH:-$HOME/Desktop/truth/testcsi53_sum_truth.npz}
 TEMPLATE=${TEMPLATE:-$HOME/Desktop/mrsi_data/testcsi_test}
-BASIS=${BASIS:-$HOME/Desktop/local_lcmodel/basis-sets/slaser_30ms_37c_no_mm_pol_Oct_22.basis}
+BASIS=${BASIS:-$HOME/Desktop/local_lcmodel/basis-sets/slaser_30ms_37c_no_mm_pol_Oct_22_std.basis}
 OUT=${OUT:-$HOME/Desktop/mrsi_data_sims}
 
 # Calibrated at 0.05 ppm, --target-snr 3.0 (spectral), which lands near the real

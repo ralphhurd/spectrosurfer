@@ -148,27 +148,37 @@ def read_tab(path: str | Path):
     return tab
 
 
+#: The glutathione sum reported whenever a basis fits both forms (RH, 2026-12-12).
+GLUTATHIONE_SUM = "GSH+GSSG"
+
+
+@functools.lru_cache(maxsize=64)
+def extra_combinations(path: str | Path) -> tuple[str, ...]:
+    """Sums this basis adds to the default ones: ``GSH+GSSG`` when it has both.
+
+    GSSG cannot be told apart from GSH at 3 T, so a fit with a ``+GSSG`` basis reports
+    the sum beside the two parts, the same "good + nearly empty" case as ``GPC+Pch``.
+    """
+    names = set(basis_metabolites(path))
+    return (GLUTATHIONE_SUM,) if {"GSH", "GSSG"} <= names else ()
+
+
 @functools.lru_cache(maxsize=64)
 def basis_omits(path: str | Path) -> tuple[str, ...]:
-    """LCModel components to omit for this basis.
+    """LCModel components to omit for this basis: ``-CrCH2`` when the basis models the
+    water-suppression stopband (its IDBASI says so).
 
-    * ``-CrCH2`` when the basis models the water-suppression stopband (its IDBASI says so).
-    * ``GSSG`` whenever the basis has both GSH and GSSG (RH, 2026-12-09). GSSG cannot be
-      told apart from GSH at 3 T, and it has no prior while LCModel's built-in
-      ``GSH/Gln+GSH`` prior pulls GSH down, so it collected the glutathione the prior
-      pushed out: fitted 0.007-0.012 / tCr in the simulations, whose truth has none, and
-      0.012-0.024 in vivo with a test-retest CV of 130-180 %. Omitting it improved the
-      V3-V8 within-subject SD (GSH 15 %, Glx 8 %; scripts/benchmark/priors_invivo_testretest.py)
-      and raises GSH by about what GSSG held. The built-in ratio priors stay on: turning
-      them off made test-retest about 10 % worse for most metabolites in the same check.
+    The basis decides which metabolites are fitted (RH, 2026-12-12, 0.12.0). The
+    standard basis ``slaser_30ms_37c_no_mm_pol_Oct_22_std.basis`` has no GSSG; the
+    ``_GSSG`` alternate does, and a fit with it reports GSH, GSSG and ``GSH+GSSG``
+    (:func:`extra_combinations`). From 0.11.4 to 0.11.7 GSSG was instead omitted
+    (``CHOMIT``) from any basis holding GSH as well: it collected the glutathione that
+    LCModel's ``GSH/Gln+GSH`` prior pushed out (0.007-0.012 / tCr in simulations whose
+    truth has none). The metabolite ratio priors have been off by default since 0.11.7.
     """
     try:
         head = Path(path).read_text(errors="replace")[:4000]
     except OSError:
         return ()
     m = re.search(r"IDBASI\s*=\s*'([^']*)'", head)
-    omit = ("-CrCH2",) if m and "stopband" in m.group(1).lower() else ()
-    names = set(basis_metabolites(path))
-    if {"GSH", "GSSG"} <= names:
-        omit += ("GSSG",)
-    return omit
+    return ("-CrCH2",) if m and "stopband" in m.group(1).lower() else ()

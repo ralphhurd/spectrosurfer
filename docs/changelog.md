@@ -5,6 +5,29 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## 0.12.0 — 2026-12-12
+
+**No change to default results; changes which basis is the default.** The basis now decides
+which metabolites are fitted (RH 2026-12-12). Before, `basis_omits()` silently wrote
+`CHOMIT='GSSG'` for any basis that held GSH as well (0.11.4–0.11.7); that rule is gone.
+
+- **Standard basis:** `slaser_30ms_37c_no_mm_pol_Oct_22_std.basis`, the stock set without GSSG,
+  is the new default (`recon/cli.py:DEFAULT_BASIS`; set `$MRSI_BASIS` to it on servers). It
+  was written with `scripts/basis_sim/strip_basis_metabolite.py --drop GSSG`, which removes
+  exactly that block, so every other line is unchanged.
+- **Alternate basis:** `slaser_30ms_37c_no_mm_pol_Oct_22_GSSG.basis`, a byte copy of the old
+  default, sits beside it and is offered in the GUI basis picker.
+- **Glutathione sum:** any basis with both glutathione forms (ours or foreign) adds the
+  reported sum `GSH+GSSG` beside GSH and GSSG (`basis_names.extra_combinations`). A caller's
+  own `combinations` are left alone.
+- **Equivalence:** the old basis with `CHOMIT='GSSG'` and the `_std` basis give identical
+  concentrations and %SD in every row (testcsi35_8 acc, wm75 and pcc; sim_cortical_9 acc and
+  wm75). Existing fits stay valid, and only FILBAS differs.
+- **Using the `_GSSG` basis:** GSH+GSSG reads close to `_std` GSH, with a larger SD where GSSG
+  takes signal (sim acc: `_std` GSH 0.116 ± 0.019; `_GSSG` GSH+GSSG 0.126 ± 0.023 per tCr).
+- **Stopband simulator:** not extended. FID-A has no GSSG spin system, and the simulated PRESS
+  stopband basis never had GSSG.
+
 ## 0.11.7 — 2026-12-11
 
 **CHANGES DEFAULT RESULTS.** LCModel's metabolite ratio priors (Asp, GABA, Glc, Scyllo, Tau

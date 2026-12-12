@@ -285,7 +285,7 @@ def test_fit_reproduces_the_reference_result(tmp_path):
         # The reference predates dropping the MM30 simulation, so reinstate it
         # here — this must stay a test of the driver, not of that decision.
         nsimul=MM30_NSIMUL, chsimu=MM30_CHSIMU, chrato=MM30_CHRATO,
-        omit=(),          # the reference fitted GSSG (omitted by default since 2026-12-09)
+        omit=(),          # the reference fitted GSSG (0.11.4-0.11.7 omitted it by default)
         ratio_priors=True,  # ...with the metabolite priors on (off by default since 0.11.7)
     )
     got = fit(ctl)
@@ -295,9 +295,10 @@ def test_fit_reproduces_the_reference_result(tmp_path):
     assert got.snr == pytest.approx(ref.snr)
     # Declaring NCOMBI adds a reported SUM; it does not change the fit. So every
     # row the reference had must still be there with identical values, and the
-    # only additions are total choline and Gly+MYO -- reported sums.
+    # only additions are total choline, Gly+MYO and (this basis has GSSG) GSH+GSSG --
+    # reported sums.
     assert set(ref.metabolites) < set(got.metabolites)
-    assert set(got.metabolites) - set(ref.metabolites) == {"GPC+Pch", "Gly+MYO"}
+    assert set(got.metabolites) - set(ref.metabolites) == {"GPC+Pch", "Gly+MYO", "GSH+GSSG"}
     for name, c in got.by_metabolite().items():
         if name not in ref.by_metabolite():
             continue
