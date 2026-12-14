@@ -71,7 +71,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from ..segmentation.tumor import is_tumor_token
+from ..segmentation.manual_roi import is_roi_token
 from .relaxation import is_macromolecule_or_lipid, metabolite_factor_or_assumed
 
 TCR = "Cre+PCr"
@@ -227,8 +227,8 @@ def _passes(value) -> bool:
     return str(value).strip().lower() in ("true", "1", "1.0")
 
 
-#: What the ``anchor`` column says for a tumor region, which is never anchored.
-TUMOR_NO_ANCHOR = "none: tumor region (tCr not assumed normal)"
+#: What the ``anchor`` column says for a hand-drawn ROI, which is never anchored.
+ROI_NO_ANCHOR = "none: manual ROI (tCr not assumed normal)"
 
 
 def estimate(frame_all: pd.DataFrame, te_ms: float, matched: dict[str, Anchor],
@@ -262,11 +262,12 @@ def estimate(frame_all: pd.DataFrame, te_ms: float, matched: dict[str, Anchor],
         row = {"structure": region, "metabolite": metab, "conc_af_est": math.nan,
                "conc_mM_est": math.nan, "conc_mM_source": "", "anchor": "",
                "anchor_tCr_mM": math.nan}
-        if is_tumor_token(region):
-            # ⚠️ The anchor carries a NORMAL tCr into the region; a tumor does not
-            # have normal tCr, so its estimate would be wrong by exactly the change
+        if is_roi_token(region):
+            # ⚠️ The anchor carries a NORMAL tCr into the region. A hand-drawn ROI is
+            # typically drawn because the tissue is abnormal (a lesion), where tCr
+            # is not normal and the estimate would be wrong by exactly the change
             # under study. Ratios only (plus the SVS water-scaled mM, if any).
-            row["anchor"] = TUMOR_NO_ANCHOR
+            row["anchor"] = ROI_NO_ANCHOR
             out.append(row)
             continue
         if anchor is not None and math.isfinite(f_region) \

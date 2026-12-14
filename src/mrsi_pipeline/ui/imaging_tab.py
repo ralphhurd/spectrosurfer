@@ -98,7 +98,7 @@ class ImagingTab(QWidget):
         #: Supplied by AppWindow: the study's reference-image choice (Anatomy tab),
         #: an ``imaging.reference.ReferenceChoice`` or None for the T1.
         self.reference_getter = None
-        #: The study's tumor ROI file (Anatomy tab), or None.
+        #: The study's manual ROI file (Anatomy tab), or None.
         self.roi_path_getter = None
         self._ref_clip = None
         if not _imaging_available():
@@ -503,7 +503,7 @@ class ImagingTab(QWidget):
         if path is None:
             self._labels_key, self._labels = None, None
             return None
-        # The study's tumor ROI (Anatomy tab) overrides FastSurfer in its voxels;
+        # The study's manual ROI (Anatomy tab) overrides FastSurfer in its voxels;
         # the key follows its file so a save or an erase re-renders.
         roi_getter = getattr(self, "roi_path_getter", None)
         roi_path = roi_getter() if roi_getter else None
@@ -516,9 +516,9 @@ class ImagingTab(QWidget):
 
             labels = load_label_volume(path)
             if roi_path is not None:
-                from ..segmentation.tumor import apply_tumor_roi, read_roi_file
+                from ..segmentation.manual_roi import apply_roi, read_roi_file
 
-                labels, _ = apply_tumor_roi(labels, read_roi_file(roi_path).mask)
+                labels, _ = apply_roi(labels, read_roi_file(roi_path).mask)
             self._labels = labels
             self._labels_key = key
         except Exception:

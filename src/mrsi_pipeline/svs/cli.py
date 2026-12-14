@@ -300,9 +300,28 @@ def _combination(series: str, result: SVSResult,
                              mask_values=[1], weights=[1.0])
 
 
-#: Water content of the tumor classes for this run (from the study's tumor ROI
-#: sidecar; empty = the defaults, used only if a box contains tumor).
-_TUMOR_WATER: dict[str, float] = {}
+#: This run's manual ROI (segmentation.manual_roi), when the study has one:
+#: ``sets`` -- its roi_<name> tokens (added to every composition), ``water`` --
+#: token -> water content for the ROIs that have one set, ``water_labels`` -- the
+#: labels the water scaling composes (only those ROIs applied), ``sample_mm``.
+_RUN_ROI: dict = {}
+
+
+def _compose(labels, geom, sample_mm: float):
+    """The box composition, with the study's manual-ROI tokens when it has some."""
+    from ..segmentation.project import default_label_sets
+
+    sets = default_label_sets()
+    sets.update(_RUN_ROI.get("sets", {}))
+    return compose(labels, geom, label_sets=sets, sample_mm=sample_mm)
+
+
+def _water_composition(geom, composition):
+    """The composition the WATER SCALING uses: an ROI with no water content set
+    keeps the FastSurfer tissue underneath, so it is re-composed without them."""
+    if not _RUN_ROI.get("sets") or getattr(geom, "press_center", None) is None:
+        return composition
+    return _compose(_RUN_ROI["water_labels"], geom, _RUN_ROI.get("sample_mm", 1.0))
 
 
 def _apply_water_scale(combo: RegionCombination, result: SVSResult,
@@ -324,8 +343,10 @@ def _apply_water_scale(combo: RegionCombination, result: SVSResult,
         # Labelled CSF only; the sulcal remainder counts as grey matter (see
         # compose.scaling_fractions for the 2026-09-30 test behind this).
         from .compose import scaling_fractions
-        scale = water_scaling(scaling_fractions(composition), te, tr,
-                              tumor_water=_TUMOR_WATER or None)
+        roi_water = _RUN_ROI.get("water", {})
+        scale = water_scaling(
+            scaling_fractions(_water_composition(geom, composition), roi_water), te, tr,
+            roi_water=roi_water)
         if scale.low_coverage:
             print(f"# NOTE svs{series}: the segmentation covers little of the "
                   f"box; water scaling used a partial composition.",
@@ -386,7 +407,7 @@ def _read_nifti(series, files, args, comp_labels, labels, out_dir, scan_id,
     if geom is not None:
         geometries[series] = geom
     combo = _combination(series, result, "svs")
-    composition = (compose(comp_labels, geom, sample_mm=args.sample_mm)
+    composition = (_compose(comp_labels, geom, args.sample_mm)
                    if labels is not None and geom is not None else None)
     if args.water_scale and water_path is not None:
         te = float(m.echo_time_s) * 1000 if m.echo_time_s is not None else float("nan")
@@ -538,7 +559,7 @@ def read_svs_manifest(out_dir: Path, scan_id: str) -> dict:
 
 
 def run(args: argparse.Namespace) -> int:
-    _TUMOR_WATER.clear()
+    _RUN_ROI.clear()
     from ..io.config import detect_scan_id
     from ..io.sources import resolve_data_dir
 
@@ -605,15 +626,18 @@ def run(args: argparse.Namespace) -> int:
                 print(f"# csf: no {mask_path.name} beside the labels; CSF counts "
                       f"labelled ventricles/CSF only, so the water scaling's CSF "
                       f"correction misses sulcal CSF", file=sys.stderr)
-            # A drawn tumor ROI overrides FastSurfer in its voxels, for the
-            # composition, the water scaling and the figures alike.
-            from ..segmentation.tumor import effective_labels
+            # Manual ROIs override FastSurfer in their voxels, for the composition
+            # and the figures; the water scaling applies only those with a water
+            # content set (see _water_composition).
+            from ..segmentation.manual_roi import effective_labels, water_labels
+            base_comp = comp_labels
             comp_labels, roi = effective_labels(
                 comp_labels, out_dir, scan_id, log=lambda m: print(m, file=sys.stderr))
             if roi is not None:
                 labels, _ = effective_labels(labels, out_dir, scan_id)
-                _TUMOR_WATER.clear()
-                _TUMOR_WATER.update(roi.water)
+                _RUN_ROI.update(sets=roi.label_sets(), water=roi.water_by_token(),
+                                water_labels=water_labels(base_comp, roi),
+                                sample_mm=args.sample_mm)
         else:
             print("# no labelled volume — skipping composition and panel E. "
                   "Run mrsi-segment into the same --out-dir first.", file=sys.stderr)
@@ -655,7 +679,7 @@ def run(args: argparse.Namespace) -> int:
             geometries[series] = geom
             combos.append(_combination(series, result, kind))
             if labels is not None:
-                composition = compose(comp_labels, geom, sample_mm=args.sample_mm)
+                composition = _compose(comp_labels, geom, args.sample_mm)
                 path = write_composition(
                     out_dir / f"{scan_id}_spf{series}_composition.csv",
                     composition, geom, sample_mm=args.sample_mm)
@@ -680,7 +704,7 @@ def run(args: argparse.Namespace) -> int:
             geometries[series] = geom
             combos.append(_combination(series, result, kind))
             if labels is not None:
-                composition = compose(comp_labels, geom, sample_mm=args.sample_mm)
+                composition = _compose(comp_labels, geom, args.sample_mm)
                 path = write_composition(
                     out_dir / f"{scan_id}_svs{series}_composition.csv",
                     composition, geom, sample_mm=args.sample_mm)
@@ -717,7 +741,7 @@ def run(args: argparse.Namespace) -> int:
         # reference plus a tissue-weighted WCONC/ATTH2O from the composition. The
         # metabolite side stays ATTMET=1; the per-metabolite T2 correction is
         # applied to the results frame after the fit.
-        composition = (compose(comp_labels, geom, sample_mm=args.sample_mm)
+        composition = (_compose(comp_labels, geom, args.sample_mm)
                        if labels is not None else None)
         if args.water_scale:
             _apply_water_scale(combo, result, geom, composition, series)

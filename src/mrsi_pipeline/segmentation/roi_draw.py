@@ -1,4 +1,4 @@
-"""Drawing logic for the tumor ROI editor, kept free of Qt so it can be tested.
+"""Drawing logic for the manual ROI editor, kept free of Qt so it can be tested.
 
 :class:`SliceMapper` maps a native slice of a volume to a 2D display array in
 radiological orientation (subject's right on the screen's left; anterior up on an

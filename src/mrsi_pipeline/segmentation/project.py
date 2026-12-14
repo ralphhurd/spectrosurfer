@@ -140,11 +140,6 @@ def default_label_sets() -> dict[str, frozenset[int]]:
     # Reserved (io.config.RESERVED_TOKENS): a tissue class for the regional
     # composition columns, never a region to fit.
     sets["csf"] = CSF_LABELS | {SULCAL_CSF_LABEL}
-    # A hand-drawn tumor ROI (segmentation.tumor) overrides FastSurfer in its voxels,
-    # so these ids are in no other token. Without a ROI they are nowhere and, like
-    # any absent structure, get no file.
-    from .tumor import tumor_label_sets
-    sets.update(tumor_label_sets())
     return sets
 
 
@@ -349,13 +344,15 @@ def project_study(
         )
         if progress:
             progress(0.7 + 0.3 * (i + 1) / len(tokens), f"wrote {token}")
-    # A tumor file left from an earlier projection (the ROI since erased or moved
-    # out of the slab) would be read as a measured region; remove it. Only the
-    # tumor tokens: other absent tokens never had a file written here.
-    from .tumor import is_tumor_token
-    for token in absent:
-        stale = out_dir / f"{scan_id}_percentages_{token}.txt"
-        if is_tumor_token(token) and stale.is_file():
+    # A manual-ROI file left from an earlier projection (the ROI since erased,
+    # renamed or moved out of the slab) would be read as a measured region; remove
+    # it. Only roi_* files: no other token's file is ever left behind here.
+    # (A run that named its tokens is partial and touches nothing else.)
+    from .manual_roi import TOKEN_PREFIX
+    for stale in ([] if explicit else
+                  out_dir.glob(f"{scan_id}_percentages_{TOKEN_PREFIX}*.txt")):
+        token = stale.name[len(f"{scan_id}_percentages_"):-len(".txt")]
+        if token not in written:
             stale.unlink()
     if absent and progress:
         progress(1.0, f"not in this slab: {', '.join(sorted(absent))}")

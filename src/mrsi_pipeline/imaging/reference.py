@@ -1,7 +1,7 @@
 """The display / drawing reference series (RH, 2026-12-14).
 
-Figure 2's panels, and the tumor-ROI drawing that will follow, are drawn on an image
-series. The default is the T1, but a tumor is often best seen on a T2, a FLAIR or a
+Figure 2's panels, and the manual-ROI drawing, are drawn on an image
+series. The default is the T1, but a lesion is often best seen on a T2, a FLAIR or a
 post-contrast T1, so the study can name another series of the same exam.
 
 What the choice does and does not do:

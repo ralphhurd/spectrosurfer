@@ -841,9 +841,9 @@ class AppWindow(QWidget):
         self.imaging.reference_getter = self.anatomy.reference_choice
         self.anatomy.reference_changed = (
             lambda: self.imaging.render() if getattr(self.imaging, "_result", None) else None)
-        # The tumor ROI (Anatomy tab) overrides the labels in panel E; a save or
+        # The manual ROI (Anatomy tab) overrides the labels in panel E; a save or
         # an erase re-renders what is shown.
-        self.imaging.roi_path_getter = self.anatomy.tumor_roi_path
+        self.imaging.roi_path_getter = self.anatomy.manual_roi_path
         self.anatomy.roi_changed = (
             lambda: self.imaging.render() if getattr(self.imaging, "_result", None) else None)
         self.anatomy.run_finished.connect(self._on_segment_finished)

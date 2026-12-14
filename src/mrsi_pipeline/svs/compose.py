@@ -77,7 +77,7 @@ CSF_WARN_FRACTION = 0.05
 #: ``gm``, ``wm``, ``csf``) that describe tissue class. Disjoint, so summable.
 NAMED_STRUCTURES = ("thal", "caud", "put", "pal", "nacc", "ins",
                     "hippo", "amyg", "acc", "pcc",
-                    "rmidfront", "cmidfront", "supfront", "tumor")
+                    "rmidfront", "cmidfront", "supfront")
 
 #: Below this, say the vocabulary does not cover the voxel rather than leaving
 #: it to be inferred from a column of zeros.
@@ -120,7 +120,9 @@ TRACE_FRACTION = 0.01
 
 def named_total(composition: dict[str, float]) -> float:
     """How much of the voxel any named structure accounts for."""
-    return float(sum(composition.get(t, 0.0) for t in NAMED_STRUCTURES))
+    # Manual ROIs (roi_<name>, segmentation.manual_roi) are named structures too.
+    return float(sum(composition.get(t, 0.0) for t in NAMED_STRUCTURES)
+                 + sum(v for t, v in composition.items() if t.startswith("roi_")))
 
 
 def coverage_note(composition: dict[str, float]) -> str:
@@ -168,7 +170,7 @@ def compose(
     return {token: float(fractions(row, ids)[0]) for token, ids in label_sets.items()}
 
 
-def scaling_fractions(composition: dict[str, float]) -> dict[str, float]:
+def scaling_fractions(composition: dict[str, float], roi_tokens=()) -> dict[str, float]:
     """The gm/wm/csf the WATER SCALING uses: labelled CSF only; sulcal counts as GM.
 
     ``csf`` in the composition is all CSF -- FastSurfer's labelled ventricle/CSF plus
@@ -185,9 +187,9 @@ def scaling_fractions(composition: dict[str, float]) -> dict[str, float]:
     labelled-only) is used as it is.
     """
     out = {t: float(composition.get(t, 0.0)) for t in ("gm", "wm", "csf")}
-    # Tumor classes from a drawn ROI, when the box holds any (they override
-    # FastSurfer, so they are disjoint from gm/wm/csf).
-    for t in ("tumor_enh", "tumor_nec", "tumor_edema"):
+    # Manual ROIs with their own water content, when the box holds any (they
+    # override FastSurfer, so they are disjoint from gm/wm/csf).
+    for t in roi_tokens:
         if composition.get(t, 0.0) > 0.0:
             out[t] = float(composition[t])
     if "csf_ventricular" in composition:

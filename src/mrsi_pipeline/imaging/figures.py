@@ -304,9 +304,9 @@ def read_freesurfer_lut(path=None, home=None) -> dict[int, tuple[float, float, f
         parts = line.split()
         if len(parts) >= 5 and parts[0].isdigit():
             out[int(parts[0])] = tuple(int(parts[i]) / 255.0 for i in (2, 3, 4))
-    # The hand-drawn tumor classes (segmentation.tumor) are not FreeSurfer labels.
-    from ..segmentation.tumor import TUMOR_COLORS
-    out.update(TUMOR_COLORS)
+    # Hand-drawn ROIs (segmentation.manual_roi) are not FreeSurfer labels.
+    from ..segmentation.manual_roi import LABEL_COLORS
+    out.update(LABEL_COLORS)
     return out
 
 

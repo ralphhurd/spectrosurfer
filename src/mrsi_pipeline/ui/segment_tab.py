@@ -79,7 +79,7 @@ class SegmentTab(QWidget):
         self._reference_set = False
         #: Called after the reference image changes (AppWindow: re-render Figure 2).
         self.reference_changed = None
-        #: Called after the tumor ROI is saved or removed (AppWindow: re-render).
+        #: Called after the manual ROI is saved or removed (AppWindow: re-render).
         self.roi_changed = None
         self._ref_exam = None
         self._roi_editor = None
@@ -183,17 +183,17 @@ class SegmentTab(QWidget):
         roi_row = QWidget()
         rlay = QHBoxLayout(roi_row)
         rlay.setContentsMargins(0, 0, 0, 0)
-        self.roi_btn = QPushButton("Draw tumor ROI…")
+        self.roi_btn = QPushButton("Draw ROI…")
         self.roi_btn.setToolTip(
-            "Draw (or import) an enhancing / necrotic / edema ROI on the reference "
-            "series. It overrides FastSurfer in its voxels, so tissue fractions still "
-            "sum to 1; the next fit re-projects it.")
+            "Draw (or import) up to three named ROIs on the reference series. Each "
+            "overrides FastSurfer in its voxels (tissue fractions still sum to 1) and "
+            "becomes its own region, roi_<name>, with its own fit at the next fit.")
         self.roi_btn.clicked.connect(self.open_roi_editor)
         self.roi_label = QLabel("")
         self.roi_label.setStyleSheet("color: gray;")
         rlay.addWidget(self.roi_btn)
         rlay.addWidget(self.roi_label, stretch=1)
-        form.addRow("Tumor ROI", roi_row)
+        form.addRow("Manual ROI", roi_row)
         note = QLabel(
             "Figures and drawing only: FastSurfer always segments the T1. Series of "
             "the same exam are aligned by scanner coordinates — no registration, so "
@@ -273,29 +273,27 @@ class SegmentTab(QWidget):
         if self.reference_changed is not None:
             self.reference_changed()
 
-    # --- tumor ROI ---------------------------------------------------------
+    # --- manual ROI --------------------------------------------------------
 
-    def tumor_roi_path(self) -> Path | None:
-        """The study's saved tumor ROI under the output root, or None.
+    def manual_roi_path(self) -> Path | None:
+        """The study's saved manual ROI under the output root, or None.
 
         Output root only (not the common tree's): the fit's projection reads the
         ROI from the root it writes to, and the figures must show the same thing.
         """
-        from ..segmentation.tumor import find_roi
+        from ..segmentation.manual_roi import find_roi
 
         return find_roi(self.output_root(), self.scan_id_edit.text().strip())
 
     def _update_roi_label(self) -> None:
-        path = self.tumor_roi_path()
+        path = self.manual_roi_path()
         if path is None:
             self.roi_label.setText("none")
             return
         try:
-            from ..segmentation.tumor import CLASS_NAMES, read_roi_file
+            from ..segmentation.manual_roi import read_roi_file
 
-            vols = read_roi_file(path).volumes_ml()
-            self.roi_label.setText(", ".join(f"{CLASS_NAMES[k].lower()} {v:.1f} mL"
-                                             for k, v in vols.items() if v > 0) or "empty")
+            self.roi_label.setText(read_roi_file(path).describe() or "empty")
         except Exception as exc:
             self.roi_label.setText(f"unreadable: {exc}")
 
@@ -309,7 +307,7 @@ class SegmentTab(QWidget):
         root, scan_id = self.output_root(), self.scan_id_edit.text().strip()
         data_dir = self.data_dir_edit.text().strip()
         if root is None or not scan_id or not data_dir:
-            QMessageBox.information(self, "Tumor ROI", "Choose a study and set the output "
+            QMessageBox.information(self, "Manual ROI", "Choose a study and set the output "
                                     "root (Recon tab) first: the ROI is saved with the study.")
             return
         from PySide6.QtWidgets import QApplication
@@ -319,7 +317,7 @@ class SegmentTab(QWidget):
         from ..io.config import mrsi_pfiles
         from ..io.sources import resolve_data_dir
         from ..segmentation.project import load_label_volume
-        from ..segmentation.tumor import read_roi
+        from ..segmentation.manual_roi import read_roi
         from .roi_editor import RoiEditor
 
         # ⚠️ No QApplication.setOverrideCursor here: on this macOS it aborts the
@@ -333,10 +331,10 @@ class SegmentTab(QWidget):
                 exam = detect_exam(staged)
                 ex = discover_exam_inputs(staged, exam) if exam else None
             except Exception as exc:
-                QMessageBox.warning(self, "Tumor ROI", f"Could not read the study: {exc}")
+                QMessageBox.warning(self, "Manual ROI", f"Could not read the study: {exc}")
                 return
             if ex is None or ex.t1 is None:
-                QMessageBox.warning(self, "Tumor ROI", "No T1 series found in this study.")
+                QMessageBox.warning(self, "Manual ROI", "No T1 series found in this study.")
                 return
             choice = self.reference_choice()
             ref_dir = resolve(ex, choice) or ex.t1
@@ -345,7 +343,7 @@ class SegmentTab(QWidget):
             try:
                 ref = load_reference_volume(ref_dir)
             except Exception as exc:
-                QMessageBox.warning(self, "Tumor ROI", f"Could not load {ref_dir.name}: {exc}")
+                QMessageBox.warning(self, "Manual ROI", f"Could not load {ref_dir.name}: {exc}")
                 return
             labels = None
             lp = self.labels_path()
@@ -358,9 +356,12 @@ class SegmentTab(QWidget):
             try:
                 from ..imaging.pfile import read_mrsi_geometry
 
+                from ..io.config import series_of
+
                 for pf in mrsi_pfiles(staged):
                     try:
-                        geoms.append(read_mrsi_geometry(pf, None))
+                        geoms.append((f"series {series_of(pf)}",
+                                      read_mrsi_geometry(pf, None)))
                     except Exception:
                         pass
             except Exception:
@@ -369,7 +370,7 @@ class SegmentTab(QWidget):
             try:
                 existing = read_roi(root, scan_id)
             except Exception as exc:
-                QMessageBox.warning(self, "Tumor ROI", f"The saved ROI is unreadable ({exc}); "
+                QMessageBox.warning(self, "Manual ROI", f"The saved ROI is unreadable ({exc}); "
                                     "starting from an empty one.")
             label = choice.label if choice is not None else f"T1 ({ref_dir.name})"
             self._roi_editor = RoiEditor(

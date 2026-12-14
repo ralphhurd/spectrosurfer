@@ -906,10 +906,10 @@ def _find_labels(out_root: Path, scan_id: str) -> Path | None:
 
 
 def _labels_with_roi(labels_path: Path, out_root: Path, scan_id: str):
-    """The FastSurfer volume with the study's tumor ROI applied (figures only;
+    """The FastSurfer volume with the study's manual ROI applied (figures only;
     the fractions come from mrsi-segment, which applies it too)."""
     from ..segmentation.project import load_label_volume
-    from ..segmentation.tumor import effective_labels
+    from ..segmentation.manual_roi import effective_labels
 
     return effective_labels(load_label_volume(labels_path), out_root, scan_id)[0]
 

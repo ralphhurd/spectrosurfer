@@ -257,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
             from ..segmentation.project import load_label_volume
             labels = load_label_volume(lab_path)
             if args.scan_id:
-                from ..segmentation.tumor import effective_labels
+                from ..segmentation.manual_roi import effective_labels
                 labels, _ = effective_labels(labels, args.out_dir, args.scan_id,
                                              log=lambda m: print(m, file=sys.stderr))
 

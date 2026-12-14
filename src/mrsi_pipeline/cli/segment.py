@@ -252,13 +252,17 @@ def main(argv: list[str] | None = None, progress=None) -> int:
     else:
         print(f"# csf: no {mask_path.name} beside the labels; csf counts labelled "
               f"ventricles/CSF only (sulcal CSF is unlabelled)", file=sys.stderr)
-    # A hand-drawn tumor ROI (<out>/<base>_seg/tumor_roi.nii.gz) overrides the
-    # FastSurfer labels in its voxels -- for the fractions and for panel E.
-    from ..segmentation.tumor import effective_labels
+    # Hand-drawn ROIs (<out>/<base>_seg/manual_roi.nii.gz) override the FastSurfer
+    # labels in their voxels -- for the fractions and for panel E -- and each named
+    # ROI becomes a token (roi_<name>) of its own.
+    from ..segmentation.manual_roi import effective_labels
+    from ..segmentation.project import default_label_sets
     labels, roi = effective_labels(labels, out_dir, scan_id,
                                    log=lambda m: print(m, file=sys.stderr))
+    label_sets = default_label_sets()
     if roi is not None:
         figure_labels, _ = effective_labels(figure_labels, out_dir, scan_id)
+        label_sets.update(roi.label_sets())
     n_cols, n_rows = geom.analyzed_shape()
     vx, vy = geom.voxel_size
     n = int(round(vx / args.sample_mm)) * int(round(vy / args.sample_mm)) \
@@ -272,7 +276,7 @@ def main(argv: list[str] | None = None, progress=None) -> int:
     base = SEGMENT_SHARE if args.labels is None else 0.0
     written = project_study(
         labels, geom, out_dir, scan_id, tokens=args.tokens,
-        sample_mm=args.sample_mm,
+        label_sets=label_sets, sample_mm=args.sample_mm,
         progress=lambda f, stage: report(base + (1.0 - base) * f, stage),
     )
     for token, path in written.items():
