@@ -322,7 +322,11 @@ class SegmentTab(QWidget):
         from ..segmentation.tumor import read_roi
         from .roi_editor import RoiEditor
 
-        QApplication.setOverrideCursor(Qt.WaitCursor)
+        # ⚠️ No QApplication.setOverrideCursor here: on this macOS it aborts the
+        # process inside Qt's cocoa plugin (CGImageCreate on the cursor image,
+        # three crash reports 2026-12-14). A status line instead.
+        self.status.setText("Opening the drawing window (loading the reference series)…")
+        QApplication.processEvents()
         try:
             try:
                 _study, staged, _ = resolve_data_dir(data_dir)
@@ -373,7 +377,7 @@ class SegmentTab(QWidget):
                 reference_label=label, clip=display_clip(ex, ref_dir), labels=labels,
                 geometries=geoms, existing=existing, on_saved=self._roi_saved, parent=self)
         finally:
-            QApplication.restoreOverrideCursor()
+            self.status.setText("")
         self._roi_editor.setAttribute(Qt.WA_DeleteOnClose)
         self._roi_editor.show()
 
