@@ -5,6 +5,29 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## 0.12.1 — 2026-12-14
+
+**No change to default results.** New tools for lesion (tumor) studies, plus the
+basis-name change.
+
+- **Manual ROIs:** "Draw ROI…" on the Anatomy tab paints up to three user-named ROIs on the
+  reference series (brush, erase, polygon, undo, NIfTI import with BraTS value mapping).
+  Each is its own region `roi_<name>`, overriding the FastSurfer labels underneath so the
+  fractions still partition, and gets its own regional fit shown in Results and on the web
+  regional and study pages. Water content per ROI is unset by default (the FastSurfer tissue
+  underneath is used for water scaling). ROI regions get no tCr-anchored mM. Stored as
+  `<scan>_seg/manual_roi.nii.gz` + `.json` (`segmentation/manual_roi.py`).
+- **Editor navigation:** slice stepping (◀ ▶, arrow keys) with an "MRSI box slice k / N"
+  readout and Go to box; FastSurfer outlines and MRSI box contours.
+- **Reference image:** the segmentation page can pick any same-exam series (e.g. T2/FLAIR)
+  for display and drawing (`reference.json`; a different frame of reference is refused).
+  FastSurfer still runs on the T1. `mrsi-figures --reference-series`.
+- **2HG basis:** `slaser_30ms_37c_2HG.basis` (simulated sLASER 2HG matched to the measured
+  basis) is offered in the basis picker; the default stays `_std`.
+- **Basis names:** the standard sets are `slaser_30ms_37c_std` and `slaser_30ms_37c_GSSG`.
+- **Fixes:** web single-voxel and prescription links keep the workspace prefix; the GUI no
+  longer sets an override cursor (it crashed Qt on macOS).
+
 ## 0.12.0 — 2026-12-12
 
 **No change to default results; changes which basis is the default.** The basis now decides
