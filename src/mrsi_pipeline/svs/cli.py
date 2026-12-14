@@ -300,6 +300,11 @@ def _combination(series: str, result: SVSResult,
                              mask_values=[1], weights=[1.0])
 
 
+#: Water content of the tumor classes for this run (from the study's tumor ROI
+#: sidecar; empty = the defaults, used only if a box contains tumor).
+_TUMOR_WATER: dict[str, float] = {}
+
+
 def _apply_water_scale(combo: RegionCombination, result: SVSResult,
                        geom: MRSIGeometry, composition: dict | None,
                        series: str) -> WaterScale | None:
@@ -319,7 +324,8 @@ def _apply_water_scale(combo: RegionCombination, result: SVSResult,
         # Labelled CSF only; the sulcal remainder counts as grey matter (see
         # compose.scaling_fractions for the 2026-09-30 test behind this).
         from .compose import scaling_fractions
-        scale = water_scaling(scaling_fractions(composition), te, tr)
+        scale = water_scaling(scaling_fractions(composition), te, tr,
+                              tumor_water=_TUMOR_WATER or None)
         if scale.low_coverage:
             print(f"# NOTE svs{series}: the segmentation covers little of the "
                   f"box; water scaling used a partial composition.",
@@ -532,6 +538,7 @@ def read_svs_manifest(out_dir: Path, scan_id: str) -> dict:
 
 
 def run(args: argparse.Namespace) -> int:
+    _TUMOR_WATER.clear()
     from ..io.config import detect_scan_id
     from ..io.sources import resolve_data_dir
 
@@ -598,6 +605,15 @@ def run(args: argparse.Namespace) -> int:
                 print(f"# csf: no {mask_path.name} beside the labels; CSF counts "
                       f"labelled ventricles/CSF only, so the water scaling's CSF "
                       f"correction misses sulcal CSF", file=sys.stderr)
+            # A drawn tumor ROI overrides FastSurfer in its voxels, for the
+            # composition, the water scaling and the figures alike.
+            from ..segmentation.tumor import effective_labels
+            comp_labels, roi = effective_labels(
+                comp_labels, out_dir, scan_id, log=lambda m: print(m, file=sys.stderr))
+            if roi is not None:
+                labels, _ = effective_labels(labels, out_dir, scan_id)
+                _TUMOR_WATER.clear()
+                _TUMOR_WATER.update(roi.water)
         else:
             print("# no labelled volume — skipping composition and panel E. "
                   "Run mrsi-segment into the same --out-dir first.", file=sys.stderr)

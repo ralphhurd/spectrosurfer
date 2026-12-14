@@ -476,7 +476,7 @@ def main(argv: list[str] | None = None,
     from ..io.config import (NoRegionFiles, describe_pfiles, detect_scan_id,
                              discover_pfile, mrsi_pfiles, series_of)
     from ..lcmodel.assemble import write_assembled_csv
-    from ..lcmodel.control import LCModelControl, basis_hzpppm
+    from ..lcmodel.control import LCModelControl
     from ..lcmodel.study import fit_grid, summarize
     from ..pipeline import run_pipeline
     from ..reporting.writer import results_to_string, write_results
@@ -905,6 +905,15 @@ def _find_labels(out_root: Path, scan_id: str) -> Path | None:
     return best[1] if best else None
 
 
+def _labels_with_roi(labels_path: Path, out_root: Path, scan_id: str):
+    """The FastSurfer volume with the study's tumor ROI applied (figures only;
+    the fractions come from mrsi-segment, which applies it too)."""
+    from ..segmentation.project import load_label_volume
+    from ..segmentation.tumor import effective_labels
+
+    return effective_labels(load_label_volume(labels_path), out_root, scan_id)[0]
+
+
 def _render_panel_ce(args, pfile, fids, grid, noise, out_root: Path, scan_id: str,
                      hzppm: float, sw: float):
     """Panel CE -- this run's own (ECC'd, water-removed) spectra over the
@@ -923,14 +932,13 @@ def _render_panel_ce(args, pfile, fids, grid, noise, out_root: Path, scan_id: st
         from ..imaging.discover import detect_exam, discover_exam_inputs
         from ..imaging.pfile import read_mrsi_geometry
         from ..imaging.render import figures_dir, render_panel_ce
-        from ..segmentation.project import load_label_volume
 
         exam = detect_exam(args.data_dir) if args.data_dir else None
         ex = discover_exam_inputs(args.data_dir, exam) if exam else None
         if ex is None or ex.t1 is None:
             print("# panel CE skipped: no T1 found in the study", file=sys.stderr)
             return
-        fig = render_panel_ce(load_dicom_series(ex.t1), load_label_volume(labels_path),
+        fig = render_panel_ce(load_dicom_series(ex.t1), _labels_with_roi(labels_path, out_root, scan_id),
                               read_mrsi_geometry(pfile, args.zerofill), fids, grid,
                               sw=sw, hzppm=hzppm,
                               noise_sd=np.sqrt(noise.variance))
@@ -960,7 +968,6 @@ def _render_imaging_panels(args, pfile, out_root: Path, scan_id: str):
         from ..imaging.discover import detect_exam, discover_exam_inputs
         from ..imaging.pfile import read_mrsi_geometry
         from ..imaging.render import generate_figures, save_all
-        from ..segmentation.project import load_label_volume
 
         exam = detect_exam(args.data_dir) if args.data_dir else None
         ex = discover_exam_inputs(args.data_dir, exam) if exam else None
@@ -971,7 +978,7 @@ def _render_imaging_panels(args, pfile, out_root: Path, scan_id: str):
         phase_path = phase_for(ex, pfile)
         phase, magnitude = load_b0map(phase_path) if phase_path else (None, None)
         labels_path = _find_labels(out_root, scan_id)
-        labels = load_label_volume(labels_path) if labels_path else None
+        labels = _labels_with_roi(labels_path, out_root, scan_id) if labels_path else None
         geom = read_mrsi_geometry(pfile, args.zerofill)
         result = generate_figures(geom, load_dicom_series(ex.t1),
                                   phase, magnitude, labels=labels)

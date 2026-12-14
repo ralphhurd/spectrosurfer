@@ -252,6 +252,13 @@ def main(argv: list[str] | None = None, progress=None) -> int:
     else:
         print(f"# csf: no {mask_path.name} beside the labels; csf counts labelled "
               f"ventricles/CSF only (sulcal CSF is unlabelled)", file=sys.stderr)
+    # A hand-drawn tumor ROI (<out>/<base>_seg/tumor_roi.nii.gz) overrides the
+    # FastSurfer labels in its voxels -- for the fractions and for panel E.
+    from ..segmentation.tumor import effective_labels
+    labels, roi = effective_labels(labels, out_dir, scan_id,
+                                   log=lambda m: print(m, file=sys.stderr))
+    if roi is not None:
+        figure_labels, _ = effective_labels(figure_labels, out_dir, scan_id)
     n_cols, n_rows = geom.analyzed_shape()
     vx, vy = geom.voxel_size
     n = int(round(vx / args.sample_mm)) * int(round(vy / args.sample_mm)) \
@@ -276,6 +283,28 @@ def main(argv: list[str] | None = None, progress=None) -> int:
         _render_panel_e(args, figure_labels, geom, out_dir, scan_id)
     report(1.0, "done")
     return 0
+
+
+def _panel_e_reference(args, t1_dir, out_dir: Path, scan_id: str):
+    """Panel E's underlay: the study's reference image (``imaging.reference``,
+    chosen on the GUI Anatomy tab), else the T1. The labels are FastSurfer's on the
+    T1 either way; only the grayscale under them changes."""
+    from ..imaging.reference import check_frame, display_clip, read_reference, resolve
+
+    choice = read_reference(out_dir, scan_id)
+    if choice is None or not args.data_dir:
+        return t1_dir, None
+    from ..imaging.discover import detect_exam, discover_exam_inputs
+
+    exam = detect_exam(args.data_dir)
+    ex = discover_exam_inputs(args.data_dir, exam) if exam else None
+    ref = resolve(ex, choice) if ex is not None else None
+    if ref is None:
+        print(f"# panel E: reference image {choice.label} not in this exam; drawn on the T1",
+              file=sys.stderr)
+        return t1_dir, None
+    check_frame(t1_dir, ref)
+    return ref, display_clip(ex, ref)
 
 
 def _render_panel_e(args, labels, geom, out_dir: Path, scan_id: str) -> None:
@@ -308,11 +337,12 @@ def _render_panel_e(args, labels, geom, out_dir: Path, scan_id: str) -> None:
         import matplotlib
         matplotlib.use("Agg")
 
-        from ..imaging.dicom import load_dicom_series
         from ..imaging.figures import render_panel_E
+        from ..imaging.reference import load_reference_volume
 
-        fig, _ = render_panel_E(load_dicom_series(t1_dir), labels, geom,
-                                home=args.fastsurfer)
+        ref_dir, clip = _panel_e_reference(args, t1_dir, out_dir, scan_id)
+        fig, _ = render_panel_E(load_reference_volume(ref_dir), labels, geom,
+                                home=args.fastsurfer, clip=clip)
     except Exception as exc:  # matplotlib absent, unreadable T1, missing LUT
         print(f"# panel E skipped: {type(exc).__name__}: {exc}", file=sys.stderr)
         return

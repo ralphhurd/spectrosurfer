@@ -79,7 +79,7 @@ def generate_figures(geom: MRSIGeometry, t1: Volume, phase: Volume | None = None
     if labels is not None:
         res.figE, res.infoE = render_panel_E(
             t1, labels, geom, fov=opts.fov_seg, px=opts.px,
-            alpha=opts.seg_alpha, show_subvoxels=opts.show_subvoxels)
+            alpha=opts.seg_alpha, show_subvoxels=opts.show_subvoxels, clip=opts.t1_clip)
     return res
 
 
@@ -155,7 +155,7 @@ def find_panel_ce(out_dir: str | Path, scan_id: str | None = None,
 
 def render_panel_ce(t1: Volume, labels: Volume, geom: MRSIGeometry, fids, grid, *,
                     sw: float, hzppm: float, noise_sd=None, fov: float = 90.0,
-                    title: str | None = None):
+                    title: str | None = None, clip=None):
     """**Panel CE** from FIDs: each analysed sub-voxel's spectrum in its grid cell,
     over the segmentation, on the MRSI plane.
 
@@ -173,7 +173,7 @@ def render_panel_ce(t1: Volume, labels: Volume, geom: MRSIGeometry, fids, grid, 
         noise_sd = np.sqrt(spatial_noise(fids, sw).variance)
     ppm, spectra = spectral_grid(fids, sw=sw, hzppm=hzppm, noise_sd=noise_sd)
     fig, _ = render_spectra_on_seg(t1, labels, geom, _positions(grid), ppm, spectra,
-                                   fov=fov, title=title)
+                                   fov=fov, title=title, clip=clip)
     return fig
 
 

@@ -94,7 +94,13 @@ class ImagingTab(QWidget):
         self._ce_fig = None
         self._auto_wl = (300.0, 600.0)
         self._vol_key = None
-        self._vols = None  # cached (geom, t1, phase, magnitude)
+        self._vols = None  # cached (geom, reference image, phase, magnitude)
+        #: Supplied by AppWindow: the study's reference-image choice (Anatomy tab),
+        #: an ``imaging.reference.ReferenceChoice`` or None for the T1.
+        self.reference_getter = None
+        #: The study's tumor ROI file (Anatomy tab), or None.
+        self.roi_path_getter = None
+        self._ref_clip = None
         if not _imaging_available():
             lay = QVBoxLayout(self)
             lay.addWidget(QLabel(
@@ -442,6 +448,34 @@ class ImagingTab(QWidget):
         self.status.setText("Inputs found." if not miss else f"Missing: {', '.join(miss)}")
         return ex
 
+    def _reference_path(self, ex):
+        """``(series to draw on, note)``: the study's reference image, else the T1.
+
+        The choice is made on the Anatomy tab (``imaging.reference``); a choice that
+        is not in this exam falls back to the T1 with a note, and a series in another
+        frame of reference raises ``ReferenceMismatch``.
+        """
+        from ..imaging.reference import check_frame, resolve
+
+        getter = getattr(self, "reference_getter", None)
+        choice = getter() if getter else None
+        if choice is None:
+            self._set_reference_label(ex, None)
+            return ex.t1, None
+        path = resolve(ex, choice)
+        if path is None:
+            self._set_reference_label(ex, None)
+            return ex.t1, f"reference {choice.label} is not in this exam; drawn on the T1"
+        check_frame(ex.t1, path)
+        self._set_reference_label(ex, path, choice)
+        return path, None
+
+    def _set_reference_label(self, ex, path, choice=None):
+        t1 = f"T1: {ex.t1.name if ex.t1 else '— not found'}"
+        if path is not None and path != ex.t1:
+            t1 += f"   Reference: {choice.description or path.name} ({path.name})"
+        self.t1_label.setText(t1)
+
     def current_options(self):
         from ..imaging.render import RenderOptions
 
@@ -469,13 +503,24 @@ class ImagingTab(QWidget):
         if path is None:
             self._labels_key, self._labels = None, None
             return None
-        if str(path) == self._labels_key:
+        # The study's tumor ROI (Anatomy tab) overrides FastSurfer in its voxels;
+        # the key follows its file so a save or an erase re-renders.
+        roi_getter = getattr(self, "roi_path_getter", None)
+        roi_path = roi_getter() if roi_getter else None
+        stamp = roi_path.stat().st_mtime if roi_path is not None and roi_path.is_file() else None
+        key = f"{path}|{roi_path}|{stamp}"
+        if key == self._labels_key:
             return self._labels
         try:
             from ..segmentation.project import load_label_volume
 
-            self._labels = load_label_volume(path)
-            self._labels_key = str(path)
+            labels = load_label_volume(path)
+            if roi_path is not None:
+                from ..segmentation.tumor import apply_tumor_roi, read_roi_file
+
+                labels, _ = apply_tumor_roi(labels, read_roi_file(roi_path).mask)
+            self._labels = labels
+            self._labels_key = key
         except Exception:
             self._labels_key, self._labels = None, None
         return self._labels
@@ -491,8 +536,20 @@ class ImagingTab(QWidget):
             self.status.setText("Discover valid inputs first.")
             return
         opts = self.current_options()
+        try:
+            ref_path, ref_note = self._reference_path(ex)
+        except Exception as exc:  # ReferenceMismatch: another frame of reference
+            self.status.setText(f"Reference image refused: {exc}")
+            if self.isVisible():
+                QMessageBox.warning(self, "Reference image", str(exc))
+            return
+        from ..imaging.reference import display_clip
+
+        self._ref_clip = display_clip(ex, ref_path)
+        if opts.t1_clip is None:
+            opts.t1_clip = self._ref_clip
         phase_path = self.phase_combo.currentData() or ex.phase
-        key = (str(ex.pfile), str(ex.t1), str(phase_path), opts.mask_frac > 0,
+        key = (str(ex.pfile), str(ref_path), str(phase_path), opts.mask_frac > 0,
                self._fit_zerofill())
         new_load = key != self._vol_key
 
@@ -503,11 +560,13 @@ class ImagingTab(QWidget):
             if new_load:
                 self.status.setText("Rendering… (loading DICOM/P-file)")
                 self.repaint()
-                from ..imaging.dicom import load_b0map, load_dicom_series
+                from ..imaging.dicom import load_b0map
                 from ..imaging.pfile import read_mrsi_geometry
 
                 geom = read_mrsi_geometry(ex.pfile, self._fit_zerofill())
-                t1 = load_dicom_series(ex.t1)
+                from ..imaging.reference import load_reference_volume
+
+                t1 = load_reference_volume(ref_path)
                 phase = magnitude = None
                 if phase_path:
                     phase, magnitude = load_b0map(phase_path)
@@ -543,6 +602,8 @@ class ImagingTab(QWidget):
         if self._ce_source is not None:
             drawn.append("CE")
         text = "Rendered " + ", ".join(sorted(drawn))
+        if ref_note:
+            text += f" — {ref_note}"
         if result.figB is not None:
             text += " + phase stats"
         missing = [name for name, got in (("B (no phase map)", result.figB),
@@ -803,7 +864,8 @@ class ImagingTab(QWidget):
             geom, t1, _, _ = self._vols
             res = reconstruct(ex.pfile, zerofill=geom.zerofill)
             fig = render_panel_ce(t1, labels, geom, res.fids(), res.label_grid(),
-                                  sw=res.layout.spectral_width, hzppm=res.hzppm)
+                                  sw=res.layout.spectral_width, hzppm=res.hzppm,
+                                  clip=getattr(self, "_ref_clip", None))
         except Exception:
             fig = None
         self._ce_key, self._ce_fig = key, fig

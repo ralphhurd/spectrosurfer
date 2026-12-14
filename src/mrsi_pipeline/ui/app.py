@@ -835,6 +835,17 @@ class AppWindow(QWidget):
         # has — segmented here, or one that was supplied. Passing the getter
         # rather than a path means the figure follows a re-segmentation.
         self.imaging.labels_getter = self.anatomy.labels_path
+        # Figure 2 is drawn on the study's reference image (Anatomy tab; the T1
+        # unless another series was chosen). A change re-renders what is shown, so
+        # the panels never show the old series under the new choice.
+        self.imaging.reference_getter = self.anatomy.reference_choice
+        self.anatomy.reference_changed = (
+            lambda: self.imaging.render() if getattr(self.imaging, "_result", None) else None)
+        # The tumor ROI (Anatomy tab) overrides the labels in panel E; a save or
+        # an erase re-renders what is shown.
+        self.imaging.roi_path_getter = self.anatomy.tumor_roi_path
+        self.anatomy.roi_changed = (
+            lambda: self.imaging.render() if getattr(self.imaging, "_result", None) else None)
         self.anatomy.run_finished.connect(self._on_segment_finished)
 
     def _on_recon_finished(self, code: int) -> None:

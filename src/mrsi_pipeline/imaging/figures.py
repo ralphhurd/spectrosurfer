@@ -304,14 +304,20 @@ def read_freesurfer_lut(path=None, home=None) -> dict[int, tuple[float, float, f
         parts = line.split()
         if len(parts) >= 5 and parts[0].isdigit():
             out[int(parts[0])] = tuple(int(parts[i]) / 255.0 for i in (2, 3, 4))
+    # The hand-drawn tumor classes (segmentation.tumor) are not FreeSurfer labels.
+    from ..segmentation.tumor import TUMOR_COLORS
+    out.update(TUMOR_COLORS)
     return out
 
 
 def render_panel_E(t1: Volume, labels: Volume, geom: MRSIGeometry, *,
                    fov: float = 90.0, px: int = 500, alpha: float = 0.45,
                    lut=None, show_subvoxels: bool = True, home=None,
-                   title: str | None = None):
+                   title: str | None = None, clip=None):
     """**Panel E — the segmentation, zoomed, on the MRSI plane.**
+
+    ``clip``: grayscale percentiles for a non-T1 reference (``imaging.reference``);
+    None keeps the T1 auto window.
 
     Titled for any scan: on a cortical grid the labels are cortical parcels, so the
     old "subcortical segmentation" title was wrong there.
@@ -344,7 +350,7 @@ def render_panel_E(t1: Volume, labels: Volume, geom: MRSIGeometry, *,
             rgb[ids == lab] = lut.get(lab, (1.0, 0.0, 1.0))
     a = np.where(ids > 0, alpha, 0.0)[..., None]
 
-    win = auto_window(t1.data)
+    win = resolve_window(t1.data, clip=clip)
     grey = np.clip((plane.image - win.vmin) / (win.vmax - win.vmin), 0, 1)[..., None]
 
     fig, ax = plt.subplots(figsize=(6.5, 6.5), layout="constrained")
@@ -365,7 +371,7 @@ def render_panel_E(t1: Volume, labels: Volume, geom: MRSIGeometry, *,
 def render_spectra_on_seg(t1: Volume, labels: Volume, geom: MRSIGeometry,
                           positions, ppm, spectra, *, color: str = "yellow",
                           fov: float = 90.0, px: int = 500, alpha: float = 0.45,
-                          lut=None, home=None, title: str | None = None):
+                          lut=None, home=None, title: str | None = None, clip=None):
     """**Panel C over panel E** — each sub-voxel's spectrum drawn in its grid cell
     over the segmentation, on the MRSI plane.
 
@@ -387,7 +393,7 @@ def render_spectra_on_seg(t1: Volume, labels: Volume, geom: MRSIGeometry,
         if lab > 0:
             rgb[ids == lab] = lut.get(lab, (1.0, 0.0, 1.0))
     a = np.where(ids > 0, alpha, 0.0)[..., None]
-    win = auto_window(t1.data)
+    win = resolve_window(t1.data, clip=clip)
     grey = np.clip((plane.image - win.vmin) / (win.vmax - win.vmin), 0, 1)[..., None]
 
     fig, ax = plt.subplots(figsize=(6.5, 6.5), layout="constrained")

@@ -76,6 +76,10 @@ class ExamInputs:
     pfile: Path | None = None
     t1_candidates: list[SeriesDir] = field(default_factory=list)
     phase_candidates: list[SeriesDir] = field(default_factory=list)
+    #: Every image series that can be a display / drawing reference (T1s
+    #: included, field maps and localizers not), in series-number order. The user
+    #: picks one by its real SeriesDescription -- see :mod:`.reference`.
+    series: list[SeriesDir] = field(default_factory=list)
 
     def missing(self) -> list[str]:
         return [k for k in ("t1", "phase", "pfile") if getattr(self, k) is None]
@@ -216,6 +220,18 @@ def _t1_rank(sd) -> tuple:
     return ("t1" not in sd.description.lower(), sd.path.name)
 
 
+#: Series that are never an anatomical reference: localizers, scanner screen
+#: captures ("Processed Images - axial"), coil calibrations.
+#: Matched as whole words, so "loc" does not catch "block".
+_NOT_REFERENCE = re.compile(
+    r"\b(loc|localizer|localiser|3 ?-?plane|scout|survey|processed images|screen ?save"
+    r"|calibration|asset|pure)\b", re.I)
+
+
+def _is_reference_candidate(desc: str) -> bool:
+    return not _NOT_REFERENCE.search(desc)
+
+
 def _is_phase(desc: str) -> bool:
     d = desc.lower()
     # ``shim`` catches GE builds that label the HOS B0 field map "Shim" rather
@@ -265,8 +281,12 @@ def discover_exam_inputs(data_dir: str | Path, exam: str) -> ExamInputs:
             sd.acquired = _series_acquired(d)
         if _is_phase(desc):
             result.phase_candidates.append(sd)
-        elif _is_t1(desc):
+            continue
+        if _is_t1(desc):
             result.t1_candidates.append(sd)
+        if _is_reference_candidate(desc):
+            result.series.append(sd)
+    result.series.sort(key=lambda s: series_number(s.path))
 
     if result.t1_candidates:
         result.t1_candidates.sort(key=_t1_rank)

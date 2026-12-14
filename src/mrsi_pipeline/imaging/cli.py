@@ -44,6 +44,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Recon grid the panels draw. Default: the fit's own (its "
                         "recon manifest), else 32.")
     p.add_argument("--t1", type=Path, help="T1 DICOM series directory. Overrides discovery.")
+    p.add_argument("--reference-series", type=Path, metavar="DIR",
+                   help="Draw the panels on this DICOM series instead of the T1 (e.g. a T2 "
+                        "or FLAIR of the same exam; aligned by scanner coordinates, no "
+                        "registration). Default: the study's <scan>_seg/reference.json "
+                        "(set on the GUI Anatomy tab), else the T1.")
     p.add_argument("--phase", type=Path, help="HOS phase-map DICOM series (for B + "
                         "stats). Several maps are NOT equivalent: a coarse one "
                         "is a shim input. The FINEST is chosen, not the "
@@ -187,12 +192,45 @@ def _resolve_inputs(args):
     return args.pfile, args.t1, args.phase
 
 
+def _reference_series(args, t1_dir):
+    """``(series to draw on, grayscale clip)``: ``--reference-series``, else the
+    study's reference.json (:mod:`.reference`), else the T1 (clip None = auto)."""
+    from .reference import NON_T1_CLIP, check_frame, display_clip, read_reference, resolve
+
+    if args.reference_series:
+        ref = Path(args.reference_series)
+        if t1_dir is not None and ref == Path(t1_dir):
+            return t1_dir, None
+        check_frame(t1_dir, ref)
+        print(f"# reference image: {ref.name} (--reference-series)", file=sys.stderr)
+        return ref, NON_T1_CLIP
+    if not args.data_dir:
+        return t1_dir, None
+    from ..io.config import detect_scan_id
+
+    choice = read_reference(args.out_dir, args.scan_id or detect_scan_id(args.data_dir))
+    if choice is None:
+        return t1_dir, None
+    from .discover import detect_exam, discover_exam_inputs
+
+    ex = discover_exam_inputs(args.data_dir, args.exam or detect_exam(args.data_dir))
+    ref = resolve(ex, choice)
+    if ref is None:
+        print(f"# reference image {choice.label} not found in this exam; drawing on the T1",
+              file=sys.stderr)
+        return t1_dir, None
+    check_frame(t1_dir, ref)
+    print(f"# reference image: {choice.label} (study reference.json; "
+          "--reference-series to override)", file=sys.stderr)
+    return ref, display_clip(ex, ref)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     import matplotlib
     matplotlib.use("Agg")
 
-    from .dicom import load_b0map, load_dicom_series
+    from .dicom import load_b0map
     from .pfile import read_mrsi_geometry
     from .render import RenderOptions, find_panel_c, generate_figures, save_all
 
@@ -200,7 +238,10 @@ def main(argv: list[str] | None = None) -> int:
     from ..io.sources import manifest_zerofill
     zerofill = args.zerofill or manifest_zerofill(args.out_dir, _panel_scan_id(args, pfile))
     geom = read_mrsi_geometry(pfile, zerofill)
-    t1 = load_dicom_series(t1_dir)
+    ref_dir, ref_clip = _reference_series(args, t1_dir)
+    from .reference import load_reference_volume
+
+    t1 = load_reference_volume(ref_dir)
     phase, magnitude = load_b0map(phase_dir) if phase_dir else (None, None)
     if args.mask_frac <= 0:
         magnitude = None
@@ -215,11 +256,15 @@ def main(argv: list[str] | None = None) -> int:
         if lab_path is not None:
             from ..segmentation.project import load_label_volume
             labels = load_label_volume(lab_path)
+            if args.scan_id:
+                from ..segmentation.tumor import effective_labels
+                labels, _ = effective_labels(labels, args.out_dir, args.scan_id,
+                                             log=lambda m: print(m, file=sys.stderr))
 
     opts = RenderOptions(
         fov_oblique=args.fov_oblique, fov_ortho=args.fov_ortho, px=args.px,
         t1_window=args.t1_window, t1_level=args.t1_level,
-        t1_clip=tuple(args.t1_clip) if args.t1_clip else None,
+        t1_clip=tuple(args.t1_clip) if args.t1_clip else ref_clip,
         phase_range=args.phase_range, mask_frac=args.mask_frac,
         show_subvoxels=not args.no_subvoxels, show_macro=args.macro, ab_plane=args.ab_plane,
         fov_seg=args.fov_seg,
@@ -266,7 +311,8 @@ def main(argv: list[str] | None = None) -> int:
 
             res = reconstruct(pfile, zerofill=geom.zerofill)
             fig = render_panel_ce(t1, labels, geom, res.fids(), res.label_grid(),
-                                  sw=res.layout.spectral_width, hzppm=res.hzppm)
+                                  sw=res.layout.spectral_width, hzppm=res.hzppm,
+                                  clip=opts.t1_clip)
             out_ce = figures_dir(args.out_dir, args.exam, scan_id) / f"{scan_id}_panelCE.png"
             out_ce.parent.mkdir(parents=True, exist_ok=True)
             fig.savefig(out_ce, dpi=150)

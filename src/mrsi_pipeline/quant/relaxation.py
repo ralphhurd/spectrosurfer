@@ -158,6 +158,13 @@ def metabolite_factor_or_assumed(name: str, te_ms: float) -> tuple[float | None,
 #: the segmentation already folds in subcortical grey (see
 #: ``segmentation/project.py``), so ``subcort`` must NOT be added again.
 _TISSUES = ("gm", "wm", "csf")
+#: Tumor classes from a hand-drawn ROI (``segmentation.tumor``), which override
+#: FastSurfer so they are disjoint from gm/wm/csf. Their water content comes from
+#: the ROI's sidecar (``DEFAULT_TUMOR_WATER`` unless edited) -- assumptions, not
+#: measurements. ⚠️ They count as parenchyma in the ``(1 - f_csf)`` denominator,
+#: necrosis included: a necrotic core holds little metabolite, so a voxel that is
+#: mostly necrotic reports diluted concentrations rather than CSF-corrected ones.
+_TUMOR_TISSUES = ("tumor_enh", "tumor_nec", "tumor_edema")
 
 
 def relax_att(t1_ms: float, t2_ms: float, te_ms: float, tr_ms: float) -> float:
@@ -190,7 +197,8 @@ class WaterScale:
 MIN_TISSUE_COVERAGE = 0.5
 
 
-def water_scaling(fractions: dict[str, float], te_ms: float, tr_ms: float) -> WaterScale:
+def water_scaling(fractions: dict[str, float], te_ms: float, tr_ms: float,
+                  tumor_water: dict[str, float] | None = None) -> WaterScale:
     """Tissue-weighted ``WCONC``/``ATTH2O`` for one voxel (Gasparovic 2006).
 
     ``fractions`` are the composition tokens from
@@ -198,16 +206,27 @@ def water_scaling(fractions: dict[str, float], te_ms: float, tr_ms: float) -> Wa
     renormalised to sum to 1 (the rest of the box is skull/air, which carries no
     water-reference signal). CSF is included in the water reference but excluded
     from the metabolite basis via the ``(1 - f_csf)`` denominator.
+
+    Tumor classes (``tumor_enh``/``tumor_nec``/``tumor_edema``) join the mixture
+    when present, with water content ``tumor_water`` (default
+    ``segmentation.tumor.DEFAULT_TUMOR_WATER``). A voxel without them gives exactly
+    the three-tissue result.
     """
-    raw = {t: max(0.0, float(fractions.get(t, 0.0))) for t in _TISSUES}
+    tissues = _TISSUES + tuple(t for t in _TUMOR_TISSUES
+                               if float(fractions.get(t, 0.0) or 0.0) > 0.0)
+    raw = {t: max(0.0, float(fractions.get(t, 0.0))) for t in tissues}
     total = sum(raw.values())
     if total <= 0.0:
         # No tissue at all: fall back to a white-matter voxel so scaling is defined.
         return _fallback_scale(te_ms, tr_ms)
-    f = {t: raw[t] / total for t in _TISSUES}
+    f = {t: raw[t] / total for t in tissues}
 
-    dens = {t: WATER_DENSITY[t] for t in _TISSUES}
-    weight = {t: f[t] * dens[t] for t in _TISSUES}          # f_t d_t
+    dens = dict(WATER_DENSITY)
+    if len(tissues) > len(_TISSUES):
+        from ..segmentation.tumor import DEFAULT_TUMOR_WATER
+        dens.update(DEFAULT_TUMOR_WATER)
+        dens.update(tumor_water or {})
+    weight = {t: f[t] * dens[t] for t in tissues}          # f_t d_t
     denom = sum(weight.values())
     # 🔑 ATTH2O = 1, matching cpb-mrs (RH). The acquired water reference is taken
     # at face value rather than being corrected back to a fully-relaxed signal —

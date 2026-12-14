@@ -73,6 +73,16 @@ class SegmentTab(QWidget):
         self._auto_scan_id = ""
         self._worker = None
         self._thread = None
+        #: The reference image picked this session (``imaging.reference``); None
+        #: means "read the study's reference.json" (or the T1 when there is none).
+        self._reference = None
+        self._reference_set = False
+        #: Called after the reference image changes (AppWindow: re-render Figure 2).
+        self.reference_changed = None
+        #: Called after the tumor ROI is saved or removed (AppWindow: re-render).
+        self.roi_changed = None
+        self._ref_exam = None
+        self._roi_editor = None
         self._build_ui()
 
     # --- construction ----------------------------------------------------
@@ -80,6 +90,7 @@ class SegmentTab(QWidget):
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
         root.addWidget(self._inputs_box())
+        root.addWidget(self._reference_box())
         root.addWidget(self._segment_box())
         # 🔑 No projection here. Panel 1 produces ONE study-level labelled volume;
         # projecting it onto each MRSI acquisition's grid is Panel 2's per-series
@@ -148,6 +159,235 @@ class SegmentTab(QWidget):
         self.data_dir_edit.textChanged.connect(self._discover)
         self.labels_edit.textChanged.connect(self._sync_enabled)
         return box
+
+    def _reference_box(self) -> QGroupBox:
+        """Which series the figures (and ROI drawing) are drawn on: T1 by default."""
+        box = QGroupBox("Reference image (display and drawing)")
+        form = QFormLayout(box)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        self.reference_combo = QComboBox()
+        self.reference_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.reference_combo.addItem("T1 (default)", None)
+        self.reference_combo.activated.connect(self._on_reference_picked)
+        self.reference_list_btn = QPushButton("List series")
+        self.reference_list_btn.setToolTip(
+            "Read this study's image series (stages a Flywheel or scanner-export "
+            "study first, as the Figures tab does).")
+        self.reference_list_btn.clicked.connect(lambda: self._list_series(stage=True))
+        row = QWidget()
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.reference_combo, stretch=1)
+        lay.addWidget(self.reference_list_btn)
+        form.addRow("Series", row)
+        roi_row = QWidget()
+        rlay = QHBoxLayout(roi_row)
+        rlay.setContentsMargins(0, 0, 0, 0)
+        self.roi_btn = QPushButton("Draw tumor ROI…")
+        self.roi_btn.setToolTip(
+            "Draw (or import) an enhancing / necrotic / edema ROI on the reference "
+            "series. It overrides FastSurfer in its voxels, so tissue fractions still "
+            "sum to 1; the next fit re-projects it.")
+        self.roi_btn.clicked.connect(self.open_roi_editor)
+        self.roi_label = QLabel("")
+        self.roi_label.setStyleSheet("color: gray;")
+        rlay.addWidget(self.roi_btn)
+        rlay.addWidget(self.roi_label, stretch=1)
+        form.addRow("Tumor ROI", roi_row)
+        note = QLabel(
+            "Figures and drawing only: FastSurfer always segments the T1. Series of "
+            "the same exam are aligned by scanner coordinates — no registration, so "
+            "motion between scans is not corrected.")
+        note.setWordWrap(True)
+        note.setStyleSheet("color: gray;")
+        form.addRow("", note)
+        return box
+
+    def _list_series(self, stage: bool = False) -> None:
+        """Fill the reference combo from the study's image series."""
+        from ..imaging.discover import detect_exam, discover_exam_inputs
+
+        data_dir = self.data_dir_edit.text().strip()
+        self.reference_combo.blockSignals(True)
+        self.reference_combo.clear()
+        self.reference_combo.addItem("T1 (default)", None)
+        self._ref_exam = None
+        try:
+            if not data_dir or not Path(data_dir).expanduser().is_dir():
+                return
+            staged = Path(data_dir).expanduser()
+            if stage:
+                from ..io.sources import resolve_data_dir
+
+                try:
+                    _study, staged, _ = resolve_data_dir(data_dir)
+                except Exception as exc:
+                    self.status.setText(f"Could not read the study: {exc}")
+                    return
+            try:
+                exam = detect_exam(staged)
+                ex = discover_exam_inputs(staged, exam) if exam else None
+            except Exception:
+                ex = None
+            if ex is None:
+                return
+            self._ref_exam = ex
+            for sd in ex.series:
+                tag = "  [T1]" if sd.path == ex.t1 else ""
+                self.reference_combo.addItem(f"{sd.description or '(no description)'}"
+                                             f"  —  {sd.path.name}{tag}", sd)
+            current = self.reference_choice()
+            if current is not None:
+                for i in range(1, self.reference_combo.count()):
+                    if self.reference_combo.itemData(i).path.name == current.folder:
+                        self.reference_combo.setCurrentIndex(i)
+                        break
+        finally:
+            self.reference_combo.blockSignals(False)
+
+    def _on_reference_picked(self, index: int) -> None:
+        """Validate and record the user's choice (``<out>/<scan>_seg/reference.json``)."""
+        from ..imaging.reference import ReferenceMismatch, check_frame, choice_for, write_reference
+
+        sd = self.reference_combo.itemData(index)
+        ex = self._ref_exam
+        choice = None
+        if sd is not None and not (ex is not None and sd.path == ex.t1):
+            try:
+                check_frame(ex.t1 if ex is not None else None, sd.path)
+            except ReferenceMismatch as exc:
+                QMessageBox.warning(self, "Reference image", str(exc))
+                self.reference_combo.setCurrentIndex(0)
+                sd = None
+            else:
+                choice = choice_for(sd)
+        self._reference, self._reference_set = choice, True
+        root, scan_id = self.output_root(), self.scan_id_edit.text().strip()
+        if root is not None and scan_id:
+            write_reference(root, scan_id, choice)
+            self.status.setText(
+                f"Reference image: {choice.label}" if choice else "Reference image: the T1")
+        else:
+            self.status.setText("Reference noted for this session; set the output root "
+                                "(Recon tab) to save it with the study.")
+        if self.reference_changed is not None:
+            self.reference_changed()
+
+    # --- tumor ROI ---------------------------------------------------------
+
+    def tumor_roi_path(self) -> Path | None:
+        """The study's saved tumor ROI under the output root, or None.
+
+        Output root only (not the common tree's): the fit's projection reads the
+        ROI from the root it writes to, and the figures must show the same thing.
+        """
+        from ..segmentation.tumor import find_roi
+
+        return find_roi(self.output_root(), self.scan_id_edit.text().strip())
+
+    def _update_roi_label(self) -> None:
+        path = self.tumor_roi_path()
+        if path is None:
+            self.roi_label.setText("none")
+            return
+        try:
+            from ..segmentation.tumor import CLASS_NAMES, read_roi_file
+
+            vols = read_roi_file(path).volumes_ml()
+            self.roi_label.setText(", ".join(f"{CLASS_NAMES[k].lower()} {v:.1f} mL"
+                                             for k, v in vols.items() if v > 0) or "empty")
+        except Exception as exc:
+            self.roi_label.setText(f"unreadable: {exc}")
+
+    def _roi_saved(self) -> None:
+        self._update_roi_label()
+        if self.roi_changed is not None:
+            self.roi_changed()
+
+    def open_roi_editor(self) -> None:
+        """Open the drawing window on the reference series (the T1 by default)."""
+        root, scan_id = self.output_root(), self.scan_id_edit.text().strip()
+        data_dir = self.data_dir_edit.text().strip()
+        if root is None or not scan_id or not data_dir:
+            QMessageBox.information(self, "Tumor ROI", "Choose a study and set the output "
+                                    "root (Recon tab) first: the ROI is saved with the study.")
+            return
+        from PySide6.QtWidgets import QApplication
+
+        from ..imaging.discover import detect_exam, discover_exam_inputs
+        from ..imaging.reference import display_clip, load_reference_volume, resolve
+        from ..io.config import mrsi_pfiles
+        from ..io.sources import resolve_data_dir
+        from ..segmentation.project import load_label_volume
+        from ..segmentation.tumor import read_roi
+        from .roi_editor import RoiEditor
+
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            try:
+                _study, staged, _ = resolve_data_dir(data_dir)
+                exam = detect_exam(staged)
+                ex = discover_exam_inputs(staged, exam) if exam else None
+            except Exception as exc:
+                QMessageBox.warning(self, "Tumor ROI", f"Could not read the study: {exc}")
+                return
+            if ex is None or ex.t1 is None:
+                QMessageBox.warning(self, "Tumor ROI", "No T1 series found in this study.")
+                return
+            choice = self.reference_choice()
+            ref_dir = resolve(ex, choice) or ex.t1
+            if ref_dir == ex.t1:
+                choice = None
+            try:
+                ref = load_reference_volume(ref_dir)
+            except Exception as exc:
+                QMessageBox.warning(self, "Tumor ROI", f"Could not load {ref_dir.name}: {exc}")
+                return
+            labels = None
+            lp = self.labels_path()
+            if lp is not None:
+                try:
+                    labels = load_label_volume(lp)
+                except Exception:
+                    labels = None
+            geoms = []
+            try:
+                from ..imaging.pfile import read_mrsi_geometry
+
+                for pf in mrsi_pfiles(staged):
+                    try:
+                        geoms.append(read_mrsi_geometry(pf, None))
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            existing = None
+            try:
+                existing = read_roi(root, scan_id)
+            except Exception as exc:
+                QMessageBox.warning(self, "Tumor ROI", f"The saved ROI is unreadable ({exc}); "
+                                    "starting from an empty one.")
+            label = choice.label if choice is not None else f"T1 ({ref_dir.name})"
+            self._roi_editor = RoiEditor(
+                ref, out_root=root, scan_id=scan_id, reference_choice=choice,
+                reference_label=label, clip=display_clip(ex, ref_dir), labels=labels,
+                geometries=geoms, existing=existing, on_saved=self._roi_saved, parent=self)
+        finally:
+            QApplication.restoreOverrideCursor()
+        self._roi_editor.setAttribute(Qt.WA_DeleteOnClose)
+        self._roi_editor.show()
+
+    def reference_choice(self):
+        """The study's reference image (``ReferenceChoice``), or None for the T1."""
+        if self._reference_set:
+            return self._reference
+        from ..imaging.reference import read_reference
+
+        scan_id = self.scan_id_edit.text().strip()
+        found = read_reference(self.output_root(), scan_id)
+        if found is None and self.baseline_root_getter is not None:
+            found = read_reference(self.baseline_root_getter(), scan_id)
+        return found
 
     def _segment_box(self) -> QGroupBox:
         box = QGroupBox("Segmentation (skipped when a labelled volume is given)")
@@ -227,6 +467,10 @@ class SegmentTab(QWidget):
             value = base_scan_id(data_dir) or ""
             self._auto_scan_id = value
             self.scan_id_edit.setText(value)
+        # A new study: forget this session's pick, read the study's own.
+        self._reference, self._reference_set = None, False
+        self._list_series(stage=False)
+        self._update_roi_label()
         t1 = self.t1_dir()
         if t1 is not None:
             self.t1_label.setText(str(t1))

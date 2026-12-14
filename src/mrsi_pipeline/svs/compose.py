@@ -77,7 +77,7 @@ CSF_WARN_FRACTION = 0.05
 #: ``gm``, ``wm``, ``csf``) that describe tissue class. Disjoint, so summable.
 NAMED_STRUCTURES = ("thal", "caud", "put", "pal", "nacc", "ins",
                     "hippo", "amyg", "acc", "pcc",
-                    "rmidfront", "cmidfront", "supfront")
+                    "rmidfront", "cmidfront", "supfront", "tumor")
 
 #: Below this, say the vocabulary does not cover the voxel rather than leaving
 #: it to be inferred from a column of zeros.
@@ -185,6 +185,11 @@ def scaling_fractions(composition: dict[str, float]) -> dict[str, float]:
     labelled-only) is used as it is.
     """
     out = {t: float(composition.get(t, 0.0)) for t in ("gm", "wm", "csf")}
+    # Tumor classes from a drawn ROI, when the box holds any (they override
+    # FastSurfer, so they are disjoint from gm/wm/csf).
+    for t in ("tumor_enh", "tumor_nec", "tumor_edema"):
+        if composition.get(t, 0.0) > 0.0:
+            out[t] = float(composition[t])
     if "csf_ventricular" in composition:
         labelled = float(composition["csf_ventricular"])
         out["gm"] += max(0.0, out["csf"] - labelled)
