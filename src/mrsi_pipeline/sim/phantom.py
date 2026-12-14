@@ -51,6 +51,8 @@ LOCALISATION_PPM = {
     "GPC": 3.21, "GSH": 2.93, "GSSG": 3.00, "Lac": 1.31, "MYO": 3.56,
     "NAA": 2.01, "NAAG": 2.04, "Pch": 3.21, "PCr": 3.03, "PE": 3.98,
     "SCY": 3.34, "Suc": 2.39, "Tau": 3.42,
+    # 2-hydroxyglutarate (slaser_30ms_37c_2HG.basis): H4 multiplet, its largest line
+    "2HG": 2.25,
 }
 
 #: Where residual water sits. The ``.COORD`` stops at 0.1 ppm so it carries
