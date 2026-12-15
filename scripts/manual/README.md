@@ -48,10 +48,20 @@ cd scripts/manual
    ```bash
    uv run --extra imaging python scratch_fit.py
    ```
+   Then the manual-ROI example (section 5.4): a demonstration ROI drawn on testcsi35's
+   T1 and series 8 fitted with it, into its own root `~/Desktop/manual_build/roi_out`
+   (about 3 minutes).
+   ```bash
+   uv run --extra imaging python roi_example.py
+   ```
 2. Serve those roots, with the private root so every page has the workspaces, in a
    second terminal, and leave it running for step 3.
    ```bash
    uv run --extra web mrsi-web --data-root ~/Desktop/manual_build/data --output-root ~/Desktop/manual_build/out --private-root ~/Desktop/manual_build/private --port 8902
+   ```
+   and the ROI example in a third (`MANUAL_WEB_ROI` overrides its address):
+   ```bash
+   uv run --extra web mrsi-web --data-root ~/Desktop/manual_build/data --output-root ~/Desktop/manual_build/roi_out --private-root ~/Desktop/manual_build/private --port 8903
    ```
 3. Take the browser screenshots. Needs Playwright and an installed Chrome.
    ```bash
@@ -95,6 +105,7 @@ manual.
 | `_common.py` | Paths, the permitted sessions, Qt helpers |
 | `make_roots.py` | Permitted-only data and output roots |
 | `scratch_fit.py` | The Scratch example: testcsi35_8 refitted, compared with the common fit |
+| `roi_example.py` | The manual-ROI example: a demonstration ROI on testcsi35, series 8 fitted with it |
 | `shoot_web.py` | Browser (mrsi-web) screenshots |
 | `shoot_gui.py` | Desktop-app screenshots |
 | `render_panels.py` | Figure panels A–E, C+E, megre |

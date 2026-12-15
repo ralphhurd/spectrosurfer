@@ -11,6 +11,8 @@ from _common import SHOTS, SHOWN_DATA, SHOWN_OUT
 
 import os
 BASE = os.environ.get("MANUAL_WEB", "http://127.0.0.1:8902")
+#: roi_example.py's output root, served separately (README.md step 3).
+ROI_BASE = os.environ.get("MANUAL_WEB_ROI", "http://127.0.0.1:8903")
 OUT = SHOTS
 OUT.mkdir(parents=True, exist_ok=True)
 
@@ -115,4 +117,16 @@ with sync_playwright() as p:
     }""", KEEP)
     shot("web_scratch_regional", 900)
     go("/study/testcsi35/promote", "scratch"); shot("web_promote", 560)
+
+    # Manual ROIs (section 5.4): roi_example.py's root, served on its own port. The
+    # regional table cut to the ROI rows and a few FastSurfer regions for context.
+    page.goto(f"{ROI_BASE}/w/common/regional/testcsi35_8?back=testcsi35")
+    page.wait_for_load_state("networkidle"); page.evaluate(ROOTS_JS)
+    page.evaluate("""keep => {
+      for (const t of document.querySelectorAll('table')) for (const row of t.querySelectorAll('tbody tr')) {
+        const txt = row.textContent;
+        if (!keep.some(k => txt.includes(k))) row.style.display = 'none';
+      }
+    }""", ["roi_lesion", "roi_edema", "acc", "wm75"])
+    shot("web_regional_roi", 820)
     browser.close()

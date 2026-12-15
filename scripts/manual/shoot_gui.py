@@ -1,13 +1,16 @@
 """Desktop-app screenshots for the manual, on the permitted-only roots.
 
-Anatomy and Recon + fit on testcsi35; Results and Figures on testcsi39_8.
+Anatomy, the Draw ROI window (on roi_example.py's root) and Recon + fit on testcsi35;
+Results and Figures on testcsi39_8.
 The window never takes keyboard focus (see ``_common.unfocusable``).
 """
 import sys
 
 from PySide6.QtWidgets import QApplication, QLabel
 
-from _common import DATA_ROOT, GUI_OUTPUT, ROOT_OUT, SHOTS, SHOWN_OUT, SIMS_ROOT, pump, unfocusable
+from _common import DATA_ROOT, GUI_OUTPUT, ROOT_OUT, SHOTS, SHOWN_OUT, SIMS_ROOT, WORK, pump, unfocusable
+
+ROI_OUT = WORK / "roi_out"
 from mrsi_pipeline import APP_NAME
 from mrsi_pipeline.ui.app import AppWindow, app_icon
 
@@ -40,6 +43,22 @@ def grab(name, idx):
 study("testcsi35")
 grab("gui_anatomy", 0)
 grab("gui_recon", 1)
+
+# The Draw ROI window on the ROI example (roi_example.py): series 8's box, slice 5 of 10.
+win.recon.out_dir_edit.setText(str(ROI_OUT)); pump(app, 1)
+win.tabs.setCurrentIndex(0); pump(app, 0.5)
+print("manual ROI:", win.anatomy.roi_label.text())
+win.anatomy.roi_btn.click(); pump(app, 3)
+ed = win.anatomy._roi_editor
+unfocusable(ed); ed.resize(1000, 820); pump(app, 0.5)
+ed.box_combo.setCurrentIndex(ed.box_combo.findText("series 8")); ed.go_to_box()
+for _ in range(4):
+    ed.next_btn.click()
+pump(app, 0.5); ed.canvas.draw(); pump(app, 0.5)
+print("editor:", ed.box_readout())
+ed.grab().save(str(SHOTS / "gui_roi_editor.png")); print("saved gui_roi_editor")
+ed.editor.dirty = False; ed.close(); pump(app, 0.3)
+win.recon.out_dir_edit.setText(str(ROOT_OUT)); pump(app, 1)
 
 study("testcsi39")
 res = win.segmentation

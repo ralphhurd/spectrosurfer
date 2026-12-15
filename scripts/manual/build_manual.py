@@ -34,7 +34,7 @@ for text, size, color, bold in (
         ("Integrates FastSurfer segmentation, optimal spectroscopic reconstruction, "
          "bias-reduced LCModel fitting and spectroscopy-centric multiparametric analysis.",
          11, "444444", False),
-        ("Version 0.11.1 · December 2026", 10, "777777", False)):
+        ("Version 0.12.1 · December 2026", 10, "777777", False)):
     q = doc.add_paragraph(); q.alignment = WD_ALIGN_PARAGRAPH.CENTER
     r = q.add_run(text); r.font.size = Pt(size); r.bold = bold
     if color:
@@ -68,9 +68,10 @@ para(doc, "The **Workspace** selector beside the version chooses where the app r
      "writes: **Common** (the shared studies and agreed results), **Scratch** (experiments on "
      "the shared studies, kept apart) or **Private** (your own data). Section 11.9 describes "
      "them.")
-para(doc, "This manual describes **SpectroSurfer 0.11.1**. Every result records the "
-     "`pipeline_version` that made it, and `docs/changelog.md` lists what changed between "
-     "versions.")
+para(doc, "This manual describes **SpectroSurfer 0.12.1** (archived on Zenodo, "
+     "doi:10.5281/zenodo.25248076; all versions: doi:10.5281/zenodo.25107172). Every result "
+     "records the `pipeline_version` that made it, and `docs/changelog.md` lists what changed "
+     "between versions.")
 image(doc, S / "gui_recon.png", 6.0,
       "The SpectroSurfer window: brand header with Browse results, the four tabs, and the "
       "version at the right of the tab bar.")
@@ -171,6 +172,55 @@ bullets(doc, [
     "**Threads** — blank uses FastSurfer's default.",
     "**Re-run even if a labeled volume is cached** — forces FastSurfer to run again.",
 ])
+h2(doc, "5.3 Reference image")
+para(doc, "**Reference image (display and drawing)** picks the series the figures show and the "
+     "ROIs are drawn on: a T2, a FLAIR or a post-contrast T1 from the same exam, listed by its "
+     "own series description. The default is the T1. **FastSurfer still runs on the T1**; the "
+     "reference changes what is shown, not the segmentation.")
+bullets(doc, [
+    "**Alignment** is by scanner coordinates, with no registration, so the series must come "
+    "from the same exam: a series with a different frame of reference (another session) is "
+    "refused. Motion between the two series is not corrected.",
+    "The choice is saved in `<scan>_seg/reference.json` and used by the Figures tab, "
+    "`mrsi-figures` (`--reference-series`) and panel E. A non-T1 reference gets a percentile "
+    "window (1–99.5 %) inside the brain.",
+])
+h2(doc, "5.4 Manual ROIs (Draw ROI)")
+para(doc, "**Draw ROI…** opens a drawing window on the reference image for up to **three named "
+     "ROIs**, a lesion and its edema for example. Each ROI becomes its own region, "
+     "`roi_<name>`, with its own tissue-fraction file and its own regional fit, so it appears "
+     "in the Results, the regional tables and on the browser's study and regional pages "
+     "like any FastSurfer region.")
+image(doc, S / "gui_roi_editor.png", 6.0,
+      "The Draw ROI window on testcsi35 (a healthy volunteer: the two nested ROIs are a "
+      "demonstration, not a lesion), at slice 5 of the 10 T1 slices that cut the series 8 "
+      "MRSI box, with the box contour. The FastSurfer outlines can be switched on once the "
+      "study's segmentation is in the same output root.")
+bullets(doc, [
+    "**Names** — lower-case letters, digits and `_` (up to 24). Renaming or erasing an ROI "
+    "removes its old region files at the next fit.",
+    "**Tools** — brush (with a radius), eraser and polygon fill on the current slice, Undo, "
+    "and Clear ROI. The view switches between axial, coronal and sagittal.",
+    "**Slices** — the slider and the mouse wheel move through the volume; **◀ ▶** (or the arrow "
+    "keys) step one slice. The readout says where you are in the MRSI box (**MRSI box slice "
+    "k / N**), and **Go to box** jumps to the first slice of the chosen series' box.",
+    "**Import NIfTI…** — a mask drawn elsewhere (ITK-SNAP, 3D Slicer). A dialog maps its "
+    "values to the three ROIs; BraTS values (1 necrotic, 2 edema, 3 or 4 enhancing) are "
+    "pre-filled and can supply the names.",
+    "**Water content** — unset (0) by default: the single-voxel water scaling then uses the "
+    "FastSurfer tissue underneath the ROI. Give a value (0–1) only to treat the ROI as its "
+    "own water class.",
+    "**Save** writes `<scan>_seg/manual_roi.nii.gz` (in the reference series' own grid) and "
+    "`manual_roi.json`. The ROI overrides the FastSurfer labels underneath it, so the tissue "
+    "fractions still add to one. Re-run the fit (Recon + fit) to project and fit the ROIs.",
+])
+para(doc, "**No tCr-anchored mM for ROI regions.** The estimated mM of section 9 assume normal "
+     "tCr, which a lesion need not have, so an ROI region reports ratios to tCr (and "
+     "water-scaled mM where a single voxel has a water reference) with the anchor column "
+     "saying why.")
+image(doc, S / "web_regional_roi.png", 6.0,
+      "The browser's regional page for testcsi35_8 after the fit: the two ROIs are fitted "
+      "and listed beside the FastSurfer regions.")
 
 # ---------------------------------------------------------------- 6
 h1(doc, "6. Recon + fit", page_break=True)
@@ -194,6 +244,8 @@ bullets(doc, [
     "never listed here (they are told apart by the P-file header's 1 × 1 matrix); "
     "they run from the **Single voxels** button. The row is hidden for a study with one "
     "MRSI.",
+    "**Basis** — the LCModel basis set, from the folder of the default one; the standard set "
+    "is the default (section 6.8).",
 ])
 h2(doc, "6.2 Defaults, and why")
 table(doc, [
@@ -220,6 +272,10 @@ table(doc, [
      "with; turn on only to resume an interrupted run"],
     ["Extra GABA fit without MM/lipid basis", "off", "an extra estimate, reported beside "
      "the default (section 6.7)"],
+    ["LCModel metabolite soft constraints (ratio priors)", "off (since 0.11.7, 11 Dec)",
+     "with them on, GSH followed Gln through the GSH/(Gln+GSH) prior in simulation; off, "
+     "test-retest SD was unchanged except Gln (1.15×) and Glx (1.08×). The Lip/MM and "
+     "−CrCH2 priors stay on"],
 ], widths=[1.9, 1.3, 3.3])
 para(doc, "Every setting that produced a result is written to "
      "`<scan>_recon_manifest.json`, with the software version, so any number or figure "
@@ -234,7 +290,10 @@ table(doc, [
     ["DKNTMN", "0.02", "minimum spline-knot spacing: limits baseline flexibility"],
     ["SDDEGZ / SDDEGP", "3° / 3°", "priors on zero- and first-order phase"],
     ["CHSDSH / ALSDSH", "Cre, PCr: 0.001", "holds the Cre and PCr shifts together"],
-    ["NCOMBI", "8 sums", "NAA+NAAG, Cre+PCr, GPC+Pch, Glu+Gln and the lipid/MM sums"],
+    ["NCOMBI", "9 sums", "NAA+NAAG, Cre+PCr, GPC+Pch, Glu+Gln, Gly+MYO and the lipid/MM "
+     "sums (plus GSH+GSSG with a basis that has both)"],
+    ["NNORAT / NORATO", "7 metabolites", "switches off LCModel's metabolite ratio priors; "
+     "the Lip/MM and −CrCH2 priors are kept"],
     ["HZPPPM", "the acquisition's own", "read from the P-file, not the basis"],
     ["FCALIB", "1, or the anchor factor", "scales the reported Conc. only (section 9)"],
 ], widths=[1.6, 1.6, 3.3])
@@ -269,6 +328,30 @@ para(doc, "Against ground truth it cut the GABA overestimate by 60–70 %, and i
      "improved ACC GABA test-retest (within-subject SD 0.029 → 0.018 as a ratio to tCr, "
      "V2–V8). It made Glu and Gln worse in gray matter, so it is an extra estimate for "
      "GABA studies, not a replacement for the default fit.")
+h2(doc, "6.8 Basis sets")
+para(doc, "The basis decides which metabolites are fitted; nothing is omitted behind the "
+     "scenes. Three sets for the sLASER TE 30 acquisition sit side by side, and the **Basis** "
+     "pull-down offers every `.basis` file in the default basis's folder:")
+table(doc, [
+    ["basis", "contents", "use"],
+    ["slaser_30ms_37c_std (default)", "the measured 37 °C phantom set, without GSSG",
+     "every study"],
+    ["slaser_30ms_37c_GSSG", "the same set plus GSSG", "glutathione studies: reports GSH, "
+     "GSSG and GSH+GSSG"],
+    ["slaser_30ms_37c_2HG", "the standard set plus a simulated 2HG, broadened to match the "
+     "measured entries", "IDH-mutant glioma (2-hydroxyglutarate)"],
+], widths=[2.0, 2.4, 2.1])
+para(doc, "GSSG is out of the standard set because, with GSH in the basis, it gave GSH an "
+     "unconstrained escape route (fitted at 0.012–0.024 of tCr in vivo with a within-subject "
+     "CV of 130–180 %). Dropping it from the basis gives results identical to omitting it from "
+     "the fit, so fits made before 0.12.0 stay valid.")
+para(doc, "**Reading 2HG.** In simulation (ACC and white matter, 0–5 mM, healthy and "
+     "glioma-like spectra, with and without tumor lipid/MM) 2HG is linear (slope 0.91–1.00), but "
+     "at low S/N the whole line shifts up: about +1.5 mM at S/N 20 in white matter, "
+     "about +0.5 mM or less at S/N 40 and above. Read 2HG only with its %SD (≤ 30 % gave no false "
+     "positives at 0 mM); 2–3 mM needs regional or single-voxel S/N of about 40, not a single "
+     "MRSI sub-voxel. Tumor lipid at 1.3 ppm can double LCModel's reported S/N without making "
+     "2HG any easier to measure, so judge it by its own %SD, not by the S/N.")
 
 # ---------------------------------------------------------------- 7
 h1(doc, "7. Results — per-ROI metabolite ratios", page_break=True)
@@ -337,7 +420,7 @@ para(doc, "Beside the per-sub-voxel table, every region is also fitted as one av
      "`<scan>_regional_results_all.csv`, every metabolite). Each row carries the region's "
      "tissue mix (`gm_frac`, `wm_frac`, `csf_frac`), weighted exactly as the spectra were "
      "combined, and the quality columns. Cortical scans also carry estimated mM "
-     "(section 9).")
+     "(section 9). Manual ROIs (section 5.4) are fitted the same way, as `roi_<name>` rows.")
 
 # ---------------------------------------------------------------- 8
 h1(doc, "8. Single-voxel spectroscopy (SVS)", page_break=True)
@@ -930,6 +1013,10 @@ para(doc, "⚠ Keep this order: the recon projects the segmentation, and the sin
      "needs it for the composition files. A missing segmentation is reported as a warning, "
      "not an error, so read the output. Segmentation is cached, so a second pass is quick.")
 para(doc, "⚠ Two studies with the same scan id overwrite each other in one output folder.")
+para(doc, "Fitting options shared by `mrsi-recon` and `mrsi-svs`: `--basis <file>` fits with "
+     "another basis (the `_2HG` or `_GSSG` set of section 6.8), and `--ratio-priors` turns "
+     "LCModel's metabolite soft constraints back on. A manual ROI (section 5.4) needs no "
+     "option: it is read from `<scan>_seg/` in the output folder.")
 h2(doc, "13.3 Leaving out receive coils")
 para(doc, "If a few receive channels carry an artifact (for example, an off-resonance "
      "ripple that only some coils pick up), they can be left out of the reconstruction. "
