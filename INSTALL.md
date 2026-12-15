@@ -217,7 +217,8 @@ If you downloaded a ZIP, download the newer ZIP and re-run `uv sync`.
     source ~/.zshrc
     ```
   The `_std` basis has no GSSG; the `_GSSG` alternate (same set plus GSSG, also
-  reporting GSH+GSSG) can sit beside it and is offered in the GUI's basis picker.
+  reporting GSH+GSSG) and the `_2HG` alternate (same set plus a simulated 2HG) can
+  sit beside it and are offered in the GUI's basis picker.
   The basis must match the acquisition (sLASER 30 ms, 37 °C, no-MM); a basis for a
   different sequence/TE/field will still fit and be wrong. See
   [docs/server_install.md](docs/server_install.md) §4 for details.

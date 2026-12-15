@@ -64,7 +64,15 @@ Fitting also needs LCModel (not bundled) and an LCModel basis set for your seque
 The default is `slaser_30ms_37c_std.basis` (sLASER TE 30, 37 °C, no GSSG; available
 from the author). Point `$MRSI_BASIS` at your copy, or pass `--basis`. The optional
 `slaser_30ms_37c_GSSG.basis` adds GSSG, and a fit with it also reports GSH+GSSG;
-keep it in the same folder and the GUI basis picker offers it.
+`slaser_30ms_37c_2HG.basis` adds a simulated 2HG entry (for glioma studies). Keep them
+in the same folder and the GUI basis picker offers them.
+
+## Citing
+
+Please cite the archived release: **SpectroSurfer**, Zenodo,
+[doi:10.5281/zenodo.25107172](https://doi.org/10.5281/zenodo.25107172) (all versions;
+each release has its own version DOI), and see [`CITATION.cff`](CITATION.cff).
+Changes per release are in [docs/changelog.md](docs/changelog.md).
 
 ## Run
 
@@ -105,6 +113,11 @@ output. Pick the study folder once — all four share it, and one output root
    volume** empty in the normal case; fill it in to project a segmentation you
    were given instead of producing one. See
    [docs/segmentation-local.md](docs/segmentation-local.md).
+   **Reference image** picks the series shown and drawn on (a T2 or FLAIR from the
+   same exam, say); FastSurfer still runs on the T1. **Draw ROI…** paints up to
+   three named ROIs (a lesion, edema, …) slice by slice, with a box-slice stepper
+   and NIfTI import; each becomes its own region `roi_<name>`, with its own regional
+   fit in the Results and on the web pages.
 3. **Results** — the per-ROI metabolite analysis over the fits from step 1 and
    the tissue fractions from step 2, plus a **Sub-voxel gates** table showing
    which sub-voxels passed and, for the rest, which gate they failed. **Load

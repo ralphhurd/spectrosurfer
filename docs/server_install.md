@@ -286,13 +286,14 @@ sequence, and it is *not* in this repository — it is a ~10 MB binary file that
 must be copied across with the code:
 
 ```bash
-rsync -av ~/Desktop/local_lcmodel/basis-sets/slaser_30ms_37c_{std,GSSG}.basis \
+rsync -av ~/Desktop/local_lcmodel/basis-sets/slaser_30ms_37c_{std,GSSG,2HG}.basis \
       user@server:~/basis-sets/
 ```
 
 `_std` is the standard basis (no GSSG) and the default; `_GSSG` is the same set plus GSSG,
 offered in the GUI's basis picker, and a fit with it reports GSH, GSSG and GSH+GSSG
-(0.12.0). Keep both in the folder `$MRSI_BASIS_DIR` points at.
+(0.12.0); `_2HG` adds a simulated 2HG entry for glioma studies (0.12.1). Keep them all in
+the folder `$MRSI_BASIS_DIR` points at.
 
 Point the tools at it with `$MRSI_BASIS`, or per-run with `--basis`:
 

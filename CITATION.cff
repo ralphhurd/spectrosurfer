@@ -6,7 +6,7 @@ authors:
   - family-names: Hurd
     given-names: Ralph E.
     affiliation: Stanford University
-version: 0.11.7
+version: 0.12.1
 license: BSD-3-Clause
 repository-code: "https://github.com/ralphhurd/spectrosurfer"
 keywords:
