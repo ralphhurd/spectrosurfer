@@ -18,7 +18,9 @@ def test_manifest_records_source_exam_and_merges_per_voxel(tmp_path):
     write_svs_manifest(out, "NAC_1", src, staged, ["svs5"], exclude_coils=[3, 1])   # a --series rerun
     m = read_svs_manifest(out, "NAC_1")
     assert m["data_dir"] == str(src) and m["exam"] == "18671" and m["figures_dir"] == "18671_figures"
-    assert m["voxels"] == {"svs4": {"exclude_coils": None}, "svs5": {"exclude_coils": [1, 3]}}
+    from mrsi_pipeline import __version__ as v
+    assert m["voxels"] == {"svs4": {"exclude_coils": None, "pipeline_version": v},
+                           "svs5": {"exclude_coils": [1, 3], "pipeline_version": v}}
     assert read_svs_manifest(out, "other") == {}
 
 

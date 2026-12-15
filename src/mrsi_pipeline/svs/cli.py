@@ -542,7 +542,8 @@ def write_svs_manifest(out_dir: Path, scan_id: str, source: Path, data_dir: Path
             old = {}
     per = old.get("voxels", {})
     for v in voxels:
-        per[v] = {"exclude_coils": sorted(exclude_coils) if exclude_coils else None}
+        per[v] = {"exclude_coils": sorted(exclude_coils) if exclude_coils else None,
+                  "pipeline_version": __version__}
     exam = detect_exam(data_dir) or old.get("exam")
     out = {"pipeline_version": __version__, "data_dir": str(source), "exam": exam,
            "figures_dir": f"{exam or scan_id}_figures", "voxels": per}

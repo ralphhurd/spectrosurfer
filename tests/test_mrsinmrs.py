@@ -300,3 +300,22 @@ def test_scanner_model_comes_from_the_exam_dicom_not_the_system_id(tmp_path):
     assert m._software_release(["28", "LX", "MR Software release:RX28.0_R04_UHP3T_2111.a"]) == \
         "RX28.0_R04_UHP3T_2111.a"
     assert m._vendor(sc) == "GE"
+
+
+def test_svs_software_version_is_the_fits_not_the_writers(tmp_path):
+    """3a of an SVS column names the version that fitted the voxels (from the SVS
+    manifest), not the version writing the checklist (0.12.1 fix)."""
+    import json
+
+    from mrsi_pipeline import __version__
+    from mrsi_pipeline.reporting.mrsinmrs import _svs_pipeline_version
+
+    man = tmp_path / "s1_svs_manifest.json"
+    assert _svs_pipeline_version(tmp_path, "s1", ["svs9"]) == "(version not recorded)"
+    man.write_text(json.dumps({"pipeline_version": "0.11.7", "voxels": {"svs9": {}}}))
+    assert _svs_pipeline_version(tmp_path, "s1", ["svs9"]) == "0.11.7"   # old manifest
+    man.write_text(json.dumps({"pipeline_version": __version__, "voxels": {
+        "svs9": {"pipeline_version": "0.11.7"}, "svs10": {"pipeline_version": __version__}}}))
+    assert _svs_pipeline_version(tmp_path, "s1", ["svs9"]) == "0.11.7"
+    assert _svs_pipeline_version(tmp_path, "s1", ["svs10"]).startswith(f"{__version__} (mrs-core")
+    assert _svs_pipeline_version(tmp_path, "s1", ["svs9", "svs10"]).startswith("0.11.7 / ")

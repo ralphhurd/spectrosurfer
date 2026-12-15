@@ -422,6 +422,26 @@ def exam_scanner(data_dir: Path | None) -> dict:
     return {}
 
 
+def _svs_pipeline_version(out_root: Path, study: str, voxels: list[str]) -> str:
+    """The SpectroSurfer version that fitted these single voxels, from the study's SVS
+    manifest (per voxel since 0.12.1, else the manifest's last run) -- not the version
+    writing the checklist, which may be newer than the fits."""
+    from ..svs.cli import read_svs_manifest
+    man = read_svs_manifest(out_root, study)
+    per = man.get("voxels", {})
+    found = sorted({str(per[v]["pipeline_version"]) for v in voxels
+                    if isinstance(per.get(v), dict) and per[v].get("pipeline_version")})
+    if not found and man.get("pipeline_version"):
+        found = [str(man["pipeline_version"])]
+    if not found:
+        return "(version not recorded)"
+    # mrs-core has no per-fit record for single voxels; the installed one is named only
+    # when the fits were made by this very version.
+    from .. import __version__
+    core = f" (mrs-core {_mrs_core_version() or ''})" if found == [__version__] else ""
+    return " / ".join(found) + core
+
+
 def _software_release(versions: list[str]) -> str | None:
     """The full release from DICOM SoftwareVersions: GE writes e.g. ``['30', 'LX',
     'SIGNA_LX1.MR30.1_R01B_2430.c']`` or ``[..., 'MR Software release:RX28.0_R04_UHP3T_2111.a']``."""
@@ -685,9 +705,8 @@ def _svs_columns(study: str, out_root: Path, data_dir: Path | None, site: dict,
         col.put("2h", site.get("shimming"), SITE)
         col.put("2i", "retrospective: frame-by-frame phase correction from each frame's water before averaging",
                 SPECTROSURFER)
-        from .. import __version__
         ctl, lcver = _svs_fit_settings(out_root, study, voxels)
-        col.put("3a", f"SpectroSurfer {__version__} (mrs-core {_mrs_core_version() or ''}); "
+        col.put("3a", f"SpectroSurfer {_svs_pipeline_version(out_root, study, voxels)}; "
                       f"{lcver or 'LCModel (version not recorded)'}", SPECTROSURFER)
         col.put("3b", "coil combination weighted and phased by the unsuppressed water; eddy-current correction "
                       "coherent with the water reference; average; pure water subtraction (Hurd, ISMRM 2213) "
