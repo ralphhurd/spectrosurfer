@@ -16,7 +16,12 @@ already put into a real session's frame and lineshape (``ideal_<region>_clean.np
    width, gain, frequency); every step is linear, and the gain is recovered by
    rebuilding the 0 mM FID and matching it to the saved one (checked to 1e-6).
 3. **Compositions.** ``healthy`` = the truth as is; ``glioma`` = a crude IDH-glioma-like
-   change (NAA+NAAG x0.5, Glu x0.7, tCho x1.5, tCr x0.8). 2HG at 0, 1, 2, 3, 5 mM,
+   change (NAA+NAAG x0.5, Glu x0.7, tCho x1.5, tCr x0.8). ``glioma_lipmm`` and
+   ``glioma_lipmm_hi`` add tumor lipid and macromolecule signal on top (``LIPMM``): the
+   truth's own LCModel MM curves scaled up, plus mobile lipids at 0.9, 1.3 and
+   2.0/2.25/2.8 ppm (Gaussians shaped like LCModel's Lip09/Lip13/Lip20; the 2.0-2.25
+   part overlaps 2HG), with the 1.3 ppm peak at 0.5x or 2x the healthy NAA peak.
+   2HG at 0, 1, 2, 3, 5 mM,
    mM from the session's tCr anchor (absolute, so tumor tCr loss does not rescale it).
 4. **Fits.** The production LCModel control (0.12.0 defaults: metabolite ratio priors
    off) with ``slaser_30ms_37c_2HG.basis``; noiseless, then ``--draws`` white-noise
@@ -63,8 +68,40 @@ COMPOSITIONS = {
     "glioma": {"NAA": 0.5, "NAAG": 0.5, "Glu": 0.7, "GPC": 1.5, "Pch": 1.5,
                "Cre": 0.8, "PCr": 0.8},
 }
+COMPOSITIONS["glioma_lipmm"] = COMPOSITIONS["glioma"]
+COMPOSITIONS["glioma_lipmm_hi"] = COMPOSITIONS["glioma"]
+#: Extra tumor background per composition: the 1.3 ppm lipid peak height as a multiple
+#: of the healthy NAA peak, and the factor on the truth's own MM curves.
+LIPMM = {"glioma_lipmm": dict(lip13_vs_naa=0.5, mm=1.5),
+         "glioma_lipmm_hi": dict(lip13_vs_naa=2.0, mm=2.0)}
+#: Mobile-lipid Gaussians (ppm, FWHM ppm, relative area), after LCModel's simulated
+#: Lip13a/Lip13b, Lip09 and Lip20; group areas relative to the 1.3 ppm group.
+LIPID_LINES = (
+    (1.28, 0.150, 0.50), (1.28, 0.089, 0.50),                       # Lip13a + Lip13b
+    (0.89, 0.140, 0.35),                                            # Lip09
+    (2.04, 0.150, 0.30 * 1.33 / 2.87), (2.25, 0.150, 0.30 * 0.67 / 2.87),
+    (2.80, 0.200, 0.30 * 0.87 / 2.87),                              # Lip20
+)
+MM_NAMES = ("MM09", "MM12", "MM14", "MM17", "MM20")
 LINESHAPE_REF = ("NAA", "Cre", "Glu", "MYO")
-WATCH = ("2HG", "Glu", "Gln", "Glu+Gln", "GABA", "GSH", "NAA+NAAG", "Cre+PCr", "GPC+Pch")
+WATCH = ("2HG", "Glu", "Gln", "Glu+Gln", "GABA", "GSH", "NAA+NAAG", "Cre+PCr", "GPC+Pch",
+         "Lip13a+Lip13b", "MM20+Lip20")
+
+
+def lipmm_curve(coord, spec: dict) -> np.ndarray:
+    """Extra lipid + MM signal (real, on the COORD ppm axis) for one tumor composition."""
+    ppm = coord.ppm
+    extra = np.zeros_like(ppm, dtype=float)
+    for m in MM_NAMES:
+        if m in coord.metabolites:
+            extra += (spec["mm"] - 1.0) * coord.contribution(m)
+    lip = np.zeros_like(extra)
+    for c, fwhm, area in LIPID_LINES:
+        sd = fwhm / (2 * np.sqrt(2 * np.log(2)))
+        lip += area / (sd * np.sqrt(2 * np.pi)) * np.exp(-0.5 * ((ppm - c) / sd) ** 2)
+    near = np.abs(ppm - 1.28) < 0.05
+    lip *= spec["lip13_vs_naa"] * coord.contribution("NAA").max() / lip[near].max()
+    return extra + lip
 
 
 def _basis_curve(fid, basis, ppm_out, L, G, shift, ph0, ph1):
@@ -152,7 +189,7 @@ def lcm_fit(fid, stem: Path, *, hzppm, dwell):
     return conc, sd, tab.snr
 
 
-def region(name: str, draws: int, workers: int) -> list[dict]:
+def region(name: str, draws: int, workers: int, compositions) -> list[dict]:
     work = OUT / name
     work.mkdir(parents=True, exist_ok=True)
     tmpl = ir.control_text(ir.SHOWN[name], name)
@@ -160,7 +197,8 @@ def region(name: str, draws: int, workers: int) -> list[dict]:
     info = json.loads((ir.OUT / f"ideal_{name}_avg.json").read_text())
     saved = np.load(ir.OUT / f"ideal_{name}_clean.npy")
     points = len(saved)
-    truth = truth_from_coord(read_coord(ir.OUT / f"ideal_{name}_avg.COORD"))
+    coord = read_coord(ir.OUT / f"ideal_{name}_avg.COORD")
+    truth = truth_from_coord(coord)
     basis = read_basis(BASIS)
 
     mine = build(truth, truth.spectrum(), info, points=points, dwell=dwell, hzppm=hzppm)
@@ -192,20 +230,22 @@ def region(name: str, draws: int, workers: int) -> list[dict]:
             s *= snr / level
         sig[level] = s
 
+    # absolute scale from the healthy 0 mM noiseless fit (= the saved clean FID)
+    conc0, _, _ = lcm_fit(saved, work / "scale_healthy", hzppm=hzppm, dwell=dwell)
+    to_mm = tcr_mm / conc0["Cre+PCr"]
     rows = []
-    nl0 = None
-    for comp, scale in COMPOSITIONS.items():
-        base = gain * build(truth, truth.spectrum(scale), info, points=points, dwell=dwell,
-                            hzppm=hzppm)
+    for comp in compositions:
+        scale = COMPOSITIONS[comp]
+        spec = truth.spectrum(scale)
+        if comp in LIPMM:
+            spec = spec + lipmm_curve(coord, LIPMM[comp])
+        base = gain * build(truth, spec, info, points=points, dwell=dwell, hzppm=hzppm)
         true_mm = {m: truth.amplitudes.get(m, 0.0) * scale.get(m, 1.0) / per_mm
                    for m in truth.amplitudes}
         for mm in LEVELS_MM:
             clean = base + mm * per_mm * hg_fid
             stem = work / f"{comp}_{mm:g}mM"
             conc, sd, snr = lcm_fit(clean, Path(f"{stem}_noiseless"), hzppm=hzppm, dwell=dwell)
-            if nl0 is None:
-                nl0 = conc
-                to_mm = tcr_mm / conc["Cre+PCr"]          # absolute scale, healthy noiseless
             rows.append(dict(region=name, composition=comp, hg2_mM=mm, snr="noiseless",
                              draw=-1, snr_fit=snr,
                              **{f"{m}_mM": conc.get(m, np.nan) * to_mm for m in WATCH},
@@ -229,7 +269,7 @@ def region(name: str, draws: int, workers: int) -> list[dict]:
         lorentz_hz=float(p[0]), gauss_hz=float(p[1]), shift_hz=float(p[2]),
         ph0=float(p[3]), ph1=float(p[4]), fits=ls_report),
         tcr_mm=tcr_mm, sigma=sig, to_mm=to_mm)
-    (work / "meta.json").write_text(json.dumps(meta, indent=1, default=float))
+    (work / f"meta_{'_'.join(compositions)}.json").write_text(json.dumps(meta, indent=1, default=float))
     return rows
 
 
@@ -238,16 +278,19 @@ def main() -> None:
     ap.add_argument("--draws", type=int, default=40)
     ap.add_argument("--workers", type=int, default=14)
     ap.add_argument("--regions", nargs="+", default=["wm75", "acc"])
+    ap.add_argument("--compositions", nargs="+", default=["healthy", "glioma"],
+                    choices=list(COMPOSITIONS))
+    ap.add_argument("--out", default="hg2_fits.csv", help="CSV name in the output folder")
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     rows = []
     for r in a.regions:
-        rows += region(r, a.draws, a.workers)
-    with (OUT / "hg2_fits.csv").open("w", newline="") as fh:
+        rows += region(r, a.draws, a.workers, a.compositions)
+    with (OUT / a.out).open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=list(dict.fromkeys(k for r in rows for k in r)))
         w.writeheader()
         w.writerows(rows)
-    print("wrote", OUT / "hg2_fits.csv")
+    print("wrote", OUT / a.out)
 
 
 if __name__ == "__main__":
