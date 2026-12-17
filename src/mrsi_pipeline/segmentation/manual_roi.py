@@ -78,9 +78,14 @@ def is_roi_token(token: str) -> bool:
 
 
 def _base_ids(scan_id: str) -> list[str]:
+    """The id as given, then without its ``_<series>`` suffix, then without a second
+    one: two acquisitions of one series are ``<base>_<series>_<n>`` (``troy_..._8_1``),
+    and the ROI lives under the study's ``<base>_seg``. First existing file wins."""
     out = [scan_id]
-    base = re.sub(r"_\d+$", "", scan_id)
-    if base != scan_id:
+    for _ in range(2):
+        base = re.sub(r"_\d+$", "", out[-1])
+        if base == out[-1]:
+            break
         out.append(base)
     return out
 

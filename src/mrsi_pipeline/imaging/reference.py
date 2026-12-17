@@ -56,10 +56,13 @@ def reference_file(out_root: str | Path, scan_id: str) -> Path:
 
 
 def _candidates(scan_id: str) -> list[str]:
-    """The id as given, then without a ``_<series>`` suffix (``testcsi35_8`` -> ``testcsi35``)."""
+    """The id as given, then without a ``_<series>`` suffix (``testcsi35_8`` -> ``testcsi35``),
+    then without a second one (two acquisitions of a series: ``<base>_8_1``)."""
     out = [scan_id]
-    base = re.sub(r"_\d+$", "", scan_id)
-    if base != scan_id:
+    for _ in range(2):
+        base = re.sub(r"_\d+$", "", out[-1])
+        if base == out[-1]:
+            break
         out.append(base)
     return out
 

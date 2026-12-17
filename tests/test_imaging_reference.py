@@ -63,6 +63,9 @@ def test_reference_json_round_trip_and_reset(exam, tmp_path):
     assert R.read_reference(out, "study") == choice
     # a series-suffixed scan id finds the study-level (base) file
     assert R.read_reference(out, "study_8") == choice
+    # two acquisitions of one series: <base>_<series>_<n>, base ending in digits
+    R.write_reference(out, "troy_9_18_26", choice)
+    assert R.read_reference(out, "troy_9_18_26_8_1") == choice
     R.write_reference(out, "study", None)
     assert R.read_reference(out, "study") is None
     assert R.read_reference(None, "study") is None

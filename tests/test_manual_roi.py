@@ -137,6 +137,19 @@ def test_projection_writes_named_regions_and_cleans_stale_ones(tmp_path):
     assert not list(tmp_path.glob("study_8_percentages_roi_*"))
 
 
+def test_roi_found_for_two_acquisitions_of_one_series(tmp_path):
+    # <base>_<series>_<n> (two MRSI of series 8); the base itself ends in digits
+    labels = _brain()
+    roi = _paint_ball(_roi(), (0.0, 0.0, 0.0), 6.0, 1)
+    M.write_roi(tmp_path, "troy_9_18_26", roi, names={1: "lesion"})
+    assert M.find_roi(tmp_path, "troy_9_18_26_8_1") == tmp_path / "troy_9_18_26_seg" / M.ROI_FILE
+    for sid in ("troy_9_18_26_8_1", "troy_9_18_26_8_2", "troy_9_18_26_8"):
+        eff, r = M.effective_labels(labels, tmp_path, sid)
+        assert r is not None
+        written = project_study(eff, _geometry(), tmp_path, sid, label_sets=_sets(r))
+        assert "roi_lesion" in written
+
+
 def test_water_labels_apply_only_slots_with_water():
     labels = _brain()
     roi = _paint_ball(_roi(), (-6.0, 0.0, 0.0), 5.0, 1)
