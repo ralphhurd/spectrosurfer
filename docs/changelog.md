@@ -5,6 +5,16 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## 0.12.2 — 2026-12-17
+
+**No change to default results.**
+
+- **Fix:** manual ROIs and the chosen reference image were ignored for studies with two
+  MRSI acquisitions of one series (scan ids `<base>_<series>_<n>`, e.g. `..._8_1`): the
+  fit ran without the ROI regions although the Figures tab drew them. Re-run Recon + fit
+  for such studies. The MRSinMRS single-voxel row now reports the version that made the
+  fits (recorded per voxel in the SVS manifest), not the version writing the checklist.
+
 ## 0.12.1 — 2026-12-14
 
 **No change to default results.** New tools for lesion (tumor) studies, plus the
