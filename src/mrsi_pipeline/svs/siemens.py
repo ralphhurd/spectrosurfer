@@ -23,7 +23,7 @@ from __future__ import annotations
 import functools
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -50,6 +50,14 @@ class SiemensSVS:
     series_number: int = 0
     n_average: int = 0
     tr_ms: float = float("nan")
+    #: How the coils were combined: "scanner" for a DICOM, else ours (twix).
+    coil_combine: str = "scanner"
+    n_coils: int = 0
+    excluded_coils: list = field(default_factory=list)
+    #: PRESS / STEAM / sLASER when the source says (twix header); '' for a DICOM.
+    sequence: str = ""
+    drift_hz: tuple = (0.0, 0.0)
+    coherence: float = float("nan")
 
 
 def _value(ds, tag, default=None):
@@ -75,32 +83,41 @@ def _voi_geometry(ds) -> MRSIGeometry:
     """Build an MRSIGeometry from the Siemens VolumeLocalizationSequence (RAS)."""
     slabs = ds[(0x0018, 0x9126)].value  # 3 items: thickness, orientation, mid position
     center_lps = np.asarray(slabs[0][(0x0018, 0x9106)].value, float)
-    center = center_lps * _LPS_TO_RAS
     axes, thick = [], []
     for s in slabs:
         o = np.asarray(s[(0x0018, 0x9105)].value, float) * _LPS_TO_RAS
         axes.append(o / (np.linalg.norm(o) or 1.0))
         thick.append(float(s[(0x0018, 0x9104)].value))
-    axes, thick = np.array(axes), np.array(thick)
+    te = _value(ds, (0x0018, 0x9082)) or _value(ds, (0x0018, 0x0081))
+    tr = _value(ds, (0x0018, 0x0080))
+    return _box_geometry(
+        center=center_lps * _LPS_TO_RAS, axes=np.array(axes), thick=np.array(thick),
+        te_ms=float(te) if te is not None else float("nan"),
+        tr_ms=float(tr) if tr is not None else float("nan"),
+        series_desc=str(_value(ds, (0x0008, 0x103E), "")), psd="svs_se")
 
-    # Assign the three slabs to normal / row / col by dominant scanner axis.
+
+def _box_geometry(center, axes, thick, te_ms, tr_ms, series_desc, psd) -> MRSIGeometry:
+    """A single-voxel box as an MRSIGeometry: ``axes`` are three unit vectors (RAS),
+    ``thick`` the box size along each. Shared by the DICOM and twix readers.
+
+    The three axes are assigned to normal / row / col by their dominant scanner axis.
+    """
+    axes = np.asarray(axes, float)
+    thick = np.asarray(thick, float)
     normal_i = int(np.argmax(np.abs(axes @ [0, 0, 1])))
     rest = [i for i in range(3) if i != normal_i]
     row_i = rest[int(np.argmax([abs(axes[i] @ [1, 0, 0]) for i in rest]))]
     col_i = [i for i in rest if i != row_i][0]
     row, col, normal = axes[row_i], axes[col_i], axes[normal_i]
     size = np.array([thick[row_i], thick[col_i], thick[normal_i]])
-
-    te = _value(ds, (0x0018, 0x9082)) or _value(ds, (0x0018, 0x0081))
-    tr = _value(ds, (0x0018, 0x0080))
+    center = np.asarray(center, float)
     return MRSIGeometry(
         center=center, row_dir=row, col_dir=col, normal=normal,
         fov=(240.0, 240.0), slice_thickness=float(size[2]), matrix=(1, 1),
-        zerofill=1, press_center=center, press_size=size, psd="svs_se",
-        revision=0.0,
-        te_ms=float(te) if te is not None else float("nan"),
-        tr_ms=float(tr) if tr is not None else float("nan"),
-        series_desc=str(_value(ds, (0x0008, 0x103E), "")))
+        zerofill=1, press_center=center, press_size=size, psd=psd,
+        revision=0.0, te_ms=float(te_ms), tr_ms=float(tr_ms),
+        series_desc=series_desc)
 
 
 class MultiVoxelMRS(ValueError):
@@ -231,18 +248,25 @@ def _mrs_acquisition_dirs(folder: Path):
 
 
 def siemens_acquisitions(folder: str | Path) -> int:
-    """How many immediate subfolders of ``folder`` hold an MR Spectroscopy DICOM."""
-    return sum(1 for _ in _mrs_acquisition_dirs(Path(folder)))
+    """How many single-voxel acquisitions ``folder`` holds: immediate subfolders with an
+    MR Spectroscopy DICOM, plus twix ``.dat`` files that look like single voxels (in the
+    folder or one below; judged by filename, no file is opened)."""
+    from .twix import twix_files
+    folder = Path(folder)
+    return sum(1 for _ in _mrs_acquisition_dirs(folder)) + len(twix_files(folder))
 
 
 def is_siemens_session(folder: str | Path) -> bool:
-    """Whether ``folder`` is a Siemens session (a subfolder holds an MRS DICOM).
+    """Whether ``folder`` is a Siemens session (a subfolder holds an MRS DICOM, or it
+    holds a single-voxel twix ``.dat``, directly or one folder down).
 
     Stops at the first MRS acquisition: this runs on every folder of a data tree
     while the web app lists studies.
     """
+    from .twix import has_twix_svs
     folder = Path(folder)
-    return folder.is_dir() and next(_mrs_acquisition_dirs(folder), None) is not None
+    return folder.is_dir() and (next(_mrs_acquisition_dirs(folder), None) is not None
+                                or has_twix_svs(folder))
 
 
 def find_siemens_sessions(root: str | Path, max_depth: int = 3) -> list[Path]:
@@ -333,7 +357,8 @@ def to_svs_result(fid: np.ndarray, spectral_width: float, hzppm: float, n_averag
 
 
 def discover_siemens(data_dir: str | Path) -> list[tuple[str, list[Path]]]:
-    """``(id, [dicom, ...])`` voxels: one per repeat, plus one average per group.
+    """``(id, [dicom | dat, ...])`` voxels: one per repeat, plus one average per group,
+    plus one per single-voxel twix file (``mid<MID>``).
 
     A repeat is ``<SeriesNumber>`` (so ``svs34`` downstream); a group of two or
     more repeats also gets ``avg<first series>`` (``svsavg34``), their registered
@@ -352,4 +377,8 @@ def discover_siemens(data_dir: str | Path) -> list[tuple[str, list[Path]]]:
         if len(numbered) > 1:
             first = numbered[0][0] or numbered[0][1].parent.name
             out.append((f"avg{first}", [f for _n, f in numbered]))
+    # Raw twix: one voxel per file, ``mid<MID>``, never averaged with the DICOM of the
+    # same acquisition (both are listed, so scanner vs our coil combine can be compared).
+    from .twix import discover_twix
+    out += discover_twix(data_dir)
     return out

@@ -43,6 +43,9 @@ web = [
 imaging = [
     "pydicom>=2.4",
     "spec2nii>=0.8",
+    # Siemens twix (.dat) reader. Was used without being declared (it came in
+    # through spec2nii, which itself refuses Syngo XB10 twix).
+    "pymapvbvd>=0.6",
     "scipy>=1.10",
     "tifffile>=2024.1",
     "roifile>=2024.1",

@@ -422,9 +422,29 @@ def _read_nifti(series, files, args, comp_labels, labels, out_dir, scan_id,
     return 0
 
 
-def _read_siemens(series: str, files: list[Path]) -> tuple[SVSResult, MRSIGeometry]:
-    """One Siemens voxel: a repeat, or the registered average of several."""
+def _read_siemens(series: str, files: list[Path], exclude_coils=()
+                  ) -> tuple[SVSResult, MRSIGeometry]:
+    """One Siemens voxel: a DICOM repeat, the registered average of several, or a raw
+    twix ``.dat`` (coils combined and averages registered here)."""
     from .siemens import read_siemens_svs, register_average, to_svs_result
+
+    if len(files) == 1 and files[0].suffix.lower() == ".dat":
+        from .twix import read_twix_svs
+        r = read_twix_svs(files[0], exclude_coils=exclude_coils or ())
+        geom = r.geometry
+        dropped = (f", coils {', '.join(str(c) for c in r.excluded_coils)} left out"
+                   if r.excluded_coils else "")
+        print(f"# svs{series}: Siemens twix {files[0].name}: {r.sequence or geom.psd} "
+              f"TE {geom.te_ms:g} ms, {r.n_average} averages, {r.n_coils} coils combined "
+              f"here ({r.coil_combine}){dropped}; registered, drift "
+              f"{r.drift_hz[0]:+.2f} to {r.drift_hz[1]:+.2f} Hz, coherence "
+              f"{r.coherence:.3f}; {volume_ml(geom):.2f} mL, {r.hzppm:.3f} MHz",
+              file=sys.stderr)
+        print(f"# svs{series}: no water reference in the twix, so no ECC, PWS or water "
+              f"scaling (ratios to tCr only)", file=sys.stderr)
+        result = to_svs_result(r.fid, r.spectral_width, r.hzppm, r.n_average)
+        result.n_coils = r.n_coils
+        return result, geom
 
     reads = [read_siemens_svs(f) for f in files]
     first = reads[0]
@@ -447,6 +467,16 @@ def _read_siemens(series: str, files: list[Path]) -> tuple[SVSResult, MRSIGeomet
           f"scaling (ratios to tCr only); PRESS fitted with the sLASER basis, so "
           f"coupled metabolites are biased", file=sys.stderr)
     return to_svs_result(fid, first.spectral_width, first.hzppm, n_average), geom
+
+
+def _is_twix(files: list[Path] | None) -> bool:
+    return bool(files) and all(f.suffix.lower() == ".dat" for f in files)
+
+
+def _twix_sequence(psd: str) -> str:
+    """PRESS / STEAM / sLASER from a twix voxel's sequence file name."""
+    from .twix import sequence_label
+    return sequence_label({"MeasYaps": {("tSequenceFileName",): psd}})
 
 
 def _add_absolute_concentrations(frame, combos, fits, voxels, geometries):
@@ -654,12 +684,15 @@ def run(args: argparse.Namespace) -> int:
             if status:
                 return status
             continue
-        if getattr(args, "exclude_coils", None) and (series in siemens_files or kind == "spf"):
-            print(f"error: --exclude-coils is supported for GE single voxels only "
-                  f"({'Siemens' if series in siemens_files else 'SPF'} {series})", file=sys.stderr)
+        siemens_dicom = series in siemens_files and not _is_twix(siemens_files[series])
+        if getattr(args, "exclude_coils", None) and (siemens_dicom or kind == "spf"):
+            print(f"error: --exclude-coils is supported for GE single voxels and Siemens "
+                  f"twix only ({'Siemens DICOM' if siemens_dicom else 'SPF'} {series}: "
+                  f"coil-combined on the scanner)", file=sys.stderr)
             return 2
         if series in siemens_files:
-            result, geom = _read_siemens(series, siemens_files[series])
+            result, geom = _read_siemens(series, siemens_files[series],
+                                         getattr(args, "exclude_coils", None) or ())
             result = _remove_water(result, args)
             results[series] = result
             geometries[series] = geom
@@ -786,6 +819,17 @@ def run(args: argparse.Namespace) -> int:
         for s, (b, src) in own.items():
             if src != "default":
                 print(f"# basis svs{s}: {b} ({src})", file=sys.stderr)
+        # A twix voxel says its field, TE and sequence: warn when the basis does not fit.
+        from .twix import basis_warning
+        for s, _p, _k in voxels:
+            if s in siemens_files and _is_twix(siemens_files[s]) and s in geometries:
+                g = geometries[s]
+                why = basis_warning(results[s].hzppm, g.te_ms, _twix_sequence(g.psd),
+                                    args.basis)
+                if why:
+                    print(f"# WARNING svs{s}: basis {Path(args.basis).name} does not match "
+                          f"this acquisition ({why}); coupled metabolites will be biased",
+                          file=sys.stderr)
         first = results[voxels[0][0]]
         # ⚠️ ECCDON=.FALSE. whenever this pipeline has already corrected.
         # control.py's default is .TRUE. to reproduce the lab's reference file
@@ -793,14 +837,27 @@ def run(args: argparse.Namespace) -> int:
         # eddy-current correction is either inert or unaudited. With per-frame
         # ECC applied here it would be a SECOND, different correction on top of
         # ours. Left .TRUE. through the first SVS fits; see docs/svs.md.
-        template = LCModelControl(
-            basis=args.basis or _default_basis(), raw=Path("/dev/null"),
-            title=scan_id, hzpppm=first.hzppm, eccdon=args.no_ecc,
-            deltat=1.0 / first.spectral_width, nunfil=first.points,
-            ratio_priors=getattr(args, "ratio_priors", False))
-        fits = fit_regions(combos, template, out_dir / f"{scan_id}_svs",
-                           scan_id=scan_id, binary=args.lcmodel,
-                           note="single voxel")
+        # ⚠️ One template per timing: DELTAT, NUNFIL and HZPPPM come from the voxel.
+        # A Siemens session mixes them (svs_se 512 points at 1000 Hz, svs_st 1024 at
+        # 1200 Hz); a single template from the first voxel fitted the others with the
+        # wrong dwell time.
+        by_region = {f"{kind}{series}": results[series] for series, _p, kind in voxels
+                     if series in results}
+        groups: dict[tuple, list] = {}
+        for c in combos:
+            r = by_region.get(c.region, first)
+            groups.setdefault((r.spectral_width, r.points, r.hzppm), []).append(c)
+        fits = {}
+        for (sw, npts, mhz), members in groups.items():
+            template = LCModelControl(
+                basis=args.basis or _default_basis(), raw=Path("/dev/null"),
+                title=scan_id, hzpppm=mhz, eccdon=args.no_ecc,
+                deltat=1.0 / sw, nunfil=npts,
+                ratio_priors=getattr(args, "ratio_priors", False))
+            fits.update(fit_regions(members, template, out_dir / f"{scan_id}_svs",
+                                    scan_id=scan_id, binary=args.lcmodel,
+                                    note="single voxel"))
+        fits = {c.region: fits[c.region] for c in combos if c.region in fits}
         frame = summary_frame(combos, fits)
         if not frame.empty:
             frame = _add_absolute_concentrations(
@@ -812,7 +869,9 @@ def run(args: argparse.Namespace) -> int:
             for series, _pfile, kind in voxels:
                 g = geometries.get(series)
                 sequence[f"{kind}{series}"] = (
-                    SIEMENS_SEQUENCE if series in siemens_files
+                    f"Siemens {g.psd} twix" if series in siemens_files
+                    and _is_twix(siemens_files[series]) and g is not None
+                    else SIEMENS_SEQUENCE if series in siemens_files
                     else f"NIfTI-MRS {g.psd}" if series in nifti_files and g is not None
                     else "NIfTI-MRS" if series in nifti_files
                     else f"GE {g.psd}" if g is not None and g.psd else "GE")

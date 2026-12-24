@@ -5,6 +5,30 @@ Versions are single-sourced from `src/mrsi_pipeline/__init__.py`;
 
 ---
 
+## Unreleased
+
+**No change to default results for GE data.**
+
+- **New: Siemens twix (`.dat`) single voxels.** The `.dat` files in a Siemens session
+  folder, or one folder below it (e.g. `dat_file/`), are read with pymapvbvd. This
+  covers Syngo XB10, which spec2nii refuses. Each file becomes voxel `svsmid<MID>`
+  (`svsmid155` from `meas_MID00155_...`), listed beside the scanner DICOM of the same
+  scan.
+  - Coils are combined here: noise-whitened SVD, or water first-point weights when the
+    file has a water reference.
+  - The averages are frequency/phase registered.
+  - `--exclude-coils` works for these voxels.
+  - Checked against the scanner DICOM on 7T phantom data (svs_se, svs_st): the spectra
+    match (|r| 0.997 and 0.9996), with the same peak frequency and voxel geometry.
+  - Adjustment scans, localizers and scouts are skipped by filename. CSI and stub files
+    are skipped with a message.
+  - The run warns when the basis does not match the acquisition's field, TE or sequence.
+- **Fix:** a Siemens DICOM holding spectroscopic imaging (CSI) was read as one long
+  single voxel. It is now refused, and skipped in discovery.
+- **Fix:** single voxels with different dwell times or point counts in one run (Siemens
+  svs_se and svs_st in one session) were all fitted with the first voxel's LCModel
+  DELTAT/NUNFIL. Each timing now gets its own control.
+
 ## 0.12.2 — 2026-12-17
 
 **No change to default results.**
