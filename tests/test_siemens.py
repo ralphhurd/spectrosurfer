@@ -9,8 +9,8 @@ from pydicom.sequence import Sequence  # noqa: E402
 from pydicom.uid import ExplicitVRLittleEndian, generate_uid  # noqa: E402
 
 from mrsi_pipeline.svs.siemens import (  # noqa: E402
-    MRS_SOP_CLASS, discover_siemens, find_siemens_svs, is_siemens_mrs,
-    read_siemens_svs, register_average, siemens_t1_nifti)
+    MRS_SOP_CLASS, MultiVoxelMRS, discover_siemens, find_siemens_svs, is_siemens_mrs,
+    is_single_voxel, read_siemens_svs, register_average, siemens_t1_nifti)
 
 SW = 2500.0
 N = 2048
@@ -30,11 +30,12 @@ def _item(**kw):
     return d
 
 
-def write_mrs(path, series=34, desc="svs_se_30", fid=None):
+def write_mrs(path, series=34, desc="svs_se_30", fid=None, grid=(1, 1)):
     """A minimal enhanced MR Spectroscopy object, laid out as the Siemens export."""
     fid = _fid() if fid is None else fid
     stored = np.conj(fid)                      # the scanner's sign convention
-    raw = np.empty(2 * N, "<f4")
+    stored = np.tile(stored, grid[0] * grid[1])  # a CSI stores every voxel's FID in turn
+    raw = np.empty(2 * stored.size, "<f4")
     raw[0::2], raw[1::2] = stored.real, stored.imag
     meta = FileMetaDataset()
     meta.MediaStorageSOPClassUID = MRS_SOP_CLASS
@@ -49,6 +50,7 @@ def write_mrs(path, series=34, desc="svs_se_30", fid=None):
     ds.SpectralWidth = SW
     ds.TransmitterFrequency = 123.2544
     ds.DataPointColumns = N
+    ds.Columns, ds.Rows = grid
     ds.SharedFunctionalGroupsSequence = Sequence([_item(
         MREchoSequence=Sequence([_item(EffectiveEchoTime=30.0)]),
         MRTimingAndRelatedParametersSequence=Sequence([_item(RepetitionTime=2000.0)]),
@@ -88,6 +90,18 @@ def test_reads_conjugated_fid_nested_timing_and_ras_geometry(tmp_path):
     # row = the L-R slab, col = A-P, normal = S-I
     assert np.allclose(s.geometry.press_size, [10.0, 12.0, 15.0])
     assert s.geometry.series_desc == "svs_se_30"
+
+
+def test_csi_dicom_is_refused_and_skipped(tmp_path):
+    """A Siemens CSI (16 x 16 here) is one MRS DICOM too; read as a single voxel it
+    gave one 16*16*N-point FID. It is refused, and a session lists only the SVS."""
+    root = _session(tmp_path, n=1)
+    csi = write_mrs(root / "csi_se_13" / "1.dcm", series=13, desc="csi_se", grid=(16, 16))
+    assert is_siemens_mrs(csi) and not is_single_voxel(csi)
+    with pytest.raises(MultiVoxelMRS, match="16 x 16"):
+        read_siemens_svs(csi)
+    assert list(find_siemens_svs(root)) == ["svs_se_30"]
+    assert [i for i, _ in discover_siemens(root)] == ["34"]
 
 
 def test_repeats_group_by_series_description_not_folder_suffix(tmp_path):

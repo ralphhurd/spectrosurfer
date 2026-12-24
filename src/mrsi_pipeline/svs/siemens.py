@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import functools
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -102,12 +103,40 @@ def _voi_geometry(ds) -> MRSIGeometry:
         series_desc=str(_value(ds, (0x0008, 0x103E), "")))
 
 
+class MultiVoxelMRS(ValueError):
+    """A Siemens MRS DICOM holding a spectroscopic-imaging grid (CSI), not one voxel."""
+
+
+def _grid(ds) -> tuple[int, int]:
+    """(Columns, Rows) of an MRS DICOM's spatial grid; (1, 1) for a single voxel."""
+    return (int(_value(ds, (0x0028, 0x0011), 1) or 1),
+            int(_value(ds, (0x0028, 0x0010), 1) or 1))
+
+
+def is_single_voxel(path: str | Path) -> bool:
+    """Whether an MRS DICOM is one voxel (False for a CSI grid or an unreadable file)."""
+    try:
+        import pydicom
+        ds = pydicom.dcmread(str(path), stop_before_pixels=True, force=True,
+                             specific_tags=["Rows", "Columns"])
+        return _grid(ds) == (1, 1)
+    except Exception:
+        return False
+
+
 def read_siemens_svs(path: str | Path) -> SiemensSVS:
-    """Read a Siemens MRS DICOM into a conjugated FID plus geometry and metadata."""
+    """Read a Siemens MRS DICOM into a conjugated FID plus geometry and metadata.
+
+    Raises :class:`MultiVoxelMRS` for a CSI DICOM: its spectral data is every
+    voxel's FID back to back, which read as one voxel is a meaningless long FID."""
     import pydicom
 
     path = Path(path)
     ds = pydicom.dcmread(str(path), force=True)
+    cols, rows = _grid(ds)
+    if (cols, rows) != (1, 1):
+        raise MultiVoxelMRS(f"{path}: Siemens spectroscopic imaging ({cols} x {rows} voxels); "
+                            f"only single-voxel MRS DICOMs are supported")
     raw = np.frombuffer(ds[(0x5600, 0x0020)].value, dtype="<f4")
     fid = np.conj(raw[0::2] + 1j * raw[1::2])          # conjugate for LCModel
     sw = float(ds[(0x0018, 0x9052)].value)
@@ -157,6 +186,10 @@ def find_siemens_svs(session_dir: str | Path) -> dict[str, list[Path]]:
             continue
         dcms = sorted(acq.glob("*.dcm"))
         if dcms and is_siemens_mrs(dcms[0]):
+            if not is_single_voxel(dcms[0]):
+                print(f"# skipping {acq.name}: Siemens spectroscopic imaging (CSI), "
+                      f"not supported", file=sys.stderr)
+                continue
             # ⚠️ Grouped by the header's series description, not the folder name.
             # Stripping a ``_<n>`` suffix off the folder turns ``svs_se_30`` into
             # ``svs_se`` but ``svs_se_30_1`` into ``svs_se_30`` -- the first repeat
